@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -22,6 +23,10 @@ import (
 )
 
 func buildTestACPMCPKG(t *testing.T, id, version string) []byte {
+	return buildSignedTestACPMCPKG(t, id, version, nil)
+}
+
+func buildSignedTestACPMCPKG(t *testing.T, id, version string, priv ed25519.PrivateKey) []byte {
 	t.Helper()
 	mf := plugin.Manifest{
 		ID:          id,
@@ -36,6 +41,11 @@ func buildTestACPMCPKG(t *testing.T, id, version string) []byte {
 			ACP:         &plugin.ACPSpec{Args: []string{"--acp"}},
 		},
 	}
+	if len(priv) > 0 {
+		if err := signing.SignPackage(&mf, nil, priv); err != nil {
+			t.Fatalf("sign archive: %v", err)
+		}
+	}
 	raw, _, err := signing.BuildArchiveBytes(mf, nil)
 	if err != nil {
 		t.Fatalf("build archive: %v", err)
@@ -47,9 +57,15 @@ func TestRemotePluginRESTAndPrePromptHookAndDesktopReload(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("generate keypair: %v", err)
+	}
+
 	pm, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
-		DataDir: dataDir,
-		Role:    plugin.RoleHeadlessServe,
+		DataDir:     dataDir,
+		Role:        plugin.RoleHeadlessServe,
+		TrustedKeys: []ed25519.PublicKey{pub},
 	})
 	if err != nil {
 		t.Fatalf("new plugin manager: %v", err)
@@ -117,9 +133,53 @@ func TestRemotePluginRESTAndPrePromptHookAndDesktopReload(t *testing.T) {
 		return rec
 	}
 
-	// 1. Install an acp_spec .mcpkg over /api/v1/plugins/install.
-	pkgBytes := buildTestACPMCPKG(t, "mycode-agent-test", "1.0.0")
+	// 1a. Remote install rejects local_path and unsigned archives.
 	rec := doReq(http.MethodPost, "/api/v1/plugins/install", map[string]any{
+		"local_path": "/etc/passwd",
+		"enable":     true,
+	})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote local_path install, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	unsignedPkg := buildTestACPMCPKG(t, "mycode-agent-unsigned", "1.0.0")
+	rec = doReq(http.MethodPost, "/api/v1/plugins/install", map[string]any{
+		"archive_base64":      base64.StdEncoding.EncodeToString(unsignedPkg),
+		"granted_permissions": []string{"agent.provider"},
+		"enable":              true,
+	})
+	if rec.Code == http.StatusCreated {
+		t.Fatalf("expected unsigned remote install to be rejected, got 201 body=%s", rec.Body.String())
+	}
+
+	// 1b. Query-string ?token= must be rejected on non-SSE endpoints.
+	qReq := httptest.NewRequest(http.MethodGet, "/api/v1/plugins?token="+token, nil)
+	qRec := httptest.NewRecorder()
+	srv.ServeHTTP(qRec, qReq)
+	if qRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for ?token= on /api/v1/plugins, got %d", qRec.Code)
+	}
+
+	// 1c. Omitting granted_permissions must NOT auto-grant manifest permissions.
+	signedNoPermPkg := buildSignedTestACPMCPKG(t, "mycode-agent-noperm", "1.0.0", priv)
+	rec = doReq(http.MethodPost, "/api/v1/plugins/install", map[string]any{
+		"archive_base64": base64.StdEncoding.EncodeToString(signedNoPermPkg),
+		"enable":         false,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("install without granted_permissions status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var installedNoPerm plugin.InstalledPlugin
+	if err := json.Unmarshal(rec.Body.Bytes(), &installedNoPerm); err != nil {
+		t.Fatalf("decode installedNoPerm: %v", err)
+	}
+	if len(installedNoPerm.GrantedPermissions) != 0 {
+		t.Fatalf("omitting granted_permissions must grant nothing, got %v", installedNoPerm.GrantedPermissions)
+	}
+	_ = doReq(http.MethodDelete, "/api/v1/plugins/mycode-agent-noperm?purge_kv=1", nil)
+
+	// 1d. Install a signed acp_spec .mcpkg over /api/v1/plugins/install.
+	pkgBytes := buildSignedTestACPMCPKG(t, "mycode-agent-test", "1.0.0", priv)
+	rec = doReq(http.MethodPost, "/api/v1/plugins/install", map[string]any{
 		"archive_base64":      base64.StdEncoding.EncodeToString(pkgBytes),
 		"granted_permissions": []string{"agent.provider"},
 		"enable":              true,

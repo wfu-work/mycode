@@ -96,6 +96,7 @@ type InstallOptions struct {
 	Source             string // "official" | "catalog" | "local_file" | "dev"
 	GrantedPermissions []plugin.Permission
 	HasGrantedOverride bool // set true on Upgrade to replace GrantedPermissions even with empty slice
+	RequireSignature   bool // enforce trusted Ed25519 signature verification for this operation
 	Enable             bool
 	ConfigPlain        map[string]any
 }
@@ -112,6 +113,7 @@ type Manager struct {
 	hookTimeout      time.Duration
 
 	callbacks *hostCallbacks
+	secrets   *secretBox
 	wasm      *wasm.Engine
 	sidecars  *sidecar.Supervisor
 	cron      *CronScheduler
@@ -171,6 +173,14 @@ func NewManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 		trusted = signing.OfficialRootPublicKeys()
 	}
 
+	box, err := openSecretBox(cfg.DataDir)
+	if err != nil {
+		if ownsStore {
+			_ = st.Close()
+		}
+		return nil, err
+	}
+
 	m := &Manager{
 		cfg:              cfg,
 		store:            st,
@@ -180,6 +190,7 @@ func NewManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 		trustedKeys:      trusted,
 		readinessTimeout: readiness,
 		hookTimeout:      hookTimeout,
+		secrets:          box,
 		installed:        make(map[string]plugin.InstalledPlugin),
 		inProcess:        make(map[string]*InProcessHandler),
 		logBuffers:       make(map[string]*sidecar.LogBuffer),
@@ -431,7 +442,7 @@ func (m *Manager) InstallFromFile(ctx context.Context, archivePath string, opts 
 
 // InstallFromArchive verifies and extracts a .mcpkg archive, persists metadata, and optionally activates it.
 func (m *Manager) InstallFromArchive(ctx context.Context, r io.Reader, opts InstallOptions) (*plugin.InstalledPlugin, error) {
-	meta, verified, extractDir, err := m.extractAndVerifyArchive(r)
+	meta, verified, extractDir, err := m.extractAndVerifyArchive(r, opts.RequireSignature)
 	if err != nil {
 		return nil, err
 	}
@@ -469,6 +480,10 @@ func (m *Manager) InstallFromArchive(ctx context.Context, r io.Reader, opts Inst
 	if granted == nil && len(meta.Manifest.Permissions) > 0 && !opts.HasGrantedOverride {
 		granted = append([]plugin.Permission(nil), meta.Manifest.Permissions...)
 	}
+	cfgPlain, encSecrets, err := m.splitAndEncryptConfig(meta.Manifest.ConfigSchema, opts.ConfigPlain, "")
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: encrypt secrets for %q: %w", pluginID, err)
+	}
 	installed := plugin.InstalledPlugin{
 		ID:                 pluginID,
 		Enabled:            opts.Enable,
@@ -478,7 +493,8 @@ func (m *Manager) InstallFromArchive(ctx context.Context, r io.Reader, opts Inst
 		ArchiveDigest:      meta.ArchiveSHA256,
 		ExtractDir:         extractDir,
 		Manifest:           meta.Manifest,
-		ConfigPlain:        copyMap(opts.ConfigPlain),
+		ConfigPlain:        cfgPlain,
+		EncryptedSecrets:   encSecrets,
 		GrantedPermissions: append([]plugin.Permission(nil), granted...),
 		State:              plugin.StateDisabled,
 		InstalledAt:        now,
@@ -534,7 +550,7 @@ func (m *Manager) Upgrade(ctx context.Context, pluginID string, r io.Reader, opt
 		return nil, fmt.Errorf("pluginhost: snapshot previous version: %w", err)
 	}
 
-	meta, verified, extractDir, err := m.extractAndVerifyArchive(r)
+	meta, verified, extractDir, err := m.extractAndVerifyArchive(r, opts.RequireSignature)
 	if err != nil {
 		return nil, err
 	}
@@ -572,7 +588,12 @@ func (m *Manager) Upgrade(ctx context.Context, pluginID string, r io.Reader, opt
 		candidate.GrantedPermissions = append([]plugin.Permission(nil), opts.GrantedPermissions...)
 	}
 	if opts.ConfigPlain != nil {
-		candidate.ConfigPlain = copyMap(opts.ConfigPlain)
+		cfgPlain, encSecrets, err := m.splitAndEncryptConfig(meta.Manifest.ConfigSchema, opts.ConfigPlain, prev.EncryptedSecrets)
+		if err != nil {
+			return nil, fmt.Errorf("pluginhost: encrypt secrets for %q: %w", pluginID, err)
+		}
+		candidate.ConfigPlain = cfgPlain
+		candidate.EncryptedSecrets = encSecrets
 	}
 
 	// Verify readiness eagerly (even for lazy sidecars) during upgrade so broken releases auto-rollback.
@@ -692,13 +713,19 @@ func (m *Manager) SetEnabled(ctx context.Context, pluginID string, enabled bool)
 	return nil
 }
 
-// UpdateConfig persists new plain config values and propagates them to active runtimes.
+// UpdateConfig persists new config values (encrypting secret schema fields into EncryptedSecrets)
+// and propagates merged runtime config to active runtimes.
 func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, cfgPlain map[string]any) error {
 	pl, err := m.Get(ctx, pluginID)
 	if err != nil {
 		return err
 	}
-	pl.ConfigPlain = copyMap(cfgPlain)
+	plainOnly, encSecrets, err := m.splitAndEncryptConfig(pl.Manifest.ConfigSchema, cfgPlain, pl.EncryptedSecrets)
+	if err != nil {
+		return err
+	}
+	pl.ConfigPlain = plainOnly
+	pl.EncryptedSecrets = encSecrets
 	pl.UpdatedAt = time.Now().UTC()
 	if err := m.store.UpsertPlugin(ctx, pl); err != nil {
 		return err
@@ -917,7 +944,7 @@ func (m *Manager) InspectArchiveFile(localPath string) (*plugin.CatalogEntry, er
 	if err != nil {
 		return nil, err
 	}
-	verified := signing.VerifyManifest(meta.Manifest, m.trustedKeys...) == nil
+	verified := signing.VerifyArchive(meta, m.trustedKeys...) == nil
 	entry := &plugin.CatalogEntry{
 		Manifest:      meta.Manifest,
 		Source:        "local",
@@ -964,7 +991,7 @@ func (m *Manager) pluginHandlesHookStage(pl *plugin.InstalledPlugin, stage plugi
 	return slices.Contains(pl.Manifest.Hooks, stage)
 }
 
-func (m *Manager) extractAndVerifyArchive(r io.Reader) (*signing.ArchiveMetadata, bool, string, error) {
+func (m *Manager) extractAndVerifyArchive(r io.Reader, requireSignature bool) (*signing.ArchiveMetadata, bool, string, error) {
 	data, err := io.ReadAll(io.LimitReader(r, signing.MaxArchiveBytes+1))
 	if err != nil {
 		return nil, false, "", fmt.Errorf("pluginhost: read archive: %w", err)
@@ -983,8 +1010,8 @@ func (m *Manager) extractAndVerifyArchive(r io.Reader) (*signing.ArchiveMetadata
 		return nil, false, "", err
 	}
 
-	verified := signing.VerifyManifest(meta.Manifest, m.trustedKeys...) == nil
-	if m.cfg.RequireSignature && !verified {
+	verified := signing.VerifyArchive(meta, m.trustedKeys...) == nil
+	if (m.cfg.RequireSignature || requireSignature) && !verified {
 		_ = os.RemoveAll(tmpDir)
 		return nil, false, "", ErrSignatureRequired
 	}
@@ -1078,7 +1105,7 @@ func (m *Manager) startRuntimeMode(ctx context.Context, pl plugin.InstalledPlugi
 			WasmBytes:          wasmBytes,
 			GrantedPermissions: pl.GrantedPermissions,
 			AllowedHosts:       pl.Manifest.AllowedHosts,
-			ConfigPlain:        pl.ConfigPlain,
+			ConfigPlain:        m.runtimeConfig(pl),
 		}); err != nil {
 			return err
 		}
@@ -1102,7 +1129,7 @@ func (m *Manager) startRuntimeMode(ctx context.Context, pl plugin.InstalledPlugi
 			WorkDir:            pl.ExtractDir,
 			Manifest:           pl.Manifest,
 			GrantedPermissions: pl.GrantedPermissions,
-			ConfigPlain:        pl.ConfigPlain,
+			ConfigPlain:        m.runtimeConfig(pl),
 			LazyActivation:     lazy,
 		}
 		if lazy {
@@ -1134,11 +1161,12 @@ func (m *Manager) stopRuntime(ctx context.Context, pl plugin.InstalledPlugin) er
 }
 
 func (m *Manager) updateRuntimePolicy(pl plugin.InstalledPlugin) {
+	rtCfg := m.runtimeConfig(pl)
 	switch pl.Manifest.Runtime {
 	case plugin.RuntimeWasm:
-		m.wasm.UpdatePluginPolicy(pl.ID, pl.GrantedPermissions, pl.Manifest.AllowedHosts, pl.ConfigPlain)
+		m.wasm.UpdatePluginPolicy(pl.ID, pl.GrantedPermissions, pl.Manifest.AllowedHosts, rtCfg)
 	case plugin.RuntimeSidecar:
-		m.sidecars.UpdatePolicy(pl.ID, pl.GrantedPermissions, pl.ConfigPlain)
+		m.sidecars.UpdatePolicy(pl.ID, pl.GrantedPermissions, rtCfg)
 	}
 }
 

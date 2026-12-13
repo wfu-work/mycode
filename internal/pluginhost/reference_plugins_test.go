@@ -39,14 +39,15 @@ func buildToolGuardWasmArchive(t *testing.T, priv ed25519.PrivateKey) []byte {
 	if err != nil {
 		t.Fatalf("read built tool-guard.wasm: %v", err)
 	}
+	files := []signing.PackageFile{
+		{Name: mf.Entrypoint, Data: wasmBytes, Mode: 0o644},
+	}
 	if len(priv) > 0 {
-		if err := signing.SignManifest(&mf, priv); err != nil {
-			t.Fatalf("sign tool-guard manifest: %v", err)
+		if err := signing.SignPackage(&mf, files, priv); err != nil {
+			t.Fatalf("sign tool-guard package: %v", err)
 		}
 	}
-	archiveBytes, _, err := signing.BuildArchiveBytes(mf, []signing.PackageFile{
-		{Name: mf.Entrypoint, Data: wasmBytes, Mode: 0o644},
-	})
+	archiveBytes, _, err := signing.BuildArchiveBytes(mf, files)
 	if err != nil {
 		t.Fatalf("build tool-guard .mcpkg: %v", err)
 	}

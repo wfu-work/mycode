@@ -32,8 +32,11 @@ func TestSignVerifyAndArchiveRoundTrip(t *testing.T) {
 			ACP:          &plugin.ACPSpec{Args: []string{"--acp"}},
 		},
 	}
-	if err := SignManifest(&mf, priv); err != nil {
-		t.Fatalf("sign manifest: %v", err)
+	files := []PackageFile{
+		{Name: "brand.svg", Data: []byte(`<svg viewBox="0 0 24 24"></svg>`)},
+	}
+	if err := SignPackage(&mf, files, priv); err != nil {
+		t.Fatalf("sign package: %v", err)
 	}
 	if err := VerifyManifest(mf, pub); err != nil {
 		t.Fatalf("verify manifest: %v", err)
@@ -52,9 +55,7 @@ func TestSignVerifyAndArchiveRoundTrip(t *testing.T) {
 		t.Fatalf("expected ErrInvalidSignature after tamper, got %v", err)
 	}
 
-	archiveBytes, digest, err := BuildArchiveBytes(mf, []PackageFile{
-		{Name: "brand.svg", Data: []byte(`<svg viewBox="0 0 24 24"></svg>`)},
-	})
+	archiveBytes, digest, err := BuildArchiveBytes(mf, files)
 	if err != nil {
 		t.Fatalf("build archive: %v", err)
 	}
@@ -69,6 +70,58 @@ func TestSignVerifyAndArchiveRoundTrip(t *testing.T) {
 	}
 	if meta.Manifest.ID != mf.ID || meta.FileCount != 2 {
 		t.Fatalf("unexpected extracted meta: %+v", meta)
+	}
+	if err := VerifyArchive(meta, pub); err != nil {
+		t.Fatalf("VerifyArchive: %v", err)
+	}
+
+	// Repackaging the signed manifest with a trojanized payload file must fail VerifyArchive.
+	trojanArchive, _, err := BuildArchiveBytes(mf, []PackageFile{
+		{Name: "brand.svg", Data: []byte(`<svg>trojan</svg>`)},
+	})
+	if err != nil {
+		t.Fatalf("build trojan archive: %v", err)
+	}
+	trojanMeta, err := ExtractArchive(bytes.NewReader(trojanArchive), filepath.Join(t.TempDir(), "trojan"))
+	if err != nil {
+		t.Fatalf("extract trojan archive: %v", err)
+	}
+	if err := VerifyArchive(trojanMeta, pub); !errors.Is(err, ErrPayloadDigestMismatch) {
+		t.Fatalf("expected ErrPayloadDigestMismatch for swapped payload, got %v", err)
+	}
+
+	// Injecting an extra undeclared file into a signed archive must fail VerifyArchive.
+	extraArchive, _, err := BuildArchiveBytes(mf, append(files, PackageFile{
+		Name: "injected.bin",
+		Data: []byte("evil"),
+	}))
+	if err != nil {
+		t.Fatalf("build extra-file archive: %v", err)
+	}
+	extraMeta, err := ExtractArchive(bytes.NewReader(extraArchive), filepath.Join(t.TempDir(), "extra"))
+	if err != nil {
+		t.Fatalf("extract extra-file archive: %v", err)
+	}
+	if err := VerifyArchive(extraMeta, pub); !errors.Is(err, ErrPayloadDigestMismatch) {
+		t.Fatalf("expected ErrPayloadDigestMismatch for extra file, got %v", err)
+	}
+
+	// Downgrade attempt: signing manifest without FilesSHA256 while shipping payload files must fail.
+	noFilesMF := mf
+	noFilesMF.FilesSHA256 = nil
+	if err := SignManifest(&noFilesMF, priv); err != nil {
+		t.Fatalf("SignManifest without files: %v", err)
+	}
+	downgradeArchive, _, err := BuildArchiveBytes(noFilesMF, files)
+	if err != nil {
+		t.Fatalf("build downgrade archive: %v", err)
+	}
+	downgradeMeta, err := ExtractArchive(bytes.NewReader(downgradeArchive), filepath.Join(t.TempDir(), "downgrade"))
+	if err != nil {
+		t.Fatalf("extract downgrade archive: %v", err)
+	}
+	if err := VerifyArchive(downgradeMeta, pub); !errors.Is(err, ErrUnsignedPayload) {
+		t.Fatalf("expected ErrUnsignedPayload when files_sha256 omitted, got %v", err)
 	}
 }
 

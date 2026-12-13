@@ -143,7 +143,7 @@ func main() {
 
 		verified := false
 		if len(privKey) > 0 {
-			if err := signing.SignManifest(&mf, privKey); err != nil {
+			if err := signing.SignPackage(&mf, pkgFiles, privKey); err != nil {
 				fatalf("sign %s: %v", mf.ID, err)
 			}
 			verified = true
@@ -172,7 +172,7 @@ func main() {
 				fatalf("verify %s: digest mismatch", archiveName)
 			}
 			if len(pubKey) > 0 {
-				if err := signing.VerifyManifest(meta.Manifest, pubKey); err != nil {
+				if err := signing.VerifyArchive(meta, pubKey); err != nil {
 					fatalf("verify signature %s: %v", archiveName, err)
 				}
 			}

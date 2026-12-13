@@ -191,6 +191,7 @@ type Manifest struct {
 	SettingsTabs    []sdui.SettingsTabDeclaration    `json:"settings_tabs,omitempty"`
 	Slots           []sdui.SlotDeclaration           `json:"slots,omitempty"`
 	Patches         []sdui.UIPatch                   `json:"patches,omitempty"`
+	FilesSHA256     map[string]string                `json:"files_sha256,omitempty"`
 	SignatureHex    string                           `json:"signature_hex,omitempty"`
 	PublicKeyHex    string                           `json:"public_key_hex,omitempty"`
 }

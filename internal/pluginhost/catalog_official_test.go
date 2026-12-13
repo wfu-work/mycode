@@ -60,7 +60,7 @@ func packOfficialPluginDir(t *testing.T, dirName string, priv ed25519.PrivateKey
 		files = append(files, signing.PackageFile{Name: entry, Data: binBytes, Mode: 0o755})
 	}
 	if len(priv) > 0 {
-		if err := signing.SignManifest(&mf, priv); err != nil {
+		if err := signing.SignPackage(&mf, files, priv); err != nil {
 			t.Fatalf("sign %s: %v", dirName, err)
 		}
 	}

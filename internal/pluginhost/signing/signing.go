@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,10 +27,12 @@ import (
 var OfficialRootPublicKeyHex = "114c7d8ba94ca3f348ae3da3657cdcee409bfa81a5fdedb3a87a712315d1c2f8"
 
 var (
-	ErrUnsignedManifest = errors.New("signing: manifest has no signature")
-	ErrInvalidSignature = errors.New("signing: invalid ed25519 signature")
-	ErrUntrustedKey     = errors.New("signing: public key is not in trusted keyring")
-	ErrInvalidManifest  = errors.New("signing: invalid plugin manifest")
+	ErrUnsignedManifest      = errors.New("signing: manifest has no signature")
+	ErrInvalidSignature      = errors.New("signing: invalid ed25519 signature")
+	ErrUntrustedKey          = errors.New("signing: public key is not in trusted keyring")
+	ErrInvalidManifest       = errors.New("signing: invalid plugin manifest")
+	ErrUnsignedPayload       = errors.New("signing: signed manifest missing files_sha256 for archive payload")
+	ErrPayloadDigestMismatch = errors.New("signing: archive payload digest mismatch")
 )
 
 var pluginIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
@@ -113,6 +117,44 @@ func CanonicalManifestPayload(m plugin.Manifest) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// ComputeFileDigests returns a normalized path -> lowercase hex SHA-256 map
+// covering all non-manifest payload files to be packaged in a .mcpkg archive.
+func ComputeFileDigests(files []PackageFile) (map[string]string, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	digests := make(map[string]string, len(files))
+	for _, f := range files {
+		if err := validateSafeRelPath(f.Name); err != nil {
+			return nil, fmt.Errorf("%w: %s (%v)", ErrPathTraversal, f.Name, err)
+		}
+		clean := path.Clean(f.Name)
+		if clean == ManifestFileName {
+			return nil, fmt.Errorf("signing: payload files must not include %s", ManifestFileName)
+		}
+		if _, dup := digests[clean]; dup {
+			return nil, fmt.Errorf("signing: duplicate archive entry %q", clean)
+		}
+		sum := sha256.Sum256(f.Data)
+		digests[clean] = hex.EncodeToString(sum[:])
+	}
+	return digests, nil
+}
+
+// SignPackage populates m.FilesSHA256 from files and signs the canonical manifest
+// with priv so the Ed25519 signature cryptographically binds every archive payload file.
+func SignPackage(m *plugin.Manifest, files []PackageFile, priv ed25519.PrivateKey) error {
+	if m == nil {
+		return fmt.Errorf("%w: manifest is nil", ErrInvalidManifest)
+	}
+	digests, err := ComputeFileDigests(files)
+	if err != nil {
+		return err
+	}
+	m.FilesSHA256 = digests
+	return SignManifest(m, priv)
+}
+
 // SignManifest computes m's canonical payload, signs it with priv, and sets
 // SignatureHex and PublicKeyHex in place.
 func SignManifest(m *plugin.Manifest, priv ed25519.PrivateKey) error {
@@ -185,6 +227,50 @@ func VerifyManifest(m plugin.Manifest, trustedKeys ...ed25519.PublicKey) error {
 		}
 	}
 	return ErrInvalidSignature
+}
+
+// VerifyArchive verifies both the Ed25519 manifest signature AND that every
+// extracted payload file matches the signed manifest's FilesSHA256 inventory 1-to-1.
+func VerifyArchive(meta *ArchiveMetadata, trustedKeys ...ed25519.PublicKey) error {
+	if meta == nil {
+		return fmt.Errorf("%w: archive metadata is nil", ErrInvalidManifest)
+	}
+	if err := VerifyManifest(meta.Manifest, trustedKeys...); err != nil {
+		return err
+	}
+	actual := meta.FilesSHA256
+	expected := meta.Manifest.FilesSHA256
+
+	if len(actual) > 0 && len(expected) == 0 {
+		return ErrUnsignedPayload
+	}
+	if len(actual) != len(expected) {
+		return fmt.Errorf("%w: expected %d payload file(s), found %d", ErrPayloadDigestMismatch, len(expected), len(actual))
+	}
+	for name, actualHex := range actual {
+		wantHex, ok := expected[name]
+		if !ok {
+			return fmt.Errorf("%w: unexpected payload file %q", ErrPayloadDigestMismatch, name)
+		}
+		a := []byte(strings.ToLower(strings.TrimSpace(actualHex)))
+		b := []byte(strings.ToLower(strings.TrimSpace(wantHex)))
+		if len(a) != 64 || len(b) != 64 || subtle.ConstantTimeCompare(a, b) != 1 {
+			return fmt.Errorf("%w: digest mismatch for %q", ErrPayloadDigestMismatch, name)
+		}
+	}
+	if ep := strings.TrimSpace(meta.Manifest.Entrypoint); ep != "" {
+		cleanEP := path.Clean(ep)
+		wantHex, ok := expected[cleanEP]
+		if !ok {
+			return fmt.Errorf("%w: missing digest for entrypoint %q", ErrPayloadDigestMismatch, cleanEP)
+		}
+		a := []byte(strings.ToLower(strings.TrimSpace(meta.EntrypointSHA256)))
+		b := []byte(strings.ToLower(strings.TrimSpace(wantHex)))
+		if len(a) != 64 || len(b) != 64 || subtle.ConstantTimeCompare(a, b) != 1 {
+			return fmt.Errorf("%w: entrypoint digest mismatch for %q", ErrPayloadDigestMismatch, cleanEP)
+		}
+	}
+	return nil
 }
 
 func validateSafeRelPath(raw string) error {

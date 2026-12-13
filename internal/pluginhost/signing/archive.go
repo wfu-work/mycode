@@ -52,6 +52,7 @@ type ArchiveMetadata struct {
 	ArchiveSHA256    string
 	EntrypointSHA256 string
 	EntrypointPath   string
+	FilesSHA256      map[string]string
 	ExtractDir       string
 	TotalBytes       int64
 	FileCount        int
@@ -189,8 +190,10 @@ func ExtractArchive(r io.Reader, destDir string) (*ArchiveMetadata, error) {
 	tr := tar.NewReader(decompLimit)
 
 	meta := &ArchiveMetadata{
-		ExtractDir: absDest,
+		ExtractDir:  absDest,
+		FilesSHA256: make(map[string]string),
 	}
+	seenFiles := make(map[string]bool)
 	var totalExtracted int64
 	hasManifest := false
 
@@ -254,6 +257,12 @@ func ExtractArchive(r io.Reader, destDir string) (*ArchiveMetadata, error) {
 				return nil, fmt.Errorf("%w: target %s is a symlink", ErrSymlinkEscape, entryName)
 			}
 
+			cleanEntry := path.Clean(entryName)
+			if seenFiles[cleanEntry] {
+				return nil, fmt.Errorf("signing: duplicate archive entry %q", cleanEntry)
+			}
+			seenFiles[cleanEntry] = true
+
 			perm := os.FileMode(hdr.Mode) & 0o755
 			if perm&0o600 == 0 {
 				perm |= 0o644
@@ -262,7 +271,8 @@ func ExtractArchive(r io.Reader, destDir string) (*ArchiveMetadata, error) {
 			if err != nil {
 				return nil, fmt.Errorf("signing: create %s: %w", entryName, err)
 			}
-			written, copyErr := io.Copy(outFile, tr)
+			fileHasher := sha256.New()
+			written, copyErr := io.Copy(io.MultiWriter(outFile, fileHasher), tr)
 			closeErr := outFile.Close()
 			if copyErr != nil {
 				if errors.Is(copyErr, ErrArchiveTooLarge) || decompLimit.exceeded || compLimit.exceeded {
@@ -277,8 +287,10 @@ func ExtractArchive(r io.Reader, destDir string) (*ArchiveMetadata, error) {
 			if totalExtracted > MaxArchiveBytes {
 				return nil, ErrArchiveTooLarge
 			}
-			if path.Clean(entryName) == ManifestFileName {
+			if cleanEntry == ManifestFileName {
 				hasManifest = true
+			} else {
+				meta.FilesSHA256[cleanEntry] = hex.EncodeToString(fileHasher.Sum(nil))
 			}
 
 		case tar.TypeSymlink, tar.TypeLink:

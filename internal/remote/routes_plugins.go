@@ -129,10 +129,24 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request, _ P
 		writeJSONError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	for _, p := range body.GrantedPermissions {
+		if !plugin.ValidPermission(p) {
+			writeJSONError(w, http.StatusBadRequest, "invalid permission: "+string(p))
+			return
+		}
+	}
+	// Remote installs must never probe arbitrary host filesystem paths, must never
+	// auto-grant unapproved permissions when granted_permissions is omitted, and
+	// must always verify a trusted Ed25519 package signature.
+	if strings.TrimSpace(body.LocalPath) != "" {
+		writeJSONError(w, http.StatusForbidden, "remote plugin install does not permit local_path; upload a signed archive_base64")
+		return
+	}
 	opts := pluginhost.InstallOptions{
 		Source:             body.Source,
 		GrantedPermissions: body.GrantedPermissions,
-		HasGrantedOverride: len(body.GrantedPermissions) > 0,
+		HasGrantedOverride: true,
+		RequireSignature:   true,
 		Enable:             body.Enable,
 		ConfigPlain:        body.ConfigPlain,
 	}
@@ -141,18 +155,15 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request, _ P
 		inst *plugin.InstalledPlugin
 		err  error
 	)
-	switch {
-	case strings.TrimSpace(body.ArchiveBase64) != "":
+	if strings.TrimSpace(body.ArchiveBase64) != "" {
 		raw, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(body.ArchiveBase64))
 		if derr != nil {
 			writeJSONError(w, http.StatusBadRequest, "invalid archive_base64")
 			return
 		}
 		inst, err = pm.InstallFromArchive(r.Context(), bytes.NewReader(raw), opts)
-	case strings.TrimSpace(body.LocalPath) != "":
-		inst, err = pm.InstallFromFile(r.Context(), strings.TrimSpace(body.LocalPath), opts)
-	default:
-		writeJSONError(w, http.StatusBadRequest, "local_path or archive_base64 is required")
+	} else {
+		writeJSONError(w, http.StatusBadRequest, "archive_base64 is required")
 		return
 	}
 	if err != nil {

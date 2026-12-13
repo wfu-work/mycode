@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -33,6 +34,7 @@ type HookServer struct {
 	ln     net.Listener
 	srv    *http.Server
 	addr   string
+	secret string
 	onHook func(HookEvent)
 
 	mu      sync.Mutex
@@ -60,6 +62,7 @@ func StartHookServer(port string, onHook func(HookEvent)) (*HookServer, error) {
 	hs := &HookServer{
 		ln:      ln,
 		addr:    ln.Addr().String(),
+		secret:  rand.Text(),
 		onHook:  onHook,
 		pending: map[string]chan bool{},
 		prefix:  rand.Text(),
@@ -90,12 +93,20 @@ func (s *HookServer) BaseURL() string {
 	return "http://" + s.addr
 }
 
-// ThreadURL returns the per-thread hook callback URL passed via MYCODE_HOOK_URL.
+// AuthToken returns the per-process cryptographic token authenticating local hook callbacks.
+func (s *HookServer) AuthToken() string {
+	if s == nil {
+		return ""
+	}
+	return s.secret
+}
+
+// ThreadURL returns the per-thread capability hook callback URL passed via MYCODE_HOOK_URL.
 func (s *HookServer) ThreadURL(threadID string) string {
 	if s == nil {
 		return ""
 	}
-	return fmt.Sprintf("http://%s/hook/%s", s.addr, threadID)
+	return fmt.Sprintf("http://%s/hook/%s/%s", s.addr, s.secret, threadID)
 }
 
 // ResolveApproval unblocks a waiting PreToolUse hook request with approve/deny.
@@ -145,12 +156,45 @@ type hookPayload struct {
 	ToolInput     json.RawMessage `json:"tool_input"`
 }
 
+func (s *HookServer) authenticateHookRequest(r *http.Request) (threadID string, ok bool) {
+	rest := strings.TrimPrefix(r.URL.Path, "/hook/")
+	if s.secret == "" {
+		return rest, true
+	}
+	want := []byte(s.secret)
+
+	// 1. Header authentication (Authorization: Bearer <token> or X-MyCode-Hook-Token: <token>)
+	var hdrTok string
+	if authz := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authz), "bearer ") {
+		hdrTok = strings.TrimSpace(authz[7:])
+	} else if xTok := strings.TrimSpace(r.Header.Get("X-MyCode-Hook-Token")); xTok != "" {
+		hdrTok = xTok
+	}
+	if hdrTok != "" && len(hdrTok) == len(want) && subtle.ConstantTimeCompare([]byte(hdrTok), want) == 1 {
+		if seg, after, hasSlash := strings.Cut(rest, "/"); hasSlash && len(seg) == len(want) && subtle.ConstantTimeCompare([]byte(seg), want) == 1 {
+			return after, true
+		}
+		return rest, true
+	}
+
+	// 2. Path-bound capability token (/hook/<secret>/<threadID>)
+	seg, after, hasSlash := strings.Cut(rest, "/")
+	if hasSlash && len(seg) == len(want) && subtle.ConstantTimeCompare([]byte(seg), want) == 1 {
+		return after, true
+	}
+	return "", false
+}
+
 func (s *HookServer) handleHook(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	threadID := strings.TrimPrefix(r.URL.Path, "/hook/")
+	threadID, authed := s.authenticateHookRequest(r)
+	if !authed {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	var p hookPayload
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&p)
 

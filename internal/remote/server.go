@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mycode/internal/core"
@@ -17,16 +19,19 @@ import (
 
 // Server exposes MyCode's workspace backend over authenticated REST and SSE endpoints.
 type Server struct {
-	engine  WorkspaceBackend
-	auth    *AuthStore
-	handler http.Handler
+	engine    WorkspaceBackend
+	auth      *AuthStore
+	handler   http.Handler
+	pairMu    sync.Mutex
+	pairTries map[string][]time.Time
 }
 
 // NewServer constructs an HTTP handler wiring /api/v1/* to backend and auth.
 func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	s := &Server{
-		engine: engine,
-		auth:   auth,
+		engine:    engine,
+		auth:      auth,
+		pairTries: make(map[string][]time.Time),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
@@ -83,11 +88,52 @@ func extractBearerToken(r *http.Request) string {
 	if strings.HasPrefix(strings.ToLower(hdr), "bearer ") {
 		return strings.TrimSpace(hdr[7:])
 	}
-	// Allow EventSource clients that cannot set custom headers to pass token in query.
-	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
-		return q
+	// Allow EventSource clients that cannot set custom headers to pass token in query,
+	// restricted strictly to the SSE endpoint so bearer tokens never leak via query logs elsewhere.
+	if r.URL != nil && r.URL.Path == "/api/v1/events" {
+		if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
+			return q
+		}
 	}
 	return ""
+}
+
+func (s *Server) allowPairAttempt(remoteAddr string) bool {
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil && h != "" {
+		host = h
+	}
+	if host == "" {
+		host = "unknown"
+	}
+	now := time.Now()
+	cutoff := now.Add(-time.Minute)
+
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	if s.pairTries == nil {
+		s.pairTries = make(map[string][]time.Time)
+	}
+	if len(s.pairTries) > 1024 {
+		for k, times := range s.pairTries {
+			if len(times) == 0 || times[len(times)-1].Before(cutoff) {
+				delete(s.pairTries, k)
+			}
+		}
+	}
+	recent := s.pairTries[host][:0]
+	for _, ts := range s.pairTries[host] {
+		if ts.After(cutoff) {
+			recent = append(recent, ts)
+		}
+	}
+	const maxAttemptsPerMinute = 10
+	if len(recent) >= maxAttemptsPerMinute {
+		s.pairTries[host] = recent
+		return false
+	}
+	s.pairTries[host] = append(recent, now)
+	return true
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +149,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
+	if !s.allowPairAttempt(r.RemoteAddr) {
+		writeJSONError(w, http.StatusTooManyRequests, "too many pairing attempts; try again later")
+		return
+	}
 	var body struct {
 		Code       string `json:"code"`
 		DeviceName string `json:"device_name"`

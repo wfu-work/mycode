@@ -1570,22 +1570,22 @@ func (a *App) renderSettingsWorktrees(pal components.Palette, q string) bool {
 }
 
 func (a *App) claudeHookSnippet() string {
-	baseURL := "http://127.0.0.1:" + a.HookPort
+	defaultHookURL := "http://127.0.0.1:" + a.HookPort + "/hook/default"
 	if a.HookServer != nil {
-		baseURL = a.HookServer.BaseURL()
+		defaultHookURL = a.HookServer.ThreadURL("default")
 	}
 	return `{
   "hooks": {
     "PreToolUse": [{
       "hooks": [{
         "type": "command",
-        "command": "curl -sS -X POST \"${MYCODE_HOOK_URL:-` + baseURL + `/hook/default}?wait=1\" -H 'Content-Type: application/json' -d @-"
+        "command": "curl -sS -X POST \"${MYCODE_HOOK_URL:-` + defaultHookURL + `}?wait=1\" -H 'Content-Type: application/json' -d @-"
       }]
     }],
     "Stop": [{
       "hooks": [{
         "type": "command",
-        "command": "curl -sS -X POST \"${MYCODE_HOOK_URL:-` + baseURL + `/hook/default}\" -H 'Content-Type: application/json' -d '{\"event\":\"Stop\"}'"
+        "command": "curl -sS -X POST \"${MYCODE_HOOK_URL:-` + defaultHookURL + `}\" -H 'Content-Type: application/json' -d '{\"event\":\"Stop\"}'"
       }]
     }]
   }

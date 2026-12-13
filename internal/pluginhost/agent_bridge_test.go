@@ -244,12 +244,13 @@ func TestAgentBridgeACPSpecLifecycle(t *testing.T) {
 			},
 		},
 	}
-	if err := signing.SignManifest(&mf, priv); err != nil {
-		t.Fatalf("SignManifest: %v", err)
-	}
-	raw, _, err := signing.BuildArchiveBytes(mf, []signing.PackageFile{
+	files := []signing.PackageFile{
 		{Name: "assets/brand.svg", Data: []byte(svg), Mode: 0o644},
-	})
+	}
+	if err := signing.SignPackage(&mf, files, priv); err != nil {
+		t.Fatalf("SignPackage: %v", err)
+	}
+	raw, _, err := signing.BuildArchiveBytes(mf, files)
 	if err != nil {
 		t.Fatalf("BuildArchiveBytes: %v", err)
 	}
@@ -353,12 +354,13 @@ func TestAgentBridgeSidecarStreamingApprovalAndCancel(t *testing.T) {
 			},
 		},
 	}
-	if err := signing.SignManifest(&mf, priv); err != nil {
-		t.Fatalf("SignManifest: %v", err)
-	}
-	raw, _, err := signing.BuildArchiveBytes(mf, []signing.PackageFile{
+	sidecarFiles := []signing.PackageFile{
 		{Name: "acme-sidecar-bin", Data: []byte("#!/bin/sh\n"), Mode: 0o755},
-	})
+	}
+	if err := signing.SignPackage(&mf, sidecarFiles, priv); err != nil {
+		t.Fatalf("SignPackage: %v", err)
+	}
+	raw, _, err := signing.BuildArchiveBytes(mf, sidecarFiles)
 	if err != nil {
 		t.Fatalf("BuildArchiveBytes: %v", err)
 	}

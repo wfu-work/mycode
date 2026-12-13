@@ -17,8 +17,9 @@ build:
 	@mkdir -p bin
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/mycode .
 
-build-serve: build
-	@ln -sf mycode bin/mycode-serve
+build-serve:
+	@mkdir -p bin
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/mycode-serve ./cmd/mycode-serve
 
 vet:
 	CGO_ENABLED=0 go vet ./...

@@ -39,7 +39,7 @@ func writeOfficialAgentToCatalogDir(t *testing.T, catalogDir, dirName string, pr
 		files = append(files, signing.PackageFile{Name: mf.Agent.BrandSVGFile, Data: svg, Mode: 0o644})
 	}
 	if len(priv) > 0 {
-		if err := signing.SignManifest(&mf, priv); err != nil {
+		if err := signing.SignPackage(&mf, files, priv); err != nil {
 			t.Fatalf("sign %s: %v", dirName, err)
 		}
 	}

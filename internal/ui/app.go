@@ -3885,9 +3885,9 @@ func (a *App) removeRepo(repoID string) {
 	_ = repoName
 }
 
-var coveCodenames = []string{
+var mycodeCodenames = []string{
 	"swift-harbor", "calm-reef", "coral-bay", "silver-tide",
-	"cobalt-mycode", "amber-wave", "clear-inlet", "pine-fjord",
+	"cobalt-creek", "amber-wave", "clear-inlet", "pine-fjord",
 	"bright-pier", "mist-shoal", "cedar-brook", "north-wind",
 }
 
@@ -3897,8 +3897,8 @@ func (a *App) nextCodenameSlug() string {
 		used[th.shortBranch()] = true
 		used[th.Branch] = true
 	}
-	for i := 0; i < len(coveCodenames); i++ {
-		cand := coveCodenames[(a.seq+i)%len(coveCodenames)]
+	for i := 0; i < len(mycodeCodenames); i++ {
+		cand := mycodeCodenames[(a.seq+i)%len(mycodeCodenames)]
 		if !used[cand] && !used["feat/"+cand] {
 			return cand
 		}
@@ -3917,7 +3917,7 @@ func slugifyBranch(s string) string {
 	if out := slugifyBranchRaw(s); out != "" {
 		return out
 	}
-	return coveCodenames[0]
+	return mycodeCodenames[0]
 }
 
 func slugifyBranchRaw(s string) string {

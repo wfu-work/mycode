@@ -83,14 +83,15 @@ func makeSignedSidecarArchive(t *testing.T, version string, priv []byte) []byte 
 		Pages:       []sdui.PageDeclaration{{ID: "main", Route: "main", Title: sdui.LocalizedText{"en": "Guard"}}},
 		Slots:       []sdui.SlotDeclaration{{SlotID: sdui.SlotSidebarFooterWidgets, Priority: 10}},
 	}
+	files := []signing.PackageFile{
+		{Name: "demo-guard-bin", Data: []byte("#!/bin/sh\n"), Mode: 0o755},
+	}
 	if len(priv) > 0 {
-		if err := signing.SignManifest(&mf, priv); err != nil {
-			t.Fatalf("sign manifest: %v", err)
+		if err := signing.SignPackage(&mf, files, priv); err != nil {
+			t.Fatalf("sign package: %v", err)
 		}
 	}
-	raw, _, err := signing.BuildArchiveBytes(mf, []signing.PackageFile{
-		{Name: "demo-guard-bin", Data: []byte("#!/bin/sh\n"), Mode: 0o755},
-	})
+	raw, _, err := signing.BuildArchiveBytes(mf, files)
 	if err != nil {
 		t.Fatalf("build archive: %v", err)
 	}

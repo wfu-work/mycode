@@ -172,7 +172,7 @@ func (c *APNSClient) OnThreadStatusChanged(th core.Thread, runningCount, pending
 }
 
 // SendApprovalAlert sends an interactive lock-screen approval notification
-// matching CoveNotificationManager's `MYCODE_APPROVAL` category.
+// matching MyCodeNotificationManager's `MYCODE_APPROVAL` category.
 func (c *APNSClient) SendApprovalAlert(ctx context.Context, deviceToken string, ap core.Approval) error {
 	payload := map[string]any{
 		"aps": map[string]any{
