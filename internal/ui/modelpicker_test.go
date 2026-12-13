@@ -1,0 +1,739 @@
+package mycodeui
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"mycode/internal/agent"
+	"mycode/internal/config"
+)
+
+func TestBlankModelPickerColumns(t *testing.T) {
+	app, tester := newHeadlessApp(true, "zh-Hans")
+	defer app.Close()
+	tester.Resize(880, 580)
+	app.EnabledAgents = map[Provider]bool{ProviderClaude: true, ProviderCodex: true, ProviderAntigravity: true, ProviderOpenCode: true}
+	app.Sync()
+	tester.Frame()
+	for _, label := range []string{"新建", "Claude ▾", "Antigravity ›"} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tester.Advance(300 * time.Millisecond)
+	}
+	first, okFirst := tester.Find("Claude ›")
+	selected, okSelected := tester.Find("Antigravity ›")
+	model, okModel := tester.Find("Gemini 4 Neon")
+	if !okFirst || !okSelected || !okModel || first.X != selected.X || first.Y >= selected.Y || selected.X+selected.W >= model.X {
+		t.Fatalf("expected agents down the left and models on the right, got %+v, %+v, %+v", first, selected, model)
+	}
+	if tester.HasText(app.t("model.newAgentChat")) || app.activeTab().NewProvider != ProviderClaude {
+		t.Fatal("browsing agents in a blank tab should not offer handoff or commit a selection")
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		savePNG(t, filepath.Join(dir, "blank-model-picker-compact.png"), tester.Image())
+	}
+}
+
+func TestModelPickerStaysInPlaceWhenSwitchingAgents(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	app.EnabledAgents = map[Provider]bool{ProviderClaude: true, ProviderCodex: true, ProviderOpenCode: true}
+	app.ProviderModels = map[Provider][]agent.ModelChoice{
+		ProviderCodex: {{ID: "small", Label: "Small"}},
+		ProviderOpenCode: {
+			{ID: "a", Label: "Model A"}, {ID: "b", Label: "Model B"},
+			{ID: "c", Label: "Model C"}, {ID: "d", Label: "Model D"},
+			{ID: "e", Label: "Model E"}, {ID: "f", Label: "Model F"},
+			{ID: "g", Label: "Model G"},
+		},
+	}
+	app.Sync()
+	tester.Frame()
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Advance(500 * time.Millisecond)
+	title := app.t("handoff.switch")
+	start, ok := tester.Find(title)
+	if !ok {
+		t.Fatal("missing agent switcher")
+	}
+	check := func(model string) {
+		t.Helper()
+		if !tester.HasExactText(model) {
+			t.Fatalf("missing model %q", model)
+		}
+		if got, ok := tester.Find(title); !ok || got != start {
+			t.Errorf("switcher moved while showing %s: got %+v, want %+v", model, got, start)
+		}
+	}
+	for _, tc := range []struct{ button, model string }{{"Codex ›", "Small"}, {"OpenCode ›", "Model A"}} {
+		if err := tester.Click(tc.button); err != nil {
+			t.Fatal(err)
+		}
+		check(tc.model)
+		if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+			savePNG(t, filepath.Join(dir, "agent-switch-"+tc.model+".png"), tester.Image())
+		}
+		tester.Advance(500 * time.Millisecond)
+		check(tc.model)
+	}
+	first, _ := tester.Find("Model A")
+	last, ok := tester.Find("Model G")
+	if !ok {
+		t.Fatal("missing final model")
+	}
+	tester.Scroll(first.Center(), 0, 1000)
+	if got, ok := tester.Find("Model G"); !ok || got.Y >= last.Y {
+		t.Fatal("long model list did not scroll")
+	}
+	app.ProviderModels[ProviderOpenCode] = []agent.ModelChoice{{ID: "updated", Label: "Updated"}}
+	app.markOverlays()
+	tester.Frame()
+	check("Updated")
+}
+
+func TestModelPickerKeepsAgentScrollPosition(t *testing.T) {
+	_, tester := newHeadlessApp(true, "en")
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Advance(500 * time.Millisecond)
+	first, _ := tester.Find("Claude ›")
+	tester.Scroll(first.Center(), 0, 1000)
+	last, ok := tester.Find("CodeBuddy ›")
+	if !ok {
+		t.Fatal("missing last agent")
+	}
+	if err := tester.Click("CodeBuddy ›"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := tester.Find("CodeBuddy ›"); !ok || got != last {
+		t.Fatalf("selected agent moved from %+v to %+v", last, got)
+	}
+}
+
+func TestModelPickerAgentSearch(t *testing.T) {
+	for _, locale := range []string{"zh-Hans", "en"} {
+		t.Run(locale, func(t *testing.T) {
+			app, tester := newHeadlessApp(locale == "en", locale)
+			if locale == "en" {
+				tester.Resize(880, 580)
+			}
+			thread := app.activeThread()
+			thread.Provider = ProviderCodex
+			app.EnabledAgents[ProviderGrok] = true
+			app.Sync()
+			tester.Frame()
+			click := func(label string) {
+				t.Helper()
+				if err := tester.Click(label); err != nil {
+					t.Fatal(err)
+				}
+				tester.Advance(250 * time.Millisecond)
+			}
+			shot := func(name string) {
+				if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+					savePNG(t, filepath.Join(dir, "agent-picker-"+name+"-"+locale+".png"), tester.Image())
+				}
+			}
+			click("Codex ▾")
+			shot("models")
+			click("Claude ›")
+			click("Claude Opus")
+			click(app.t("model.newAgentChat"))
+			shot("agents")
+			left, okLeft := tester.Find("Claude")
+			right, okRight := tester.Find("Antigravity")
+			if !okLeft || !okRight || left.Y != right.Y || left.X+left.W >= right.X {
+				t.Fatalf("expected two columns, got %+v and %+v", left, right)
+			}
+			if _, found := tester.Find("Codex"); found || tester.HasText("Claude Opus") || app.ModelPicker.SubmenuIdx != -1 {
+				t.Fatal("expected only alternative agents and no model submenu")
+			}
+			tester.Type("oPeN")
+			if !tester.HasText("OpenCode") || tester.HasText("Antigravity") {
+				t.Fatal("typing should filter the focused agent list case-insensitively")
+			}
+			tester.Type("xyz")
+			if !tester.HasText(app.t("model.noAgentsFound")) {
+				t.Fatal("missing empty search feedback")
+			}
+			click("Clear search")
+			if !tester.HasText("Antigravity") {
+				t.Fatal("clear should restore all eligible agents")
+			}
+			click(app.t("model.searchAgents"))
+			tester.Type("Claude")
+			click(app.t("settings.back"))
+			if !tester.HasText("Claude Opus") || app.activeThread() != thread || app.activeTab().pendingSwitch != nil {
+				t.Fatal("back should restore the browsed models without changing the session")
+			}
+			click(app.t("model.newAgentChat"))
+			click("CodeBuddy")
+			if next := app.activeThread(); next == thread || next.Provider != ProviderCodeBuddy || next.WorktreePath != thread.WorktreePath {
+				t.Fatal("expected a new chat in the same workspace after clearing the search")
+			}
+		})
+	}
+}
+
+func TestModelPickerHandoffAvailability(t *testing.T) {
+	app, tester := newHeadlessApp(false, "en")
+	app.EnabledAgents = map[Provider]bool{ProviderClaude: true, ProviderCodex: true}
+	app.CLIStatus = map[agent.Provider]agent.CLIStatus{agent.ProviderCodex: {Installed: false}}
+	app.Sync()
+	tester.Frame()
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatal(err)
+	}
+	if tester.HasText(app.t("model.newAgentChat")) {
+		t.Fatal("unavailable agents should not expose a new chat action")
+	}
+	app.closeModelPicker()
+	app.CLIStatus = nil
+	tester.Frame()
+	for _, label := range []string{"Claude ▾", app.t("model.newAgentChat"), "Codex"} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if app.activeThread().Provider != ProviderCodex {
+		t.Fatal("the only alternative agent should be selectable")
+	}
+}
+
+func TestModelCatalogsWaitForWindow(t *testing.T) {
+	mockCLIPath(t, ProviderGrok)
+	app := NewApp()
+	app.DisableLiveTerminal()
+	app.HookPort = "0"
+	t.Cleanup(app.Close)
+	app.EnableLiveRuntime()
+	if len(app.modelCatalogs) != 0 {
+		t.Fatal("model catalog probes started before the window could serialize UI updates")
+	}
+}
+
+func TestWorkspaceModelPicker(t *testing.T) {
+	for _, provider := range []Provider{ProviderMiMoCode, ProviderOpenCode} {
+		t.Run(string(provider), func(t *testing.T) { testWorkspaceModelPicker(t, provider) })
+	}
+}
+
+func testWorkspaceModelPicker(t *testing.T, provider Provider) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell launcher")
+	}
+	mockCLIPath(t, provider)
+	workspace := t.TempDir()
+	t.Chdir(t.TempDir())
+	t.Setenv("MYCODE_TEST_MIMO_WORKSPACE", workspace)
+	script := `#!/bin/sh
+[ "$*" = models ] || exit 64
+if [ . -ef "$MYCODE_TEST_MIMO_WORKSPACE" ]; then
+  printf '%s\n' sample/primary sample/alternate sample/third sample/fourth
+else
+  printf '%s\n' sample/outside
+fi
+`
+	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), agent.BinaryName(agent.Provider(provider))), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, newWorktree := range []bool{false, true} {
+		agentName := providerDisplayName(provider)
+		name, trigger := "chat", agentName+" ▾"
+		if newWorktree {
+			name, trigger = "new worktree", "Agent "+agentName
+		}
+		t.Run(name, func(t *testing.T) {
+			app, tester := newHeadlessApp(newWorktree, "zh-Hans")
+			app.LastProvider = provider
+			app.RefreshCLIStatus()
+			thread := app.activeThread()
+			thread.Provider, thread.ModelID, thread.WorktreePath = provider, "", workspace
+			if newWorktree {
+				app.repoByID("repo-2").Path = workspace
+				if err := tester.Click("在 acme/web-console 新建 Worktree"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			app.Sync()
+			tester.Frame()
+			if err := tester.Click(trigger); err != nil {
+				t.Fatal(err)
+			}
+			frameUntil(t, tester, agentName+" workspace models", func() bool { return tester.HasText("sample/alternate") })
+			for _, model := range []string{"sample/primary", "sample/third", "sample/fourth"} {
+				if !tester.HasText(model) {
+					t.Errorf("picker is missing %q", model)
+				}
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				screenshot := "mycode-" + string(provider) + "-models-chat-light.png"
+				if newWorktree {
+					screenshot = "mycode-" + string(provider) + "-models-worktree-dark.png"
+				}
+				tester.Advance(260 * time.Millisecond)
+				savePNG(t, filepath.Join(dir, screenshot), tester.Image())
+			}
+			if err := tester.Click("sample/alternate"); err != nil {
+				t.Fatal(err)
+			}
+			got := thread.ModelID
+			if newWorktree {
+				got = app.NewWorktree.ModelID
+			}
+			if got != "sample/alternate" {
+				t.Fatalf("selected model = %q, want sample/alternate", got)
+			}
+			if !newWorktree {
+				thread.WorktreePath = t.TempDir()
+				app.Sync()
+				tester.Frame()
+				if err := tester.Click("sample/alternate ▾"); err != nil {
+					t.Fatal(err)
+				}
+				frameUntil(t, tester, "other workspace model", func() bool { return tester.HasText("sample/outside") })
+				if tester.HasText("sample/primary") {
+					t.Fatal("picker showed a model from the previous worktree")
+				}
+			}
+		})
+	}
+}
+
+func TestDroidModelMultipliers(t *testing.T) {
+	for _, locale := range []string{"en", "zh-Hans"} {
+		t.Run(locale, func(t *testing.T) {
+			app, tester := newHeadlessApp(locale == "zh-Hans", locale)
+			defer app.Close()
+			thread := app.activeThread()
+			thread.Provider, thread.ModelID = ProviderDroid, ""
+			app.EnabledAgents[ProviderDroid] = true
+			app.ProviderModels[ProviderDroid] = []agent.ModelChoice{
+				{IconKind: "droid"},
+				{ID: "sample", Label: "Sample Model", IconKind: "droid", TokenMultiplier: 1},
+				{ID: "long", Label: "Example Extended Reasoning Model", IconKind: "droid", TokenMultiplier: 0.544,
+					DefaultEffort: "medium", Efforts: []agent.EffortOption{{Level: "medium", Label: "Medium"}}},
+				{ID: "custom:example", Label: "Local Model", IconKind: "droid"},
+			}
+			app.Sync()
+			tester.Frame()
+			check := func(name string) {
+				t.Helper()
+				tester.Advance(300 * time.Millisecond)
+				if !tester.HasExactText("1×") || !tester.HasExactText("0.544×") || tester.HasExactText("0×") {
+					t.Fatalf("%s picker has incorrect multipliers", name)
+				}
+				one, _ := tester.Find("1×")
+				fraction, _ := tester.Find("0.544×")
+				if delta := (one.X + one.W) - (fraction.X + fraction.W); delta < -1 || delta > 1 {
+					t.Fatalf("%s multipliers are misaligned by %v", name, delta)
+				}
+				if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+					savePNG(t, filepath.Join(dir, "droid-"+name+"-"+locale+".png"), tester.Image())
+				}
+				if err := tester.Click("Sample Model"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tester.Click("Droid ▾"); err != nil {
+				t.Fatal(err)
+			}
+			check("chat")
+			if thread.ModelID != "sample" {
+				t.Fatalf("selected model = %q", thread.ModelID)
+			}
+			app.SettingsSearch = "Droid"
+			app.OpenSettings()
+			tester.Frame()
+			if err := tester.Click("Droid " + app.t("settings.agents.defaultModel")); err != nil {
+				t.Fatal(err)
+			}
+			check("settings")
+			if got := app.defaultModelIDFor(ProviderDroid); got != "sample" {
+				t.Fatalf("default model = %q", got)
+			}
+		})
+	}
+}
+
+func TestWorkspaceACPModelPicker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell launcher")
+	}
+	for _, provider := range []Provider{ProviderCodeBuddy, ProviderOhMyPi, ProviderGrok, ProviderKimi, ProviderDSH, ProviderDroid, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline} {
+		t.Run(string(provider), func(t *testing.T) {
+			mockCLIPath(t, provider)
+			workspace := t.TempDir()
+			t.Setenv("MYCODE_TEST_ACP_WORKSPACE", workspace)
+			t.Setenv("XAI_API_KEY", "synthetic-key")
+			configDir := t.TempDir()
+			t.Setenv("KIMI_CODE_HOME", configDir)
+			t.Setenv("DSH_HOME", configDir)
+			t.Setenv("FACTORY_HOME", configDir)
+			script := `#!/bin/sh
+[ . -ef "$MYCODE_TEST_ACP_WORKSPACE" ] || exit 1
+IFS= read -r request || exit 1
+case "$*" in
+  *grok*|*'agent stdio'*)
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"id":"xai.api_key"}]}}'
+    IFS= read -r request || exit 1
+    case "$request" in *'"headless":true'*'"methodId":"xai.api_key"'*) ;; *) exit 1 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+    session_id=3 ;;
+  *)
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'
+    session_id=2 ;;
+esac
+IFS= read -r request || exit 1
+case "$request" in *'"cwd":"'"$MYCODE_TEST_ACP_WORKSPACE"'"'*) ;; *) exit 1 ;; esac
+printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"mock-session","configOptions":[{"id":"model","options":[{"value":"sample/acp","name":"Workspace Model"}]}]}}\n' "$session_id"
+IFS= read -r request
+`
+			binary := filepath.Join(os.Getenv("PATH"), agent.BinaryName(agent.Provider(provider)))
+			if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			app, tester := newHeadlessApp(false, "en")
+			app.RefreshCLIStatus()
+			thread := app.activeThread()
+			thread.Provider, thread.ModelID, thread.WorktreePath = provider, "", workspace
+			app.Sync()
+			tester.Frame()
+			if err := tester.Click(providerDisplayName(provider) + " ▾"); err != nil {
+				t.Fatal(err)
+			}
+			frameUntil(t, tester, "workspace ACP model", func() bool { return tester.HasText("Workspace Model") })
+			if err := tester.Click("Workspace Model"); err != nil {
+				t.Fatal(err)
+			}
+			if thread.ModelID != "sample/acp" {
+				t.Fatalf("selected model = %q, want sample/acp", thread.ModelID)
+			}
+		})
+	}
+}
+
+func TestClaudeModelPickerReadsProjectSettings(t *testing.T) {
+	mockCLIPath(t, ProviderClaude)
+	workspace := t.TempDir()
+	userConfig := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", userConfig)
+	if err := os.WriteFile(filepath.Join(userConfig, "settings.json"), []byte(`{"availableModels":["example-user"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projectConfig := filepath.Join(workspace, ".claude")
+	if err := os.Mkdir(projectConfig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, config := range map[string]string{
+		"settings.json":       `{"model":"example-shared","availableModels":["example-shared"]}`,
+		"settings.local.json": `{"model":"example-local","availableModels":["example-local","example-allowed"]}`,
+	} {
+		if err := os.WriteFile(filepath.Join(projectConfig, name), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app, tester := newHeadlessApp(false, "en")
+	app.RefreshCLIStatus()
+	thread := app.activeThread()
+	thread.Provider, thread.ModelID, thread.WorktreePath = ProviderClaude, "", workspace
+	app.Sync()
+	tester.Frame()
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatal(err)
+	}
+	frameUntil(t, tester, "Claude project settings", func() bool {
+		return tester.HasText("example-local") && tester.HasText("example-shared") && tester.HasText("example-allowed") && tester.HasText("example-user")
+	})
+	if tester.HasText("Claude Opus") {
+		t.Fatal("picker showed a built-in model excluded by the settings allowlist")
+	}
+}
+
+func TestCodexModelPickerUsesAppServerCatalog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell launcher")
+	}
+	mockCLIPath(t, ProviderCodex)
+	workspace := t.TempDir()
+	t.Setenv("MYCODE_TEST_CODEX_WORKSPACE", workspace)
+	script := `#!/bin/sh
+[ . -ef "$MYCODE_TEST_CODEX_WORKSPACE" ] || exit 1
+IFS= read -r request || exit 1
+case "$request" in *'"method":"initialize"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"id":1,"result":{}}'
+IFS= read -r request || exit 1
+case "$request" in *'"method":"initialized"'*) ;; *) exit 1 ;; esac
+IFS= read -r request || exit 1
+case "$request" in *'"method":"model/list"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"id":2,"result":{"data":[{"id":"synthetic-row","model":"sample-model","displayName":"Custom Catalog Model","serviceTiers":[{"id":"priority","name":"Fast"},{"id":"priority","name":"Fast"}],"additionalSpeedTiers":["fast"],"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"}]}],"nextCursor":null}}'
+IFS= read -r request || exit 1
+case "$request" in *'"method":"config/read"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"id":3,"result":{"config":{"model":"sample-model","service_tier":"priority"}}}'
+IFS= read -r request
+`
+	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "codex"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	app, tester := newHeadlessApp(false, "en")
+	app.RefreshCLIStatus()
+	thread := app.activeThread()
+	thread.Provider, thread.ModelID, thread.WorktreePath = ProviderCodex, "", workspace
+	app.Sync()
+	tester.Frame()
+	if err := tester.Click("Codex ▾"); err != nil {
+		t.Fatal(err)
+	}
+	frameUntil(t, tester, "Codex custom catalog", func() bool { return tester.HasText("Custom Catalog Model") })
+	if !tester.HasText("Speed · CLI · Fast") || !tester.HasText("Standard") || !tester.HasText("Follow CLI") {
+		t.Fatal("missing speed controls for CLI default model")
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(300 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "mycode-speed-en.png"), tester.Image())
+	}
+	if err := tester.Click("Fast"); err != nil {
+		t.Fatal(err)
+	}
+	if thread.ServiceTier != "priority" {
+		t.Fatalf("speed = %q", thread.ServiceTier)
+	}
+	if err := tester.Click("Codex · Fast ▾"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("Follow CLI"); err != nil || thread.ServiceTier != "" {
+		t.Fatalf("reset: %v %q", err, thread.ServiceTier)
+	}
+}
+
+func TestSessionSpeed(t *testing.T) {
+	app, tester := newHeadlessApp(true, "zh-Hans")
+	defer app.Close()
+	th := app.activeThread()
+	th.Provider = ProviderHermes
+	th.ModelID = ""
+	th.Workspace = WorkspaceQuick
+	th.WorktreePath = ""
+	th.RepoID = ""
+	th.IsDemo = false
+	app.PrefsPath = filepath.Join(t.TempDir(), "prefs.json")
+	app.applySessionConfig(th, &Message{}, &agent.SessionConfig{CurrentTier: "normal", ServiceTiers: []agent.ServiceTier{{ID: "normal"}, {ID: "fast"}, {ID: "ultrafast"}, {ID: "auto"}, {ID: "cold"}}})
+	app.Sync()
+	tester.Frame()
+	if err := tester.Click("Hermes ▾"); err != nil {
+		t.Fatal(err)
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(300 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "mycode-speed-zh.png"), tester.Image())
+	}
+	if err := tester.Click("极速"); err != nil {
+		t.Fatal(err)
+	}
+	app.persistWG.Wait()
+	prefs, err := config.Load(app.PrefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := NewApp()
+	restored.DisableLiveTerminal()
+	defer restored.Close()
+	restored.ApplyPreferences(app.PrefsPath, prefs)
+	if got := restored.threadByID(th.ID); got == nil || got.ServiceTier != "ultrafast" {
+		t.Fatal("missing restored speed")
+	}
+	runner := &featureCaptureRunner{}
+	app.Runner = runner
+	app.dispatchPromptToThread(app.activeTab(), th, "sample", nil, nil)
+	if th.RunHandle != nil {
+		<-th.RunHandle.Done()
+	}
+	tester.Frame()
+	requests := runner.reqs
+	if len(requests) != 1 || requests[0].ServiceTier != "ultrafast" {
+		t.Fatalf("requests: %+v", requests)
+	}
+	app.ModelPicker.TabID = app.activeTab().ID
+	app.ModelPicker.PaneID = app.focusedPane().ID
+	app.applyPickedModel(ProviderHermes, "sample-other", "")
+	if th.ServiceTier != "" || len(th.ServiceTiers) != 0 {
+		t.Fatal("new model retained old speed")
+	}
+}
+
+func TestHermesSpeedStaysWithLiveSession(t *testing.T) {
+	app := NewApp()
+	app.DisableLiveTerminal()
+	defer app.Close()
+	th := app.activeThread()
+	th.Provider = ProviderHermes
+	th.SessionID = "session-old"
+	th.ServiceTier = "fast"
+	msg := &Message{}
+	old := agent.Event{Kind: agent.EventSessionConfig, SessionID: th.SessionID, SessionConfig: &agent.SessionConfig{CurrentTier: "fast", ServiceTiers: []agent.ServiceTier{{ID: "normal"}, {ID: "fast"}}}}
+	app.applyAgentEvent(th, msg, old, nil, false)
+	app.setThreadSession(th, "session-new")
+	app.applyAgentEvent(th, msg, old, nil, false)
+	if len(th.ServiceTiers) != 0 || th.CurrentTier != "" || th.ServiceTier != "fast" {
+		t.Fatalf("stale speed %q %+v", th.CurrentTier, th.ServiceTiers)
+	}
+	app.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventSessionConfig, SessionID: th.SessionID, SessionConfig: &agent.SessionConfig{CurrentTier: "normal", ServiceTiers: []agent.ServiceTier{{ID: "normal"}}}}, nil, false)
+	if th.ServiceTier != "" {
+		t.Fatalf("obsolete speed %q", th.ServiceTier)
+	}
+}
+
+func TestWorktreeSpeed(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+	app.ProviderModels[ProviderClaude][1].ServiceTiers = []agent.ServiceTier{{ID: "default"}, {ID: "fast"}}
+	for _, label := range []string{"在 acme/web-console 新建 Worktree", "Agent Claude", "Claude Opus", "快速"} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(300 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "mycode-speed-worktree.png"), tester.Image())
+	}
+	if rect, ok := tester.Find("XHigh"); !ok || rect.Y+rect.H > 828 {
+		t.Fatalf("effort off screen: %+v", rect)
+	}
+	for _, label := range []string{"Dismiss picker", "以对话方式打开"} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if app.activeThread().ServiceTier != "fast" {
+		t.Fatal("worktree speed lost")
+	}
+}
+
+func TestSmallSpeedPicker(t *testing.T) {
+	app, tester := newHeadlessApp(false, "en")
+	defer app.Close()
+	tester.Resize(880, 580)
+	app.ProviderModels[ProviderClaude][0].ServiceTiers = []agent.ServiceTier{{ID: "default"}, {ID: "fast"}}
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Advance(300 * time.Millisecond)
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		savePNG(t, filepath.Join(dir, "mycode-speed-small.png"), tester.Image())
+	}
+	if r, ok := tester.Find("Fast"); !ok || r.Y < 0 || r.Y+r.H > 580 {
+		t.Fatalf("fast bounds: %+v", r)
+	}
+	if err := tester.Click("Fast"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBlankSpeed(t *testing.T) {
+	app, tester := newHeadlessApp(false, "en")
+	defer app.Close()
+	app.ProviderModels[ProviderClaude] = []agent.ModelChoice{{Label: "mock", ServiceTiers: []agent.ServiceTier{{ID: "default"}, {ID: "fast"}}}}
+	for _, label := range []string{"New", "Claude ▾", "Fast"} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tab := app.activeTab()
+	tab.NewSessionMode = NewSessionQuick
+	tab.NewPrompt = "mock"
+	app.createThreadInTab(app.focusedPane(), tab)
+	if app.activeThread().ServiceTier != "fast" {
+		t.Fatal("speed lost on first prompt")
+	}
+	if err := tester.Click("New"); err != nil || app.activeTab().NewServiceTier != "" {
+		t.Fatal("speed leaked to next tab")
+	}
+}
+
+func TestModelPickersShowDetectedAgents(t *testing.T) {
+	for _, tc := range []struct {
+		name, open, trigger string
+		dark                bool
+	}{
+		{name: "new worktree", open: "在 acme/web-console 新建 Worktree", trigger: "Agent Codex"},
+		{name: "blank chat", open: "新建", trigger: "Codex ▾", dark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockCLIPath(t, ProviderCodex)
+			// The mock CLI cannot serve a catalog, so discovery must use a synthetic cache.
+			codexHome := t.TempDir()
+			t.Setenv("CODEX_HOME", codexHome)
+			catalog := []byte(`{"models":[{"slug":"mock-model","display_name":"Mock Model","visibility":"list"}]}`)
+			if err := os.WriteFile(filepath.Join(codexHome, "models_cache.json"), catalog, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			app, tester := newHeadlessApp(tc.dark, "zh-Hans")
+			app.LastProvider = ProviderClaude
+			app.RefreshCLIStatus()
+			if err := tester.Click(tc.open); err != nil {
+				t.Fatalf("open %s: %v", tc.name, err)
+			}
+			if err := tester.Click(tc.trigger); err != nil {
+				t.Fatalf("expected the picker to start on Codex: %v", err)
+			}
+			frameUntil(t, tester, "the detected Agent's model list", func() bool { return tester.HasText("Mock Model") })
+			for _, label := range []string{"Claude", "Antigravity", "OpenCode", "Hermes", "ZCode"} {
+				if tester.HasExactText(label) || tester.HasExactText(label+" ›") {
+					t.Errorf("found a selector for undetected Agent %s", label)
+				}
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				name := "mycode-model-picker-detected-worktree.png"
+				if tc.dark {
+					name = "mycode-model-picker-detected-chat.png"
+				}
+				tester.Advance(260 * time.Millisecond)
+				savePNG(t, filepath.Join(dir, name), tester.Image())
+			}
+		})
+	}
+}
+
+func TestNewWorktreeOffersSettingsWhenNoAgentIsAvailable(t *testing.T) {
+	mockCLIPath(t)
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	app.RefreshCLIStatus()
+	if err := tester.Click("在 acme/web-console 新建 Worktree"); err != nil {
+		t.Fatalf("open new worktree: %v", err)
+	}
+	if !tester.HasText("没有可用的 Agent") {
+		t.Fatal("expected an explanation when no CLI is available")
+	}
+	if err := tester.Click("打开 Agent 设置"); err != nil {
+		t.Fatalf("open Agent settings: %v", err)
+	}
+	if !app.ShowSettings || app.SettingsSection != settingsSecAgents {
+		t.Fatal("expected to open the Agent settings section")
+	}
+}
+
+func TestUnavailableSessionKeepsDraft(t *testing.T) {
+	mockCLIPath(t, ProviderCodex)
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	app.RefreshCLIStatus()
+	tab, thread := app.activeTab(), app.activeThread()
+	before := len(thread.Messages)
+	tab.ComposerInput = "Synthetic draft"
+	app.sendMessageInTab(app.focusedPane(), tab)
+	app.Sync()
+	tester.Frame()
+	if tab.ComposerInput != "Synthetic draft" || len(thread.Messages) != before {
+		t.Fatal("expected to keep the draft outside the conversation until the CLI is available")
+	}
+	if !tester.HasText("未检测到 Claude CLI") {
+		t.Fatal("expected the composer to name the missing CLI")
+	}
+}

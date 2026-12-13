@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WiX Toolset v4/v5 MSI manifest for MyCode.
+  Built by scripts/package-windows.ps1 via `wix build` with preprocessor defines:
+    MsiVersion, ExePath, LicensePath, IconPath
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Stable UpgradeCode links all MyCode MSI releases for major upgrades (never change). -->
+  <Package
+    Name="MyCode"
+    Manufacturer="MyCode"
+    Version="$(var.MsiVersion)"
+    UpgradeCode="E4A29C71-5D83-4B16-A92F-7C3E8D145B62"
+    Scope="perUser"
+    InstallerVersion="500"
+    Compressed="yes">
+
+    <!-- AllowSameVersionUpgrades lets pre-release tags sharing the same numeric X.Y.Z upgrade cleanly. -->
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Icon Id keeps the .ico extension to satisfy Windows Installer Icon table validation. -->
+    <Icon Id="MyCode.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="MyCode.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/xiaoxi/mycode" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/xiaoxi/mycode/issues" />
+    <Property Id="ARPCOMMENTS" Value="Parallel AI coding agents in isolated Git worktrees" />
+
+    <!-- Per-user install under %LocalAppData%\Programs\MyCode so in-app self-updates work without UAC. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="MyCode">
+          <Component Id="MainExecutableComponent" Guid="B1C47E92-3F68-4A51-8D29-6E9A4C72F103">
+            <!-- HKCU RegistryValue acts as KeyPath to satisfy per-user ICE38/ICE43 validation. -->
+            <File Id="MyCodeExe" Source="$(var.ExePath)" KeyPath="no" />
+            <RemoveFile Id="RemoveUpdaterBackup" Name="MyCode.exe.old" On="uninstall" />
+            <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+            <RemoveFolder Id="RemoveUserProgramsFolder" Directory="UserProgramsFolder" On="uninstall" />
+            <RegistryValue
+              Root="HKCU"
+              Key="Software\MyCode"
+              Name="Installed"
+              Type="integer"
+              Value="1"
+              KeyPath="yes" />
+          </Component>
+          <Component Id="LicenseComponent" Guid="90AD930E-2F02-4458-8843-E5BE0D99C166">
+            <File Id="MyCodeLicense" Source="$(var.LicensePath)" KeyPath="no" />
+            <RegistryValue Root="HKCU" Key="Software\MyCode" Name="LicenseInstalled" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcutComponent" Guid="C2D58F03-4A79-4B62-9E3A-7F0B5D83A214">
+        <Shortcut
+          Id="StartMenuShortcut"
+          Name="MyCode"
+          Description="Parallel AI coding agents in isolated Git worktrees"
+          Target="[INSTALLFOLDER]MyCode.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="MyCode.ico" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\MyCode"
+          Name="StartMenuShortcut"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcutComponent" Guid="D3E69A14-5B8A-4C73-AF4B-8A1C6E94B325">
+        <Shortcut
+          Id="DesktopShortcut"
+          Name="MyCode"
+          Description="Parallel AI coding agents in isolated Git worktrees"
+          Target="[INSTALLFOLDER]MyCode.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="MyCode.ico" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\MyCode"
+          Name="DesktopShortcut"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="MyCode" Level="1">
+      <ComponentRef Id="MainExecutableComponent" />
+      <ComponentRef Id="LicenseComponent" />
+      <ComponentRef Id="StartMenuShortcutComponent" />
+      <ComponentRef Id="DesktopShortcutComponent" />
+    </Feature>
+  </Package>
+</Wix>

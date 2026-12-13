@@ -1,0 +1,146 @@
+package mycodeui
+
+import (
+	"context"
+	"strings"
+
+	"mycode/internal/components"
+	"mycode/internal/contract/sdui"
+	uisdui "mycode/internal/ui/sdui"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func inspectorPanelKey(pluginID, panelID string) string {
+	return "plugin:" + pluginID + ":" + panelID
+}
+
+func (a *App) inspectorPanels() []sdui.InspectorPanelDeclaration {
+	if a.Plugins == nil || a.Plugins.SafeMode() {
+		return nil
+	}
+	bundle := a.pluginBundle()
+	if bundle == nil || len(bundle.InspectorPanels) == 0 {
+		return nil
+	}
+	return bundle.InspectorPanels
+}
+
+func (a *App) findInspectorPanelByKey(key string) *sdui.InspectorPanelDeclaration {
+	for _, p := range a.inspectorPanels() {
+		if inspectorPanelKey(p.PluginID, p.ID) == key {
+			cp := p
+			return &cp
+		}
+	}
+	return nil
+}
+
+// OpenPluginInspector opens the collapsible right-hand Inspector drawer and
+// switches directly to the specified plugin panel.
+func (a *App) OpenPluginInspector(pluginID, panelID string) {
+	if strings.TrimSpace(panelID) == "" {
+		return
+	}
+	for _, p := range a.inspectorPanels() {
+		if p.ID == panelID && (pluginID == "" || p.PluginID == pluginID) {
+			a.pluginUI.activeInspectorKey = inspectorPanelKey(p.PluginID, p.ID)
+			a.ShowDiff = true
+			a.closePRPanel()
+			if pane := a.focusedPane(); pane != nil && pane.ActiveTab == len(pane.Tabs)-1 && len(pane.Tabs) > 1 {
+				pane.tabScroll().ScrollTo(1e9, 0)
+			}
+			a.markScreen()
+			a.markTabs()
+			a.markDiff()
+			return
+		}
+	}
+}
+
+func (a *App) renderInspectorPanelTabs(pal components.Palette) {
+	panels := a.inspectorPanels()
+	if len(panels) == 0 {
+		return
+	}
+	ui.Row().Key("inspector-tab-strip").Style(
+		s.Width(s.Fill),
+		s.Height(44),
+		s.Padding(0, 12),
+		s.Gap(6),
+		s.Background(pal.Stage),
+		s.BorderWidth(0, 0, 1, 0),
+		s.BorderColor(pal.BorderSubtle),
+		s.Align(s.Center),
+		s.NoShrink(true),
+	).Children(func() {
+		renderPill := func(key, label string, active bool, onClick func()) {
+			attrs := []s.Attr{
+				s.Padding(4, 9),
+				s.Radius(components.RadiusControl),
+				s.Cursor(s.CursorPointer),
+				s.NoShrink(true),
+				components.HoverTransition,
+			}
+			fg := pal.TextMuted
+			if active {
+				attrs = append(attrs, s.Background(pal.Surface), s.BorderWidth(1), s.BorderColor(pal.Border), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: pal.ShadowSoft}))
+				fg = pal.Text
+			} else {
+				attrs = append(attrs, s.Hover(s.Background(pal.SurfaceHover)))
+			}
+			btn := ui.ButtonBase().Key("insp-tab-" + key).Label(label).Style(attrs...).OnClick(onClick)
+			btn.Children(func() {
+				ui.Text(label).Style(s.FontSize(11), s.FontWeight(components.WeightMedium), s.TextColor(fg), s.SingleLine(true))
+			})
+		}
+
+		renderPill("changes", a.t("diff.changes"), a.pluginUI.activeInspectorKey == "", func() {
+			a.pluginUI.activeInspectorKey = ""
+			a.markDiff()
+		})
+		for _, panel := range panels {
+			p := panel
+			pkey := inspectorPanelKey(p.PluginID, p.ID)
+			label := p.Title.Resolve(a.lang(), p.ID)
+			renderPill(pkey, label, a.pluginUI.activeInspectorKey == pkey, func() {
+				a.pluginUI.activeInspectorKey = pkey
+				a.markDiff()
+			})
+		}
+	})
+}
+
+func (a *App) renderPluginInspectorBody(pal components.Palette, panel *sdui.InspectorPanelDeclaration) {
+	if panel == nil || a.Plugins == nil {
+		return
+	}
+	ctxID := a.ActiveThreadID
+	scopeKey := "inspector:" + panel.PluginID + ":" + panel.ID + ":" + ctxID
+	viewID := "inspector:" + panel.ID
+
+	vs := a.ensurePluginViewLoaded(scopeKey, panel.PluginID, viewID, func(ctx context.Context) (*sdui.UIResponse, error) {
+		return a.Plugins.RenderInspectorPanel(ctx, panel.PluginID, panel.ID, ctxID)
+	})
+
+	ui.ScrollView().Key("inspector-scroll-"+panel.PluginID+"-"+panel.ID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(12, 14)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Dynamic(func() {
+				_ = a.sig.diffRev.Get()
+				_ = a.sig.locale.Get()
+				if vs.Loading.Get() && vs.Root.Get() == nil {
+					ui.Row().Style(s.Padding(20, 0), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Spinner().Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+						ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+					})
+					return
+				}
+				if root := vs.Root.Get(); root != nil {
+					opts := a.buildSDUIRenderOptions(pal, scopeKey, panel.PluginID, viewID, ctxID, vs)
+					uisdui.RenderNode(opts, root)
+				}
+			})
+		})
+	})
+}

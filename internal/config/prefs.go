@@ -1,0 +1,590 @@
+// Package config persists lightweight local user preferences (onboarding
+// completion, language preference, and enabled coding agents) as atomic JSON.
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// SavedRepo persists a user-registered local repository or folder across launches.
+type SavedRepo struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Path       string   `json:"path"`
+	BaseBranch string   `json:"base_branch,omitempty"`
+	NonGit     bool     `json:"non_git,omitempty"`
+	SubRepos   []string `json:"sub_repos,omitempty"`
+	RemoteHost string   `json:"remote_host,omitempty"`
+	RemoteSlug string   `json:"remote_slug,omitempty"`
+	AvatarPath string   `json:"avatar_path,omitempty"`
+}
+
+// SavedToolItem persists one completed tool execution row in a chat turn.
+type SavedToolItem struct {
+	ID       string   `json:"id"`
+	ParentID string   `json:"parent_id,omitempty"`
+	Kind     string   `json:"kind"`
+	Action   string   `json:"action,omitempty"`
+	Target   string   `json:"target,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
+	Command  string   `json:"command,omitempty"`
+	Label    string   `json:"label"`
+	HookName string   `json:"hook_name,omitempty"`
+	Meta     string   `json:"meta,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+	Images   []string `json:"images,omitempty"`
+	ExitCode *int     `json:"exit_code,omitempty"`
+	Failed   bool     `json:"failed,omitempty"`
+	Approval string   `json:"approval,omitempty"`
+	// A missing offset in older history places the activity before the reply.
+	TextOffset int `json:"text_offset,omitempty"`
+}
+
+type SavedPlanStep struct {
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+type SavedUsage struct {
+	InputTokens    int     `json:"input_tokens,omitempty"`
+	OutputTokens   int     `json:"output_tokens,omitempty"`
+	CachedTokens   int     `json:"cached_tokens,omitempty"`
+	ThinkingTokens int     `json:"thinking_tokens,omitempty"`
+	TotalTokens    int     `json:"total_tokens,omitempty"`
+	ContextUsed    int     `json:"context_used,omitempty"`
+	ContextWindow  int     `json:"context_window,omitempty"`
+	CostUSD        float64 `json:"cost_usd,omitempty"`
+}
+
+type SavedApproval struct {
+	ToolID   string `json:"tool_id,omitempty"`
+	Headline string `json:"headline"`
+	Decision string `json:"decision"`
+}
+
+type SavedChangedFile struct {
+	Name       string `json:"name"`
+	Path       string `json:"path"`
+	ChangeKind string `json:"change_kind,omitempty"`
+	Added      int    `json:"added,omitempty"`
+	Deleted    int    `json:"deleted,omitempty"`
+}
+
+type SavedPRBadge struct {
+	Repo   string `json:"repo"`
+	Number string `json:"number"`
+	Title  string `json:"title,omitempty"`
+	URL    string `json:"url"`
+}
+
+// SavedAgentRun links a chat message to its background event journal.
+type SavedAgentRun struct {
+	ID        string          `json:"id"`
+	StartedAt time.Time       `json:"started_at"`
+	Request   json.RawMessage `json:"request,omitempty"`
+}
+
+// SavedCI keeps the initiating turn and its checks together across restarts.
+// URL is empty until the pushed branch has an associated PR.
+type SavedCI struct {
+	Started int64  `json:"started"`
+	Branch  string `json:"branch"`
+	Head    string `json:"head"`
+	URL     string `json:"url,omitempty"`
+	Result  string `json:"result,omitempty"`
+}
+
+// SavedMessage persists a chat turn (user prompt or assistant reply with
+// reasoning and tool summary) so real worktree conversations survive restarts.
+type SavedMessage struct {
+	HandoffFrom       string             `json:"handoff_from,omitempty"`
+	HandoffTo         string             `json:"handoff_to,omitempty"`
+	AutoHandoff       bool               `json:"auto_handoff,omitempty"`
+	Outcome           string             `json:"outcome,omitempty"`
+	ID                string             `json:"id"`
+	IsUser            bool               `json:"is_user,omitempty"`
+	Text              string             `json:"text,omitempty"`
+	ReasoningDuration string             `json:"reasoning_duration,omitempty"`
+	ReasoningSteps    []string           `json:"reasoning_steps,omitempty"`
+	Tools             []SavedToolItem    `json:"tools,omitempty"`
+	TimelineRecorded  bool               `json:"timeline_recorded,omitempty"`
+	Plan              []SavedPlanStep    `json:"plan,omitempty"`
+	Usage             *SavedUsage        `json:"usage,omitempty"`
+	Questions         json.RawMessage    `json:"questions,omitempty"`
+	Approvals         []SavedApproval    `json:"approvals,omitempty"`
+	ChangedFiles      []SavedChangedFile `json:"changed_files,omitempty"`
+	CI                []SavedCI          `json:"ci,omitempty"`
+	CreatedPR         *SavedPRBadge      `json:"created_pr,omitempty"`
+	WorkDuration      string             `json:"work_duration,omitempty"`
+	BackgroundRun     *SavedAgentRun     `json:"background_run,omitempty"`
+}
+
+// SavedGoal stores the latest session goal without any pending actions.
+type SavedGoal struct {
+	Objective       string `json:"objective"`
+	Status          string `json:"status"`
+	ID              string `json:"id,omitempty"`
+	TimeUsedSeconds int64  `json:"timeUsedSeconds,omitempty"`
+	TokensUsed      int64  `json:"tokensUsed,omitempty"`
+	TokenBudget     int64  `json:"tokenBudget,omitempty"`
+	Checks          int    `json:"checks,omitempty"`
+	LastCheck       string `json:"lastCheck,omitempty"`
+}
+
+// SavedThread persists a conversation and its CLI session ID (isolated Git
+// worktree, main repository directory, or lightweight no-repo quick chat).
+type SavedThread struct {
+	Goal         *SavedGoal        `json:"goal,omitempty"`
+	Unread       bool              `json:"unread,omitempty"`
+	ID           string            `json:"id"`
+	RepoID       string            `json:"repo_id,omitempty"`
+	Title        string            `json:"title"`
+	CustomTitle  string            `json:"custom_title,omitempty"`
+	Branch       string            `json:"branch,omitempty"`
+	BaseBranch   string            `json:"base_branch,omitempty"`
+	WorktreePath string            `json:"worktree_path,omitempty"`
+	Workspace    string            `json:"workspace,omitempty"` // "", "worktree", "main", "quick"
+	Provider     string            `json:"provider"`
+	ModelID      string            `json:"model_id,omitempty"`
+	ServiceTier  string            `json:"service_tier,omitempty"`
+	Effort       string            `json:"effort,omitempty"`
+	ModelLabel   string            `json:"model_label"`
+	SessionID    string            `json:"session_id,omitempty"`
+	Mode         int               `json:"mode,omitempty"`
+	ModeKey      string            `json:"mode_key,omitempty"`
+	Pinned       bool              `json:"pinned,omitempty"`
+	ReviewNotes  []SavedReviewNote `json:"review_notes,omitempty"`
+	Messages     []SavedMessage    `json:"messages,omitempty"`
+
+	HandoffGoal     string `json:"handoff_goal,omitempty"`
+	HandoffSource   string `json:"handoff_source,omitempty"`
+	ContextWindowID string `json:"context_window_id,omitempty"`
+}
+
+type SavedReviewNote struct {
+	ID       string            `json:"id"`
+	Anchor   SavedReviewAnchor `json:"anchor"`
+	Text     string            `json:"text"`
+	Resolved bool              `json:"resolved,omitempty"`
+}
+
+type SavedReviewAnchor struct {
+	Path    string   `json:"path"`
+	Old     bool     `json:"old,omitempty"`
+	Start   int      `json:"start"`
+	End     int      `json:"end"`
+	Offset  int      `json:"offset"`
+	Context []string `json:"context"`
+	Digest  string   `json:"digest"`
+}
+
+// Typography preference bounds (base body size in DIPs).
+const (
+	DefaultFontSize = 14
+	MinFontSize     = 11
+	MaxFontSize     = 18
+)
+
+// ClampFontSize normalizes a persisted or user-requested font size into
+// [MinFontSize, MaxFontSize], treating non-positive values as DefaultFontSize.
+func ClampFontSize(size int) int {
+	if size <= 0 {
+		return DefaultFontSize
+	}
+	if size < MinFontSize {
+		return MinFontSize
+	}
+	if size > MaxFontSize {
+		return MaxFontSize
+	}
+	return size
+}
+
+// SavedTab stores the identity and display properties of an open chat tab.
+type SavedTab struct {
+	ThreadID string `json:"thread_id,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Pinned   bool   `json:"pinned,omitempty"`
+	Color    int    `json:"color,omitempty"`
+}
+
+// SavedPane stores a tab group or a split with two child panes.
+type SavedPane struct {
+	First     *SavedPane `json:"first,omitempty"`
+	Second    *SavedPane `json:"second,omitempty"`
+	Vertical  bool       `json:"vertical,omitempty"`
+	Ratio     float32    `json:"ratio,omitempty"`
+	Tabs      []SavedTab `json:"tabs,omitempty"`
+	ActiveTab int        `json:"active_tab,omitempty"`
+	Focused   bool       `json:"focused,omitempty"`
+}
+
+// SavedSidebar records the user's folds independently of temporary search results.
+type SavedSidebar struct {
+	Hidden             bool            `json:"hidden,omitempty"`
+	PinnedCollapsed    bool            `json:"pinned_collapsed,omitempty"`
+	ProjectsCollapsed  bool            `json:"projects_collapsed,omitempty"`
+	ChatsCollapsed     bool            `json:"chats_collapsed,omitempty"`
+	CollapsedRepos     map[string]bool `json:"collapsed_repos,omitempty"`
+	CollapsedWorktrees map[string]bool `json:"collapsed_worktrees,omitempty"`
+}
+
+// Preferences stores MyCode's first-launch and workspace settings.
+type Preferences struct {
+	Onboarded         bool              `json:"onboarded"`
+	Locale            string            `json:"locale"` // "" = follow system, "en", "zh-Hans"
+	EnabledAgents     []string          `json:"enabled_agents"`
+	QuotaAgents       []string          `json:"quota_agents,omitempty"`
+	LastProvider      string            `json:"last_provider,omitempty"`
+	DefaultModels     map[string]string `json:"default_models,omitempty"`
+	DefaultEfforts    map[string]string `json:"default_efforts,omitempty"`
+	DefaultModes      map[string]string `json:"default_modes,omitempty"`
+	LastBaseBranches  map[string]string `json:"last_base_branches,omitempty"`
+	Repos             []SavedRepo       `json:"repos,omitempty"`
+	Threads           []SavedThread     `json:"threads,omitempty"`
+	ChatLayout        *SavedPane        `json:"chat_layout,omitempty"`
+	Sidebar           SavedSidebar      `json:"sidebar,omitzero"`
+	WorkspaceName     string            `json:"workspace_name,omitempty"`
+	ExternalEditor    int               `json:"external_editor,omitempty"` // 0 VS Code, 1 Cursor, 2 Zed
+	ThemeMode         int               `json:"theme_mode,omitempty"`      // 0 System, 1 Light, 2 Dark
+	CompactDensity    bool              `json:"compact_density,omitempty"`
+	DiffLayout        int               `json:"diff_layout,omitempty"` // 0 Unified, 1 Split
+	FontSize          int               `json:"font_size,omitempty"`   // base body size in DIPs
+	UIFont            string            `json:"ui_font,omitempty"`     // "" = default UI font stack
+	MonoFont          string            `json:"mono_font,omitempty"`   // "" = default monospace font stack
+	WorktreeRoot      string            `json:"worktree_root,omitempty"`
+	BaseBranch        string            `json:"base_branch,omitempty"`
+	RunSetupScript    bool              `json:"run_setup_script"`
+	TmuxPersist       bool              `json:"tmux_persist"`
+	NotifyApproval    bool              `json:"notify_approval"`
+	NotifyComplete    bool              `json:"notify_complete"`
+	HookPort          string            `json:"hook_port,omitempty"`
+	HideHookOutput    bool              `json:"hide_hook_output,omitempty"`
+	DisableAutoUpdate bool              `json:"disable_auto_update,omitempty"`
+	SkippedVersion    string            `json:"skipped_version,omitempty"`
+	BackgroundRuns    *bool             `json:"background_runs_enabled,omitempty"`
+	KeepInMenuBar     *bool             `json:"keep_in_menu_bar,omitempty"`
+	MobileSyncEnabled *bool             `json:"mobile_sync_enabled,omitempty"`
+	// MobileSyncNetwork selects the URL embedded in the pairing QR code:
+	// "" auto-prefers Relay -> Custom -> Tailscale -> LAN,
+	// "relay", "custom", "tailscale", or "lan" pins the corresponding route.
+	MobileSyncNetwork string `json:"mobile_sync_network,omitempty"`
+	CustomSyncURL     string `json:"custom_sync_url,omitempty"`
+	RelayEnabled      bool   `json:"relay_enabled,omitempty"`
+	RelayURL          string `json:"relay_url,omitempty"`
+	RelayHostID       string `json:"relay_host_id,omitempty"`
+}
+
+// MobileSyncOn reports whether embedded LAN mobile sync should auto-start (default true).
+func (p Preferences) MobileSyncOn() bool {
+	return p.MobileSyncEnabled == nil || *p.MobileSyncEnabled
+}
+
+// KeepInMenuBarOn reports whether MyCode should show a menu bar icon and hide
+// to the menu bar when the main window is closed (default true).
+func (p Preferences) KeepInMenuBarOn() bool {
+	return p.KeepInMenuBar == nil || *p.KeepInMenuBar
+}
+
+// DefaultPreferences returns initial first-launch defaults (follow system
+// language, all supported agents pre-selected for quick confirmation).
+func DefaultPreferences() Preferences {
+	return Preferences{
+		Onboarded:      false,
+		Locale:         "",
+		EnabledAgents:  []string{"claude", "codex", "antigravity", "opencode", "hermes", "zcode", "pi", "mimocode", "kimi", "dsh", "droid"},
+		WorkspaceName:  "MyCode Workspace",
+		FontSize:       DefaultFontSize,
+		WorktreeRoot:   "~/.worktrees",
+		BaseBranch:     "main",
+		RunSetupScript: true,
+		TmuxPersist:    false,
+		NotifyApproval: true,
+		NotifyComplete: true,
+		HookPort:       "54912",
+	}
+}
+
+// DefaultPath returns the OS-standard preferences file path for MyCode.
+func DefaultPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "mycode", "preferences.json"), nil
+}
+
+// Load reads preferences from path, falling back to DefaultPreferences when
+// the file does not exist yet. For threads whose messages are stored in
+// split per-thread files (`threads/<id>.json`), Load hydrates them transparently
+// while preserving full compatibility with legacy monolithic preference files.
+func Load(path string) (Preferences, error) {
+	def := DefaultPreferences()
+	if path == "" {
+		return def, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return def, nil
+		}
+		return def, err
+	}
+	var p Preferences
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return def, err
+	}
+	if len(p.EnabledAgents) == 0 {
+		p.EnabledAgents = def.EnabledAgents
+	}
+	if p.WorkspaceName == "" {
+		p.WorkspaceName = def.WorkspaceName
+	}
+	if p.WorktreeRoot == "" {
+		p.WorktreeRoot = def.WorktreeRoot
+	}
+	if p.BaseBranch == "" {
+		p.BaseBranch = def.BaseBranch
+	}
+	if p.HookPort == "" {
+		p.HookPort = def.HookPort
+	}
+	p.FontSize = ClampFontSize(p.FontSize)
+	p.UIFont = strings.TrimSpace(p.UIFont)
+	p.MonoFont = strings.TrimSpace(p.MonoFont)
+	tabTitles := make(map[string]string)
+	p.ChatLayout.takeTabTitles(tabTitles)
+	for i := range p.Threads {
+		if p.Threads[i].CustomTitle == "" {
+			p.Threads[i].CustomTitle = tabTitles[p.Threads[i].ID]
+		}
+		if len(p.Threads[i].Messages) == 0 && p.Threads[i].ID != "" {
+			if msgs, loadErr := LoadThreadMessages(path, p.Threads[i].ID); loadErr == nil && len(msgs) > 0 {
+				p.Threads[i].Messages = msgs
+			}
+		}
+	}
+	return p, nil
+}
+
+// Earlier versions stored manual names on tabs. Move them to the session
+// for desktop and headless hosts, leaving named blank tabs intact.
+func (pane *SavedPane) takeTabTitles(titles map[string]string) {
+	if pane == nil {
+		return
+	}
+	for i, tab := range pane.Tabs {
+		if tab.ThreadID == "" || tab.Title == "" {
+			continue
+		}
+		if titles[tab.ThreadID] == "" {
+			titles[tab.ThreadID] = tab.Title
+		}
+		pane.Tabs[i].Title = ""
+	}
+	pane.First.takeTabTitles(titles)
+	pane.Second.takeTabTitles(titles)
+}
+
+// ThreadsDir returns the directory holding per-thread conversation JSON files
+// alongside prefsPath (e.g. `<configDir>/mycode/threads`).
+func ThreadsDir(prefsPath string) string {
+	if strings.TrimSpace(prefsPath) == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(prefsPath), "threads")
+}
+
+// ThreadFilePath returns the isolated message log path for threadID, or "" if
+// prefsPath is empty or threadID contains path separators / traversal tokens.
+func ThreadFilePath(prefsPath, threadID string) string {
+	dir := ThreadsDir(prefsPath)
+	id := strings.TrimSpace(threadID)
+	if dir == "" || id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
+		return ""
+	}
+	return filepath.Join(dir, id+".json")
+}
+
+// HasThreadMessagesFile reports whether a split per-thread message file already
+// exists on disk for threadID.
+func HasThreadMessagesFile(prefsPath, threadID string) bool {
+	fp := ThreadFilePath(prefsPath, threadID)
+	if fp == "" {
+		return false
+	}
+	st, err := os.Stat(fp)
+	return err == nil && !st.IsDir()
+}
+
+type threadMessagesFile struct {
+	ThreadID string         `json:"thread_id"`
+	Messages []SavedMessage `json:"messages,omitempty"`
+}
+
+// LoadThreadMessages reads persisted messages for threadID from its isolated
+// file under `threads/<threadID>.json`. Missing files return (nil, nil).
+func LoadThreadMessages(prefsPath, threadID string) ([]SavedMessage, error) {
+	fp := ThreadFilePath(prefsPath, threadID)
+	if fp == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(fp)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var doc threadMessagesFile
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	return doc.Messages, nil
+}
+
+// SaveThreadMessages atomically writes one thread's message history to
+// `threads/<threadID>.json` using compact JSON so updates never rewrite
+// unrelated threads or bloat preferences.json.
+func SaveThreadMessages(prefsPath, threadID string, msgs []SavedMessage) error {
+	fp := ThreadFilePath(prefsPath, threadID)
+	if fp == "" {
+		return nil
+	}
+	if len(msgs) == 0 {
+		return DeleteThreadMessages(prefsPath, threadID)
+	}
+	data, err := json.Marshal(threadMessagesFile{
+		ThreadID: threadID,
+		Messages: msgs,
+	})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(fp, data)
+}
+
+// DeleteThreadMessages removes the isolated message file for a deleted thread.
+func DeleteThreadMessages(prefsPath, threadID string) error {
+	fp := ThreadFilePath(prefsPath, threadID)
+	if fp == "" {
+		return nil
+	}
+	if err := os.Remove(fp); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// PruneOrphanThreadFiles removes any `threads/*.json` files whose thread ID is
+// no longer present in activeIDs.
+func PruneOrphanThreadFiles(prefsPath string, activeIDs map[string]bool) error {
+	dir := ThreadsDir(prefsPath)
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		name := ent.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		if !activeIDs[id] {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+	return nil
+}
+
+// SaveIndex writes ONLY the lightweight preferences & thread metadata index to
+// path (stripping per-thread Messages so preferences.json stays a few KB).
+func SaveIndex(path string, p Preferences) error {
+	if path == "" {
+		return nil
+	}
+	idx := p
+	if len(p.Threads) > 0 {
+		idx.Threads = make([]SavedThread, len(p.Threads))
+		for i, th := range p.Threads {
+			th.Messages = nil
+			idx.Threads[i] = th
+		}
+	}
+	data, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
+// Save persists preferences with split per-thread conversation files: each
+// thread's Messages are written atomically to `threads/<id>.json`, orphan
+// thread files are pruned, and `preferences.json` stores only lightweight
+// settings and thread metadata.
+func Save(path string, p Preferences) error {
+	if path == "" {
+		return nil
+	}
+	activeIDs := make(map[string]bool, len(p.Threads))
+	for _, th := range p.Threads {
+		if th.ID == "" {
+			continue
+		}
+		activeIDs[th.ID] = true
+		if len(th.Messages) > 0 {
+			if err := SaveThreadMessages(path, th.ID, th.Messages); err != nil {
+				return err
+			}
+		} else {
+			_ = DeleteThreadMessages(path, th.ID)
+		}
+	}
+	// Order matters for crash safety: persist per-thread files BEFORE rewriting
+	// preferences.json without inline messages, and prune orphans only AFTER the
+	// updated index is safely on disk.
+	if err := SaveIndex(path, p); err != nil {
+		return err
+	}
+	_ = PruneOrphanThreadFiles(path, activeIDs)
+	return nil
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := f.Name()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}

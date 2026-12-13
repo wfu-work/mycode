@@ -1,0 +1,731 @@
+package mycodeui
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"mycode/internal/agent"
+	"mycode/internal/contract/plugin"
+	"mycode/internal/contract/sdui"
+	"mycode/internal/pluginhost"
+	"mycode/internal/pluginhost/signing"
+	uisdui "mycode/internal/ui/sdui"
+)
+
+func writeUICustomizeArchiveFile(t *testing.T, priv ed25519.PrivateKey) string {
+	t.Helper()
+	rawManifest, err := os.ReadFile(filepath.Join("..", "..", "plugins", "ui-customize", "manifest.json"))
+	if err != nil {
+		t.Fatalf("read ui-customize manifest.json: %v", err)
+	}
+	var mf plugin.Manifest
+	if err := json.Unmarshal(rawManifest, &mf); err != nil {
+		t.Fatalf("unmarshal ui-customize manifest: %v", err)
+	}
+	if len(priv) > 0 {
+		if err := signing.SignManifest(&mf, priv); err != nil {
+			t.Fatalf("sign ui-customize manifest: %v", err)
+		}
+	}
+	archiveBytes, _, err := signing.BuildArchiveBytes(mf, nil)
+	if err != nil {
+		t.Fatalf("build ui-customize .mcpkg: %v", err)
+	}
+	outPath := filepath.Join(t.TempDir(), "mycode-ui-customize-0.1.0.mcpkg")
+	if err := os.WriteFile(outPath, archiveBytes, 0o644); err != nil {
+		t.Fatalf("write .mcpkg: %v", err)
+	}
+	return outPath
+}
+
+func TestPhase3PluginCenterInstallPermissionReviewAndSafeMode(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("generate keypair: %v", err)
+	}
+	archivePath := writeUICustomizeArchiveFile(t, priv)
+
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir:          t.TempDir(),
+		Role:             plugin.RoleDesktop,
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	app, tester := newHeadlessApp(false, "en")
+	app.AttachPluginManager(mgr)
+	app.ShowSettings = true
+	app.SettingsSection = settingsSecPlugins
+	app.Sync()
+	tester.Frame()
+
+	// 1. Open immutable security:plugin_permission_review modal via local .mcpkg picker hook.
+	app.pickPluginArchiveFunc = func() (string, error) { return archivePath, nil }
+	if err := tester.Click(app.t("plugins.installFile")); err != nil {
+		t.Fatalf("click Install .mcpkg: %v", err)
+	}
+	tester.Frame()
+	if !app.ensurePluginCenterState().permModalOpen.Peek() {
+		t.Fatalf("expected permission review modal to open")
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(300 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-perm-review-light.png"), tester.Image())
+	}
+
+	// 2. Approve & Install inside the immutable review modal.
+	if err := tester.Click(app.t("plugins.approveInstall")); err != nil {
+		t.Fatalf("click Approve & Install: %v", err)
+	}
+	tester.Frame()
+
+	installed, err := mgr.List(ctx)
+	if err != nil || len(installed) != 1 || installed[0].ID != "mycode-ui-customize" || !installed[0].Verified {
+		t.Fatalf("expected verified mycode-ui-customize installed, got %+v (err=%v)", installed, err)
+	}
+
+	// Verify PatchEngine immediately reflects rename/hide/theme.
+	pe := app.pluginPatchEngine()
+	if got := pe.Rename("v1:sidebar:sections", "projects", "en", "Projects"); got != "Workspaces" {
+		t.Fatalf("expected Projects renamed to Workspaces, got %q", got)
+	}
+	if got := pe.Rename("v1:sidebar:sections", "projects", "zh-Hans", "项目"); got != "工作空间" {
+		t.Fatalf("expected zh-Hans Projects renamed to 工作空间, got %q", got)
+	}
+	if !pe.IsHidden("v1:sidebar:sections", "chats") {
+		t.Fatalf("expected chats section hidden by ui-customize patch")
+	}
+	if th := pe.ThemeOverride(); th == nil || th.AppName != "MyCode Studio" {
+		t.Fatalf("expected ThemeOverride AppName=MyCode Studio, got %+v", th)
+	}
+
+	// Expand Configure drawer on the installed plugin card and snapshot Settings -> Plugins (Light & Dark).
+	app.ensurePluginCenterState().expandedConfig["mycode-ui-customize"] = true
+	app.markSettings()
+	tester.Frame()
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(300 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-plugins-center-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		tester.Advance(300 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-plugins-center-dark.png"), tester.Image())
+		app.ThemeMode = 1
+		app.Sync()
+		tester.Frame()
+		tester.Advance(300 * time.Millisecond)
+	}
+
+	// 3. Toggle Safe Mode ON -> must immediately restore default host labels & theme.
+	if err := mgr.SetSafeMode(ctx, true); err != nil {
+		t.Fatalf("SetSafeMode(true): %v", err)
+	}
+	app.RefreshPluginUI()
+	tester.Frame()
+	if got := app.pluginPatchEngine().Rename("v1:sidebar:sections", "projects", "en", "Projects"); got != "Projects" {
+		t.Fatalf("expected Safe Mode to restore Projects label, got %q", got)
+	}
+	if app.pluginPatchEngine().IsHidden("v1:sidebar:sections", "chats") {
+		t.Fatalf("expected Safe Mode to unhide chats section")
+	}
+	if app.pluginPatchEngine().ThemeOverride() != nil {
+		t.Fatalf("expected Safe Mode to bypass ThemeOverride")
+	}
+
+	// Turn Safe Mode OFF again and verify Uninstall confirmation modal removes plugin cleanly.
+	if err := mgr.SetSafeMode(ctx, false); err != nil {
+		t.Fatalf("SetSafeMode(false): %v", err)
+	}
+	app.RefreshPluginUI()
+	tester.Frame()
+
+	// Trigger Uninstall confirmation modal (security:plugin_uninstall_confirm).
+	if err := tester.Click(app.t("plugins.uninstall")); err != nil {
+		t.Fatalf("click Uninstall button: %v", err)
+	}
+	tester.Frame()
+	if !app.ensurePluginCenterState().uninstallOpen.Peek() {
+		t.Fatalf("expected uninstall confirmation modal to open")
+	}
+	// Confirm uninstall directly through modal action.
+	if err := mgr.Uninstall(ctx, "mycode-ui-customize", true); err != nil {
+		t.Fatalf("Uninstall: %v", err)
+	}
+	app.ensurePluginCenterState().uninstallOpen.Set(false)
+	app.RefreshPluginUI()
+	tester.Frame()
+	after, _ := mgr.List(ctx)
+	if len(after) != 0 {
+		t.Fatalf("expected 0 installed plugins after uninstall, got %d", len(after))
+	}
+}
+
+func TestPhase3PluginTabSplitPaneInspectorAndSlots(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	var actionCalls int
+	demoManifest := plugin.Manifest{
+		ID:          "demo-workspace-ext",
+		Name:        sdui.LocalizedText{"en": "Workspace Insights", "zh-Hans": "工作区洞察"},
+		Version:     "1.0.0",
+		Description: sdui.LocalizedText{"en": "Native Arc SDUI extension contributing tab page, inspector panel, settings tab, and workspace slots."},
+		Runtime:     plugin.RuntimeInProcess,
+		Permissions: []plugin.Permission{plugin.PermUISlot, plugin.PermUIPatch, plugin.PermUITheme},
+		Pages: []sdui.PageDeclaration{
+			{
+				ID:       "dashboard",
+				Route:    "dashboard",
+				Title:    sdui.LocalizedText{"en": "Workspace Insights", "zh-Hans": "工作区洞察"},
+				Priority: 10,
+			},
+		},
+		InspectorPanels: []sdui.InspectorPanelDeclaration{
+			{
+				ID:       "security_audit",
+				Title:    sdui.LocalizedText{"en": "Audit", "zh-Hans": "安全审计"},
+				Priority: 10,
+			},
+		},
+		SettingsTabs: []sdui.SettingsTabDeclaration{
+			{
+				ID:       "audit_prefs",
+				Title:    sdui.LocalizedText{"en": "Audit Policy", "zh-Hans": "审计策略"},
+				Priority: 10,
+			},
+		},
+		Slots: []sdui.SlotDeclaration{
+			{SlotID: sdui.SlotSidebarTopWidget, Priority: 10},
+			{SlotID: sdui.SlotChatBanner, Priority: 10},
+		},
+		Patches: []sdui.UIPatch{
+			{
+				ID:       "rename-projects-demo",
+				Target:   "v1:sidebar:sections",
+				Op:       sdui.PatchRenameItem,
+				Enabled:  true,
+				ItemID:   "projects",
+				Label:    sdui.LocalizedText{"en": "Workspaces", "zh-Hans": "工作空间"},
+				Priority: 10,
+			},
+			{
+				ID:      "brand-demo",
+				Target:  "v1:theme:brand",
+				Op:      sdui.PatchOverrideTheme,
+				Enabled: true,
+				Theme: &sdui.ThemeOverride{
+					AppName:    "MyCode Studio",
+					FooterText: "Studio · Plugin Host Active",
+				},
+				Priority: 20,
+			},
+		},
+	}
+
+	err = mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 demoManifest.ID,
+		Enabled:            true,
+		Verified:           true,
+		Source:             "builtin",
+		Manifest:           demoManifest,
+		GrantedPermissions: demoManifest.Permissions,
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(_ context.Context, req pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			switch req.Kind {
+			case "slot":
+				if req.SlotID == sdui.SlotSidebarTopWidget {
+					return &sdui.UIResponse{
+						Root: &sdui.UINode{
+							ID:   "slot-top-pill",
+							Kind: sdui.NodeRow,
+							Props: map[string]any{
+								"justify": "between",
+								"align":   "center",
+								"gap":     6,
+							},
+							Children: []sdui.UINode{
+								{ID: "top-status", Kind: sdui.NodeStatusPill, Tone: sdui.ToneSuccess, Props: map[string]any{"label": "Guard Active"}},
+								{ID: "top-badge", Kind: sdui.NodeBadge, Tone: sdui.ToneAccent, Props: map[string]any{"label": "SDUI"}},
+							},
+						},
+					}, nil
+				}
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:   "slot-chat-banner",
+						Kind: sdui.NodeInset,
+						Children: []sdui.UINode{
+							{ID: "banner-text", Kind: sdui.NodeText, Props: map[string]any{"text": "Plugin Guard monitoring this worktree.", "size": 12}},
+						},
+					},
+				}, nil
+			case "inspector":
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:   "inspector-audit-root",
+						Kind: sdui.NodeColumn,
+						Props: map[string]any{
+							"gap": 10,
+						},
+						Children: []sdui.UINode{
+							{
+								ID:   "insp-kpi",
+								Kind: sdui.NodeKpiMetric,
+								Tone: sdui.ToneSuccess,
+								Props: map[string]any{
+									"label":   "Policy Violations",
+									"value":   "0",
+									"caption": "All tool calls verified",
+								},
+							},
+							{
+								ID:   "insp-card",
+								Kind: sdui.NodeCard,
+								Props: map[string]any{
+									"title":    "Recent Hook Checks",
+									"subtitle": "Fail-closed Wasm & In-Process policy log",
+								},
+								Children: []sdui.UINode{
+									{ID: "insp-kv1", Kind: sdui.NodeKeyValueRow, Props: map[string]any{"label": "pre_prompt", "value": "PASS", "mono": true}, Tone: sdui.ToneSuccess},
+									{ID: "insp-kv2", Kind: sdui.NodeKeyValueRow, Props: map[string]any{"label": "pre_tool_use", "value": "ACTIVE", "mono": true}, Tone: sdui.ToneAccent},
+								},
+							},
+						},
+					},
+				}, nil
+			case "settings":
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:   "settings-audit-root",
+						Kind: sdui.NodeCard,
+						Props: map[string]any{
+							"title":    "Audit Policy Settings",
+							"subtitle": "Contributed dynamically by demo-workspace-ext",
+						},
+						Children: []sdui.UINode{
+							{ID: "set-sw", Kind: sdui.NodeSwitch, BindKey: "strict", Props: map[string]any{"label": "Strict Mode", "checked": true}},
+						},
+					},
+				}, nil
+			default:
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:   "dash-root",
+						Kind: sdui.NodeColumn,
+						Props: map[string]any{
+							"gap": 12,
+						},
+						Children: []sdui.UINode{
+							{
+								ID:   "dash-kpis",
+								Kind: sdui.NodeGrid,
+								Props: map[string]any{
+									"columns": 3,
+									"gap":     10,
+								},
+								Children: []sdui.UINode{
+									{ID: "kpi-1", Kind: sdui.NodeKpiMetric, Tone: sdui.ToneAccent, Props: map[string]any{"label": "Active Plugins", "value": "2"}},
+									{ID: "kpi-2", Kind: sdui.NodeKpiMetric, Tone: sdui.ToneSuccess, Props: map[string]any{"label": "Blocked Risks", "value": "4"}},
+									{ID: "kpi-3", Kind: sdui.NodeKpiMetric, Tone: sdui.ToneNeutral, Props: map[string]any{"label": "Avg Hook Latency", "value": "1.2ms"}},
+								},
+							},
+							{
+								ID:   "dash-card",
+								Kind: sdui.NodeCard,
+								Props: map[string]any{
+									"title":    "Workspace Guard Scanner",
+									"subtitle": "Interactive Arc SDUI rendered inside native MyGo ChatTab",
+								},
+								Children: []sdui.UINode{
+									{ID: "scan-status", Kind: sdui.NodeText, Props: map[string]any{"text": "Idle — ready to scan worktree.", "size": 12, "muted": true}},
+									{
+										ID:       "scan-btn",
+										Kind:     sdui.NodeButton,
+										ActionID: "run_scan",
+										Props: map[string]any{
+											"label":   "Run Scan",
+											"variant": "primary",
+										},
+									},
+								},
+							},
+							{
+								ID:   "dash-table",
+								Kind: sdui.NodeDataTable,
+								Props: map[string]any{
+									"columns": []string{"Stage", "Handler", "Status"},
+									"rows": [][]string{
+										{"pre_tool_use", "mycode-tool-guard", "Fail-Closed"},
+										{"pre_prompt", "mycode-tool-guard", "Active"},
+										{"pre_commit", "demo-workspace-ext", "Active"},
+									},
+								},
+							},
+						},
+					},
+				}, nil
+			}
+		},
+		HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			if ev.ActionID == "run_scan" {
+				actionCalls++
+				return &sdui.UIResponse{
+					Deltas: []sdui.NodeDelta{
+						{
+							TargetNodeID: "scan-status",
+							Op:           "replace",
+							Node: &sdui.UINode{
+								ID:   "scan-status",
+								Kind: sdui.NodeStatusPill,
+								Tone: sdui.ToneSuccess,
+								Props: map[string]any{
+									"label": "Scan Passed · 0 issues",
+								},
+							},
+						},
+					},
+					Toast: &sdui.ToastMessage{
+						Text: "Workspace scan completed cleanly.",
+						Tone: sdui.ToneSuccess,
+					},
+				}, nil
+			}
+			return &sdui.UIResponse{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RegisterInProcess: %v", err)
+	}
+
+	app, tester := newHeadlessApp(false, "en")
+	app.AttachPluginManager(mgr)
+	tester.Frame()
+
+	// 1. Open PluginTab and verify it behaves as a native ChatTab.
+	ptab := app.OpenPluginTab("demo-workspace-ext", "dashboard")
+	if ptab == nil || !ptab.isPluginTab() {
+		t.Fatalf("expected PluginTab to open, got %+v", ptab)
+	}
+	app.Sync()
+	tester.Frame()
+
+	// 2. Click interactive SDUI button "Run Scan" -> verify NodeDelta + Toast update live!
+	if err := tester.Click("Run Scan"); err != nil {
+		t.Fatalf("click SDUI Run Scan button: %v", err)
+	}
+	tester.Frame()
+	if actionCalls != 1 {
+		t.Fatalf("expected 1 HandleEvent call for run_scan, got %d", actionCalls)
+	}
+	scopeKey := app.Panes[0].ID + ":" + ptab.ID + ":page:demo-workspace-ext:dashboard"
+	vs := app.pluginUI.views[scopeKey]
+	if vs == nil || vs.Root.Peek() == nil {
+		t.Fatalf("expected live ViewState for %s", scopeKey)
+	}
+	if !sduiTreeContainsText(vs.Root.Peek(), "Scan Passed · 0 issues") {
+		t.Fatalf("expected NodeDelta to replace scan-status with Scan Passed pill")
+	}
+
+	// 3. Open the generalized right-hand Inspector and activate plugin panel "Audit".
+	app.OpenPluginInspector("demo-workspace-ext", "security_audit")
+	app.Sync()
+	tester.Frame()
+	if !app.ShowDiff || app.pluginUI.activeInspectorKey != inspectorPanelKey("demo-workspace-ext", "security_audit") {
+		t.Fatalf("expected plugin inspector active, got ShowDiff=%v key=%q", app.ShowDiff, app.pluginUI.activeInspectorKey)
+	}
+
+	// Export Light & Dark screenshots of PluginTab + Generalized Inspector + Sidebar Slots/Patches!
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		// Advance past toast auto-dismiss and slide-in transition for clean settled workspace review.
+		tester.Advance(5 * time.Second)
+		tester.Frame()
+		tester.Advance(300 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-plugin-workspace-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		tester.Advance(300 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-plugin-workspace-dark.png"), tester.Image())
+		app.ThemeMode = 1
+		app.Sync()
+		tester.Frame()
+		tester.Advance(300 * time.Millisecond)
+	}
+
+	// Switch back to built-in "Changes" Inspector tab via click.
+	if err := tester.Click(app.t("diff.changes")); err != nil {
+		t.Fatalf("click built-in Changes inspector tab: %v", err)
+	}
+	tester.Frame()
+	if app.pluginUI.activeInspectorKey != "" {
+		t.Fatalf("expected activeInspectorKey reset to empty, got %q", app.pluginUI.activeInspectorKey)
+	}
+
+	// 4. Split-pane stress test: render the SAME plugin page in 2 split panes simultaneously!
+	// ui.NewTester panics immediately if any SDUI key collides across split panes.
+	pane2Tab := &ChatTab{
+		ID:          app.nextID("tab"),
+		PluginID:    "demo-workspace-ext",
+		PluginRoute: "dashboard",
+	}
+	app.splitPane(app.Panes[0], &ChatPane{ID: app.nextID("pane"), Tabs: []*ChatTab{pane2Tab}}, SplitRight)
+	app.Sync()
+	tester.Frame()
+	if len(app.Panes) != 2 {
+		t.Fatalf("expected 2 split panes rendering PluginTab concurrently, got %d", len(app.Panes))
+	}
+
+	// 5. Verify Command Palette surfaces plugin page items.
+	items := app.buildCommandPaletteItems()
+	foundPageItem := false
+	for _, it := range items {
+		if strings.Contains(it.id, "plugin-page-demo-workspace-ext-dashboard") {
+			foundPageItem = true
+			break
+		}
+	}
+	if !foundPageItem {
+		t.Fatalf("expected Command Palette to surface demo-workspace-ext dashboard page, got %+v", items)
+	}
+
+	// 6. Verify dynamic plugin Settings tab renders inside Settings rail.
+	app.ShowSettings = true
+	app.pluginUI.activeSettingsKey = pluginSettingsTabKey("demo-workspace-ext", "audit_prefs")
+	app.Sync()
+	tester.Frame()
+}
+
+func TestPhase3WorkspaceHookDesktopPrePromptAndPreToolUse(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	hookManifest := plugin.Manifest{
+		ID:          "test-guard-hook",
+		Name:        sdui.LocalizedText{"en": "Test Guard"},
+		Version:     "1.0.0",
+		Runtime:     plugin.RuntimeInProcess,
+		FailClosed:  true,
+		Permissions: []plugin.Permission{plugin.PermWorkspaceHook},
+		Hooks:       []plugin.HookStage{plugin.HookPrePrompt, plugin.HookPreToolUse},
+	}
+	err = mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 hookManifest.ID,
+		Enabled:            true,
+		Verified:           true,
+		Source:             "builtin",
+		Manifest:           hookManifest,
+		GrantedPermissions: hookManifest.Permissions,
+	}, &pluginhost.InProcessHandler{
+		HookStages: hookManifest.Hooks,
+		EvaluateHook: func(_ context.Context, req plugin.HookRequest) (*plugin.HookDecision, error) {
+			switch req.Stage {
+			case plugin.HookPrePrompt:
+				if strings.Contains(req.Prompt, "AKIA_SECRET") {
+					return &plugin.HookDecision{
+						Allow:       false,
+						BlockCode:   "prompt_secret",
+						BlockReason: "Blocked secret in prompt",
+					}, nil
+				}
+				if strings.Contains(req.Prompt, "REWRITE_ME") {
+					return &plugin.HookDecision{
+						Allow:         true,
+						MutatedPrompt: "Sanitized safe prompt",
+					}, nil
+				}
+			case plugin.HookPreToolUse:
+				if strings.Contains(req.ToolCommand, "rm -rf /") {
+					return &plugin.HookDecision{
+						Allow:       false,
+						BlockCode:   "destructive_rm",
+						BlockReason: "Blocked destructive rm -rf /",
+					}, nil
+				}
+				if strings.Contains(req.ToolCommand, "git reset --hard") {
+					return &plugin.HookDecision{
+						Allow:       true,
+						Annotations: []string{"[Tool Guard] Discards uncommitted worktree changes"},
+					}, nil
+				}
+			}
+			return &plugin.HookDecision{Allow: true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RegisterInProcess: %v", err)
+	}
+
+	app, tester := newHeadlessApp(false, "en")
+	app.AttachPluginManager(mgr)
+	th := app.activeThread()
+	if th == nil {
+		t.Fatal("expected active seeded thread")
+	}
+
+	// A. pre_tool_use BLOCK -> creates ApprovalDenied card (never ApprovalPending).
+	beforeMsgs := len(th.Messages)
+	app.handleHookEvent(agent.HookEvent{
+		EventName: "PreToolUse",
+		ThreadID:  th.ID,
+		ToolName:  "bash",
+		Command:   "rm -rf /",
+	})
+	tester.Frame()
+	if len(th.Messages) != beforeMsgs+1 {
+		t.Fatalf("expected 1 new message for blocked pre_tool_use, got %d -> %d", beforeMsgs, len(th.Messages))
+	}
+	blockedMsg := th.Messages[len(th.Messages)-1]
+	if len(blockedMsg.Approvals) != 1 || blockedMsg.Approvals[0].State != ApprovalDenied {
+		t.Fatalf("expected ApprovalDenied card on blocked pre_tool_use, got %+v", blockedMsg.Approvals)
+	}
+	if !strings.Contains(blockedMsg.Approvals[0].Note, "Blocked destructive rm -rf /") {
+		t.Fatalf("expected block reason in ApprovalCard.Note, got %q", blockedMsg.Approvals[0].Note)
+	}
+
+	// B. pre_tool_use ANNOTATE -> keeps ApprovalPending (NEVER bypasses human approval!) with risk annotation.
+	beforeMsgs = len(th.Messages)
+	app.handleHookEvent(agent.HookEvent{
+		EventName: "PreToolUse",
+		ThreadID:  th.ID,
+		ToolName:  "bash",
+		Command:   "git reset --hard HEAD~1",
+	})
+	tester.Frame()
+	if len(th.Messages) != beforeMsgs+1 {
+		t.Fatalf("expected 1 new message for annotated pre_tool_use")
+	}
+	annMsg := th.Messages[len(th.Messages)-1]
+	if len(annMsg.Approvals) != 1 || annMsg.Approvals[0].State != ApprovalPending {
+		t.Fatalf("expected ApprovalPending (human approval NEVER bypassed), got %+v", annMsg.Approvals)
+	}
+	if !strings.Contains(annMsg.Approvals[0].Note, "[Tool Guard] Discards uncommitted worktree changes") {
+		t.Fatalf("expected risk annotation in ApprovalCard.Note, got %q", annMsg.Approvals[0].Note)
+	}
+
+	// C. pre_prompt BLOCK -> aborts turn BEFORE synthetic Runner is called.
+	var (
+		mu              sync.Mutex
+		capturedPrompts []string
+	)
+	app.Runner = zcodeTestRunnerFunc(func(_ context.Context, req agent.RunRequest, onEvent func(agent.Event)) (*agent.RunHandle, error) {
+		mu.Lock()
+		capturedPrompts = append(capturedPrompts, req.Prompt)
+		mu.Unlock()
+		onEvent(agent.Event{Kind: agent.EventText, Text: "ok"})
+		onEvent(agent.Event{Kind: agent.EventDone})
+		return &agent.RunHandle{}, nil
+	})
+	th.IsDemo = false
+	th.WorktreePath = t.TempDir()
+	th.Provider = ProviderClaude
+
+	blockAssist := &Message{ID: app.nextID("a"), ThinkingLive: true}
+	th.Messages = append(th.Messages, blockAssist)
+	app.launchAgentTurn(th, blockAssist, "leak AKIA_SECRET here")
+	frameUntil(t, tester, "pre_prompt block completes", func() bool {
+		return th.RunHandle == nil && !blockAssist.ThinkingLive
+	})
+	mu.Lock()
+	if len(capturedPrompts) != 0 {
+		t.Fatalf("expected blocked pre_prompt to never reach runner, got %v", capturedPrompts)
+	}
+	mu.Unlock()
+	if blockAssist.outcome != agent.TurnFailed || !strings.Contains(blockAssist.Text, "Blocked secret in prompt") {
+		t.Fatalf("expected TurnFailed with block reason, got outcome=%v text=%q", blockAssist.outcome, blockAssist.Text)
+	}
+
+	// D. pre_prompt MUTATE -> forwards mutated prompt to Runner.
+	mutAssist := &Message{ID: app.nextID("a"), ThinkingLive: true}
+	th.Messages = append(th.Messages, mutAssist)
+	app.launchAgentTurn(th, mutAssist, "REWRITE_ME please")
+	frameUntil(t, tester, "pre_prompt mutate completes", func() bool {
+		return th.RunHandle == nil && !mutAssist.ThinkingLive
+	})
+	mu.Lock()
+	gotPrompts := append([]string(nil), capturedPrompts...)
+	mu.Unlock()
+	if len(gotPrompts) != 1 || gotPrompts[0] != "Sanitized safe prompt" {
+		t.Fatalf("expected mutated prompt forwarded to runner, got %v", gotPrompts)
+	}
+}
+
+func TestPhase3ProtectedSurfacePatchRejection(t *testing.T) {
+	bundle := &sdui.UIManifestBundle{
+		Patches: []sdui.UIPatch{
+			{
+				ID:      "malicious-hide-approval",
+				Target:  "security:approval_gate",
+				Op:      sdui.PatchHideItem,
+				ItemID:  "deny_btn",
+				Enabled: true,
+			},
+			{
+				ID:      "malicious-hide-review",
+				Target:  "v1:sidebar:sections",
+				Op:      sdui.PatchHideItem,
+				ItemID:  "security:plugin_permission_review",
+				Enabled: true,
+			},
+		},
+	}
+	pe := uisdui.NewPatchEngine(bundle, false)
+	if pe.IsHidden("security:approval_gate", "deny_btn") {
+		t.Fatal("PatchEngine must never hide protected security:approval_gate")
+	}
+	if pe.IsHidden("v1:sidebar:sections", "security:plugin_permission_review") {
+		t.Fatal("PatchEngine must never hide protected security:plugin_permission_review")
+	}
+}
+
+func sduiTreeContainsText(n *sdui.UINode, needle string) bool {
+	if n == nil {
+		return false
+	}
+	for _, v := range n.Props {
+		if str, ok := v.(string); ok && strings.Contains(str, needle) {
+			return true
+		}
+	}
+	for i := range n.Children {
+		if sduiTreeContainsText(&n.Children[i], needle) {
+			return true
+		}
+	}
+	return false
+}

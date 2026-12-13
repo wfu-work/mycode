@@ -1,0 +1,117 @@
+{
+  "id": "mycode-tool-guard",
+  "name": {
+    "en": "Tool Guard (Wasm)",
+    "zh-Hans": "工具安全守卫 (Wasm)",
+    "zh-Hant": "工具安全守衛 (Wasm)",
+    "ja": "ツールガード (Wasm)",
+    "ko": "도구 가드 (Wasm)",
+    "es": "Tool Guard (Wasm)",
+    "fr": "Tool Guard (Wasm)",
+    "de": "Tool Guard (Wasm)"
+  },
+  "version": "0.1.0",
+  "description": {
+    "en": "Pure-Go Wasm (32 MiB sandbox, fail-closed) policy guard that blocks destructive commands and secret leaks while annotating elevated-risk tool calls.",
+    "zh-Hans": "纯 Go Wasm（32 MiB 沙箱，Fail-Closed）安全守卫：拦截破坏性命令与密钥泄露，并为高风险工具调用附加人工审批提示。",
+    "zh-Hant": "純 Go Wasm（32 MiB 沙箱，Fail-Closed）安全守衛：攔截破壞性指令與金鑰外洩，並為高風險工具呼叫附加人工審批提示。",
+    "ja": "破壊的なコマンドやシークレット漏洩を 32 MiB Wasm サンドボックス（Fail-Closed）で遮断し、高リスク操作に注釈を付与します。",
+    "ko": "32 MiB Wasm 샌드박스(Fail-Closed)에서 파괴적 명령과 시크릿 유출을 차단하고 고위험 호출에 경고를 표시합니다.",
+    "es": "Guardia Wasm (sandbox de 32 MiB, fail-closed) que bloquea comandos destructivos y fugas de secretos, anotando llamadas de alto riesgo.",
+    "fr": "Garde Wasm (sandbox 32 Mio, fail-closed) qui bloque les commandes destructrices et fuites de secrets, tout en annotant les appels à risque.",
+    "de": "Wasm-Schutz (32 MiB Sandbox, Fail-Closed), der destruktive Befehle und Secret-Leaks blockiert und risikoreiche Aufrufe kommentiert."
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "wasm",
+  "entrypoint": "tool-guard.wasm",
+  "fail_closed": true,
+  "permissions": [
+    "workspace.hook",
+    "ui.slot",
+    "kv.storage"
+  ],
+  "hooks": [
+    "pre_tool_use",
+    "pre_prompt"
+  ],
+  "config_schema": [
+    {
+      "key": "block_destructive",
+      "label": {
+        "en": "Block destructive shell commands",
+        "zh-Hans": "拦截破坏性 Shell 命令"
+      },
+      "description": {
+        "en": "Deny rm -rf /, git push --force, mkfs, raw disk writes, and DROP TABLE before execution.",
+        "zh-Hans": "在执行前拦截 rm -rf /、git push --force、mkfs、磁盘覆写及 DROP TABLE。"
+      },
+      "type": "bool",
+      "default_val": true
+    },
+    {
+      "key": "block_secrets",
+      "label": {
+        "en": "Block exposed credentials and private keys",
+        "zh-Hans": "拦截敏感密钥与私钥泄露"
+      },
+      "description": {
+        "en": "Scan prompts and tool commands for AWS keys, API tokens, GitHub PATs, and PEM private keys.",
+        "zh-Hans": "扫描提示词和工具命令中的 AWS 密钥、API Token、GitHub PAT 与 PEM 私钥。"
+      },
+      "type": "bool",
+      "default_val": true
+    },
+    {
+      "key": "custom_deny_patterns",
+      "label": {
+        "en": "Custom deny tokens",
+        "zh-Hans": "自定义拦截关键词"
+      },
+      "description": {
+        "en": "Comma or newline separated case-insensitive tokens that Tool Guard should immediately block.",
+        "zh-Hans": "使用逗号或换行分隔的不区分大小写关键词，命中时立即拦截。"
+      },
+      "type": "string",
+      "default_val": ""
+    }
+  ],
+  "pages": [
+    {
+      "id": "guard",
+      "route": "guard",
+      "title": {
+        "en": "Tool Guard",
+        "zh-Hans": "安全守卫",
+        "zh-Hant": "安全守衛",
+        "ja": "ツールガード",
+        "ko": "도구 가드"
+      },
+      "priority": 20
+    }
+  ],
+  "settings_tabs": [
+    {
+      "id": "rules",
+      "title": {
+        "en": "Tool Guard Rules",
+        "zh-Hans": "安全守卫规则",
+        "zh-Hant": "安全守衛規則",
+        "ja": "ツールガードルール",
+        "ko": "도구 가드 규칙"
+      },
+      "keywords": "security guard hook wasm policy rules",
+      "priority": 20
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "sidebar.footer.widgets",
+      "title": {
+        "en": "Guard Status",
+        "zh-Hans": "守卫状态"
+      },
+      "priority": 20
+    }
+  ]
+}

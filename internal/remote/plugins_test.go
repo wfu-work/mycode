@@ -1,0 +1,289 @@
+package remote
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"mycode/internal/agent"
+	"mycode/internal/contract/plugin"
+	"mycode/internal/contract/sdui"
+	"mycode/internal/core"
+	"mycode/internal/pluginhost"
+	"mycode/internal/pluginhost/signing"
+)
+
+func buildTestACPMCPKG(t *testing.T, id, version string) []byte {
+	t.Helper()
+	mf := plugin.Manifest{
+		ID:          id,
+		Name:        sdui.LocalizedText{"en": "Test ACP Agent"},
+		Version:     version,
+		Runtime:     plugin.RuntimeACPSpec,
+		Permissions: []plugin.Permission{plugin.PermAgentProvider},
+		Agent: &plugin.AgentManifestSpec{
+			ProviderID:  "test-acp",
+			DisplayName: "Test ACP",
+			Binary:      "test-acp",
+			ACP:         &plugin.ACPSpec{Args: []string{"--acp"}},
+		},
+	}
+	raw, _, err := signing.BuildArchiveBytes(mf, nil)
+	if err != nil {
+		t.Fatalf("build archive: %v", err)
+	}
+	return raw
+}
+
+func TestRemotePluginRESTAndPrePromptHookAndDesktopReload(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+
+	pm, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: dataDir,
+		Role:    plugin.RoleHeadlessServe,
+	})
+	if err != nil {
+		t.Fatalf("new plugin manager: %v", err)
+	}
+	defer pm.Close(ctx)
+	if err := pm.Start(ctx); err != nil {
+		t.Fatalf("start plugin manager: %v", err)
+	}
+
+	// Register an L0 pre_prompt hook that blocks prompts containing "FORBIDDEN".
+	if err := pm.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 "prompt-guard",
+		Enabled:            true,
+		GrantedPermissions: []plugin.Permission{plugin.PermWorkspaceHook},
+		Manifest: plugin.Manifest{
+			ID:          "prompt-guard",
+			Name:        sdui.LocalizedText{"en": "Prompt Guard"},
+			Version:     "1.0.0",
+			Runtime:     plugin.RuntimeInProcess,
+			Permissions: []plugin.Permission{plugin.PermWorkspaceHook},
+			Hooks:       []plugin.HookStage{plugin.HookPrePrompt},
+		},
+	}, &pluginhost.InProcessHandler{
+		HookStages: []plugin.HookStage{plugin.HookPrePrompt},
+		EvaluateHook: func(_ context.Context, req plugin.HookRequest) (*plugin.HookDecision, error) {
+			if strings.Contains(req.Prompt, "FORBIDDEN") {
+				return &plugin.HookDecision{Allow: false, BlockCode: "POLICY", BlockReason: "forbidden keyword"}, nil
+			}
+			return &plugin.HookDecision{Allow: true}, nil
+		},
+	}); err != nil {
+		t.Fatalf("register prompt-guard: %v", err)
+	}
+
+	eng, err := core.NewEngine(core.Options{
+		PrefsPath:     filepath.Join(t.TempDir(), "prefs.json"),
+		PluginManager: pm,
+	})
+	if err != nil {
+		t.Fatalf("new engine: %v", err)
+	}
+	defer eng.Close()
+
+	auth, err := NewAuthStore(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatalf("new auth store: %v", err)
+	}
+	code := auth.CreatePairingCode(5 * time.Minute)
+	_, token, err := auth.ExchangePairingCode(code, "test-client")
+	if err != nil {
+		t.Fatalf("pair: %v", err)
+	}
+
+	srv := NewServer(eng, auth)
+	doReq := func(method, target string, body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, target, &buf)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Install an acp_spec .mcpkg over /api/v1/plugins/install.
+	pkgBytes := buildTestACPMCPKG(t, "mycode-agent-test", "1.0.0")
+	rec := doReq(http.MethodPost, "/api/v1/plugins/install", map[string]any{
+		"archive_base64":      base64.StdEncoding.EncodeToString(pkgBytes),
+		"granted_permissions": []string{"agent.provider"},
+		"enable":              true,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("install status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 2. List plugins shows both prompt-guard and mycode-agent-test.
+	rec = doReq(http.MethodGet, "/api/v1/plugins", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "mycode-agent-test") {
+		t.Fatalf("list status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Disable and re-enable plugin.
+	rec = doReq(http.MethodPost, "/api/v1/plugins/mycode-agent-test/enabled", map[string]any{"enabled": false})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disable status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 4. PrePrompt hook blocks forbidden message in core.Engine.
+	th, err := eng.CreateThread(ctx, core.CreateThreadInput{
+		WorkspaceMode: "quick",
+		Provider:      "claude",
+	})
+	if err != nil {
+		t.Fatalf("create quick thread: %v", err)
+	}
+	if _, err := eng.SendMessage(ctx, th.ID, core.SendMessageInput{Text: "please run FORBIDDEN action"}); err == nil || !strings.Contains(err.Error(), "forbidden keyword") {
+		t.Fatalf("expected pre_prompt hook block, got: %v", err)
+	}
+
+	// 5. Safe mode toggle bypasses prompt-guard hook.
+	rec = doReq(http.MethodPost, "/api/v1/plugins/safe-mode", map[string]any{"enabled": true})
+	if rec.Code != http.StatusOK || !pm.SafeMode() {
+		t.Fatalf("safe-mode toggle failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 6. Uninstall plugin cleanly.
+	rec = doReq(http.MethodDelete, "/api/v1/plugins/mycode-agent-test?purge_kv=1", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("uninstall status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 7. desktopRuns POST /plugins/reload succeeds cleanly.
+	bgPM, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: dataDir,
+		Role:    plugin.RoleBackgroundWorker,
+	})
+	if err != nil {
+		t.Fatalf("new bg plugin manager: %v", err)
+	}
+	defer bgPM.Close(ctx)
+	runs := newDesktopRuns(filepath.Join(t.TempDir(), "runs"), nil)
+	runs.plugins = bgPM
+	defer runs.close()
+	reloadRec := httptest.NewRecorder()
+	runs.ServeHTTP(reloadRec, httptest.NewRequest(http.MethodPost, "/plugins/reload", nil))
+	if reloadRec.Code != http.StatusNoContent {
+		t.Fatalf("desktopRuns reload status = %d body=%s", reloadRec.Code, reloadRec.Body.String())
+	}
+}
+
+func TestRunPluginCLIWorkflow(t *testing.T) {
+	dataDir := t.TempDir()
+	pkgPath := filepath.Join(t.TempDir(), "agent-test.mcpkg")
+	if err := os.WriteFile(pkgPath, buildTestACPMCPKG(t, "cli-agent", "0.5.0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Installing without --yes-grant must refuse and list requested permissions.
+	var buf bytes.Buffer
+	err := runPluginCLI([]string{"install", "--data-dir", dataDir, pkgPath}, "dev", &buf)
+	if err == nil || !strings.Contains(err.Error(), "agent.provider") {
+		t.Fatalf("expected permission prompt error, got: %v", err)
+	}
+
+	// Installing with --yes-grant succeeds.
+	buf.Reset()
+	if err := runPluginCLI([]string{"install", "--data-dir", dataDir, "--yes-grant", pkgPath}, "dev", &buf); err != nil {
+		t.Fatalf("install failed: %v", err)
+	}
+	if !strings.Contains(buf.String(), "Installed cli-agent@0.5.0") {
+		t.Fatalf("unexpected install output: %s", buf.String())
+	}
+
+	// List & doctor reflect installed plugin.
+	buf.Reset()
+	if err := runPluginCLI([]string{"list", "--data-dir", dataDir}, "dev", &buf); err != nil {
+		t.Fatalf("list failed: %v", err)
+	}
+	if !strings.Contains(buf.String(), "cli-agent") {
+		t.Fatalf("expected cli-agent in list output: %s", buf.String())
+	}
+
+	buf.Reset()
+	if err := runPluginCLI([]string{"doctor", "--data-dir", dataDir}, "dev", &buf); err != nil {
+		t.Fatalf("doctor failed: %v", err)
+	}
+	if !strings.Contains(buf.String(), "Installed: 1") {
+		t.Fatalf("unexpected doctor output: %s", buf.String())
+	}
+
+	// Disable & uninstall succeed.
+	buf.Reset()
+	if err := runPluginCLI([]string{"disable", "--data-dir", dataDir, "cli-agent"}, "dev", &buf); err != nil {
+		t.Fatalf("disable failed: %v", err)
+	}
+	buf.Reset()
+	if err := runPluginCLI([]string{"uninstall", "--data-dir", dataDir, "--purge-kv", "cli-agent"}, "dev", &buf); err != nil {
+		t.Fatalf("uninstall failed: %v", err)
+	}
+}
+
+func TestBackgroundWorkerReloadsPluginAgentIntoRegistry(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+
+	// Process A (Desktop) installs an acp_spec agent plugin into the shared SQLite WAL plugins.db.
+	desktopPM, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: dataDir,
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("desktop NewManager: %v", err)
+	}
+	defer desktopPM.Close(ctx)
+
+	// Process B (macOS BackgroundWorker) starts with its own ProviderRegistry before the plugin is installed.
+	bgReg := agent.NewDefaultRegistry()
+	bgPM, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: dataDir,
+		Role:    plugin.RoleBackgroundWorker,
+	})
+	if err != nil {
+		t.Fatalf("bg NewManager: %v", err)
+	}
+	defer bgPM.Close(ctx)
+	bgPM.BindProviderRegistry(bgReg)
+	if err := bgPM.Start(ctx); err != nil {
+		t.Fatalf("bg Start: %v", err)
+	}
+
+	runs := newDesktopRuns(filepath.Join(t.TempDir(), "runs"), agent.NewExecRunnerWithRegistry(bgReg))
+	runs.plugins = bgPM
+	defer runs.close()
+
+	if _, ok := bgReg.Get("test-acp"); ok {
+		t.Fatalf("did not expect test-acp before install")
+	}
+
+	// Desktop installs plugin -> BackgroundWorker receives POST /plugins/reload -> provider appears in bgReg.
+	raw := buildTestACPMCPKG(t, "bg-test-acp", "1.0.0")
+	if _, err := desktopPM.InstallFromArchive(ctx, bytes.NewReader(raw), pluginhost.InstallOptions{Enable: true}); err != nil {
+		t.Fatalf("desktop InstallFromArchive: %v", err)
+	}
+
+	reloadRec := httptest.NewRecorder()
+	runs.ServeHTTP(reloadRec, httptest.NewRequest(http.MethodPost, "/plugins/reload", nil))
+	if reloadRec.Code != http.StatusNoContent {
+		t.Fatalf("POST /plugins/reload status = %d body=%s", reloadRec.Code, reloadRec.Body.String())
+	}
+
+	if prov, ok := bgReg.Get("test-acp"); !ok || prov.Descriptor().PluginID != "bg-test-acp" {
+		t.Fatalf("expected test-acp in background worker ProviderRegistry after reload, got %v, %v", prov, ok)
+	}
+}

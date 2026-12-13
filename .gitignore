@@ -1,0 +1,26 @@
+# OS & editor junk
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Build & test artifacts
+/mycode
+/bin/
+/build/
+/dist/
+/.cache/
+mobile/ios/build/
+DerivedData/
+*.xcarchive
+*.exe
+*.syso
+*.test
+*.out
+coverage.txt
+
+# Local git worktrees & environment
+.worktree/
+.worktrees/
+.env
+.env.local

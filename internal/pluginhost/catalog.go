@@ -1,0 +1,182 @@
+package pluginhost
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"mycode/internal/contract/plugin"
+	"mycode/internal/pluginhost/signing"
+)
+
+const maxCatalogIndexBytes int64 = 4 << 20
+
+var (
+	ErrCatalogEntryNotFound = errors.New("pluginhost: catalog entry not found")
+	ErrArchiveDigestMismatch = errors.New("pluginhost: downloaded archive sha256 mismatch")
+)
+
+// CatalogIndex is the signed/checksummed JSON index format served by MyCode's
+// official GitHub Releases plugin pipeline (catalog.json).
+type CatalogIndex struct {
+	SchemaVersion int                   `json:"schema_version"`
+	GeneratedAt   string                `json:"generated_at"`
+	Plugins       []plugin.CatalogEntry `json:"plugins"`
+}
+
+func (m *Manager) catalogHTTPClient() *http.Client {
+	if m != nil && m.cfg.HTTPClient != nil {
+		return m.cfg.HTTPClient
+	}
+	return &http.Client{Timeout: 15 * time.Second}
+}
+
+// ListCatalog merges local .mcpkg files from CatalogDirs / <DataDir>/catalog
+// with entries from the configured remote CatalogIndexURL (when set and reachable).
+func (m *Manager) ListCatalog(ctx context.Context) ([]plugin.CatalogEntry, error) {
+	dirs := append([]string(nil), m.cfg.CatalogDirs...)
+	dirs = append(dirs, filepath.Join(m.dataDir, "catalog"))
+
+	seen := map[string]bool{}
+	out := make([]plugin.CatalogEntry, 0)
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, de := range entries {
+			if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".mcpkg") {
+				continue
+			}
+			full := filepath.Join(dir, de.Name())
+			item, err := m.InspectArchiveFile(full)
+			if err != nil || seen[item.Manifest.ID] {
+				continue
+			}
+			seen[item.Manifest.ID] = true
+			out = append(out, *item)
+		}
+	}
+
+	if idxURL := strings.TrimSpace(m.cfg.CatalogIndexURL); idxURL != "" {
+		if remoteEntries, err := m.fetchRemoteCatalog(ctx, idxURL); err == nil {
+			for _, item := range remoteEntries {
+				if item.Manifest.ID == "" || seen[item.Manifest.ID] {
+					continue
+				}
+				seen[item.Manifest.ID] = true
+				out = append(out, item)
+			}
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].Manifest.ID < out[j].Manifest.ID })
+	return out, nil
+}
+
+func (m *Manager) fetchRemoteCatalog(ctx context.Context, indexURL string) ([]plugin.CatalogEntry, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, indexURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := m.catalogHTTPClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("pluginhost: catalog index HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogIndexBytes))
+	if err != nil {
+		return nil, err
+	}
+	var idx CatalogIndex
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		return nil, fmt.Errorf("pluginhost: decode catalog index: %w", err)
+	}
+	out := make([]plugin.CatalogEntry, 0, len(idx.Plugins))
+	for _, entry := range idx.Plugins {
+		if err := plugin.ValidateManifest(entry.Manifest); err != nil {
+			continue
+		}
+		entry.Verified = signing.VerifyManifest(entry.Manifest, m.trustedKeys...) == nil
+		if entry.Source == "" {
+			entry.Source = "official"
+		}
+		if inst, err := m.Get(ctx, entry.Manifest.ID); err == nil {
+			entry.Installed = true
+			entry.InstalledVer = inst.CurrentVersion
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// InstallFromCatalog locates pluginID in the merged local/remote catalog,
+// verifies SHA-256 checksum on remote downloads, and installs via InstallFromArchive.
+func (m *Manager) InstallFromCatalog(ctx context.Context, pluginID string, opts InstallOptions) (*plugin.InstalledPlugin, error) {
+	entries, err := m.ListCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var target *plugin.CatalogEntry
+	for i := range entries {
+		if entries[i].Manifest.ID == pluginID {
+			target = &entries[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, fmt.Errorf("%w: %s", ErrCatalogEntryNotFound, pluginID)
+	}
+	if opts.Source == "" {
+		opts.Source = target.Source
+	}
+	if target.LocalPath != "" {
+		return m.InstallFromFile(ctx, target.LocalPath, opts)
+	}
+	if strings.TrimSpace(target.DownloadURL) == "" {
+		return nil, fmt.Errorf("%w: %s has neither local_path nor download_url", ErrCatalogEntryNotFound, pluginID)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.DownloadURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := m.catalogHTTPClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: download %s: %w", pluginID, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("pluginhost: download %s HTTP %d", pluginID, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, signing.MaxArchiveBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: read download %s: %w", pluginID, err)
+	}
+	if int64(len(data)) > signing.MaxArchiveBytes {
+		return nil, signing.ErrArchiveTooLarge
+	}
+	if expected := strings.ToLower(strings.TrimSpace(target.ArchiveSHA256)); expected != "" {
+		sum := sha256.Sum256(data)
+		actual := hex.EncodeToString(sum[:])
+		if actual != expected {
+			return nil, fmt.Errorf("%w: expected %s got %s", ErrArchiveDigestMismatch, expected, actual)
+		}
+	}
+	return m.InstallFromArchive(ctx, bytes.NewReader(data), opts)
+}

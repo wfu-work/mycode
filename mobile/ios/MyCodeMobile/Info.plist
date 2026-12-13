@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>MyCode</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描桌面端 MyCode 的二维码，通过局域网或 Tailscale 配对。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于在局域网内直连同一 Wi-Fi 下的 MyCode 宿主机。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- MyCode talks to the user's own desktop host over plain HTTP on raw IPs
+		     (LAN 192.168.x.x / Tailscale 100.x.y.z). Recent iOS no longer exempts
+		     IP literals under NSAllowsLocalNetworking, so arbitrary loads are
+		     required. Do NOT re-add NSAllowsLocalNetworking here: when present,
+		     iOS ignores NSAllowsArbitraryLoads and blocks HTTP again. -->
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>执行高风险命令审批前使用 Face ID 确认操作。</string>
+	<!-- Only Apple-provided TLS (URLSession HTTPS) is used, which is exempt from
+	     export documentation; declaring it skips the per-build compliance prompt
+	     in App Store Connect / TestFlight. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string></string>
+	</dict>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.xiaoxi.mycode</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mycode</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

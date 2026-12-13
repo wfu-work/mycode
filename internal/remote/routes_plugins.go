@@ -1,0 +1,261 @@
+package remote
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"mycode/internal/contract/plugin"
+	"mycode/internal/pluginhost"
+)
+
+// pluginBackend is an optional extension of WorkspaceBackend exposed by hosts
+// running an embedded PluginHost (both `mycode serve` and Desktop).
+type pluginBackend interface {
+	Plugins() *pluginhost.Manager
+}
+
+func (s *Server) pluginManager() *pluginhost.Manager {
+	if pb, ok := s.engine.(pluginBackend); ok {
+		return pb.Plugins()
+	}
+	return nil
+}
+
+func (s *Server) registerPluginRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/plugins", s.requireAuth(s.handleListPlugins))
+	mux.HandleFunc("GET /api/v1/plugins/catalog", s.requireAuth(s.handlePluginCatalog))
+	mux.HandleFunc("POST /api/v1/plugins/install", s.requireAuth(s.handleInstallPlugin))
+	mux.HandleFunc("POST /api/v1/plugins/safe-mode", s.requireAuth(s.handleSetSafeMode))
+	mux.HandleFunc("POST /api/v1/plugins/{id}/enabled", s.requireAuth(s.handleSetPluginEnabled))
+	mux.HandleFunc("PUT /api/v1/plugins/{id}/config", s.requireAuth(s.handleUpdatePluginConfig))
+	mux.HandleFunc("POST /api/v1/plugins/{id}/rollback", s.requireAuth(s.handleRollbackPlugin))
+	mux.HandleFunc("DELETE /api/v1/plugins/{id}", s.requireAuth(s.handleUninstallPlugin))
+	mux.HandleFunc("GET /api/v1/plugins/{id}/logs", s.requireAuth(s.handlePluginLogs))
+}
+
+func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"safe_mode": false,
+			"role":      "",
+			"plugins":   []plugin.InstalledPlugin{},
+		})
+		return
+	}
+	list, err := pm.List(r.Context())
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"safe_mode": pm.SafeMode(),
+		"role":      pm.Role(),
+		"plugins":   list,
+	})
+}
+
+func (s *Server) handlePluginCatalog(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"entries": []plugin.CatalogEntry{}})
+		return
+	}
+	entries, err := pm.ListCatalog(r.Context())
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
+func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	var body struct {
+		Source             string              `json:"source,omitempty"`
+		LocalPath          string              `json:"local_path,omitempty"`
+		ArchiveBase64      string              `json:"archive_base64,omitempty"`
+		GrantedPermissions []plugin.Permission `json:"granted_permissions,omitempty"`
+		Enable             bool                `json:"enable"`
+		ConfigPlain        map[string]any      `json:"config_plain,omitempty"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	opts := pluginhost.InstallOptions{
+		Source:             body.Source,
+		GrantedPermissions: body.GrantedPermissions,
+		HasGrantedOverride: len(body.GrantedPermissions) > 0,
+		Enable:             body.Enable,
+		ConfigPlain:        body.ConfigPlain,
+	}
+
+	var (
+		inst *plugin.InstalledPlugin
+		err  error
+	)
+	switch {
+	case strings.TrimSpace(body.ArchiveBase64) != "":
+		raw, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(body.ArchiveBase64))
+		if derr != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid archive_base64")
+			return
+		}
+		inst, err = pm.InstallFromArchive(r.Context(), bytes.NewReader(raw), opts)
+	case strings.TrimSpace(body.LocalPath) != "":
+		inst, err = pm.InstallFromFile(r.Context(), strings.TrimSpace(body.LocalPath), opts)
+	default:
+		writeJSONError(w, http.StatusBadRequest, "local_path or archive_base64 is required")
+		return
+	}
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	s.publishPluginsChanged()
+	writeJSON(w, http.StatusCreated, inst)
+}
+
+func (s *Server) handleSetPluginEnabled(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	id := r.PathValue("id")
+	if err := pm.SetEnabled(r.Context(), id, body.Enabled); err != nil {
+		writePluginError(w, err)
+		return
+	}
+	s.publishPluginsChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "enabled": body.Enabled})
+}
+
+func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	var body struct {
+		Config map[string]any `json:"config"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	id := r.PathValue("id")
+	if err := pm.UpdateConfig(r.Context(), id, body.Config); err != nil {
+		writePluginError(w, err)
+		return
+	}
+	s.publishPluginsChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "saved": true})
+}
+
+func (s *Server) handleRollbackPlugin(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	id := r.PathValue("id")
+	rolled, err := pm.Rollback(r.Context(), id)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	s.publishPluginsChanged()
+	writeJSON(w, http.StatusOK, rolled)
+}
+
+func (s *Server) handleUninstallPlugin(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	id := r.PathValue("id")
+	purgeKV := r.URL.Query().Get("purge_kv") == "1" || strings.EqualFold(r.URL.Query().Get("purge_kv"), "true")
+	if err := pm.Uninstall(r.Context(), id, purgeKV); err != nil {
+		writePluginError(w, err)
+		return
+	}
+	s.publishPluginsChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "uninstalled": true})
+}
+
+func (s *Server) handlePluginLogs(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"entries": []plugin.LogEntry{}})
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 {
+		limit = 200
+	}
+	entries := pm.Logs(r.PathValue("id"), limit)
+	if entries == nil {
+		entries = []plugin.LogEntry{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
+func (s *Server) handleSetSafeMode(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := pm.SetSafeMode(r.Context(), body.Enabled); err != nil {
+		writePluginError(w, err)
+		return
+	}
+	s.publishPluginsChanged()
+	writeJSON(w, http.StatusOK, map[string]any{"safe_mode": pm.SafeMode()})
+}
+
+func (s *Server) publishPluginsChanged() {
+	if s.engine != nil && s.engine.Bus() != nil {
+		s.engine.Bus().Publish("plugins.changed", map[string]any{"ok": true})
+	}
+}
+
+func writePluginError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, plugin.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, plugin.ErrPermissionDenied):
+		writeJSONError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, plugin.ErrInvalidInput), errors.Is(err, pluginhost.ErrSignatureRequired), errors.Is(err, pluginhost.ErrNoPreviousVersion):
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, plugin.ErrConflict), errors.Is(err, pluginhost.ErrPluginAlreadyExist):
+		writeJSONError(w, http.StatusConflict, err.Error())
+	default:
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+	}
+}

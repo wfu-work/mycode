@@ -1,0 +1,855 @@
+package mycodeui
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"mycode/internal/agent"
+	"mycode/internal/config"
+
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+// Provider identifies the underlying local CLI coding agent attached to a worktree.
+type Provider string
+
+const (
+	ProviderClaude      Provider = "claude"
+	ProviderCodex       Provider = "codex"
+	ProviderAntigravity Provider = "antigravity"
+	ProviderOpenCode    Provider = "opencode"
+	ProviderHermes      Provider = "hermes"
+	ProviderZCode       Provider = "zcode"
+	ProviderPi          Provider = "pi"
+	ProviderGrok        Provider = Provider(agent.ProviderGrok)
+	ProviderMiMoCode    Provider = Provider(agent.ProviderMiMoCode)
+	ProviderKimi        Provider = Provider(agent.ProviderKimi)
+	ProviderDSH         Provider = Provider(agent.ProviderDSH)
+	ProviderDroid       Provider = Provider(agent.ProviderDroid)
+	ProviderOhMyPi      Provider = Provider(agent.ProviderOhMyPi)
+	ProviderCodeBuddy   Provider = Provider(agent.ProviderCodeBuddy)
+	ProviderCursor      Provider = Provider(agent.ProviderCursor)
+	ProviderCopilot     Provider = Provider(agent.ProviderCopilot)
+	ProviderQwen        Provider = Provider(agent.ProviderQwen)
+	ProviderKiro        Provider = Provider(agent.ProviderKiro)
+	ProviderCline       Provider = Provider(agent.ProviderCline)
+)
+
+type modelOption struct {
+	Provider Provider
+	PluginID string
+	BuiltIn  bool
+	Core     bool
+	Name     string
+	Label    string
+	CLI      string
+	DescKey  string
+	DescText string
+}
+
+var availableModels = []modelOption{
+	{Provider: ProviderClaude, Name: "Claude", Label: "Claude Code", CLI: "claude", DescKey: "onboarding.agentClaudeDesc"},
+	{Provider: ProviderCodex, Name: "Codex", Label: "Codex CLI", CLI: "codex", DescKey: "onboarding.agentCodexDesc"},
+	{Provider: ProviderAntigravity, Name: "Antigravity", Label: "Antigravity", CLI: "agy", DescKey: "onboarding.agentAntigravityDesc"},
+	{Provider: ProviderOpenCode, Name: "OpenCode", Label: "OpenCode", CLI: "opencode", DescKey: "onboarding.agentOpenCodeDesc"},
+	{Provider: ProviderHermes, Name: "Hermes", Label: "Hermes", CLI: "hermes", DescKey: "onboarding.agentHermesDesc"},
+	{Provider: ProviderZCode, Name: "ZCode", Label: "ZCode", CLI: "zcode", DescKey: "onboarding.agentZCodeDesc"},
+	{Provider: ProviderPi, Name: "Pi", Label: "Pi", CLI: "pi", DescKey: "onboarding.agentPiDesc"},
+	{Provider: ProviderGrok, Name: "Grok Build", Label: "Grok Build", CLI: "grok", DescKey: "onboarding.agentGrokDesc"},
+	{Provider: ProviderMiMoCode, Name: "MiMo Code", Label: "MiMo Code", CLI: "mimo", DescKey: "onboarding.agentMiMoCodeDesc"},
+	{Provider: ProviderKimi, Name: "Kimi", Label: "Kimi Code", CLI: "kimi", DescKey: "onboarding.agentKimiDesc"},
+	{Provider: ProviderDSH, Name: "DSH", Label: "DeepSeek Harness", CLI: "dsh", DescKey: "onboarding.agentDSHDesc"},
+	{Provider: ProviderDroid, Name: "Droid", Label: "Factory Droid", CLI: "droid", DescKey: "onboarding.agentDroidDesc"},
+	{Provider: ProviderOhMyPi, Name: "Oh My Pi", Label: "Oh My Pi", CLI: "omp", DescKey: "onboarding.agentOhMyPiDesc"},
+	{Provider: ProviderCodeBuddy, Name: "CodeBuddy", Label: "CodeBuddy", CLI: "codebuddy", DescKey: "onboarding.agentCodeBuddyDesc"},
+	{Provider: ProviderCursor, Name: "Cursor Agent", Label: "Cursor Agent", CLI: "cursor-agent", DescKey: "onboarding.agentCursorDesc"},
+	{Provider: ProviderCopilot, Name: "GitHub Copilot CLI", Label: "GitHub Copilot CLI", CLI: agent.BinaryName(agent.ProviderCopilot), DescKey: "onboarding.agentCopilotDesc"},
+	{Provider: ProviderQwen, Name: "Qwen Code", Label: "Qwen Code", CLI: agent.BinaryName(agent.ProviderQwen), DescKey: "onboarding.agentQwenDesc"},
+	{Provider: ProviderKiro, Name: "Kiro", Label: "Kiro", CLI: agent.BinaryName(agent.ProviderKiro), DescKey: "onboarding.agentKiroDesc"},
+	{Provider: ProviderCline, Name: "Cline", Label: "Cline", CLI: agent.BinaryName(agent.ProviderCline), DescKey: "onboarding.agentClineDesc"},
+}
+
+// ThreadStatus summarizes the live state of an agent running in a worktree.
+type ThreadStatus int
+
+const (
+	StatusRunning ThreadStatus = iota
+	StatusWaiting
+	StatusReady
+)
+
+// Repo represents a registered local Git repository, multi-repo parent folder,
+// or plain non-Git directory.
+type Repo struct {
+	ID         string
+	Name       string
+	Path       string
+	BaseBranch string
+	Branches   []string
+	NonGit     bool     // True when Path is not itself a Git repository
+	SubRepos   []string // Slash-separated relative paths of child Git repos when NonGit is true
+	RemoteHost string
+	RemoteSlug string
+	AvatarPath string
+	IsDemo     bool
+}
+
+func (r Repo) isGitRepo() bool {
+	return !r.NonGit
+}
+
+func (r Repo) isMultiRepo() bool {
+	return r.NonGit && len(r.SubRepos) > 0
+}
+
+// DiffFile holds both a fit-content DiffState for inline chat review and a
+// full-height DiffState for the right-hand inspector so scrolling and layout
+// modes stay independent.
+type DiffFile struct {
+	snapshot    *diffSnapshot
+	Name        string
+	Path        string
+	ChangeKind  string // "A", "M", "D"
+	Added       int
+	Deleted     int
+	InlineDiff  *editor.DiffState
+	PanelDiff   *editor.DiffState
+	previewLine int // 1-based source line referenced by a file link
+}
+
+func newDiffFile(name, path, kind, oldText, newText string) *DiffFile {
+	oldBuf := editor.NewBuffer(oldText)
+	newBuf := editor.NewBuffer(newText)
+	lang := editor.LanguageForText(name, newText)
+	if lang != nil {
+		oldBuf.SetLanguage(lang)
+		newBuf.SetLanguage(lang)
+	}
+
+	inline := &editor.DiffState{
+		Old:        oldBuf,
+		New:        newBuf,
+		Layout:     editor.DiffUnified,
+		Inline:     editor.DiffInlineWordAlt,
+		Indicators: editor.DiffClassic,
+		Wrap:       true,
+	}
+	panel := &editor.DiffState{
+		Old:           oldBuf,
+		New:           newBuf,
+		Layout:        editor.DiffUnified,
+		Inline:        editor.DiffInlineWordAlt,
+		Indicators:    editor.DiffClassic,
+		LineSelection: true,
+		Wrap:          true,
+	}
+	// DiffState.Stats subscribes to the UI signal graph. DiffPatch uses
+	// the same line comparison without touching UI state on a worker.
+	var added, deleted int
+	for _, h := range editor.DiffPatch(path, path, oldBuf.String(), newBuf.String()).Hunks {
+		for _, line := range h.Lines {
+			switch line[0] {
+			case '+':
+				added++
+			case '-':
+				deleted++
+			}
+		}
+	}
+	return &DiffFile{
+		Name:       name,
+		Path:       path,
+		ChangeKind: kind,
+		Added:      added,
+		Deleted:    deleted,
+		InlineDiff: inline,
+		PanelDiff:  panel,
+	}
+}
+
+// newPreviewFile creates a read-only full-file DiffFile for inspecting an
+// unchanged file inside the right-hand panel without adding it to Thread.Files
+// (keeping Diff counts, sidebar stats, and Commit dialogs accurate).
+func newPreviewFile(name, path, content string) *DiffFile {
+	oldBuf := editor.NewBuffer(content)
+	newBuf := editor.NewBuffer(content)
+	lang := editor.LanguageForText(name, content)
+	if lang != nil {
+		oldBuf.SetLanguage(lang)
+		newBuf.SetLanguage(lang)
+	}
+	panel := &editor.DiffState{
+		Old:             oldBuf,
+		New:             newBuf,
+		Layout:          editor.DiffUnified,
+		Inline:          editor.DiffInlineWordAlt,
+		Indicators:      editor.DiffClassic,
+		LineSelection:   true,
+		Wrap:            true,
+		ExpandUnchanged: true,
+	}
+	return &DiffFile{
+		Name:      name,
+		Path:      path,
+		PanelDiff: panel,
+	}
+}
+
+// ReasoningBlock mirrors Arc UI's collapsible thinking block inside a chat turn.
+type ReasoningBlock struct {
+	ID       string
+	Duration string
+	Steps    []string
+	Open     bool
+}
+
+// ToolCallItem is one tool execution row inside a grouped ToolCallGroup.
+type ToolCallItem struct {
+	ID       string
+	ParentID string
+	Kind     string           // "reasoning", "file", "edit", "delete", "search", "find", "command", "web", "subagent", "plan", "mcp", "status"
+	Action   agent.ToolAction // Canonical semantic action ("read", "edit", "write", "search", "command", etc.)
+	Target   string           // Clean primary subject (path, pattern · scope, unwrapped command, URL, role, etc.)
+	Summary  string           // Optional human-readable intent (e.g. Bash description / run_command toolSummary)
+	Label    string
+	HookName string
+	Meta     string
+	Approval string // "", "approved", "denied"
+	Running  bool
+	Failed   bool
+	Detail   string
+	Images   []string
+	ExitCode *int
+	Open     bool
+	command  string
+
+	fullOutput string
+	textOffset int    // Byte offset in the turn's text where the activity first appeared.
+	afterBlock string // Text position anchor, including for activities without a provider block.
+	blockID    string // Provider content order, when supplied.
+	groupOpen  *bool  // Nil uses the group's default for the current turn state.
+
+	workerText    string
+	hookGroupOpen bool
+}
+
+// PlanStep is one item in a turn's live task / plan checklist.
+type PlanStep struct {
+	Title  string
+	Status string // "pending", "in_progress", "done", "failed", "skipped"
+}
+
+// MessageUsage stores token accounting and optional USD cost for an assistant turn.
+type MessageUsage struct {
+	InputTokens    int
+	OutputTokens   int
+	CachedTokens   int
+	ThinkingTokens int
+	TotalTokens    int
+	ContextUsed    int
+	ContextWindow  int
+	CostUSD        float64
+}
+
+// PRBadge summarizes a newly created pull request detected from a turn's tool output.
+type PRBadge struct {
+	Repo   string
+	Number string
+	Title  string
+	URL    string
+}
+
+// ToolCallGroup mirrors Arc UI's grouped collapsible Tool call card.
+type ToolCallGroup struct {
+	ID    string
+	Label string
+	Open  bool
+	Items []*ToolCallItem
+}
+
+// InlineDiffBlock attaches a compact changed-files summary card directly to an
+// assistant turn. Files stores a self-contained snapshot of that turn's edits
+// so the card remains visible even after commits or app restarts.
+type InlineDiffBlock struct {
+	Active    int
+	Paths     []string
+	Files     []*DiffFile
+	Collapsed bool
+
+	// listScroll keeps per-pane scroll positions across layout reparenting (e.g.,
+	// toggling the right Diff drawer) without sharing one ScrollState across split panes.
+	listScroll map[string]*ui.ScrollState
+}
+
+func (b *InlineDiffBlock) scrollState(paneID string) *ui.ScrollState {
+	if b.listScroll == nil {
+		b.listScroll = make(map[string]*ui.ScrollState)
+	}
+	if st := b.listScroll[paneID]; st != nil {
+		return st
+	}
+	st := ui.NewScrollState()
+	b.listScroll[paneID] = st
+	return st
+}
+
+// ApprovalState tracks whether an inline permission gate is still pending.
+type ApprovalState int
+
+const (
+	ApprovalPending ApprovalState = iota
+	ApprovalApproved
+	ApprovalDenied
+	ApprovalCancelled
+)
+
+// ApprovalParam is a key-value entry in the muted inset block of an ApprovalCard.
+type ApprovalParam struct {
+	Key   string
+	Value string
+}
+
+// ApprovalCard embeds an interactive permission gate inline in chat.
+type ApprovalCard struct {
+	ID             string
+	HookApprovalID string
+	ToolID         string
+	Risk           string // "high", "medium", "low"
+	Headline       string
+	Note           string
+	Params         []ApprovalParam
+	Options        []agent.ApprovalDecision
+	State          ApprovalState
+}
+
+// Message is one user or assistant turn in a worktree conversation.
+type Message struct {
+	HandoffFrom        Provider
+	HandoffTo          Provider
+	autoHandoff        bool
+	handoff            *handoffInput
+	ID                 string
+	IsUser             bool
+	Text               string
+	Attachments        []Attachment
+	ThinkingLive       bool
+	WorkOpen           bool   // Expands the outer "Worked for Xs" work-log section after completion
+	WorkLiveCollapsed  bool   // Tracks explicit user collapse while ThinkingLive is true without mutating post-turn default
+	WorkDuration       string // Elapsed duration displayed in the work-log header
+	Reasoning          *ReasoningBlock
+	Tools              *ToolCallGroup
+	retry              *ToolCallItem
+	retryNeedsResult   bool
+	PlanSteps          []PlanStep
+	PlanOpen           bool
+	Questions          *QuestionCardState
+	LiveQuestions      []*QuestionCardState
+	Usage              *MessageUsage
+	Suggestions        []string
+	InlineDiff         *InlineDiffBlock
+	CreatedPR          *PRBadge
+	CI                 []config.SavedCI
+	Approvals          []*ApprovalCard
+	activityComplete   bool
+	outcome            agent.TurnOutcome
+	lastError          string
+	backgroundRun      *config.SavedAgentRun
+	textStream         agent.TextStream
+	timelineRecorded   bool
+	textBlocks         agent.TextBlocks
+	mdDisplayIn        string // Cached raw display text used to avoid re-parsing Markdown link rewrites every frame
+	mdDisplayWorktree  string
+	mdDisplayStreaming bool
+	mdDisplayOut       string
+
+	textSig     *ui.Signal[string]
+	doneSig     *ui.Signal[bool]
+	activityRev *ui.Signal[int]
+}
+
+func (m *Message) ensureTextSig() *ui.Signal[string] {
+	if m.textSig == nil {
+		m.textSig = ui.NewSignal(m.Text)
+	}
+	return m.textSig
+}
+
+func (m *Message) ensureDoneSig() *ui.Signal[bool] {
+	if m.doneSig == nil {
+		m.doneSig = ui.NewSignal(!m.ThinkingLive)
+	}
+	return m.doneSig
+}
+
+func (m *Message) syncSignals() {
+	if m.textSig != nil && m.textSig.Peek() != m.Text {
+		m.textSig.Set(m.Text)
+	}
+	done := !m.ThinkingLive
+	if m.doneSig != nil && m.doneSig.Peek() != done {
+		m.doneSig.Set(done)
+	}
+}
+
+func (m *Message) formatDisplayMarkdown(raw, worktreePath string, streaming bool) string {
+	if m == nil {
+		return formatMarkdownLinks(raw, worktreePath, streaming)
+	}
+	if m.mdDisplayIn == raw && m.mdDisplayWorktree == worktreePath && m.mdDisplayStreaming == streaming && (raw == "" || m.mdDisplayOut != "") {
+		return m.mdDisplayOut
+	}
+	m.mdDisplayIn = raw
+	m.mdDisplayWorktree = worktreePath
+	m.mdDisplayStreaming = streaming
+	m.mdDisplayOut = formatMarkdownLinks(raw, worktreePath, streaming)
+	return m.mdDisplayOut
+}
+
+// QueuedMessage is a pending user prompt waiting to execute once the active
+// agent turn finishes, or ready to interrupt/steer immediately.
+type QueuedMessage struct {
+	handoff        *handoffInput
+	ID             string
+	Text           string
+	QuotedRefs     []string
+	Attachments    []Attachment
+	PermissionMode agent.PermissionMode
+	asyncAnswer    *QuestionCardState
+}
+
+// WorkspaceMode identifies where a Thread runs on disk.
+type WorkspaceMode string
+
+const (
+	// WorkspaceWorktree runs in an isolated linked Git worktree (default when empty).
+	WorkspaceWorktree WorkspaceMode = "worktree"
+	// WorkspaceMainRepo runs directly inside the registered repository's main checkout.
+	WorkspaceMainRepo WorkspaceMode = "main"
+	// WorkspaceQuick is a lightweight standalone conversation without a repo or worktree.
+	WorkspaceQuick WorkspaceMode = "quick"
+)
+
+// Thread maps an agent conversation (and optional native terminal) to either an
+// isolated Git worktree, a repository's main directory, or a lightweight quick chat.
+type Thread struct {
+	HandoffSource     string
+	HandoffGoal       string
+	cacheGeneration   string
+	Unread            bool
+	manualUnread      bool // Runtime-only: true when explicitly marked unread by the user.
+	ID                string
+	RepoID            string
+	Title             string
+	CustomTitle       string
+	Branch            string
+	BaseBranch        string
+	WorktreePath      string
+	Workspace         WorkspaceMode
+	Provider          Provider
+	ModelID           string
+	Effort            string
+	ServiceTier       string
+	ServiceTiers      []agent.ServiceTier
+	CurrentTier       string
+	ModelLabel        string
+	SessionID         string
+	ForkPending       bool // Next turn forks SessionID into a new child session
+	Mode              agent.PermissionMode
+	SessionMode       agent.PermissionMode
+	ContextWindowID   string
+	ContextOptions    *agent.ContextWindowConfig
+	AvailableCommands []agent.SlashCommand
+	goal              *agent.Goal
+	goalAt            time.Time
+	pendingGoal       string
+	goalRev           *ui.Signal[int]
+	resumeOnQuota     bool
+	goalUnsupported   bool
+	goalFallback      string
+	ContextUsed       int
+	ContextWindow     int
+	Status            ThreadStatus
+	Elapsed           string
+	StartedAt         time.Time
+	Pinned            bool
+	IsDemo            bool
+	WorktreeCreating  bool // True while git worktree add is still running on disk
+	Files             []*DiffFile
+	diffScroll        *ui.ScrollState
+	ReviewNotes       []config.SavedReviewNote
+	Messages          []*Message
+	Queue             []QueuedMessage
+	TerminalLogs      []string
+	Term              *terminal.Terminal
+	TermErr           string
+	AgentTerm         *terminal.Terminal
+	cancelTUIStart    context.CancelFunc
+	sessionRelease    <-chan struct{} // A stopped chat or closing PTY may still be writing the session.
+	agentTermToken    string
+	AgentTermCmd      string
+	AgentTermErr      string
+	RunHandle         *agent.RunHandle
+	runningMessage    *Message
+	tasks             []agent.BackgroundTask
+	statusSig         *ui.Signal[ThreadStatus]
+	turnRev           *ui.Signal[int]
+	filesRev          *ui.Signal[int]
+	sessionRev        *ui.Signal[int]
+	outputRev         *ui.Signal[int]
+	terminalRev       *ui.Signal[int]
+	background        *backgroundRun
+	savedMsgFP        string // Last persisted message fingerprint to skip unchanged per-thread disk writes
+}
+
+func (t *Thread) workspaceMode() WorkspaceMode {
+	if t == nil {
+		return WorkspaceWorktree
+	}
+	switch t.Workspace {
+	case WorkspaceMainRepo, WorkspaceQuick, WorkspaceWorktree:
+		return t.Workspace
+	default:
+		if t.RepoID == "" && strings.TrimSpace(t.WorktreePath) == "" {
+			return WorkspaceQuick
+		}
+		return WorkspaceWorktree
+	}
+}
+
+func (t *Thread) isWorktree() bool {
+	return t.workspaceMode() == WorkspaceWorktree
+}
+
+func (t *Thread) isMainRepo() bool {
+	return t.workspaceMode() == WorkspaceMainRepo
+}
+
+func (t *Thread) isQuickChat() bool {
+	return t.workspaceMode() == WorkspaceQuick
+}
+
+func (t *Thread) hasWorkspaceDir() bool {
+	return t != nil && !t.isQuickChat() && strings.TrimSpace(t.WorktreePath) != ""
+}
+
+func (t *Thread) hasGitRepo() bool {
+	return t.hasWorkspaceDir()
+}
+
+func (t *Thread) diffStats() (added, deleted int) {
+	for _, f := range t.Files {
+		added += f.Added
+		deleted += f.Deleted
+	}
+	return added, deleted
+}
+
+// Keep the latest agent title underneath the user's name so clearing it restores automatic updates.
+func (t *Thread) displayTitle() string {
+	if t.CustomTitle != "" {
+		return t.CustomTitle
+	}
+	return t.Title
+}
+
+func shortBranchName(branch string) string {
+	for _, prefix := range []string{"feat/", "fix/", "chore/", "task/"} {
+		if strings.HasPrefix(branch, prefix) {
+			return strings.TrimPrefix(branch, prefix)
+		}
+	}
+	return branch
+}
+
+func (t *Thread) shortBranch() string {
+	return shortBranchName(t.Branch)
+}
+
+func seedData() ([]Repo, []*Thread) {
+	repos := []Repo{
+		{ID: "repo-1", Name: "acme/api-server", Path: "~/code/api-server", BaseBranch: "main", Branches: []string{"main", "develop"}, IsDemo: true},
+		{ID: "repo-2", Name: "acme/web-console", Path: "~/code/web-console", BaseBranch: "main", Branches: []string{"main", "release/v2"}, IsDemo: true},
+	}
+
+	rateLimitNew := strings.TrimLeft(`
+package middleware
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+const (
+	window = 60 * time.Second
+	limit  = 60
+)
+
+func RateLimit(store CounterStore) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key := "rate:" + apiKeyOrIP(r)
+			count, err := store.Incr(r.Context(), key, window)
+			if err != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			rem := max(0, limit-count)
+			w.Header().Set("RateLimit-Remaining", strconv.Itoa(rem))
+			if count <= limit {
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "too many requests", http.StatusTooManyRequests)
+		})
+	}
+}
+`, "\n")
+
+	routesOld := strings.TrimLeft(`
+package api
+
+import "net/http"
+
+func NewRouter() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/orders", handleOrders)
+	return mux
+}
+`, "\n")
+
+	routesNew := strings.TrimLeft(`
+package api
+
+import (
+	"net/http"
+
+	"acme/api-server/internal/middleware"
+)
+
+func NewRouter(store middleware.CounterStore) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/orders", handleOrders)
+	return middleware.RateLimit(store)(mux)
+}
+`, "\n")
+
+	jwtOld := strings.TrimLeft(`
+package auth
+
+import (
+	"context"
+	"sync"
+)
+
+type TokenManager struct {
+	store TokenStore
+	mu    sync.Mutex
+}
+
+func (m *TokenManager) Refresh(ctx context.Context, uid string) (Token, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.issueFresh(ctx, uid)
+}
+`, "\n")
+
+	jwtNew := strings.TrimLeft(`
+package auth
+
+import (
+	"context"
+
+	"golang.org/x/sync/singleflight"
+)
+
+type TokenManager struct {
+	store TokenStore
+	sf    singleflight.Group
+}
+
+func (m *TokenManager) Refresh(ctx context.Context, uid string) (Token, error) {
+	v, err, _ := m.sf.Do(uid, func() (any, error) {
+		if tok, ok := m.store.GetFresh(uid); ok {
+			return tok, nil
+		}
+		return m.issueFresh(ctx, uid)
+	})
+	if err != nil {
+		return Token{}, err
+	}
+	return v.(Token), nil
+}
+`, "\n")
+
+	tableOld := `<tr className="border-b border-zinc-800 hover:bg-zinc-900">
+  {row.cells.map(renderCell)}
+</tr>
+`
+	tableNew := `<tr className="border-b border-[var(--border-subtle)] hover:bg-[var(--surface-hover)]">
+  {row.cells.map(renderCell)}
+</tr>
+`
+
+	threads := []*Thread{
+		{
+			ID:           "th-1",
+			RepoID:       "repo-1",
+			Title:        "Add rate limiting to the public API",
+			Branch:       "feat/api-rate-limit",
+			BaseBranch:   "main",
+			WorktreePath: "~/code/api-server/.worktrees/api-rate-limit",
+			Provider:     ProviderClaude,
+			ModelLabel:   "Claude Sonnet 5.5",
+			Status:       StatusWaiting,
+			Elapsed:      "6m 40s",
+			IsDemo:       true,
+			Files: []*DiffFile{
+				newDiffFile("rate_limit.go", "internal/middleware/rate_limit.go", "A", "", rateLimitNew),
+				newDiffFile("routes.go", "internal/api/routes.go", "M", routesOld, routesNew),
+			},
+			Messages: []*Message{
+				{
+					ID:     "m-1",
+					IsUser: true,
+					Text:   "给公开 API 加上 Redis 固定窗口限流中间件，按 X-API-Key 每分钟限制 60 次请求，并在 routes.go 里统一挂载。",
+				},
+				{
+					ID: "m-2",
+					Reasoning: &ReasoningBlock{
+						ID:       "rs-1",
+						Duration: "4s",
+						Steps: []string{
+							"检查 `internal/api/routes.go`，确认所有 `/v1` 路由共用同一个 `ServeMux`，准备新增 `internal/middleware/rate_limit.go` 并使用固定 60 秒窗口计数与 `CounterStore` 接口以便无 Redis 单测。",
+						},
+					},
+					Text: "已经梳理完公开路由结构，我新建了固定窗口限流中间件 `internal/middleware/rate_limit.go` 并挂载到了 `NewRouter` 上。",
+					Tools: &ToolCallGroup{
+						ID:    "tg-1",
+						Label: "Used 4 tools",
+						Open:  true,
+						Items: []*ToolCallItem{
+							{ID: "tc-1", Kind: "file", Label: "Read internal/api/routes.go", Meta: "0.9s", Detail: "Showing lines 1-14 of 14\n1: package api\n2:\n3: import \"net/http\"\n4:\n5: func NewRouter() http.Handler {\n6: \tmux := http.NewServeMux()\n7: \tmux.HandleFunc(\"/v1/orders\", handleOrders)\n8: \treturn mux\n9: }"},
+							{ID: "tc-2", Kind: "search", Label: "Searched for rate limit middleware", Meta: "1.0s", Detail: "0 existing rate limit handlers found."},
+							{ID: "tc-3", Kind: "edit", Label: "Created internal/middleware/rate_limit.go", Meta: "1.2s", Detail: "Added 60 req/min CounterStore middleware."},
+							{ID: "tc-4", Kind: "edit", Label: "Edited internal/api/routes.go", Meta: "0.6s", Detail: "Wrapped mux with middleware.RateLimit(store)."},
+						},
+					},
+					InlineDiff: &InlineDiffBlock{},
+					Approvals: []*ApprovalCard{{
+						ID:       "ap-1",
+						Risk:     "high",
+						Headline: "Run go test ./internal/middleware/... -race",
+						Note:     "将在当前独立 Worktree 中执行限流中间件的竞态单元测试。",
+						Params: []ApprovalParam{
+							{Key: "Worktree", Value: "~/code/api-server/.worktrees/api-rate-limit"},
+							{Key: "Branch", Value: "feat/api-rate-limit"},
+							{Key: "Hook", Value: "PreToolUse · Bash"},
+						},
+						State: ApprovalPending,
+					}},
+				},
+			},
+			TerminalLogs: []string{
+				"[worktree] git worktree add -b feat/api-rate-limit .worktrees/api-rate-limit origin/main",
+				"[setup] linked .env -> .worktrees/api-rate-limit/.env (14ms)",
+				"$ claude --hook-url http://127.0.0.1:54912/hook/th-1",
+				"Waiting for tool approval: go test ./internal/middleware/... -race",
+			},
+		},
+		{
+			ID:           "th-2",
+			RepoID:       "repo-1",
+			Title:        "Fix concurrent JWT refresh race condition",
+			Branch:       "fix/jwt-refresh-lock",
+			BaseBranch:   "main",
+			WorktreePath: "~/code/api-server/.worktrees/jwt-refresh-lock",
+			Provider:     ProviderCodex,
+			ModelLabel:   "Codex · GPT-6.1",
+			Status:       StatusRunning,
+			Elapsed:      "1m 54s",
+			IsDemo:       true,
+			Files: []*DiffFile{
+				newDiffFile("token_manager.go", "internal/auth/token_manager.go", "M", jwtOld, jwtNew),
+			},
+			Messages: []*Message{
+				{
+					ID:     "m-21",
+					IsUser: true,
+					Text:   "并发刷新 JWT 时偶尔会触发旧 token 提前失效，用 singleflight 合并同一用户的并发刷新请求，并跑 -race 测试。",
+				},
+				{
+					ID:           "m-22",
+					ThinkingLive: true,
+					Text:         "正在将 `TokenManager` 的互斥锁替换为 `singleflight.Group`，并运行 16 并发协程的竞态测试。",
+					Tools: &ToolCallGroup{
+						ID:    "tg-2",
+						Label: "Using 2 tools",
+						Open:  true,
+						Items: []*ToolCallItem{
+							{ID: "tc-21", Kind: "edit", Label: "Edited internal/auth/token_manager.go", Meta: "1.4s", Detail: "Switched sync.Mutex to singleflight.Group."},
+							{ID: "tc-22", Kind: "search", Label: "Running go test ./internal/auth/... -race", Meta: "running", Running: true, Detail: "Checking concurrent refresh path under race detector."},
+						},
+					},
+				},
+			},
+			TerminalLogs: []string{
+				"[worktree] git worktree add -b fix/jwt-refresh-lock .worktrees/jwt-refresh-lock origin/main",
+				"$ codex --cwd .worktrees/jwt-refresh-lock",
+				"$ go test ./internal/auth/... -race",
+			},
+		},
+		{
+			ID:           "th-3",
+			RepoID:       "repo-2",
+			Title:        "Align DataTable hairlines to Arc foundation",
+			Branch:       "chore/table-hairlines",
+			BaseBranch:   "main",
+			WorktreePath: "~/code/web-console/.worktrees/table-hairlines",
+			Provider:     ProviderAntigravity,
+			ModelLabel:   "Antigravity",
+			Status:       StatusReady,
+			Elapsed:      "4m 12s",
+			IsDemo:       true,
+			Files: []*DiffFile{
+				newDiffFile("DataTable.tsx", "src/components/DataTable.tsx", "M", tableOld, tableNew),
+			},
+			Messages: []*Message{
+				{
+					ID:     "m-31",
+					IsUser: true,
+					Text:   "把 DataTable.tsx 里的硬编码边框统一换成 Arc 的语义变量 --border-subtle。",
+				},
+				{
+					ID: "m-32",
+					Reasoning: &ReasoningBlock{
+						ID:       "rs-3",
+						Duration: "2s",
+						Steps:    []string{"替换 border-zinc-800 为语义 token，确保亮暗主题对比度一致。"},
+					},
+					Text: "已完成替换，14 项 UI 测试全部通过。",
+					Tools: &ToolCallGroup{
+						ID:    "tg-3",
+						Label: "Used 2 tools",
+						Open:  false,
+						Items: []*ToolCallItem{
+							{ID: "tc-31", Kind: "edit", Label: "Edited src/components/DataTable.tsx", Meta: "0.7s", Detail: "Updated hairline and hover background classes."},
+							{ID: "tc-32", Kind: "file", Label: "Verified pnpm test --run (14/14)", Meta: "2.1s", Detail: "All snapshot and unit tests passed."},
+						},
+					},
+				},
+			},
+			TerminalLogs: []string{
+				"$ agy \"align table hairlines\"",
+				"✓ pnpm test --run (14/14 passed)",
+			},
+		},
+	}
+
+	return repos, threads
+}
