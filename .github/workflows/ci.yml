@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Archcheck, Vet, Unit/UI & Plugin Tests
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Architecture boundary gate
+        run: go test -count=1 ./tools/archcheck/...
+
+      - name: Static analysis (go vet)
+        run: go vet ./...
+
+      - name: Full unit & headless UI tests
+        run: go test -count=1 ./...
+
+      - name: SDK & official plugins compliance tests
+        run: ./scripts/test-plugins.sh
+
+      - name: Build headless mycode-serve binary (zero-CGO)
+        run: make build-serve VERSION=ci-${{ github.sha }}

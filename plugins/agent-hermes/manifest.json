@@ -72,6 +72,9 @@
       "posix_shell": "bash",
       "windows_script": "irm https://hermes-agent.nousresearch.com/install.ps1 | iex"
     },
+    "update": {
+      "github_repo": "NousResearch/hermes-agent"
+    },
     "auth_probe": {
       "env_keys": ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "HERMES_API_KEY", "NOUS_API_KEY"],
       "files": ["~/.hermes/.env", "~/.hermes/auth.json"]

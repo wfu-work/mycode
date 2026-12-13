@@ -1,44 +1,88 @@
-SHELL := /bin/bash
-.PHONY: dev build build-serve test test-plugins plugins plugin-keygen vet install-mac app-mac clean
+SHELL := /usr/bin/env bash
+.DEFAULT_GOAL := help
 
+ROOT := $(CURDIR)
+CGO_ENABLED := 0
 VERSION ?= dev
 ARCH ?= $(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 OPEN ?= 1
+SERVE_ADDR ?= 127.0.0.1:8420
+SIGN_KEY_PATH ?= $(HOME)/.config/mycode-signing/mycode-client-ed25519.key
+LDFLAGS := -s -w -X main.version=$(VERSION)
 
+GO_ENV := CGO_ENABLED=$(CGO_ENABLED)
 CACHE_DIR := .cache
 DYLIB_CACHE := $(CACHE_DIR)/libghostty-vt-darwin-$(ARCH).dylib
 APP_BUILD := build/MyCode.app
 APP_INSTALL := /Applications/MyCode.app
 
-dev:
-	CGO_ENABLED=0 go run .
+.PHONY: help gate archcheck vet test test-race test-plugins fmt tidy \
+	dev run-serve build build-serve build-all build-linux build-linux-arm64 \
+	plugins plugin-keygen app-mac install-mac package-mac clean clean-cache
 
-build:
+help: ## Show available Makefile targets
+	@echo "mycode Makefile (Zero-CGO · Pure-Go Native GPU Desktop + Headless mycode-serve)"
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / { printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+
+gate: archcheck vet test test-plugins ## Run full archcheck, vet, unit/UI, and official plugin verification gate
+
+archcheck: ## Enforce static AST architectural import boundaries
+	@$(GO_ENV) go test -count=1 ./tools/archcheck/...
+
+vet: ## Run go vet across all packages (CGO_ENABLED=0)
+	@$(GO_ENV) go vet ./...
+
+test: ## Run all unit and headless UI tests
+	@$(GO_ENV) go test -count=1 ./...
+
+test-race: ## Run all tests with race detector
+	@go test -race -count=1 ./...
+
+test-plugins: ## Run SDK & all 24 official plugin tests, packaging, and signing checks
+	@./scripts/test-plugins.sh
+
+fmt: ## Format all Go source files with gofmt
+	@gofmt -s -w .
+
+tidy: ## Tidy go.mod / go.sum
+	@$(GO_ENV) go mod tidy
+
+dev: ## Run MyCode native desktop workspace directly
+	@$(GO_ENV) go run .
+
+run-serve: build-serve ## Build and run headless mycode-serve daemon locally
+	@./bin/mycode-serve --addr "$(SERVE_ADDR)"
+
+build: ## Build native desktop binary into bin/mycode
 	@mkdir -p bin
-	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/mycode .
+	@$(GO_ENV) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode .
 
-build-serve:
+build-serve: ## Build zero-GUI headless daemon into bin/mycode-serve
 	@mkdir -p bin
-	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/mycode-serve ./cmd/mycode-serve
+	@$(GO_ENV) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-serve ./cmd/mycode-serve
 
-vet:
-	CGO_ENABLED=0 go vet ./...
+build-all: build build-serve ## Build both desktop and headless serve binaries
 
-test:
-	CGO_ENABLED=0 go test -count=1 ./...
+build-linux: ## Cross-compile zero-CGO Linux amd64 desktop + serve binaries
+	@mkdir -p bin
+	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-linux-amd64 .
+	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-serve-linux-amd64 ./cmd/mycode-serve
 
-test-plugins:
-	./scripts/test-plugins.sh
+build-linux-arm64: ## Cross-compile zero-CGO Linux arm64 desktop + serve binaries
+	@mkdir -p bin
+	@CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-linux-arm64 .
+	@CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-serve-linux-arm64 ./cmd/mycode-serve
 
-plugins:
-	./scripts/package-plugins.sh --out build/catalog --goos darwin --goarch $(ARCH) --prune
+plugins: ## Package and sign official client .mcpkg plugin catalog into build/catalog
+	@./scripts/package-plugins.sh --out build/catalog --goos darwin --goarch $(ARCH) --prune
 
-plugin-keygen:
-	CGO_ENABLED=0 go run ./tools/pluginpack -keygen ~/.config/mycode-signing/mycode-client-ed25519.key
+plugin-keygen: ## Generate local Ed25519 signing keypair for client plugins
+	@mkdir -p "$$(dirname "$(SIGN_KEY_PATH)")"
+	@$(GO_ENV) go run ./tools/pluginpack -keygen "$(SIGN_KEY_PATH)"
 
 $(DYLIB_CACHE):
 	@mkdir -p $(CACHE_DIR)
-	@PLUGIN_DIR=$$(CGO_ENABLED=0 go list -f '{{.Dir}}' github.com/egoist/mygo/plugins/terminal); \
+	@PLUGIN_DIR=$$($(GO_ENV) go list -f '{{.Dir}}' github.com/egoist/mygo/plugins/terminal); \
 	MANIFEST="$$PLUGIN_DIR/mygo-plugin.json"; \
 	COUNT=$$(plutil -extract libraries raw -expect array -o - "$$MANIFEST"); \
 	FOUND=0; \
@@ -57,7 +101,7 @@ $(DYLIB_CACHE):
 	done; \
 	if [[ "$$FOUND" != "1" ]]; then echo "Missing libghostty-vt in $$MANIFEST" >&2; exit 1; fi
 
-app-mac: $(DYLIB_CACHE) plugins
+app-mac: $(DYLIB_CACHE) plugins ## Build native macOS build/MyCode.app bundle with libghostty-vt & plugins
 	@rm -rf "$(APP_BUILD)"
 	@mkdir -p "$(APP_BUILD)/Contents/MacOS" "$(APP_BUILD)/Contents/Resources/catalog"
 	@cp "$(DYLIB_CACHE)" "$(APP_BUILD)/Contents/Resources/libghostty-vt.dylib"
@@ -65,7 +109,7 @@ app-mac: $(DYLIB_CACHE) plugins
 	@cp LICENSE "$(APP_BUILD)/Contents/Resources/LICENSE"
 	@if [[ -f assets/licenses/ghostty.txt ]]; then cp assets/licenses/ghostty.txt "$(APP_BUILD)/Contents/Resources/LICENSE.libghostty-vt"; fi
 	@echo "==> Building MyCode.app ($(VERSION), darwin/$(ARCH))"
-	@CGO_ENABLED=0 GOOS=darwin GOARCH=$(ARCH) go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o "$(APP_BUILD)/Contents/MacOS/MyCode" .
+	@$(GO_ENV) GOOS=darwin GOARCH=$(ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o "$(APP_BUILD)/Contents/MacOS/MyCode" .
 	@chmod +x "$(APP_BUILD)/Contents/MacOS/MyCode"
 	@if [[ -f assets/icon.png ]]; then \
 	  ICONSET=$$(mktemp -d)/AppIcon.iconset; \
@@ -79,6 +123,7 @@ app-mac: $(DYLIB_CACHE) plugins
 	  sips -z 256 256   assets/icon.png --out "$$ICONSET/icon_256x256.png"    >/dev/null; \
 	  sips -z 512 512   assets/icon.png --out "$$ICONSET/icon_256x256@2x.png" >/dev/null; \
 	  sips -z 512 512   assets/icon.png --out "$$ICONSET/icon_512x512.png"    >/dev/null; \
+	  cp assets/icon.png "$$ICONSET/icon_512x512@2x.png"; \
 	  iconutil -c icns "$$ICONSET" -o "$(APP_BUILD)/Contents/Resources/AppIcon.icns"; \
 	  rm -rf "$$(dirname "$$ICONSET")"; \
 	fi
@@ -108,13 +153,20 @@ app-mac: $(DYLIB_CACHE) plugins
 	@codesign --force --deep --sign - "$(APP_BUILD)"
 	@codesign --verify --deep --strict "$(APP_BUILD)"
 
-install-mac: app-mac
+install-mac: app-mac ## Build and install MyCode.app into /Applications (OPEN=1 launches app)
 	@osascript -e 'tell application "MyCode" to quit' >/dev/null 2>&1 || true
 	@sleep 0.3
 	@rm -rf "$(APP_INSTALL)"
 	@ditto "$(APP_BUILD)" "$(APP_INSTALL)"
+	@touch "$(APP_INSTALL)"
 	@echo "==> Installed $(APP_INSTALL)"
 	@if [[ "$(OPEN)" == "1" ]]; then open "$(APP_INSTALL)"; fi
 
-clean:
-	rm -rf bin build dist
+package-mac: ## Package distributable macOS .zip and .dmg into dist/
+	@./scripts/package-macos.sh "$(VERSION)" "$(ARCH)" dist
+
+clean: ## Remove build artifacts (bin/, build/, dist/)
+	@rm -rf bin build dist
+
+clean-cache: clean ## Remove build artifacts and cached libghostty-vt binaries (.cache/)
+	@rm -rf "$(CACHE_DIR)"

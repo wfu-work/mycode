@@ -106,6 +106,7 @@ func runDesktopServe(dir, pluginsDir string, safeMode bool) error {
 
 	agent.HydrateShellPATH()
 	reg := agent.NewCoreRegistry()
+	agent.SetDefaultRegistry(reg)
 	runs := newDesktopRuns(filepath.Join(dir, "runs"), agent.NewExecRunnerWithRegistry(reg))
 	if pluginMgr, pErr := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
 		DataDir:     pluginsDir,

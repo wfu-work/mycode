@@ -28,8 +28,8 @@ func (a *App) renderHandoffDialog(p components.Palette) {
 			ui.Text(title).Style(s.FontSize(15), s.FontWeight(components.WeightMedium), s.TextColor(p.Text))
 			if !f.peek {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-					renderProviderIcon(f.src.Provider, 14, p)
-					ui.Text(providerDisplayName(f.src.Provider)+" · "+f.src.displayTitle()).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(p.TextSecondary), s.SingleLine(true))
+					a.renderProviderIcon(f.src.Provider, 14, p)
+					ui.Text(a.providerDisplayName(f.src.Provider)+" · "+f.src.displayTitle()).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(p.TextSecondary), s.SingleLine(true))
 					ui.Text(f.src.shortBranch()).Style(s.Font(p.EffectiveMonoFont()), s.FontSize(11), s.TextColor(p.TextMuted), s.SingleLine(true))
 				})
 			}
@@ -86,11 +86,11 @@ func (a *App) renderHandoffFields(p components.Palette, f *handoffForm) {
 					if opt.Provider == f.src.Provider {
 						continue
 					}
-					brandGhostButton(p, opt.Name, opt.Provider, f.target == opt.Provider).Key("receiver-" + string(opt.Provider)).OnClick(func() { f.target = opt.Provider; update() })
+					a.brandGhostButton(p, opt.Name, opt.Provider, f.target == opt.Provider).Key("receiver-" + string(opt.Provider)).OnClick(func() { f.target = opt.Provider; update() })
 				}
 			})
 		})
-		mode := handoffMode(f.kind, f.target)
+		mode := a.handoffMode(f.kind, f.target)
 		model := a.defaultModelIDFor(f.target)
 		if model == "" {
 			model = a.t("model.default")

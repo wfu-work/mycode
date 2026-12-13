@@ -13,7 +13,36 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"mycode/internal/contract/plugin"
 )
+
+func newTestRegistryWithOfficialPlugins(t *testing.T, providers ...Provider) *ProviderRegistry {
+	t.Helper()
+	reg := NewCoreRegistry()
+	for _, p := range providers {
+		dir := filepath.Join("..", "..", "plugins", "agent-"+string(p))
+		raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		if err != nil {
+			t.Fatalf("read official plugin manifest for %s: %v", p, err)
+		}
+		var mf plugin.Manifest
+		if err := json.Unmarshal(raw, &mf); err != nil {
+			t.Fatalf("parse official plugin manifest for %s: %v", p, err)
+		}
+		if mf.Agent == nil {
+			t.Fatalf("official plugin %s missing agent spec", p)
+		}
+		prov, err := NewACPSpecProvider(mf.ID, *mf.Agent, "")
+		if err != nil {
+			t.Fatalf("NewACPSpecProvider(%s): %v", p, err)
+		}
+		if err := reg.Register(prov); err != nil {
+			t.Fatalf("register %s: %v", p, err)
+		}
+	}
+	return reg
+}
 
 func TestMain(m *testing.M) {
 	if bin := os.Getenv("MYCODE_TEST_ACP_BINARY"); bin != "" && strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == bin {
@@ -61,10 +90,11 @@ func TestACPCLIProviders(t *testing.T) {
 			t.Setenv("MYCODE_TEST_ACP_WORKTREE", worktree)
 			t.Setenv("MYCODE_TEST_ACP_SCENARIO", "fixture_cli")
 
-			if status := DetectCLIs()[tc.provider]; !status.Installed || status.Binary != tc.bin {
+			reg := newTestRegistryWithOfficialPlugins(t, tc.provider)
+			if status := reg.DetectLocalCLIs(t.Context())[tc.provider]; !status.Installed || status.Binary != tc.bin {
 				t.Fatalf("detection for %s = %+v", tc.provider, status)
 			}
-			runner := NewExecRunner()
+			runner := NewExecRunnerWithRegistry(reg)
 			defer runner.Close()
 			for _, turn := range []struct {
 				session string
@@ -188,13 +218,14 @@ func TestOhMyPiAndCodeBuddyInteractive(t *testing.T) {
 		{"codebuddy", []string{"codebuddy", "--resume", "mock-session", "--model", "example/mock", "--effort", "high", "--permission-mode", "acceptEdits"}, "acceptEdits"},
 	} {
 		t.Run(string(tc.provider), func(t *testing.T) {
-			spec, err := BuildInteractiveCommand(RunRequest{
+			reg := newTestRegistryWithOfficialPlugins(t, tc.provider)
+			spec, err := reg.BuildInteractiveCommand(RunRequest{
 				Provider: tc.provider, SessionID: "mock-session", Model: "example/mock", Effort: "high", Mode: tc.mode,
-			}, false)
+			}, CLIStatus{}, false)
 			if err != nil || !slices.Equal(spec.Command, tc.command) {
 				t.Fatalf("interactive command = %v, want %v, err = %v", spec.Command, tc.command, err)
 			}
-			if mode := DefaultPermissionMode(tc.provider); mode != ModeAsk {
+			if mode := reg.DefaultPermissionMode(tc.provider); mode != ModeAsk {
 				t.Fatalf("default permission = %q, want CLI policy", mode)
 			}
 		})
@@ -228,7 +259,8 @@ func TestACPCLIHonorsSelectedModes(t *testing.T) {
 				turns = append(turns, turn{mode: "accept-edits", want: "acceptEdits"})
 			}
 
-			runner := NewExecRunner()
+			reg := newTestRegistryWithOfficialPlugins(t, provider)
+			runner := NewExecRunnerWithRegistry(reg)
 			defer runner.Close()
 			var sessionID string
 			for i, turn := range turns {
@@ -345,9 +377,10 @@ func TestACPProviderTerminals(t *testing.T) {
 		{"kiro", []string{"kiro-cli", "chat", "--resume-id", "mock-id", "--model", "mock-model"}},
 		{"cline", []string{"cline", "--tui", "--id", "mock-id", "--model", "mock-model"}},
 	} {
-		spec, err := BuildInteractiveCommand(RunRequest{Provider: tc.provider, SessionID: "mock-id", Model: "mock-model"}, false)
-		if err != nil || !slices.Equal(spec.Command, tc.want) || DefaultPermissionMode(tc.provider) != ModeAsk {
-			t.Errorf("%s: %q, %v, mode %s", tc.provider, spec.Command, err, DefaultPermissionMode(tc.provider))
+		reg := newTestRegistryWithOfficialPlugins(t, tc.provider)
+		spec, err := reg.BuildInteractiveCommand(RunRequest{Provider: tc.provider, SessionID: "mock-id", Model: "mock-model"}, CLIStatus{}, false)
+		if err != nil || !slices.Equal(spec.Command, tc.want) || reg.DefaultPermissionMode(tc.provider) != ModeAsk {
+			t.Errorf("%s: %q, %v, mode %s", tc.provider, spec.Command, err, reg.DefaultPermissionMode(tc.provider))
 		}
 	}
 }

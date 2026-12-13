@@ -75,18 +75,21 @@ func TestRemotePluginRESTAndPrePromptHookAndDesktopReload(t *testing.T) {
 		t.Fatalf("start plugin manager: %v", err)
 	}
 
-	// Register an L0 pre_prompt hook that blocks prompts containing "FORBIDDEN".
+	// Register an L0 pre_prompt hook + @issue mention provider.
 	if err := pm.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
 		ID:                 "prompt-guard",
 		Enabled:            true,
-		GrantedPermissions: []plugin.Permission{plugin.PermWorkspaceHook},
+		GrantedPermissions: []plugin.Permission{plugin.PermWorkspaceHook, plugin.PermComposerExt},
 		Manifest: plugin.Manifest{
 			ID:          "prompt-guard",
 			Name:        sdui.LocalizedText{"en": "Prompt Guard"},
 			Version:     "1.0.0",
 			Runtime:     plugin.RuntimeInProcess,
-			Permissions: []plugin.Permission{plugin.PermWorkspaceHook},
+			Permissions: []plugin.Permission{plugin.PermWorkspaceHook, plugin.PermComposerExt},
 			Hooks:       []plugin.HookStage{plugin.HookPrePrompt},
+			MentionSources: []plugin.MentionProviderSpec{
+				{Prefix: "issue", Title: sdui.LocalizedText{"en": "Issues"}},
+			},
 		},
 	}, &pluginhost.InProcessHandler{
 		HookStages: []plugin.HookStage{plugin.HookPrePrompt},
@@ -95,6 +98,22 @@ func TestRemotePluginRESTAndPrePromptHookAndDesktopReload(t *testing.T) {
 				return &plugin.HookDecision{Allow: false, BlockCode: "POLICY", BlockReason: "forbidden keyword"}, nil
 			}
 			return &plugin.HookDecision{Allow: true}, nil
+		},
+		SearchMentions: func(_ context.Context, req plugin.MentionSearchRequest) ([]plugin.MentionItem, error) {
+			return []plugin.MentionItem{
+				{
+					PluginID: "prompt-guard",
+					Prefix:   "issue",
+					ID:       "101",
+					Token:    "issue:101",
+					Label:    "Fix remote sync " + req.Query,
+				},
+			}, nil
+		},
+		ResolveMention: func(_ context.Context, req plugin.MentionResolveRequest) (*plugin.MentionResolveResponse, error) {
+			return &plugin.MentionResolveResponse{
+				ContextMarkdown: "## Issue #" + req.ID + "\nResolved over HTTP",
+			}, nil
 		},
 	}); err != nil {
 		t.Fatalf("register prompt-guard: %v", err)
@@ -192,6 +211,39 @@ func TestRemotePluginRESTAndPrePromptHookAndDesktopReload(t *testing.T) {
 	rec = doReq(http.MethodGet, "/api/v1/plugins", nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "mycode-agent-test") {
 		t.Fatalf("list status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 2b. Capabilities, mention search, and mention resolve endpoints.
+	rec = doReq(http.MethodGet, "/api/v1/plugins/capabilities", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("capabilities status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var caps struct {
+		SafeMode         bool                                   `json:"safe_mode"`
+		MentionProviders []pluginhost.RegisteredMentionProvider `json:"mention_providers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &caps); err != nil {
+		t.Fatalf("decode capabilities: %v", err)
+	}
+	if caps.SafeMode || len(caps.MentionProviders) != 1 || caps.MentionProviders[0].Spec.Prefix != "issue" {
+		t.Fatalf("unexpected capabilities payload: %+v", caps)
+	}
+
+	rec = doReq(http.MethodPost, "/api/v1/plugins/mentions/search", map[string]any{
+		"prefix": "issue",
+		"query":  "sync",
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "issue:101") {
+		t.Fatalf("mentions search status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = doReq(http.MethodPost, "/api/v1/plugins/mentions/resolve", map[string]any{
+		"prefix": "issue",
+		"id":     "101",
+		"token":  "issue:101",
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Resolved over HTTP") {
+		t.Fatalf("mentions resolve status = %d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// 3. Disable and re-enable plugin.

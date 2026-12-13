@@ -49,11 +49,7 @@ func runWindowsConsoleProbe(addr string) {
 	fmt.Fprintf(conn, "%s\n%s\n%s", state, child, strings.Join(os.Args[1:], "\n"))
 	conn.Close()
 	if slices.Contains(os.Args[1:], "models") {
-		if strings.Contains(strings.ToLower(filepath.Base(os.Args[0])), "opencode") {
-			fmt.Println("sample-provider/sample-model")
-		} else {
-			fmt.Println("sample-model\tSample Model")
-		}
+		fmt.Println("sample-model\tSample Model")
 	}
 }
 
@@ -101,7 +97,7 @@ func TestWindowsBackgroundCommandsAreWindowless(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"agy.exe", "claude.exe", "codex.exe", "opencode.exe", "hermes.exe", "zcode.exe", "editor.exe"} {
+	for _, name := range []string{"agy.exe", "claude.exe", "codex.exe", "editor.exe"} {
 		copyProbe(t, name)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -132,7 +128,7 @@ func TestWindowsBackgroundCommandsAreWindowless(t *testing.T) {
 		}
 	}
 
-	for _, provider := range []agent.Provider{agent.ProviderCodex, agent.ProviderClaude, agent.ProviderAntigravity, agent.ProviderOpenCode, agent.ProviderHermes, agent.ProviderZCode} {
+	for _, provider := range []agent.Provider{agent.ProviderCodex, agent.ProviderClaude, agent.ProviderAntigravity} {
 		t.Run(string(provider), func(t *testing.T) {
 			req := agent.RunRequest{Provider: provider, WorktreePath: dir, Prompt: "sample prompt"}
 			handle, err := agent.NewExecRunner().Start(t.Context(), req, nil)
@@ -157,15 +153,6 @@ func TestWindowsBackgroundCommandsAreWindowless(t *testing.T) {
 		checkProbe(t, "models")
 		if len(models) != 2 || models[1].ID != "sample-model" {
 			t.Fatalf("unexpected models: %+v", models)
-		}
-
-		ocModels, err := agent.FetchOpenCodeModels(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		checkProbe(t, "models")
-		if len(ocModels) != 2 || ocModels[1].ID != "sample-provider/sample-model" {
-			t.Fatalf("unexpected OpenCode models: %+v", ocModels)
 		}
 	})
 

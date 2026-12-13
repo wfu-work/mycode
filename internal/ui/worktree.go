@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"mycode/internal/contract/plugin"
 	"mycode/internal/core"
 	"mycode/internal/git"
 )
@@ -14,7 +13,7 @@ func threadWorktreeKey(t *Thread) string {
 }
 
 func (a *App) isRemovingWorktree(t *Thread) bool {
-	return t.isWorktree() && a.removingWorktrees[threadWorktreeKey(t)]
+	return t.isWorktree() && a.ensureEngine().IsRemovingWorktree(threadWorktreeKey(t))
 }
 
 func worktreeBase(t *Thread, repo *Repo) string {
@@ -80,7 +79,8 @@ func (a *App) deleteThreadByID(ctx context.Context, id string, discardIgnored bo
 		return
 	}
 	key := threadWorktreeKey(t)
-	if a.removingWorktrees[key] {
+	eng := a.ensureEngine()
+	if eng.IsRemovingWorktree(key) {
 		done(git.WorktreeRemoval{}, core.ErrWorktreeBusy)
 		return
 	}
@@ -93,33 +93,28 @@ func (a *App) deleteThreadByID(ctx context.Context, id string, discardIgnored bo
 			return
 		}
 	}
-	if a.removingWorktrees == nil {
-		a.removingWorktrees = make(map[string]bool)
+	release, ok := eng.BeginWorktreeRemoval(key)
+	if !ok {
+		done(git.WorktreeRemoval{}, core.ErrWorktreeBusy)
+		return
 	}
-	a.removingWorktrees[key] = true
 	root, path, base := repo.Path, t.WorktreePath, worktreeBase(t, repo)
-	repoID, repoName, branch, provider := repo.ID, repo.Name, t.Branch, string(t.Provider)
-	remove := git.RemoveWorktree
-	if discardIgnored {
-		remove = git.RemoveWorktreeIncludingIgnored
+	req := core.RemoveWorktreeRequest{
+		RepoID:         repo.ID,
+		RepoName:       repo.Name,
+		RepoPath:       root,
+		ThreadID:       id,
+		WorktreePath:   path,
+		Branch:         t.Branch,
+		BaseBranch:     base,
+		Provider:       string(t.Provider),
+		DiscardIgnored: discardIgnored,
 	}
 	go func() {
 		// Finish reconciling desktop state even if a remote caller disconnects.
-		result, err := remove(context.WithoutCancel(ctx), root, path, base)
-		if err == nil {
-			a.firePluginHookAsync(plugin.HookRequest{
-				Stage:        plugin.HookOnWorktreeRemove,
-				RepoID:       repoID,
-				RepoName:     repoName,
-				ThreadID:     id,
-				WorktreePath: path,
-				Branch:       branch,
-				BaseBranch:   base,
-				Provider:     provider,
-			})
-		}
+		result, err := eng.RemoveWorktree(ctx, req)
 		a.runOnUI(func() {
-			delete(a.removingWorktrees, key)
+			release()
 			// Keep sibling sessions and their history until Git removes the checkout.
 			if err == nil && a.threadByID(id) == nil {
 				for _, sibling := range a.Threads {

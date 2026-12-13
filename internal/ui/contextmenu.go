@@ -718,9 +718,9 @@ func (a *App) renderNewWorktreeModal(pal components.Palette) {
 					})
 				agentTrig.Children(func() {
 					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-						renderProviderIcon(prov, 15, pal)
-						ui.Text(providerDisplayName(prov)).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
-						if detail := strings.TrimPrefix(summaryModel, providerDisplayName(prov)); strings.TrimSpace(detail) != "" {
+						a.renderProviderIcon(prov, 15, pal)
+						ui.Text(a.providerDisplayName(prov)).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
+						if detail := strings.TrimPrefix(summaryModel, a.providerDisplayName(prov)); strings.TrimSpace(detail) != "" {
 							ui.Text(strings.TrimSpace(detail)).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 						}
 					})
@@ -977,7 +977,7 @@ func (a *App) renderNewWorktreeModal(pal components.Palette) {
 									}
 								})
 								tab.Children(func() {
-									renderProviderIcon(opt.Provider, 17, pal)
+									a.renderProviderIcon(opt.Provider, 17, pal)
 								})
 							}
 						})
@@ -995,7 +995,7 @@ func (a *App) renderNewWorktreeModal(pal components.Palette) {
 						ui.Icon(icons.search).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 						searchLbl := func() string {
 							_ = a.sig.overlayRev.Get()
-							return a.tf("newWorktree.searchModels", map[string]any{"agent": providerDisplayName(a.NewWorktree.Provider)})
+							return a.tf("newWorktree.searchModels", map[string]any{"agent": a.providerDisplayName(a.NewWorktree.Provider)})
 						}
 						ui.TextInputBase(a.sig.newWorktreeModelSearch).
 							Placeholder(searchLbl).
@@ -1053,7 +1053,7 @@ func (a *App) renderNewWorktreeModal(pal components.Palette) {
 										continue
 									}
 									matched, _ := choice.MatchesModel(a.NewWorktree.ModelID, a.NewWorktree.Effort)
-									ic, icColor := modelIconAndColor(choice.IconKind, pal)
+									ic, icColor := a.modelIconAndColor(choice.IconKind, pal)
 
 									rowAttrs := []s.Attr{
 										s.Width(s.Fill),

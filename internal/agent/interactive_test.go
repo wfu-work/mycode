@@ -18,12 +18,6 @@ func TestInteractiveWindowsNPMShim(t *testing.T) {
 		{ProviderClaude, "@anthropic-ai/claude-code/bin/claude.exe", false},
 		{ProviderClaude, "@anthropic-ai/claude-code/cli.js", true},
 		{ProviderCodex, "@openai/codex/bin/codex.js", true},
-		{ProviderOpenCode, "@opencode/cli/bin/opencode.exe", false},
-		{ProviderOpenCode, "opencode-ai/bin/opencode.exe", false},
-		{ProviderOpenCode, "opencode-ai/bin/opencode", true},
-		{ProviderMiMoCode, "@mimo-ai/cli/mimo.js", true},
-		{ProviderMiMoCode, "@mimo-ai/cli/bin/mimo", true},
-		{ProviderDSH, "@deepseek-ai/dsh/lib/bin.js", true},
 	} {
 		t.Run(tc.entry, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "mock CLI tools")

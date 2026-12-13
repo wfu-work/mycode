@@ -240,7 +240,7 @@ func (a *App) threadNotificationLocation(th *Thread) string {
 func (a *App) threadNotificationSubtitle(th *Thread, duration string) string {
 	agentLabel := strings.TrimSpace(th.ModelLabel)
 	if agentLabel == "" {
-		agentLabel = strings.TrimSpace(providerDisplayName(th.Provider))
+		agentLabel = strings.TrimSpace(a.providerDisplayName(th.Provider))
 	}
 
 	taskTitle := a.threadNotificationTaskTitle(th, agentLabel)

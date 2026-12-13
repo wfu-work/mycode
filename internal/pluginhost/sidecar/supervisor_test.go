@@ -80,6 +80,18 @@ func TestSidecarHelperProcess(t *testing.T) {
 				}
 				send(RPCMessage{ID: reqID, Result: reply.Result})
 			}()
+		case "test.env":
+			envMap := make(map[string]string)
+			for _, e := range os.Environ() {
+				for i := 0; i < len(e); i++ {
+					if e[i] == '=' {
+						envMap[e[:i]] = e[i+1:]
+						break
+					}
+				}
+			}
+			b, _ := json.Marshal(envMap)
+			send(RPCMessage{ID: msg.ID, Result: b})
 		case "test.stream":
 			var p struct {
 				StreamID string `json:"stream_id"`

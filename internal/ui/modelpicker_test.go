@@ -40,6 +40,7 @@ func TestBlankModelPickerColumns(t *testing.T) {
 
 func TestModelPickerStaysInPlaceWhenSwitchingAgents(t *testing.T) {
 	app, tester := newHeadlessApp(false, "zh-Hans")
+	registerOfficialTestAgentPlugins(t, app, ProviderOpenCode)
 	app.EnabledAgents = map[Provider]bool{ProviderClaude: true, ProviderCodex: true, ProviderOpenCode: true}
 	app.ProviderModels = map[Provider][]agent.ModelChoice{
 		ProviderCodex: {{ID: "small", Label: "Small"}},
@@ -97,7 +98,10 @@ func TestModelPickerStaysInPlaceWhenSwitchingAgents(t *testing.T) {
 }
 
 func TestModelPickerKeepsAgentScrollPosition(t *testing.T) {
-	_, tester := newHeadlessApp(true, "en")
+	app, tester := newHeadlessApp(true, "en")
+	registerOfficialTestAgentPlugins(t, app, ProviderOpenCode, ProviderHermes, ProviderZCode, ProviderPi, ProviderMiMoCode, ProviderKimi, ProviderDSH, ProviderDroid, ProviderOhMyPi, ProviderCodeBuddy)
+	app.Sync()
+	tester.Frame()
 	if err := tester.Click("Claude ▾"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +124,7 @@ func TestModelPickerAgentSearch(t *testing.T) {
 	for _, locale := range []string{"zh-Hans", "en"} {
 		t.Run(locale, func(t *testing.T) {
 			app, tester := newHeadlessApp(locale == "en", locale)
+			registerOfficialTestAgentPlugins(t, app, ProviderOpenCode, ProviderGrok, ProviderCodeBuddy)
 			if locale == "en" {
 				tester.Resize(880, 580)
 			}
@@ -218,101 +223,12 @@ func TestModelCatalogsWaitForWindow(t *testing.T) {
 	}
 }
 
-func TestWorkspaceModelPicker(t *testing.T) {
-	for _, provider := range []Provider{ProviderMiMoCode, ProviderOpenCode} {
-		t.Run(string(provider), func(t *testing.T) { testWorkspaceModelPicker(t, provider) })
-	}
-}
-
-func testWorkspaceModelPicker(t *testing.T, provider Provider) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("fixture uses a POSIX shell launcher")
-	}
-	mockCLIPath(t, provider)
-	workspace := t.TempDir()
-	t.Chdir(t.TempDir())
-	t.Setenv("MYCODE_TEST_MIMO_WORKSPACE", workspace)
-	script := `#!/bin/sh
-[ "$*" = models ] || exit 64
-if [ . -ef "$MYCODE_TEST_MIMO_WORKSPACE" ]; then
-  printf '%s\n' sample/primary sample/alternate sample/third sample/fourth
-else
-  printf '%s\n' sample/outside
-fi
-`
-	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), agent.BinaryName(agent.Provider(provider))), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, newWorktree := range []bool{false, true} {
-		agentName := providerDisplayName(provider)
-		name, trigger := "chat", agentName+" ▾"
-		if newWorktree {
-			name, trigger = "new worktree", "Agent "+agentName
-		}
-		t.Run(name, func(t *testing.T) {
-			app, tester := newHeadlessApp(newWorktree, "zh-Hans")
-			app.LastProvider = provider
-			app.RefreshCLIStatus()
-			thread := app.activeThread()
-			thread.Provider, thread.ModelID, thread.WorktreePath = provider, "", workspace
-			if newWorktree {
-				app.repoByID("repo-2").Path = workspace
-				if err := tester.Click("在 acme/web-console 新建 Worktree"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			app.Sync()
-			tester.Frame()
-			if err := tester.Click(trigger); err != nil {
-				t.Fatal(err)
-			}
-			frameUntil(t, tester, agentName+" workspace models", func() bool { return tester.HasText("sample/alternate") })
-			for _, model := range []string{"sample/primary", "sample/third", "sample/fourth"} {
-				if !tester.HasText(model) {
-					t.Errorf("picker is missing %q", model)
-				}
-			}
-			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
-				screenshot := "mycode-" + string(provider) + "-models-chat-light.png"
-				if newWorktree {
-					screenshot = "mycode-" + string(provider) + "-models-worktree-dark.png"
-				}
-				tester.Advance(260 * time.Millisecond)
-				savePNG(t, filepath.Join(dir, screenshot), tester.Image())
-			}
-			if err := tester.Click("sample/alternate"); err != nil {
-				t.Fatal(err)
-			}
-			got := thread.ModelID
-			if newWorktree {
-				got = app.NewWorktree.ModelID
-			}
-			if got != "sample/alternate" {
-				t.Fatalf("selected model = %q, want sample/alternate", got)
-			}
-			if !newWorktree {
-				thread.WorktreePath = t.TempDir()
-				app.Sync()
-				tester.Frame()
-				if err := tester.Click("sample/alternate ▾"); err != nil {
-					t.Fatal(err)
-				}
-				frameUntil(t, tester, "other workspace model", func() bool { return tester.HasText("sample/outside") })
-				if tester.HasText("sample/primary") {
-					t.Fatal("picker showed a model from the previous worktree")
-				}
-			}
-		})
-	}
-}
-
 func TestDroidModelMultipliers(t *testing.T) {
 	for _, locale := range []string{"en", "zh-Hans"} {
 		t.Run(locale, func(t *testing.T) {
 			app, tester := newHeadlessApp(locale == "zh-Hans", locale)
 			defer app.Close()
+			registerOfficialTestAgentPlugins(t, app, ProviderDroid)
 			thread := app.activeThread()
 			thread.Provider, thread.ModelID = ProviderDroid, ""
 			app.EnabledAgents[ProviderDroid] = true
@@ -368,7 +284,7 @@ func TestWorkspaceACPModelPicker(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a POSIX shell launcher")
 	}
-	for _, provider := range []Provider{ProviderCodeBuddy, ProviderOhMyPi, ProviderGrok, ProviderKimi, ProviderDSH, ProviderDroid, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline} {
+	for _, provider := range []Provider{ProviderOpenCode, ProviderMiMoCode, ProviderCodeBuddy, ProviderOhMyPi, ProviderGrok, ProviderKimi, ProviderDSH, ProviderDroid, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline} {
 		t.Run(string(provider), func(t *testing.T) {
 			mockCLIPath(t, provider)
 			workspace := t.TempDir()
@@ -402,6 +318,7 @@ IFS= read -r request
 				t.Fatal(err)
 			}
 			app, tester := newHeadlessApp(false, "en")
+			registerOfficialTestAgentPlugins(t, app, provider)
 			app.RefreshCLIStatus()
 			thread := app.activeThread()
 			thread.Provider, thread.ModelID, thread.WorktreePath = provider, "", workspace
@@ -517,6 +434,7 @@ IFS= read -r request
 func TestSessionSpeed(t *testing.T) {
 	app, tester := newHeadlessApp(true, "zh-Hans")
 	defer app.Close()
+	registerOfficialTestAgentPlugins(t, app, ProviderHermes)
 	th := app.activeThread()
 	th.Provider = ProviderHermes
 	th.ModelID = ""

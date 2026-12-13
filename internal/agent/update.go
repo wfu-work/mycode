@@ -24,8 +24,6 @@ const (
 	defaultNPMRegistryBase = "https://registry.npmjs.org"
 	defaultGitHubAPIBase   = "https://api.github.com"
 	claudeGCSLatestURL     = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/latest"
-	cursorInstallerURL     = "https://cursor.com/install"
-	grokLatestURL          = "https://x.ai/cli/unified/latest"
 )
 
 // InstallMethod identifies how a local CLI coding agent was installed so MyCode
@@ -74,6 +72,7 @@ type AgentUpdateInfo struct {
 // logs and process-group cancellation.
 type CLIUpdater struct {
 	HTTPClient     *http.Client
+	Registry       *ProviderRegistry
 	NPMRegistry    string
 	GitHubAPIBase  string
 	ClaudeLatest   string
@@ -84,9 +83,22 @@ type CLIUpdater struct {
 	ProbeAuthFn    func(Provider) AuthStatus
 }
 
+func (u *CLIUpdater) registry() *ProviderRegistry {
+	if u != nil && u.Registry != nil {
+		return u.Registry
+	}
+	return DefaultRegistry()
+}
+
 // NewCLIUpdater constructs a production CLIUpdater with sensible timeouts.
 func NewCLIUpdater() *CLIUpdater {
+	return NewCLIUpdaterWithRegistry(nil)
+}
+
+// NewCLIUpdaterWithRegistry constructs a production CLIUpdater bound to reg.
+func NewCLIUpdaterWithRegistry(reg *ProviderRegistry) *CLIUpdater {
 	return &CLIUpdater{
+		Registry: reg,
 		HTTPClient: &http.Client{
 			Timeout: 12 * time.Second,
 		},
@@ -313,6 +325,10 @@ func classifyInstallPath(paths ...string) InstallMethod {
 // ResolveUpdatePlan picks the safest update command for provider given its
 // local binary path and detected InstallMethod.
 func ResolveUpdatePlan(provider Provider, binPath string, method InstallMethod, lookPath func(string) (string, error)) (UpdatePlan, error) {
+	return resolveUpdatePlanWithRegistry(DefaultRegistry(), provider, binPath, method, lookPath)
+}
+
+func resolveUpdatePlanWithRegistry(reg *ProviderRegistry, provider Provider, binPath string, method InstallMethod, lookPath func(string) (string, error)) (UpdatePlan, error) {
 	if lookPath == nil {
 		lookPath = ResolveCLI
 	}
@@ -439,205 +455,74 @@ func ResolveUpdatePlan(provider Provider, binPath string, method InstallMethod, 
 			DisplayCommand: "agy update",
 		}, nil
 
-	case ProviderOpenCode, ProviderMiMoCode:
-		bin := BinaryName(provider)
-		if strings.TrimSpace(binPath) == "" {
-			return UpdatePlan{}, fmt.Errorf("%s binary not found", bin)
-		}
-		return UpdatePlan{
-			Provider:       provider,
-			Method:         method,
-			Command:        binPath,
-			Args:           []string{"upgrade"},
-			DisplayCommand: bin + " upgrade",
-		}, nil
-
-	case ProviderHermes, ProviderGrok, ProviderCursor, ProviderKiro:
-		bin := BinaryName(provider)
-		if strings.TrimSpace(binPath) == "" {
-			return UpdatePlan{}, fmt.Errorf("%s binary not found", bin)
-		}
-		return UpdatePlan{
-			Provider:       provider,
-			Method:         InstallMethodNative,
-			Command:        binPath,
-			Args:           []string{"update"},
-			DisplayCommand: bin + " update",
-		}, nil
-
-	case ProviderZCode:
-		pkg := "zcode-app-cli@latest"
-		resolvedBin := binPath
-		if r, err := filepath.EvalSymlinks(binPath); err == nil && r != "" {
-			resolvedBin = r
-		}
-		if strings.Contains(strings.ToLower(strings.ReplaceAll(resolvedBin, `\`, "/")), "@zhipu/zcode") {
-			pkg = "@zhipu/zcode@latest"
-		}
-		switch method {
-		case InstallMethodHomebrewCask:
-			if plan, ok := makePkgPlan("brew", "upgrade", "--cask", "zcode"); ok {
-				return plan, nil
-			}
-		case InstallMethodHomebrew:
-			if plan, ok := makePkgPlan("brew", "upgrade", "zcode"); ok {
-				return plan, nil
-			}
-		case InstallMethodPnpm:
-			if plan, ok := makePkgPlan("pnpm", "add", "-g", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodBun:
-			if plan, ok := makePkgPlan("bun", "add", "-g", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodYarn:
-			if plan, ok := makePkgPlan("yarn", "global", "add", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodNpm:
-			if plan, ok := makePkgPlan("npm", "install", "-g", pkg); ok {
-				return plan, nil
-			}
-		}
-		if plan, ok := makePkgPlan("npm", "install", "-g", pkg); ok {
-			plan.Method = InstallMethodNpm
-			return plan, nil
-		}
-		if plan, ok := makePkgPlan("brew", "upgrade", "--cask", "zcode"); ok {
-			plan.Method = InstallMethodHomebrewCask
-			return plan, nil
-		}
-		return UpdatePlan{}, errors.New("no supported package manager (npm, pnpm, bun, yarn, or brew) found in PATH to update zcode")
-
-	case ProviderPi:
-		if strings.TrimSpace(binPath) == "" {
-			return UpdatePlan{}, errors.New("pi binary not found")
-		}
-		bin, args, err := piCommand(binPath, []string{"update", "--self"})
-		if err != nil {
-			return UpdatePlan{}, err
-		}
-		return UpdatePlan{Provider: provider, Method: method, Command: bin, Args: args, DisplayCommand: "pi update --self"}, nil
-
-	case ProviderOhMyPi, ProviderCodeBuddy, ProviderCopilot, ProviderQwen, ProviderCline:
-		name := BinaryName(provider)
-		if strings.TrimSpace(binPath) == "" {
-			return UpdatePlan{}, fmt.Errorf("%s binary not found", name)
-		}
-		bin, args, err := acpCLICommand(provider, binPath, []string{"update"})
-		if err != nil {
-			return UpdatePlan{}, err
-		}
-		return UpdatePlan{Provider: provider, Method: method, Command: bin, Args: args, DisplayCommand: name + " update"}, nil
-
-	case ProviderKimi:
-		switch method {
-		case InstallMethodNpm:
-			if plan, ok := makePkgPlan("npm", "install", "-g", "@moonshot-ai/kimi-code@latest"); ok {
-				return plan, nil
-			}
-		case InstallMethodPnpm:
-			if plan, ok := makePkgPlan("pnpm", "add", "-g", "@moonshot-ai/kimi-code@latest"); ok {
-				return plan, nil
-			}
-		case InstallMethodBun:
-			if plan, ok := makePkgPlan("bun", "add", "-g", "@moonshot-ai/kimi-code@latest"); ok {
-				return plan, nil
-			}
-		case InstallMethodYarn:
-			if plan, ok := makePkgPlan("yarn", "global", "add", "@moonshot-ai/kimi-code@latest"); ok {
-				return plan, nil
-			}
-		case InstallMethodHomebrewCask:
-			if plan, ok := makePkgPlan("brew", "upgrade", "--cask", "kimi-code"); ok {
-				return plan, nil
-			}
-		case InstallMethodHomebrew:
-			if plan, ok := makePkgPlan("brew", "upgrade", "kimi-code"); ok {
-				return plan, nil
-			}
-		}
-		if strings.TrimSpace(binPath) == "" {
-			return UpdatePlan{}, errors.New("kimi binary not found")
-		}
-		return UpdatePlan{
-			Provider:       provider,
-			Method:         InstallMethodNative,
-			Command:        binPath,
-			Args:           []string{"upgrade"},
-			DisplayCommand: "kimi upgrade",
-		}, nil
-
-	case ProviderDSH:
-		pkg := "@deepseek-ai/dsh@latest"
-		switch method {
-		case InstallMethodPnpm:
-			if plan, ok := makePkgPlan("pnpm", "add", "-g", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodBun:
-			if plan, ok := makePkgPlan("bun", "add", "-g", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodYarn:
-			if plan, ok := makePkgPlan("yarn", "global", "add", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodNpm:
-			if plan, ok := makePkgPlan("npm", "install", "-g", pkg); ok {
-				return plan, nil
-			}
-		}
-		for _, fallback := range []struct {
-			pm     string
-			method InstallMethod
-			args   []string
-		}{
-			{"npm", InstallMethodNpm, []string{"install", "-g", pkg}},
-			{"pnpm", InstallMethodPnpm, []string{"add", "-g", pkg}},
-			{"bun", InstallMethodBun, []string{"add", "-g", pkg}},
-			{"yarn", InstallMethodYarn, []string{"global", "add", pkg}},
-		} {
-			if plan, ok := makePkgPlan(fallback.pm, fallback.args...); ok {
-				plan.Method = fallback.method
-				return plan, nil
-			}
-		}
-		return UpdatePlan{}, errors.New("no supported package manager (npm, pnpm, bun, or yarn) found in PATH to update dsh")
-
-	case ProviderDroid:
-		pkg := "droid@latest"
-		switch method {
-		case InstallMethodNpm:
-			if plan, ok := makePkgPlan("npm", "install", "-g", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodPnpm:
-			if plan, ok := makePkgPlan("pnpm", "add", "-g", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodBun:
-			if plan, ok := makePkgPlan("bun", "add", "-g", pkg); ok {
-				return plan, nil
-			}
-		case InstallMethodYarn:
-			if plan, ok := makePkgPlan("yarn", "global", "add", pkg); ok {
-				return plan, nil
-			}
-		}
-		if strings.TrimSpace(binPath) == "" {
-			return UpdatePlan{}, errors.New("droid binary not found")
-		}
-		return UpdatePlan{
-			Provider:       provider,
-			Method:         InstallMethodNative,
-			Command:        binPath,
-			Args:           []string{"update"},
-			DisplayCommand: "droid update",
-		}, nil
-
 	default:
+		if reg == nil {
+			reg = DefaultRegistry()
+		}
+		if prov, ok := reg.Get(provider); ok && isExternalProvider(prov) {
+			desc := prov.Descriptor()
+			npmPkg := ""
+			if desc.UpdateSpec != nil && strings.TrimSpace(desc.UpdateSpec.NPMPkg) != "" {
+				npmPkg = strings.TrimSpace(desc.UpdateSpec.NPMPkg)
+			} else if desc.InstallSpec != nil && strings.TrimSpace(desc.InstallSpec.NPMPkg) != "" {
+				npmPkg = strings.TrimSpace(desc.InstallSpec.NPMPkg)
+			}
+			if npmPkg != "" {
+				pkgLatest := npmPkg + "@latest"
+				switch method {
+				case InstallMethodPnpm:
+					if plan, ok := makePkgPlan("pnpm", "add", "-g", pkgLatest); ok {
+						return plan, nil
+					}
+				case InstallMethodBun:
+					if plan, ok := makePkgPlan("bun", "add", "-g", pkgLatest); ok {
+						return plan, nil
+					}
+				case InstallMethodYarn:
+					if plan, ok := makePkgPlan("yarn", "global", "add", pkgLatest); ok {
+						return plan, nil
+					}
+				case InstallMethodNpm:
+					if plan, ok := makePkgPlan("npm", "install", "-g", pkgLatest); ok {
+						return plan, nil
+					}
+				}
+			}
+			if desc.InstallSpec != nil {
+				if method == InstallMethodHomebrewCask && desc.InstallSpec.BrewCask != "" {
+					if plan, ok := makePkgPlan("brew", "upgrade", "--cask", desc.InstallSpec.BrewCask); ok {
+						return plan, nil
+					}
+				}
+				if method == InstallMethodHomebrew && desc.InstallSpec.BrewFormula != "" {
+					if plan, ok := makePkgPlan("brew", "upgrade", desc.InstallSpec.BrewFormula); ok {
+						return plan, nil
+					}
+				}
+			}
+			if strings.TrimSpace(binPath) != "" {
+				name := reg.BinaryName(provider)
+				cmdBin, cmdArgs := binPath, []string{"update"}
+				if ap, isACP := prov.(*acpSpecProvider); isACP {
+					if rb, ra, err := ap.resolveCommand(binPath, cmdArgs); err == nil {
+						cmdBin, cmdArgs = rb, ra
+					}
+				}
+				return UpdatePlan{
+					Provider:       provider,
+					Method:         method,
+					Command:        cmdBin,
+					Args:           cmdArgs,
+					DisplayCommand: name + " update",
+				}, nil
+			}
+			if npmPkg != "" {
+				if plan, ok := makePkgPlan("npm", "install", "-g", npmPkg+"@latest"); ok {
+					plan.Method = InstallMethodNpm
+					return plan, nil
+				}
+			}
+		}
 		return UpdatePlan{}, fmt.Errorf("unsupported agent provider: %s", provider)
 	}
 }
@@ -655,17 +540,17 @@ func (u *CLIUpdater) ProbeInstalledVersion(ctx context.Context, provider Provide
 
 	execBin := binPath
 	execArgs := []string{"--version"}
-	var err error
-	switch provider {
-	case ProviderZCode:
-		execBin, execArgs, err = resolveZCodeExec(binPath, execArgs)
-	case ProviderPi:
-		execBin, execArgs, err = piCommand(binPath, execArgs)
-	case ProviderOhMyPi, ProviderCodeBuddy, ProviderCopilot, ProviderQwen, ProviderCline:
-		execBin, execArgs, err = acpCLICommand(provider, binPath, execArgs)
-	}
-	if err != nil {
-		return "", err
+	if prov, ok := u.registry().Get(provider); ok && isExternalProvider(prov) {
+		if rec := prov.Descriptor().UpdateSpec; rec != nil && len(rec.VersionArgs) > 0 {
+			execArgs = append([]string(nil), rec.VersionArgs...)
+		}
+		if ap, isACP := prov.(*acpSpecProvider); isACP {
+			var err error
+			execBin, execArgs, err = ap.resolveCommand(binPath, execArgs)
+			if err != nil {
+				return "", err
+			}
+		}
 	}
 	cmd := exec.CommandContext(probeCtx, execBin, execArgs...)
 	cmd.Stdin = bytes.NewReader(nil)
@@ -708,83 +593,41 @@ func (u *CLIUpdater) CheckLatestVersion(ctx context.Context, provider Provider, 
 	case ProviderAntigravity:
 		return u.fetchGitHubLatest(ctx, "google-antigravity/antigravity-cli")
 
-	case ProviderOpenCode:
-		if ver, url, err := u.fetchGitHubLatest(ctx, "anomalyco/opencode"); err == nil && ver != "" {
-			return ver, url, nil
-		}
-		pkg := "opencode-ai"
-		if parseAgentSemver(currentVersion).major >= 2 {
-			pkg = "@opencode%2Fcli"
-		}
-		ver, err := u.fetchNPMLatest(ctx, pkg)
-		if err != nil {
-			return "", "", err
-		}
-		return ver, "https://github.com/anomalyco/opencode/releases", nil
-
-	case ProviderHermes:
-		return u.fetchGitHubLatest(ctx, "NousResearch/hermes-agent")
-	case ProviderMiMoCode:
-		return u.fetchGitHubLatest(ctx, "XiaomiMiMo/MiMo-Code")
-	case ProviderCursor:
-		// The legacy installer pins its build in the download URL. Read it as
-		// text only. Updates run through the installed CLI on its own channel.
-		ver, err := u.fetchPlainVersion(ctx, cursorInstallerURL)
-		return ver, "https://docs.grok.com/build/whats-new", err
-	case ProviderGrok:
-		ver, err := u.fetchPlainVersion(ctx, grokLatestURL)
-		if err != nil {
-			return "", "", err
-		}
-		return ver, "https://grok.com/product/build/changelog", nil
-
-	case ProviderZCode:
-		if ver, url, err := u.fetchGitHubLatest(ctx, "zai-org/ZCode"); err == nil && ver != "" {
-			return ver, url, nil
-		}
-		ver, err := u.fetchNPMLatest(ctx, "zcode-app-cli")
-		if err != nil {
-			return "", "", err
-		}
-		return ver, "https://github.com/zai-org/ZCode/releases", nil
-
-	case ProviderPi:
-		ver, err := u.fetchNPMLatest(ctx, "@earendil-works%2Fpi-coding-agent")
-		return ver, "https://github.com/earendil-works/pi/releases", err
-
-	case ProviderOhMyPi:
-		ver, err := u.fetchNPMLatest(ctx, strings.ReplaceAll(ohMyPiPackage, "/", "%2F"))
-		return ver, "https://github.com/can1357/oh-my-pi/releases", err
-
-	case ProviderCodeBuddy, ProviderCopilot, ProviderQwen, ProviderCline:
-		pkg := map[Provider]string{ProviderCodeBuddy: codeBuddyPackage, ProviderCopilot: copilotPackage, ProviderQwen: qwenPackage, ProviderCline: clinePackage}[provider]
-		ver, err := u.fetchNPMLatest(ctx, strings.ReplaceAll(pkg, "/", "%2F"))
-		return ver, "https://www.npmjs.com/package/" + pkg, err
-	case ProviderKiro:
-		ver, err := u.fetchJSONVersion(ctx, "https://desktop-release.q.us-east-1.amazonaws.com/latest/manifest.json", "Kiro")
-		return ver, "https://kiro.dev/docs/cli/", err
-
-	case ProviderKimi:
-		ver, err := u.fetchNPMLatest(ctx, "@moonshot-ai%2Fkimi-code")
-		if err != nil {
-			return "", "", err
-		}
-		return ver, "https://www.npmjs.com/package/@moonshot-ai/kimi-code", nil
-
-	case ProviderDSH:
-		if ver, err := u.fetchNPMLatest(ctx, "@deepseek-ai%2Fdsh"); err == nil && ver != "" {
-			return ver, "https://github.com/deepseek-ai/deepseek-harness/releases", nil
-		}
-		return u.fetchGitHubLatest(ctx, "deepseek-ai/deepseek-harness")
-
-	case ProviderDroid:
-		ver, err := u.fetchNPMLatest(ctx, "droid")
-		if err != nil {
-			return "", "", err
-		}
-		return ver, "https://docs.factory.ai/changelog/cli-updates", nil
-
 	default:
+		if prov, ok := u.registry().Get(provider); ok && isExternalProvider(prov) {
+			if rec := prov.Descriptor().UpdateSpec; rec != nil {
+				if rec.GitHubRepo != "" {
+					if ver, url, err := u.fetchGitHubLatest(ctx, rec.GitHubRepo); err == nil && ver != "" {
+						if rec.ReleaseURL != "" {
+							url = rec.ReleaseURL
+						}
+						return ver, url, nil
+					}
+				}
+				if rec.NPMPkg != "" {
+					escaped := strings.ReplaceAll(rec.NPMPkg, "/", "%2F")
+					if ver, err := u.fetchNPMLatest(ctx, escaped); err == nil && ver != "" {
+						rel := rec.ReleaseURL
+						if rel == "" {
+							rel = "https://www.npmjs.com/package/" + rec.NPMPkg
+						}
+						return ver, rel, nil
+					}
+				}
+				if rec.LatestURL != "" {
+					ver, err := u.fetchPlainVersion(ctx, rec.LatestURL)
+					if err != nil {
+						ver, err = u.fetchJSONVersion(ctx, rec.LatestURL, string(provider))
+					}
+					if err == nil && ver != "" {
+						return ver, rec.ReleaseURL, nil
+					}
+					if err != nil {
+						return "", rec.ReleaseURL, err
+					}
+				}
+			}
+		}
 		return "", "", fmt.Errorf("unsupported provider %s", provider)
 	}
 }
@@ -875,11 +718,7 @@ func (u *CLIUpdater) fetchPlainVersion(ctx context.Context, url string) (string,
 	if err != nil {
 		return "", err
 	}
-	if url == cursorInstallerURL {
-		_, suffix, ok := strings.Cut(string(raw), "https://downloads.cursor.com/lab/")
-		if !ok {
-			return "", errors.New("missing Cursor CLI release URL")
-		}
+	if _, suffix, ok := strings.Cut(string(raw), "https://downloads.cursor.com/lab/"); ok {
 		version, _, _ := strings.Cut(suffix, "/")
 		raw = []byte(version)
 	}
@@ -903,7 +742,7 @@ func (u *CLIUpdater) CheckProvider(ctx context.Context, status CLIStatus) AgentU
 	}
 
 	info.InstallMethod = DetectInstallMethod(status.Path)
-	if plan, err := ResolveUpdatePlan(status.Provider, status.Path, info.InstallMethod, u.lookPath()); err == nil {
+	if plan, err := resolveUpdatePlanWithRegistry(u.registry(), status.Provider, status.Path, info.InstallMethod, u.lookPath()); err == nil {
 		info.UpdatePlan = plan
 	} else {
 		info.PlanError = err.Error()

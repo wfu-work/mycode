@@ -62,7 +62,7 @@ func TestHydratePATHFindsCLIsFromMinimalGUIPath(t *testing.T) {
 	if err := os.MkdirAll(localBin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, bin := range []string{"claude", "codex", "agy", "opencode", "hermes", "zcode", "pi"} {
+	for _, bin := range []string{"claude", "codex", "agy"} {
 		p := filepath.Join(localBin, bin)
 		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -77,7 +77,7 @@ func TestHydratePATHFindsCLIsFromMinimalGUIPath(t *testing.T) {
 	t.Setenv("PATH", merged)
 
 	clis := DetectCLIs()
-	for _, prov := range []Provider{ProviderClaude, ProviderCodex, ProviderAntigravity, ProviderOpenCode, ProviderHermes, ProviderZCode, ProviderPi} {
+	for _, prov := range []Provider{ProviderClaude, ProviderCodex, ProviderAntigravity} {
 		st := clis[prov]
 		if !st.Installed {
 			t.Fatalf("expected %s to be detected after PATH hydration, got %+v (PATH=%q)", prov, st, merged)

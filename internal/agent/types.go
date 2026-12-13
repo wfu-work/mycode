@@ -430,37 +430,16 @@ func builtinBinaryName(p Provider) string {
 		return "codex"
 	case ProviderAntigravity:
 		return "agy"
-	case ProviderOpenCode:
-		return "opencode"
-	case ProviderHermes:
-		return "hermes"
-	case ProviderZCode:
-		return "zcode"
-	case ProviderPi:
-		return "pi"
-	case ProviderGrok:
-		return "grok"
-	case ProviderMiMoCode:
-		return "mimo"
-	case ProviderKimi:
-		return "kimi"
-	case ProviderDSH:
-		return "dsh"
-	case ProviderDroid:
-		return "droid"
-	case ProviderOhMyPi:
-		return "omp"
-	case ProviderCodeBuddy:
-		return "codebuddy"
-	case ProviderCursor:
-		return "cursor-agent"
-	case ProviderKiro:
-		return "kiro-cli"
-	case ProviderCopilot, ProviderQwen, ProviderCline:
-		return string(p)
-	default:
+	case ProviderClaude:
 		return "claude"
 	}
+	if m, ok := LookupOfficialMigratedAgent(p); ok && m.Binary != "" {
+		return m.Binary
+	}
+	if s := strings.TrimSpace(string(p)); s != "" {
+		return s
+	}
+	return "claude"
 }
 
 // ResolveCLI looks on PATH first. On Windows it also tries explicit executable
@@ -530,10 +509,7 @@ func DetectCLIs() map[Provider]CLIStatus {
 }
 
 var cliProviders = [...]Provider{
-	ProviderClaude, ProviderCodex, ProviderAntigravity, ProviderOpenCode, ProviderHermes,
-	ProviderZCode, ProviderPi, ProviderGrok, ProviderMiMoCode, ProviderKimi,
-	ProviderDSH, ProviderDroid, ProviderOhMyPi, ProviderCodeBuddy, ProviderCursor,
-	ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline,
+	ProviderClaude, ProviderCodex, ProviderAntigravity,
 }
 
 func detectCLIs(resolve func(string) (string, error), probeWSL func() map[Provider]CLIStatus) map[Provider]CLIStatus {
@@ -662,35 +638,15 @@ func (r *ExecRunner) startCLIWithProvider(ctx context.Context, prov AgentProvide
 
 func builtinStartProvider(ctx context.Context, pool *acpSessionPool, cli CLIStatus, req RunRequest, onEvent func(Event)) (*RunHandle, error) {
 	binPath := cli.Path
-
-	if supportsACPCLISessions(req.Provider) {
-		return startACPWithPool(ctx, pool, binPath, acpCLIConfig(req), req, onEvent)
-	}
 	switch req.Provider {
 	case ProviderAntigravity:
 		return startAntigravityACPWithPool(ctx, pool, binPath, req, onEvent)
-	case ProviderOpenCode:
-		return startOpenCodeACPWithPool(ctx, pool, binPath, req, onEvent)
-	case ProviderMiMoCode:
-		return startACPWithPool(ctx, pool, binPath, miMoCodeACPConfig(req), req, onEvent)
-	case ProviderHermes:
-		return startHermesACPWithPool(ctx, pool, binPath, req, onEvent)
-	case ProviderZCode:
-		return startZCodeAppServer(ctx, binPath, req, onEvent)
-	case ProviderPi:
-		return startPi(ctx, binPath, req, onEvent)
-	case ProviderGrok:
-		return startACP(ctx, binPath, grokACPConfig(req), req, onEvent)
-	case ProviderKimi:
-		return startKimiACPWithPool(ctx, pool, binPath, req, onEvent)
-	case ProviderDSH:
-		return startDSHACPWithPool(ctx, pool, binPath, req, onEvent)
-	case ProviderDroid:
-		return startDroidACPWithPool(ctx, pool, binPath, req, onEvent)
 	case ProviderCodex:
 		return startCodexAppServer(ctx, binPath, req, onEvent)
-	default:
+	case ProviderClaude:
 		return startClaudeStream(ctx, binPath, req, onEvent)
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrProviderNotInstalled, req.Provider)
 	}
 }
 

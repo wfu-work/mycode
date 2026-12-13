@@ -51,7 +51,8 @@
       "windows_script": "irm https://x.ai/cli/install.ps1 | iex"
     },
     "update": {
-      "latest_url": "https://x.ai/cli/unified/latest"
+      "latest_url": "https://x.ai/cli/unified/latest",
+      "release_url": "https://grok.com/product/build/changelog"
     },
     "auth_probe": {
       "env_keys": ["XAI_API_KEY"],

@@ -153,7 +153,7 @@ func (p *acpSpecProvider) FetchModels(ctx context.Context, cli CLIStatus, workDi
 	if err != nil {
 		return p.DefaultModels(), err
 	}
-	models, err := probeACPModelsInDir(ctx, bin, args, p.desc.ID, workDir, p.authMethodFunc())
+	models, err := probeACPModelsInDir(ctx, bin, args, p.desc.ID, workDir, p.acpSpec.ExtraEnv, p.authMethodFunc())
 	if err != nil {
 		return p.DefaultModels(), err
 	}

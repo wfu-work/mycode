@@ -173,34 +173,15 @@ func TestResolveUpdatePlan(t *testing.T) {
 		t.Fatalf("unexpected agy plan: %+v", plan)
 	}
 
-	// OpenCode uses built-in `opencode upgrade`.
-	plan, err = ResolveUpdatePlan(ProviderOpenCode, "/Users/dev/.opencode/bin/opencode", InstallMethodNative, fakeLook(nil))
-	if err != nil {
-		t.Fatalf("opencode plan: %v", err)
-	}
-	if plan.Command != "/Users/dev/.opencode/bin/opencode" || strings.Join(plan.Args, " ") != "upgrade" {
-		t.Fatalf("unexpected opencode plan: %+v", plan)
-	}
-
-	// Hermes uses built-in `hermes update`.
-	plan, err = ResolveUpdatePlan(ProviderHermes, "/Users/dev/.local/bin/hermes", InstallMethodNative, fakeLook(nil))
-	if err != nil {
-		t.Fatalf("hermes plan: %v", err)
-	}
-	if plan.Command != "/Users/dev/.local/bin/hermes" || strings.Join(plan.Args, " ") != "update" || plan.DisplayCommand != "hermes update" {
-		t.Fatalf("unexpected hermes plan: %+v", plan)
-	}
-	plan, err = ResolveUpdatePlan(ProviderPi, "/test/bin/pi", InstallMethodNative, fakeLook(nil))
-	if err != nil || plan.Command != "/test/bin/pi" || strings.Join(plan.Args, " ") != "update --self" {
-		t.Fatalf("Pi plan = %+v, %v", plan, err)
-	}
-	plan, err = ResolveUpdatePlan(Provider("grok"), "/mock/bin/grok", InstallMethodNative, fakeLook(nil))
-	if err != nil || plan.Command != "/mock/bin/grok" || strings.Join(plan.Args, " ") != "update" || plan.DisplayCommand != "grok update" {
-		t.Fatalf("grok update plan = %+v, %v", plan, err)
-	}
-	for provider, name := range map[Provider]string{ProviderOhMyPi: "omp", ProviderCodeBuddy: "codebuddy", "copilot": "copilot", "qwen": "qwen", "kiro": "kiro-cli", "cline": "cline"} {
+	// Official migrated ACP plugins resolve their update plan dynamically via ProviderRegistry.
+	plugReg := newTestRegistryWithOfficialPlugins(t, ProviderOhMyPi, ProviderCodeBuddy, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline, ProviderHermes, ProviderGrok)
+	for provider, name := range map[Provider]string{
+		ProviderOhMyPi: "omp", ProviderCodeBuddy: "codebuddy", ProviderCopilot: "copilot",
+		ProviderQwen: "qwen", ProviderKiro: "kiro-cli", ProviderCline: "cline",
+		ProviderHermes: "hermes", ProviderGrok: "grok",
+	} {
 		bin := "/mock/bin/" + name
-		plan, err := ResolveUpdatePlan(provider, bin, InstallMethodNative, fakeLook(nil))
+		plan, err := resolveUpdatePlanWithRegistry(plugReg, provider, bin, InstallMethodNative, fakeLook(nil))
 		if err != nil || plan.Command != bin || strings.Join(plan.Args, " ") != "update" || plan.DisplayCommand != name+" update" {
 			t.Errorf("%s update plan = %+v, %v", provider, plan, err)
 		}
@@ -208,7 +189,9 @@ func TestResolveUpdatePlan(t *testing.T) {
 }
 
 func TestCLIUpdaterCheckLatestAndFallback(t *testing.T) {
+	plugReg := newTestRegistryWithOfficialPlugins(t, ProviderOhMyPi, ProviderCodeBuddy, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline, ProviderOpenCode, ProviderHermes, ProviderGrok)
 	u := &CLIUpdater{
+		Registry: plugReg,
 		HTTPClient: &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				switch r.URL.String() {
@@ -226,8 +209,6 @@ func TestCLIUpdaterCheckLatestAndFallback(t *testing.T) {
 					return jsonResponse(200, `{"version":"1.20.2"}`), nil
 				case "https://api.github.com/repos/NousResearch/hermes-agent/releases/latest":
 					return jsonResponse(200, `{"tag_name":"v0.24.1","html_url":"https://github.com/NousResearch/hermes-agent/releases/tag/v0.24.1"}`), nil
-				case "https://registry.npmjs.org/@earendil-works%2Fpi-coding-agent/latest":
-					return jsonResponse(200, `{"version":"1.2.3"}`), nil
 				case "https://registry.npmjs.org/@github%2Fcopilot/latest", "https://registry.npmjs.org/@qwen-code%2Fqwen-code/latest",
 					"https://registry.npmjs.org/cline/latest", "https://desktop-release.q.us-east-1.amazonaws.com/latest/manifest.json",
 					"https://registry.npmjs.org/@oh-my-pi%2Fpi-coding-agent/latest", "https://registry.npmjs.org/@tencent-ai%2Fcodebuddy-code/latest":
@@ -240,7 +221,7 @@ func TestCLIUpdaterCheckLatestAndFallback(t *testing.T) {
 			}),
 		},
 	}
-	for _, provider := range []Provider{ProviderOhMyPi, ProviderCodeBuddy, "copilot", "qwen", "kiro", "cline"} {
+	for _, provider := range []Provider{ProviderOhMyPi, ProviderCodeBuddy, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline} {
 		latest, url, err := u.CheckLatestVersion(t.Context(), provider, "1.0.0")
 		if err != nil || latest != "9.8.7" || url == "" {
 			t.Errorf("%s latest = (%q, %q, %v), want 9.8.7", provider, latest, url, err)
@@ -265,22 +246,18 @@ func TestCLIUpdaterCheckLatestAndFallback(t *testing.T) {
 		t.Fatalf("agy latest = (%q, %q, %v), want 1.5.25", latest, url, err)
 	}
 
-	// OpenCode falls back to npm when GitHub returns 403 rate limit.
+	// OpenCode falls back to npm when GitHub returns 403 rate limit (via plugin UpdateRecipe).
 	latest, url, err = u.CheckLatestVersion(context.Background(), ProviderOpenCode, "1.19.4")
 	if err != nil || latest != "1.20.2" || url == "" {
 		t.Fatalf("opencode fallback = (%q, %q, %v), want 1.20.2", latest, url, err)
 	}
 
-	// Hermes from GitHub Releases.
+	// Hermes from GitHub Releases (via plugin UpdateRecipe).
 	latest, url, err = u.CheckLatestVersion(context.Background(), ProviderHermes, "0.23.0")
 	if err != nil || latest != "0.24.1" || !strings.Contains(url, "NousResearch/hermes-agent") {
 		t.Fatalf("hermes latest = (%q, %q, %v), want 0.24.1", latest, url, err)
 	}
-	latest, _, err = u.CheckLatestVersion(context.Background(), ProviderPi, "1.2.2")
-	if err != nil || latest != "1.2.3" {
-		t.Fatalf("Pi latest = %q, %v", latest, err)
-	}
-	latest, url, err = u.CheckLatestVersion(context.Background(), Provider("grok"), "2.0.98")
+	latest, url, err = u.CheckLatestVersion(context.Background(), ProviderGrok, "2.0.98")
 	if err != nil || latest != "2.0.99" || url == "" {
 		t.Fatalf("grok latest = (%q, %q, %v), want 2.0.99", latest, url, err)
 	}

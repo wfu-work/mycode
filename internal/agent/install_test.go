@@ -30,7 +30,7 @@ func TestResolveInstallPlanForOS(t *testing.T) {
 		"brew": "/opt/homebrew/bin/brew",
 	})
 
-	// All 19 built-in providers must resolve cleanly on POSIX when standard tools exist.
+	// All Core Top-3 built-in providers must resolve cleanly on POSIX when standard tools exist.
 	for _, p := range cliProviders {
 		plan, err := resolveInstallPlanForOS(p, "darwin", posixShells)
 		if err != nil {
@@ -69,8 +69,11 @@ func TestResolveInstallPlanForOS(t *testing.T) {
 		t.Fatalf("unexpected claude npm fallback: %+v", plan)
 	}
 
+	// Official migrated plugins supply their install recipes dynamically via ProviderRegistry.
+	plugReg := newTestRegistryWithOfficialPlugins(t, ProviderOhMyPi, ProviderKiro, ProviderOpenCode, ProviderQwen)
+
 	// OhMyPi prefers bun over npm when both are installed.
-	plan, err = resolveInstallPlanForOS(ProviderOhMyPi, "darwin", posixShells)
+	plan, err = resolveInstallPlanForOSWithRegistry(plugReg, ProviderOhMyPi, "darwin", posixShells)
 	if err != nil {
 		t.Fatalf("ohmypi install plan: %v", err)
 	}
@@ -79,7 +82,7 @@ func TestResolveInstallPlanForOS(t *testing.T) {
 	}
 
 	// OhMyPi falls back to npm when bun is absent.
-	plan, err = resolveInstallPlanForOS(ProviderOhMyPi, "darwin", npmOnly)
+	plan, err = resolveInstallPlanForOSWithRegistry(plugReg, ProviderOhMyPi, "darwin", npmOnly)
 	if err != nil {
 		t.Fatalf("ohmypi npm fallback: %v", err)
 	}
@@ -89,7 +92,7 @@ func TestResolveInstallPlanForOS(t *testing.T) {
 
 	// Kiro falls back to brew when curl is absent on macOS.
 	brewOnly := fakeLook(map[string]string{"brew": "/opt/homebrew/bin/brew"})
-	plan, err = resolveInstallPlanForOS(ProviderKiro, "darwin", brewOnly)
+	plan, err = resolveInstallPlanForOSWithRegistry(plugReg, ProviderKiro, "darwin", brewOnly)
 	if err != nil {
 		t.Fatalf("kiro brew fallback: %v", err)
 	}
@@ -114,7 +117,7 @@ func TestResolveInstallPlanForOS(t *testing.T) {
 	}
 
 	// OpenCode on Windows uses npm since there is no official PowerShell script.
-	plan, err = resolveInstallPlanForOS(ProviderOpenCode, "windows", winTools)
+	plan, err = resolveInstallPlanForOSWithRegistry(plugReg, ProviderOpenCode, "windows", winTools)
 	if err != nil {
 		t.Fatalf("opencode windows install plan: %v", err)
 	}
@@ -123,10 +126,10 @@ func TestResolveInstallPlanForOS(t *testing.T) {
 	}
 
 	// Missing prerequisites return an actionable error while preview still works.
-	if _, err := resolveInstallPlanForOS(ProviderQwen, "darwin", fakeLook(nil)); err == nil {
+	if _, err := resolveInstallPlanForOSWithRegistry(plugReg, ProviderQwen, "darwin", fakeLook(nil)); err == nil {
 		t.Fatalf("expected error when no package manager is available for qwen")
 	}
-	if preview := installCommandPreviewForOS(ProviderQwen, "darwin", fakeLook(nil)); preview != "npm install -g @qwen-code/qwen-code@latest" {
+	if preview := installCommandPreviewForOSWithRegistry(plugReg, ProviderQwen, "darwin", fakeLook(nil)); preview != "npm install -g @qwen-code/qwen-code@latest" {
 		t.Fatalf("unexpected qwen preview: %q", preview)
 	}
 	if preview := installCommandPreviewForOS(ProviderClaude, "windows", fakeLook(nil)); !strings.Contains(preview, "https://claude.ai/install.ps1") {

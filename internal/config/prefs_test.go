@@ -17,7 +17,7 @@ func TestPreferencesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load missing file: %v", err)
 	}
-	if got.Onboarded || got.Locale != "" || len(got.EnabledAgents) != 11 || !slices.Contains(got.EnabledAgents, "mimocode") || !slices.Contains(got.EnabledAgents, "kimi") || !slices.Contains(got.EnabledAgents, "dsh") || !slices.Contains(got.EnabledAgents, "droid") {
+	if got.Onboarded || got.Locale != "" || !slices.Equal(got.EnabledAgents, []string{"claude", "codex", "antigravity"}) {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
 

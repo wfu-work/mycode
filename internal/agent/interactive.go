@@ -55,41 +55,6 @@ func builtinBuildInteractiveCommand(req RunRequest, cli CLIStatus, resolvePath b
 	model := strings.TrimSpace(req.Model)
 	effort := strings.TrimSpace(req.Effort)
 	switch req.Provider {
-	case ProviderPi:
-		args = buildPiArgs(req, false)
-	case ProviderOhMyPi, ProviderCodeBuddy, ProviderCursor, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline:
-		resumeFlag := "--resume"
-		switch req.Provider {
-		case ProviderKiro:
-			args = append(args, "chat")
-			resumeFlag = "--resume-id"
-		case ProviderCline:
-			args = append(args, "--tui")
-			resumeFlag = "--id"
-			env = acpCLIConfig(req).ExtraEnv
-		}
-		if req.SessionID != "" {
-			args = append(args, resumeFlag, req.SessionID)
-		}
-		if model != "" {
-			if req.Provider == ProviderOhMyPi && effort != "" {
-				model += ":" + effort
-			}
-			args = append(args, "--model", model)
-		}
-		if req.Provider == ProviderCursor {
-			if mode := NormalizePermissionMode(req.Provider, req.Mode); mode != ModeCursorAgent {
-				args = append(args, "--mode", string(mode))
-			}
-		}
-		if req.Provider == ProviderCodeBuddy {
-			if effort != "" {
-				args = append(args, "--effort", effort)
-			}
-			if mode := NormalizePermissionMode(req.Provider, req.Mode); mode != ModeAsk {
-				args = append(args, "--permission-mode", string(mode))
-			}
-		}
 	case ProviderCodex:
 		if req.SessionID != "" {
 			args = append(args, "resume")
@@ -158,69 +123,7 @@ func builtinBuildInteractiveCommand(req RunRequest, cli CLIStatus, resolvePath b
 			args = append(args, "--mode", "auto")
 		}
 
-	case ProviderOpenCode:
-		// OpenCode v2 removed --model and --agent from the top-level interactive
-		// command (keeping them only on `opencode run`). Use v2-compatible flags
-		// (`--session`, `--auto`) and `OPENCODE_PERMISSION` so launching the TUI
-		// never exits immediately with a usage error.
-		if req.SessionID != "" {
-			args = append(args, "--session", req.SessionID)
-		}
-		if NormalizePermissionMode(ProviderOpenCode, req.Mode) == ModeOpenCodeAllowAll {
-			args = append(args, "--auto")
-			env = append(env, "OPENCODE_PERMISSION="+openCodeAllowAllPermission)
-		}
-
-	case ProviderMiMoCode:
-		if req.SessionID != "" {
-			args = append(args, "--session", req.SessionID)
-		}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		args = append(args, "--agent", string(NormalizePermissionMode(req.Provider, req.Mode)))
-
-	case ProviderHermes:
-		args = append(args, "chat", "--tui", "--accept-hooks", "--checkpoints")
-		if req.SessionID != "" {
-			args = append(args, "--resume", req.SessionID)
-		}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		if NormalizePermissionMode(ProviderHermes, req.Mode) == ModeHermesYolo {
-			args = append(args, "--yolo")
-			env = append(env, hermesYoloEnv)
-		}
-
-	case ProviderZCode:
-		if req.WorktreePath != "" && !cli.InWSL() {
-			args = append(args, "--cwd", req.WorktreePath)
-		}
-		if req.SessionID != "" {
-			args = append(args, "--resume", req.SessionID)
-		}
-		if model != "" {
-			if _, bareID, ok := strings.Cut(model, "::"); ok && strings.TrimSpace(bareID) != "" {
-				model = strings.TrimSpace(bareID)
-			}
-			args = append(args, "--model", model)
-		}
-		args = append(args, "--mode", zcodeModeID(req))
-	case ProviderGrok:
-		args = grokInteractiveArgs(req)
-	case ProviderKimi:
-		args = kimiInteractiveArgs(req)
-	case ProviderDSH:
-		if cli.InWSL() {
-			args = dshProfileArgs(req, cli.wsl.dshTUI)
-		} else if resolvePath {
-			args = dshInteractiveArgs(req)
-		}
-	case ProviderDroid:
-		args = droidInteractiveArgs(req)
-
-	default: // ProviderClaude
+	case ProviderClaude:
 		if req.SessionID != "" {
 			args = append(args, "--resume", req.SessionID)
 		}
@@ -237,6 +140,9 @@ func builtinBuildInteractiveCommand(req RunRequest, cli CLIStatus, resolvePath b
 		}
 		mode := NormalizePermissionMode(ProviderClaude, req.Mode)
 		args = append(args, "--permission-mode", string(mode))
+
+	default:
+		return InteractiveSpec{}, fmt.Errorf("%w: %s", ErrProviderNotInstalled, req.Provider)
 	}
 
 	cmd := append([]string{execBin}, args...)

@@ -118,8 +118,6 @@ func PermissionChoices(p Provider) []PermissionOption {
 
 func builtinPermissionChoices(p Provider) []PermissionOption {
 	switch p {
-	case ProviderPi:
-		return []PermissionOption{{ID: ModePiDefault, LabelKey: "perm.pi.default", DescKey: "perm.pi.defaultDesc"}}
 	case ProviderCodex:
 		return []PermissionOption{
 			{
@@ -183,183 +181,7 @@ func builtinPermissionChoices(p Provider) []PermissionOption {
 				Danger:   true,
 			},
 		}
-	case ProviderOpenCode:
-		return []PermissionOption{
-			{
-				ID:       ModeOpenCodeBuild,
-				FlagHint: "--agent build",
-				LabelKey: "perm.opencode.build",
-				DescKey:  "perm.opencode.buildDesc",
-			},
-			{
-				ID:       ModeOpenCodePlan,
-				FlagHint: "--agent plan",
-				LabelKey: "perm.opencode.plan",
-				DescKey:  "perm.opencode.planDesc",
-			},
-			{
-				ID:       ModeOpenCodeAllowAll,
-				FlagHint: `OPENCODE_PERMISSION`,
-				LabelKey: "perm.opencode.allowAll",
-				DescKey:  "perm.opencode.allowAllDesc",
-				Danger:   true,
-			},
-		}
-	case ProviderMiMoCode:
-		return []PermissionOption{
-			{ID: ModeMiMoCodeBuild, FlagHint: "--agent build", LabelKey: "perm.opencode.build", DescKey: "perm.mimocode.buildDesc"},
-			{ID: ModePlan, FlagHint: "--agent plan", LabelKey: "perm.opencode.plan", DescKey: "perm.opencode.planDesc"},
-		}
-	case ProviderHermes:
-		return []PermissionOption{
-			{
-				ID:       ModeHermesAcceptEdits,
-				FlagHint: "accept_edits",
-				LabelKey: "perm.hermes.acceptEdits",
-				DescKey:  "perm.hermes.acceptEditsDesc",
-			},
-			{
-				ID:       ModeHermesDefault,
-				FlagHint: "default",
-				LabelKey: "perm.hermes.default",
-				DescKey:  "perm.hermes.defaultDesc",
-			},
-			{
-				ID:       ModeHermesDontAsk,
-				FlagHint: "dont_ask",
-				LabelKey: "perm.hermes.dontAsk",
-				DescKey:  "perm.hermes.dontAskDesc",
-			},
-			{
-				ID:       ModeHermesYolo,
-				FlagHint: "--yolo",
-				LabelKey: "perm.hermes.yolo",
-				DescKey:  "perm.hermes.yoloDesc",
-				Danger:   true,
-			},
-		}
-	case ProviderZCode:
-		return []PermissionOption{
-			{
-				ID:       ModeZCodeBuild,
-				FlagHint: "--mode build",
-				LabelKey: "perm.zcode.build",
-				DescKey:  "perm.zcode.buildDesc",
-			},
-			{
-				ID:       ModeZCodeEdit,
-				FlagHint: "--mode edit",
-				LabelKey: "perm.zcode.edit",
-				DescKey:  "perm.zcode.editDesc",
-			},
-			{
-				ID:       ModeZCodePlan,
-				FlagHint: "--mode plan",
-				LabelKey: "perm.zcode.plan",
-				DescKey:  "perm.zcode.planDesc",
-			},
-			{
-				ID:       ModeZCodeGuarded,
-				FlagHint: "--mode guarded",
-				LabelKey: "perm.zcode.guarded",
-				DescKey:  "perm.zcode.guardedDesc",
-			},
-			{
-				ID:       ModeZCodeYolo,
-				FlagHint: "--mode yolo",
-				LabelKey: "perm.zcode.yolo",
-				DescKey:  "perm.zcode.yoloDesc",
-				Danger:   true,
-			},
-		}
-	case ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline:
-		return []PermissionOption{{ID: ModeAsk, LabelKey: "model.default", DescKey: "perm.cli.defaultDesc"}}
-	case ProviderCursor:
-		return []PermissionOption{
-			{ID: ModeCursorAgent, LabelKey: "perm.cursor.agent", DescKey: "perm.cli.defaultDesc"},
-			{ID: ModeAsk, FlagHint: "--mode ask", LabelKey: "perm.cursor.ask", DescKey: "perm.cursor.askDesc"},
-			{ID: ModePlan, FlagHint: "--mode plan", LabelKey: "perm.cli.plan", DescKey: "perm.cursor.planDesc"},
-		}
-	case ProviderGrok:
-		return []PermissionOption{{ID: ModeAsk, LabelKey: "perm.grok.default", DescKey: "perm.grok.defaultDesc"}}
-	case ProviderKimi:
-		return []PermissionOption{
-			{
-				ID:       ModeKimiYolo,
-				FlagHint: "--yolo",
-				LabelKey: "perm.kimi.yolo",
-				DescKey:  "perm.kimi.yoloDesc",
-			},
-			{
-				ID:       ModeKimiDefault,
-				FlagHint: "default",
-				LabelKey: "perm.kimi.default",
-				DescKey:  "perm.kimi.defaultDesc",
-			},
-			{
-				ID:       ModeKimiPlan,
-				FlagHint: "--plan",
-				LabelKey: "perm.kimi.plan",
-				DescKey:  "perm.kimi.planDesc",
-			},
-			{
-				ID:       ModeKimiNeverAsk,
-				FlagHint: "--auto",
-				LabelKey: "perm.kimi.auto",
-				DescKey:  "perm.kimi.autoDesc",
-				Danger:   true,
-			},
-		}
-	case ProviderDSH:
-		return []PermissionOption{{ID: ModeAsk, LabelKey: "perm.dsh.default", DescKey: "perm.dsh.defaultDesc"}}
-	case ProviderOhMyPi:
-		return []PermissionOption{
-			{ID: ModeAsk, LabelKey: "model.default", DescKey: "perm.cli.defaultDesc"},
-			{ID: ModeOhMyPiStandard, LabelKey: "perm.ohmypi.standard", DescKey: "perm.ohmypi.standardDesc"},
-			{ID: ModePlan, LabelKey: "perm.cli.plan", DescKey: "perm.ohmypi.planDesc"},
-		}
-	case ProviderCodeBuddy:
-		return []PermissionOption{
-			{ID: ModeAsk, LabelKey: "model.default", DescKey: "perm.cli.defaultDesc"},
-			{ID: ModeCodeBuddyManual, FlagHint: "--permission-mode default", LabelKey: "perm.codebuddy.manual", DescKey: "perm.codebuddy.manualDesc"},
-			{ID: ModeCodeBuddyAcceptEdits, FlagHint: "--permission-mode acceptEdits", LabelKey: "perm.codebuddy.acceptEdits", DescKey: "perm.codebuddy.acceptEditsDesc"},
-			{ID: ModePlan, FlagHint: "--permission-mode plan", LabelKey: "perm.cli.plan", DescKey: "perm.codebuddy.planDesc"},
-		}
-	case ProviderDroid:
-		return []PermissionOption{
-			{
-				ID:       ModeDroidAutoMedium,
-				FlagHint: "--auto medium",
-				LabelKey: "perm.droid.autoMedium",
-				DescKey:  "perm.droid.autoMediumDesc",
-			},
-			{
-				ID:       ModeDroidAutoLow,
-				FlagHint: "--auto low",
-				LabelKey: "perm.droid.autoLow",
-				DescKey:  "perm.droid.autoLowDesc",
-			},
-			{
-				ID:       ModeDroidNormal,
-				FlagHint: "normal",
-				LabelKey: "perm.droid.normal",
-				DescKey:  "perm.droid.normalDesc",
-			},
-			{
-				ID:       ModeDroidSpec,
-				FlagHint: "--use-spec",
-				LabelKey: "perm.droid.spec",
-				DescKey:  "perm.droid.specDesc",
-			},
-			{
-				ID:       ModeDroidAutoHigh,
-				FlagHint: "--auto high",
-				LabelKey: "perm.droid.autoHigh",
-				DescKey:  "perm.droid.autoHighDesc",
-				Danger:   true,
-			},
-		}
-	default: // ProviderClaude
+	case ProviderClaude:
 		return []PermissionOption{
 			{
 				ID:       ModeClaudeAuto,
@@ -399,6 +221,8 @@ func builtinPermissionChoices(p Provider) []PermissionOption {
 				Danger:   true,
 			},
 		}
+	default:
+		return []PermissionOption{{ID: ModeAsk, LabelKey: "model.default", DescKey: "perm.cli.defaultDesc"}}
 	}
 }
 
@@ -430,8 +254,6 @@ func builtinNormalizePermissionMode(p Provider, mode PermissionMode) PermissionM
 	}
 	low := strings.ToLower(raw)
 	switch p {
-	case ProviderPi:
-		return ModePiDefault
 	case ProviderCodex:
 		switch low {
 		case "plan", "read-only", "readonly":
@@ -456,92 +278,7 @@ func builtinNormalizePermissionMode(p Provider, mode PermissionMode) PermissionM
 		default:
 			return ModeAgyAuto
 		}
-	case ProviderOpenCode:
-		switch low {
-		case "plan", "read-only", "readonly":
-			return ModeOpenCodePlan
-		case "bypass", "bypasspermissions", "yolo", "allow-all", "allowall":
-			return ModeOpenCodeAllowAll
-		default:
-			return ModeOpenCodeBuild
-		}
-	case ProviderMiMoCode:
-		switch low {
-		case "read-only", "readonly":
-			return ModePlan
-		default:
-			return ModeMiMoCodeBuild
-		}
-	case ProviderHermes:
-		switch low {
-		case "ask", "manual", "plan", "read-only", "readonly", "default", "guarded":
-			return ModeHermesDefault
-		case "dontask", "dont_ask":
-			return ModeHermesDontAsk
-		case "bypass", "bypasspermissions", "yolo", "allow-all", "allowall":
-			return ModeHermesYolo
-		default:
-			return ModeHermesAcceptEdits
-		}
-	case ProviderZCode:
-		switch low {
-		case "plan", "read-only", "readonly":
-			return ModeZCodePlan
-		case "edit", "accept-edits", "acceptedits", "accept_edits", "workspace-write":
-			return ModeZCodeEdit
-		case "ask", "manual", "default", "guarded":
-			return ModeZCodeGuarded
-		case "bypass", "bypasspermissions", "yolo", "allow-all", "allowall", "dontask", "dont_ask":
-			return ModeZCodeYolo
-		default:
-			return ModeZCodeBuild
-		}
-	case ProviderCursor:
-		if low == "read-only" || low == "readonly" {
-			return ModeAsk
-		}
-		return ModeCursorAgent
-	case ProviderGrok, ProviderDSH, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline:
-		return ModeAsk
-	case ProviderOhMyPi:
-		if low == "read-only" || low == "readonly" {
-			return ModePlan
-		}
-		return ModeAsk
-	case ProviderCodeBuddy:
-		switch low {
-		case "manual":
-			return ModeCodeBuddyManual
-		case "accept-edits", "accept_edits":
-			return ModeCodeBuddyAcceptEdits
-		default:
-			return ModeAsk
-		}
-	case ProviderKimi:
-		switch low {
-		case "plan", "read-only", "readonly":
-			return ModeKimiPlan
-		case "ask", "manual", "default", "guarded":
-			return ModeKimiDefault
-		case "bypass", "bypasspermissions", "allow-all", "allowall", "dontask", "dont_ask", "never-ask", "never_ask":
-			return ModeKimiNeverAsk
-		default:
-			return ModeKimiYolo
-		}
-	case ProviderDroid:
-		switch low {
-		case "spec", "plan", "read-only", "readonly", "use-spec":
-			return ModeDroidSpec
-		case "normal", "ask", "manual", "default", "guarded", "off":
-			return ModeDroidNormal
-		case "auto-low", "auto_low", "low", "accept-edits", "acceptedits", "accept_edits", "workspace-write", "edit":
-			return ModeDroidAutoLow
-		case "auto-high", "auto_high", "high", "bypass", "bypasspermissions", "yolo", "allow-all", "allowall", "dontask", "dont_ask", "full-access", "danger-full-access":
-			return ModeDroidAutoHigh
-		default:
-			return ModeDroidAutoMedium
-		}
-	default: // ProviderClaude
+	case ProviderClaude:
 		switch low {
 		case "plan", "read-only", "readonly":
 			return ModeClaudePlan
@@ -556,6 +293,11 @@ func builtinNormalizePermissionMode(p Provider, mode PermissionMode) PermissionM
 		default:
 			return ModeClaudeAuto
 		}
+	default:
+		if raw != "" {
+			return PermissionMode(raw)
+		}
+		return ModeAsk
 	}
 }
 

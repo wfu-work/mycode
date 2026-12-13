@@ -20,12 +20,6 @@ func windowsInteractiveCommand(provider Provider, cmd []string) ([]string, error
 		entries = []string{"@anthropic-ai/claude-code/bin/claude.exe", "@anthropic-ai/claude-code/cli.js"}
 	case ProviderCodex:
 		entries = []string{"@openai/codex/bin/codex.js"}
-	case ProviderOpenCode:
-		entries = []string{"@opencode/cli/bin/opencode.exe", "opencode-ai/bin/opencode.exe", "opencode-ai/bin/opencode"}
-	case ProviderMiMoCode:
-		entries = []string{"@mimo-ai/cli/mimo.js", "@mimo-ai/cli/bin/mimo"}
-	case ProviderDSH:
-		entries = []string{"@deepseek-ai/dsh/lib/bin.js"}
 	default:
 		return cmd, nil
 	}

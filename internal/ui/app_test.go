@@ -517,27 +517,27 @@ func TestFirstLaunchOnboardingFlow(t *testing.T) {
 		}
 	}
 
-	// All other agents should remain enabled after toggling off Codex.
-	if app.EnabledAgents[ProviderCodex] || !app.EnabledAgents[ProviderClaude] || !app.EnabledAgents[ProviderAntigravity] || !app.EnabledAgents[ProviderOpenCode] || !app.EnabledAgents[ProviderHermes] || !app.EnabledAgents[ProviderZCode] || !app.EnabledAgents[ProviderPi] || !app.EnabledAgents[ProviderMiMoCode] || !app.EnabledAgents[ProviderKimi] || !app.EnabledAgents[ProviderDSH] || !app.EnabledAgents[ProviderDroid] {
+	// Remaining Core Top-3 agents (Claude + Antigravity) stay enabled after toggling off Codex.
+	if app.EnabledAgents[ProviderCodex] || !app.EnabledAgents[ProviderClaude] || !app.EnabledAgents[ProviderAntigravity] {
 		t.Fatalf("unexpected enabled agents map: %+v", app.EnabledAgents)
 	}
 
 	// Finish onboarding and verify workspace opens + preferences persisted.
-	if err := tester.Click("进入 MyCode (10)"); err != nil {
-		t.Fatalf("click 进入 MyCode (10): %v", err)
+	if err := tester.Click("进入 MyCode (2)"); err != nil {
+		t.Fatalf("click 进入 MyCode (2): %v", err)
 	}
 	if app.ShowOnboarding {
 		t.Fatalf("expected ShowOnboarding false after completion")
 	}
-	if got := len(app.enabledModels()); got != 10 {
-		t.Fatalf("expected 10 enabled models, got %d", got)
+	if got := len(app.enabledModels()); got != 2 {
+		t.Fatalf("expected 2 enabled models, got %d", got)
 	}
 
 	saved, err := config.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("reload saved prefs: %v", err)
 	}
-	if !saved.Onboarded || saved.Locale != "" || len(saved.EnabledAgents) != 10 {
+	if !saved.Onboarded || saved.Locale != "" || len(saved.EnabledAgents) != 2 {
 		t.Fatalf("unexpected persisted prefs: %+v", saved)
 	}
 }
@@ -1626,7 +1626,7 @@ func TestBrandIconsUseSupportedSVG(t *testing.T) {
 	brands := map[string]*ui.SVG{
 		"mycode":      icons.logo,
 		"mycode-mono": icons.logoMono,
-		"gemini":    icons.gemini,
+		"gemini":      icons.gemini,
 	}
 	for _, model := range availableModels {
 		brands[string(model.Provider)] = providerIcon(model.Provider)
@@ -2150,6 +2150,7 @@ func TestMainDirectoryTerminalDoesNotBlockUI(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		app := NewApp()
 		app.DisableLiveTerminal()
+		registerOfficialTestAgentPlugins(t, app, ProviderMiMoCode)
 		app.ShowOnboarding = false
 		app.LastProvider = ProviderMiMoCode
 		repo := Repo{ID: "sample", Name: "org/sample", Path: "/mock/sample", BaseBranch: "main", IsDemo: true}
@@ -2247,13 +2248,9 @@ func TestAgentTerminalDiscardsSupersededLaunch(t *testing.T) {
 
 func TestDSHTerminalShowsResolvedProfile(t *testing.T) {
 	mockCLIPath(t, ProviderDSH)
-	home := t.TempDir()
-	t.Setenv("DSH_HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, "profiles", "tui"), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	synctest.Test(t, func(t *testing.T) {
 		app, tester := newHeadlessApp(false, "en")
+		registerOfficialTestAgentPlugins(t, app, ProviderDSH)
 		th := app.activeThread()
 		th.Provider = ProviderDSH
 		th.SessionID = "mock-session"
@@ -2268,8 +2265,8 @@ func TestDSHTerminalShowsResolvedProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		if th.AgentTermCmd != "dsh" {
-			t.Fatalf("pending command = %q, want dsh", th.AgentTermCmd)
+		if !strings.HasPrefix(th.AgentTermCmd, "dsh") {
+			t.Fatalf("pending command = %q, want dsh prefix", th.AgentTermCmd)
 		}
 		release()
 		synctest.Wait()
@@ -4170,6 +4167,9 @@ func TestSplitStorageMigratesLegacyPrefsAndCleansDeletedThreads(t *testing.T) {
 func TestOpenCodeModelPickerModeAndHandoff(t *testing.T) {
 	// 1. Blank tab: select OpenCode provider + model + permission mode in Light and Dark themes.
 	app, tester := newHeadlessApp(false, "en")
+	registerOfficialTestAgentPlugins(t, app, ProviderOpenCode)
+	app.Sync()
+	tester.Frame()
 	if err := tester.Click("New"); err != nil {
 		t.Fatalf("click New: %v", err)
 	}
@@ -4218,6 +4218,9 @@ func TestOpenCodeModelPickerModeAndHandoff(t *testing.T) {
 
 	// 2. Handoff an active Claude thread to OpenCode in the same worktree.
 	app2, tester2 := newHeadlessApp(false, "en")
+	registerOfficialTestAgentPlugins(t, app2, ProviderOpenCode)
+	app2.Sync()
+	tester2.Frame()
 	orig := app2.activeThread()
 	if err := tester2.Click("Claude ▾"); err != nil {
 		t.Fatalf("open bound model picker: %v", err)
@@ -4243,6 +4246,9 @@ func TestOpenCodeModelPickerModeAndHandoff(t *testing.T) {
 func TestHermesModelPickerModeAndHandoff(t *testing.T) {
 	// 1. Blank tab: select Hermes provider + model + permission mode in Light and Dark themes.
 	app, tester := newHeadlessApp(false, "en")
+	registerOfficialTestAgentPlugins(t, app, ProviderHermes)
+	app.Sync()
+	tester.Frame()
 	if err := tester.Click("New"); err != nil {
 		t.Fatalf("click New: %v", err)
 	}
@@ -4291,6 +4297,9 @@ func TestHermesModelPickerModeAndHandoff(t *testing.T) {
 
 	// 2. Handoff an active Claude thread to Hermes in the same worktree.
 	app2, tester2 := newHeadlessApp(false, "en")
+	registerOfficialTestAgentPlugins(t, app2, ProviderHermes)
+	app2.Sync()
+	tester2.Frame()
 	orig := app2.activeThread()
 	if err := tester2.Click("Claude ▾"); err != nil {
 		t.Fatalf("open bound model picker: %v", err)
@@ -4316,6 +4325,9 @@ func TestHermesModelPickerModeAndHandoff(t *testing.T) {
 func TestZCodeModelPickerModeAndHandoff(t *testing.T) {
 	// 1. Blank tab: select ZCode provider + model + permission mode in Light and Dark themes.
 	app, tester := newHeadlessApp(false, "en")
+	registerOfficialTestAgentPlugins(t, app, ProviderZCode)
+	app.Sync()
+	tester.Frame()
 	if err := tester.Click("New"); err != nil {
 		t.Fatalf("click New: %v", err)
 	}
@@ -4364,6 +4376,9 @@ func TestZCodeModelPickerModeAndHandoff(t *testing.T) {
 
 	// 2. Handoff an active Claude thread to ZCode in the same worktree.
 	app2, tester2 := newHeadlessApp(false, "en")
+	registerOfficialTestAgentPlugins(t, app2, ProviderZCode)
+	app2.Sync()
+	tester2.Frame()
 	orig := app2.activeThread()
 	if err := tester2.Click("Claude ▾"); err != nil {
 		t.Fatalf("open bound model picker: %v", err)
@@ -4395,6 +4410,7 @@ func (f zcodeTestRunnerFunc) Start(ctx context.Context, req agent.RunRequest, on
 func TestZCodeLiveUserInputAndSteerUI(t *testing.T) {
 	mockCLIPath(t, ProviderZCode)
 	app, tester := newHeadlessApp(false, "en")
+	registerOfficialTestAgentPlugins(t, app, ProviderZCode)
 	app.RefreshCLIStatus()
 
 	th := app.activeThread()
@@ -4624,6 +4640,7 @@ func TestToolRailItemRendersOpenCodeArgsAndOutput(t *testing.T) {
 func TestSettingsPerAgentDefaultModel(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "mycode", "preferences.json")
 	app, tester := newHeadlessApp(false, "en")
+	registerOfficialTestAgentPlugins(t, app, ProviderOpenCode, ProviderHermes, ProviderZCode)
 	app.PrefsPath = prefsPath
 	app.LastProvider = ProviderClaude
 

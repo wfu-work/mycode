@@ -96,26 +96,41 @@ func NewCoreRegistry() *ProviderRegistry {
 	return r
 }
 
-// NewDefaultRegistry creates a fresh ProviderRegistry pre-seeded with built-in providers.
+// NewDefaultRegistry creates a fresh ProviderRegistry pre-seeded with Core Top-3 built-in providers.
 func NewDefaultRegistry() *ProviderRegistry {
-	r := NewProviderRegistry()
-	registerBuiltinProviders(r)
-	return r
+	return NewCoreRegistry()
 }
 
 var (
-	defaultRegOnce  sync.Once
-	defaultReg      *ProviderRegistry
-	defaultRegReady atomic.Bool
+	defaultRegMu sync.Mutex
+	defaultReg   atomic.Pointer[ProviderRegistry]
 )
 
-// DefaultRegistry returns the process-wide shared ProviderRegistry pre-seeded with built-ins.
+// DefaultRegistry returns the process-wide shared ProviderRegistry pre-seeded
+// with Core Top-3 built-ins. Call SetDefaultRegistry at process startup so any
+// legacy package-level helper resolves against the same registry instance as
+// Desktop App, headless core.Engine, and PluginHost.
 func DefaultRegistry() *ProviderRegistry {
-	defaultRegOnce.Do(func() {
-		defaultReg = NewDefaultRegistry()
-		defaultRegReady.Store(true)
-	})
-	return defaultReg
+	if r := defaultReg.Load(); r != nil {
+		return r
+	}
+	defaultRegMu.Lock()
+	defer defaultRegMu.Unlock()
+	if r := defaultReg.Load(); r != nil {
+		return r
+	}
+	r := NewDefaultRegistry()
+	defaultReg.Store(r)
+	return r
+}
+
+// SetDefaultRegistry binds the process-wide default ProviderRegistry used by
+// legacy package-level helper functions and returns the previously active
+// registry (may be nil). Passing nil resets to a fresh Core registry on next access.
+func SetDefaultRegistry(r *ProviderRegistry) *ProviderRegistry {
+	defaultRegMu.Lock()
+	defer defaultRegMu.Unlock()
+	return defaultReg.Swap(r)
 }
 
 // Register adds or replaces an AgentProvider in the registry and notifies subscribers.
@@ -247,6 +262,124 @@ func (r *ProviderRegistry) DetectLocalCLIs(ctx context.Context) map[Provider]CLI
 	return r.DetectCLIs(ctx, ResolveCLI, func() map[Provider]CLIStatus {
 		return detectWSLCLIs(ctx)
 	})
+}
+
+// BinaryName returns the executable name for id from r, falling back to Core
+// built-in names and official migrated agent metadata.
+func (r *ProviderRegistry) BinaryName(id Provider) string {
+	if prov, ok := r.Get(id); ok {
+		if bin := strings.TrimSpace(prov.Descriptor().Binary); bin != "" {
+			return bin
+		}
+	}
+	return builtinBinaryName(id)
+}
+
+// DefaultModels returns the fallback model catalog for id from r.
+func (r *ProviderRegistry) DefaultModels(id Provider) []ModelChoice {
+	if prov, ok := r.Get(id); ok {
+		return prov.DefaultModels()
+	}
+	return builtinDefaultModels(id)
+}
+
+// UsesWorkspaceModels reports whether id discovers models per workspace directory.
+func (r *ProviderRegistry) UsesWorkspaceModels(id Provider) bool {
+	if prov, ok := r.Get(id); ok {
+		return prov.UsesWorkspaceModels()
+	}
+	return builtinUsesWorkspaceModels(id)
+}
+
+// FetchModels probes dynamic model choices for cli in workDir via r.
+func (r *ProviderRegistry) FetchModels(ctx context.Context, cli CLIStatus, workDir string) ([]ModelChoice, error) {
+	if prov, ok := r.Get(cli.Provider); ok {
+		return prov.FetchModels(ctx, cli, workDir)
+	}
+	return builtinFetchWorkspaceModels(ctx, cli.Provider, cli.Path, workDir)
+}
+
+// PermissionChoices returns the selectable permission options for id from r.
+func (r *ProviderRegistry) PermissionChoices(id Provider) []PermissionOption {
+	if prov, ok := r.Get(id); ok {
+		return prov.PermissionChoices()
+	}
+	return builtinPermissionChoices(id)
+}
+
+// DefaultPermissionMode returns the default permission mode for id from r.
+func (r *ProviderRegistry) DefaultPermissionMode(id Provider) PermissionMode {
+	if choices := r.PermissionChoices(id); len(choices) > 0 {
+		return choices[0].ID
+	}
+	return ModeAsk
+}
+
+// NormalizePermissionMode maps mode to a valid permission option for id via r.
+func (r *ProviderRegistry) NormalizePermissionMode(id Provider, mode PermissionMode) PermissionMode {
+	if prov, ok := r.Get(id); ok {
+		return prov.NormalizePermissionMode(mode)
+	}
+	return builtinNormalizePermissionMode(id, mode)
+}
+
+// PermissionOptionFor returns the normalized PermissionOption metadata for id via r.
+func (r *ProviderRegistry) PermissionOptionFor(id Provider, mode PermissionMode) PermissionOption {
+	norm := r.NormalizePermissionMode(id, mode)
+	for _, opt := range r.PermissionChoices(id) {
+		if opt.ID == norm {
+			return opt
+		}
+	}
+	return PermissionOption{ID: norm, LabelKey: "perm.claude.default"}
+}
+
+// ProbeAuth executes a fast offline credential check for id via r.
+func (r *ProviderRegistry) ProbeAuth(ctx context.Context, id Provider) AuthStatus {
+	if prov, ok := r.Get(id); ok {
+		if st, err := prov.ProbeAuth(ctx); err == nil {
+			return st
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return probeAuthStatusWithEnv(id, home, os.Getenv)
+}
+
+// SupportsQuota reports whether id advertises account quota telemetry in r.
+func (r *ProviderRegistry) SupportsQuota(id Provider) bool {
+	if prov, ok := r.Get(id); ok {
+		return prov.Descriptor().Capabilities.SupportsQuota
+	}
+	return (quotaSource{}).quotaReader(CLIStatus{Provider: id}) != nil
+}
+
+// ReadQuota fetches subscription/balance telemetry for cli via r.
+func (r *ProviderRegistry) ReadQuota(ctx context.Context, cli CLIStatus) (Quota, error) {
+	if prov, ok := r.Get(cli.Provider); ok {
+		if !prov.Descriptor().Capabilities.SupportsQuota {
+			return Quota{}, ErrQuotaUnavailable
+		}
+		return prov.ProbeQuota(ctx, cli)
+	}
+	return builtinReadQuota(ctx, cli)
+}
+
+// BuildInteractiveCommand constructs the interactive TUI argv for req via r.
+func (r *ProviderRegistry) BuildInteractiveCommand(req RunRequest, cli CLIStatus, resolvePath bool) (InteractiveSpec, error) {
+	if prov, ok := r.Get(req.Provider); ok {
+		return prov.BuildInteractiveCommand(req, cli, resolvePath)
+	}
+	return builtinBuildInteractiveCommand(req, cli, resolvePath)
+}
+
+// ResolveInstallPlan chooses the best local non-interactive install command for id via r.
+func (r *ProviderRegistry) ResolveInstallPlan(id Provider, lookPath func(string) (string, error)) (UpdatePlan, error) {
+	return resolveInstallPlanForOSWithRegistry(r, id, runtime.GOOS, lookPath)
+}
+
+// InstallCommandPreview returns a copyable install command preview for id via r.
+func (r *ProviderRegistry) InstallCommandPreview(id Provider, lookPath func(string) (string, error)) string {
+	return installCommandPreviewForOSWithRegistry(r, id, runtime.GOOS, lookPath)
 }
 
 // DetectCLIs probes all providers currently registered in r.

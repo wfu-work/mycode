@@ -373,6 +373,7 @@ func TestACPCLIPermissionPicker(t *testing.T) {
 			app := NewApp()
 			app.DisableLiveTerminal()
 			t.Cleanup(app.Close)
+			registerOfficialTestAgentPlugins(t, app, tc.provider)
 			app.ShowOnboarding = false
 			app.ThemeMode = tc.theme
 			app.LocaleOverride = "en"

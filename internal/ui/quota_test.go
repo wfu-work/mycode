@@ -214,12 +214,13 @@ func TestAgentQuotaHidesUnsupportedProviders(t *testing.T) {
 		t.Run(theme.name, func(t *testing.T) {
 			app, tester := newHeadlessApp(theme.dark, "en")
 			defer app.Close()
+			registerOfficialTestAgentPlugins(t, app, ProviderMiMoCode, ProviderOhMyPi, ProviderCodeBuddy)
 			prefs := config.DefaultPreferences()
 			prefs.Onboarded = true
-			prefs.QuotaAgents = []string{string(ProviderKimi), string(ProviderMiMoCode), string(ProviderOhMyPi), string(ProviderCodeBuddy)}
+			prefs.QuotaAgents = []string{string(ProviderClaude), string(ProviderMiMoCode), string(ProviderOhMyPi), string(ProviderCodeBuddy)}
 			app.ApplyPreferences("", prefs)
 			app.CLIStatus = map[agent.Provider]agent.CLIStatus{
-				agent.ProviderKimi:      {Installed: true},
+				agent.ProviderClaude:    {Installed: true},
 				agent.ProviderMiMoCode:  {Installed: true},
 				agent.ProviderOhMyPi:    {Installed: true},
 				agent.ProviderCodeBuddy: {Installed: true},
@@ -228,7 +229,7 @@ func TestAgentQuotaHidesUnsupportedProviders(t *testing.T) {
 			app.SettingsSection = settingsSecAgents
 			app.Sync()
 			tester.Frame()
-			if _, ok := tester.Find("Track usage for Kimi"); !ok || !app.quota.tracked[ProviderKimi] {
+			if _, ok := tester.Find("Track usage for Claude"); !ok || !app.quota.tracked[ProviderClaude] {
 				t.Error("a supported Agent lost its quota setting")
 			}
 			for _, provider := range []struct {

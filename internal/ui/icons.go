@@ -101,9 +101,9 @@ func loadIcons() iconSet {
 		chevronsOut: mustSVG(`<svg viewBox="-6 -6 36 36" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6-6 6 6m-12 6 6 6 6-6"/></svg>`),
 		chevronsIn:  mustSVG(`<svg viewBox="-6 -6 36 36" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3 6 6 6-6m-12 18 6-6 6 6"/></svg>`),
 
-		// MyCode geometric folded-M monogram emblem with emerald terminal cursor bar.
-		logo:     mustSVG(`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mycode-bg" x1="8" y1="2" x2="56" y2="62" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#192030"/><stop offset="0.55" stop-color="#0F131D"/><stop offset="1" stop-color="#080A10"/></linearGradient><linearGradient id="mycode-rim" x1="32" y1="2" x2="32" y2="62" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/><stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.06"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.02"/></linearGradient><radialGradient id="mycode-glow" cx="22" cy="14" r="38" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#38BDF8" stop-opacity="0.22"/><stop offset="0.6" stop-color="#6366F1" stop-opacity="0.08"/><stop offset="1" stop-color="#6366F1" stop-opacity="0"/></radialGradient><linearGradient id="mycode-left" x1="17" y1="45" x2="33" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#E0F2FE"/><stop offset="0.5" stop-color="#FFFFFF"/><stop offset="1" stop-color="#38BDF8"/></linearGradient><linearGradient id="mycode-right" x1="32" y1="34" x2="47" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.55" stop-color="#818CF8"/><stop offset="1" stop-color="#C084FC"/></linearGradient><linearGradient id="mycode-cursor" x1="26" y1="44.5" x2="38" y2="44.5" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2DD4BF"/><stop offset="1" stop-color="#34D399"/></linearGradient></defs><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#mycode-bg)"/><rect x="2" y="2" width="60" height="60" rx="15" fill="url(#mycode-glow)"/><rect x="2.6" y="2.6" width="58.8" height="58.8" rx="14.4" fill="none" stroke="url(#mycode-rim)" stroke-width="1.2"/><path d="M17.5 44.5V21.5L32 34.5" fill="none" stroke="url(#mycode-left)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 34.5L46.5 21.5V44.5" fill="none" stroke="url(#mycode-right)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="27.2" y1="44.5" x2="36.8" y2="44.5" stroke="url(#mycode-cursor)" stroke-width="4" stroke-linecap="round"/></svg>`),
-		logoMono: mustSVG(`<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M5 18V6.5L12 13L19 6.5V18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><line x1="9.5" y1="18" x2="14.5" y2="18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`),
+		// MyCode Swirl Vortex multi-agent tri-petal emblem (pure flat cubic Beziers).
+		logo:      mustSVG(`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" rx="15" fill="#FFFFFF"/><path d="M27.71 27.90C24.75 26.91 22.43 24.59 21.44 21.63C20.46 18.67 20.92 15.42 22.69 12.85C24.47 10.29 27.35 8.71 30.46 8.58C33.58 8.46 36.57 9.82 38.54 12.23C40.51 14.65 41.22 17.86 40.47 20.89C40.52 23.71 39.86 26.36 38.49 28.83C38.33 29.47 37.92 30.00 37.34 30.32C36.77 30.63 36.10 30.69 35.48 30.49C33.03 29.19 30.44 28.32 27.71 27.90Z" fill="#111111"/><path d="M39.75 32.15C42.08 30.08 45.26 29.24 48.31 29.86C51.37 30.49 53.95 32.51 55.29 35.33C56.62 38.15 56.55 41.43 55.10 44.19C53.64 46.95 50.98 48.87 47.90 49.36C44.82 49.86 41.68 48.87 39.44 46.71C36.97 45.34 35.00 43.44 33.55 41.02C33.08 40.57 32.82 39.94 32.83 39.29C32.85 38.63 33.13 38.02 33.62 37.58C35.97 36.12 38.01 34.31 39.75 32.15Z" fill="#2563EB"/><path d="M30.04 40.45C30.67 43.51 29.82 46.68 27.75 49.01C25.68 51.35 22.63 52.57 19.52 52.32C16.41 52.06 13.60 50.36 11.94 47.72C10.28 45.08 9.95 41.82 11.06 38.90C12.18 35.99 14.59 33.77 17.59 32.91C20.01 31.45 22.64 30.69 25.46 30.65C26.09 30.47 26.76 30.56 27.32 30.89C27.88 31.23 28.27 31.79 28.40 32.43C28.50 35.19 29.05 37.87 30.04 40.45Z" fill="#52525B"/></svg>`),
+		logoMono:  mustSVG(`<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M10.11 10.13C8.83 9.70 7.82 8.70 7.39 7.41C6.96 6.13 7.16 4.72 7.93 3.60C8.70 2.49 9.95 1.81 11.30 1.75C12.66 1.70 13.95 2.29 14.81 3.34C15.66 4.39 15.97 5.78 15.64 7.09C15.67 8.32 15.38 9.47 14.79 10.54C14.72 10.81 14.54 11.05 14.29 11.18C14.04 11.32 13.75 11.35 13.48 11.26C12.42 10.69 11.30 10.32 10.11 10.13Z" fill="currentColor"/><path d="M15.33 11.98C16.35 11.08 17.72 10.71 19.05 10.98C20.37 11.25 21.49 12.13 22.07 13.36C22.65 14.58 22.62 16.00 21.99 17.20C21.36 18.40 20.20 19.23 18.87 19.44C17.53 19.66 16.17 19.23 15.20 18.29C14.12 17.70 13.27 16.88 12.64 15.83C12.44 15.63 12.33 15.36 12.33 15.07C12.34 14.79 12.46 14.52 12.67 14.33C13.69 13.70 14.58 12.91 15.33 11.98Z" fill="currentColor"/><path d="M11.12 15.58C11.39 16.90 11.02 18.28 10.13 19.29C9.23 20.30 7.91 20.84 6.56 20.73C5.21 20.62 3.99 19.88 3.27 18.73C2.55 17.59 2.41 16.17 2.89 14.91C3.37 13.64 4.42 12.68 5.72 12.30C6.77 11.67 7.91 11.35 9.13 11.32C9.41 11.25 9.70 11.29 9.94 11.43C10.18 11.58 10.35 11.82 10.41 12.10C10.45 13.30 10.69 14.46 11.12 15.58Z" fill="currentColor"/></svg>`),
 		plus:      mustSVG(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`),
 		minus:     mustSVG(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>`),
 		search:    mustSVG(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`),
@@ -257,7 +257,7 @@ func providerColor(p Provider, pal components.Palette) style.Color {
 	}
 }
 
-func modelIconAndColor(iconKind string, pal components.Palette) (*ui.SVG, style.Color) {
+func modelIconAndColorWithRegistry(reg *agent.ProviderRegistry, iconKind string, pal components.Palette) (*ui.SVG, style.Color) {
 	if iconKind == "gemini" {
 		return icons.gemini, pal.GeminiBrand
 	}
@@ -265,12 +265,22 @@ func modelIconAndColor(iconKind string, pal components.Palette) (*ui.SVG, style.
 	if icon := providerIcons[p]; icon != nil {
 		return icon, providerColor(p, pal)
 	}
-	if prov, ok := agent.DefaultRegistry().Get(agent.Provider(p)); ok {
-		if icon := cachedDynamicBrandSVG(prov.Descriptor().BrandSVG); icon != nil {
-			return icon, providerColor(p, pal)
+	if reg != nil {
+		if prov, ok := reg.Get(agent.Provider(p)); ok {
+			if icon := cachedDynamicBrandSVG(prov.Descriptor().BrandSVG); icon != nil {
+				return icon, providerColor(p, pal)
+			}
 		}
 	}
 	return icons.antigravity, pal.GeminiBrand
+}
+
+func modelIconAndColor(iconKind string, pal components.Palette) (*ui.SVG, style.Color) {
+	return modelIconAndColorWithRegistry(agent.DefaultRegistry(), iconKind, pal)
+}
+
+func (a *App) modelIconAndColor(iconKind string, pal components.Palette) (*ui.SVG, style.Color) {
+	return modelIconAndColorWithRegistry(a.providerRegistry(), iconKind, pal)
 }
 
 // renderBrandIcon draws a vendor or model logo SVG in its native brand colors
@@ -293,7 +303,7 @@ func (a *App) renderProviderIcon(p Provider, size float32, pal components.Palett
 
 // brandGhostButton mirrors components.GhostButton for model selector triggers
 // while rendering the leading provider mark in full native SVG colors.
-func brandGhostButton(pal components.Palette, label string, p Provider, active bool) ui.Element {
+func brandGhostButtonWithRegistry(reg *agent.ProviderRegistry, pal components.Palette, label string, p Provider, active bool) ui.Element {
 	fg := pal.TextSecondary
 	attrs := []style.Attr{
 		style.Padding(5, 9),
@@ -311,7 +321,7 @@ func brandGhostButton(pal components.Palette, label string, p Provider, active b
 	}
 	btn := ui.ButtonBase().Label(label).Style(attrs...)
 	btn.Children(func() {
-		renderProviderIcon(p, 13, pal)
+		renderBrandIcon(providerIconWithRegistry(reg, p), 13, providerColor(p, pal))
 		if label != "" {
 			w := components.WeightRegular
 			if active {
@@ -321,4 +331,12 @@ func brandGhostButton(pal components.Palette, label string, p Provider, active b
 		}
 	})
 	return btn
+}
+
+func brandGhostButton(pal components.Palette, label string, p Provider, active bool) ui.Element {
+	return brandGhostButtonWithRegistry(agent.DefaultRegistry(), pal, label, p, active)
+}
+
+func (a *App) brandGhostButton(pal components.Palette, label string, p Provider, active bool) ui.Element {
+	return brandGhostButtonWithRegistry(a.providerRegistry(), pal, label, p, active)
 }

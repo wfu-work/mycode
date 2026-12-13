@@ -72,7 +72,7 @@ func (a *App) modelsForWorkspace(p Provider, workDir string) []agent.ModelChoice
 	if list := a.ProviderModels[p]; len(list) > 0 {
 		return list
 	}
-	return agent.DefaultModels(agent.Provider(p))
+	return a.providerRegistry().DefaultModels(agent.Provider(p))
 }
 
 func (a *App) canSelectAgent(p Provider) bool {
@@ -159,12 +159,13 @@ func (a *App) defaultEffortFor(p Provider) string {
 }
 
 func (a *App) defaultModeFor(p Provider) agent.PermissionMode {
+	reg := a.providerRegistry()
 	if p != "" && a.DefaultModes != nil {
 		if saved := a.DefaultModes[p]; saved != "" {
-			return agent.NormalizePermissionMode(agent.Provider(p), saved)
+			return reg.NormalizePermissionMode(agent.Provider(p), saved)
 		}
 	}
-	return agent.DefaultPermissionMode(agent.Provider(p))
+	return reg.DefaultPermissionMode(agent.Provider(p))
 }
 
 func providerDisplayName(p Provider) string {
@@ -224,7 +225,7 @@ func (a *App) modelDisplayLabel(p Provider, modelID, effort string) (baseLabel, 
 // composerModelLabel formats the concise pill label shown on the composer bar,
 // e.g. "Claude", "Claude Opus · High", or "Gemini 4 Neon · High".
 func (a *App) composerModelLabel(p Provider, modelID, effort string, compact bool) string {
-	provName := providerDisplayName(p)
+	provName := a.providerDisplayName(p)
 	if compact {
 		if modelID != "" {
 			return truncateRunes(modelID, 12)
@@ -497,21 +498,16 @@ func (a *App) renderModePickerPopover(pal components.Palette, tab *ChatTab, winB
 	if boundThread != nil {
 		trackRev(&boundThread.sessionRev)
 		prov, _, _, curMode = tab.composerAgent(boundThread)
-		curMode = agent.NormalizePermissionMode(agent.Provider(prov), curMode)
+		curMode = a.providerRegistry().NormalizePermissionMode(agent.Provider(prov), curMode)
 	} else {
 		prov = a.syncBlankAgent(tab).Provider
 		if prov == "" {
 			return
 		}
-		curMode = agent.NormalizePermissionMode(agent.Provider(prov), tab.NewMode)
+		curMode = a.providerRegistry().NormalizePermissionMode(agent.Provider(prov), tab.NewMode)
 	}
 
-	var choices []agent.PermissionOption
-	if p, ok := a.providerRegistry().Get(agent.Provider(prov)); ok {
-		choices = p.PermissionChoices()
-	} else {
-		choices = agent.PermissionChoices(agent.Provider(prov))
-	}
+	choices := a.providerRegistry().PermissionChoices(agent.Provider(prov))
 	const cardW float32 = 356
 
 	components.MenuBackdrop("simple-picker-backdrop", 80, func() {
@@ -725,7 +721,7 @@ func (a *App) settingsDefaultModelDisplay(pal components.Palette, prov Provider)
 			}
 		}
 	}
-	ic, col := modelIconAndColor(iconKind, pal)
+	ic, col := a.modelIconAndColor(iconKind, pal)
 	return label, ic, col
 }
 
@@ -754,7 +750,7 @@ func (a *App) applyPickedModel(prov Provider, modelID, effort string) {
 			if prov != prevProv && a.DefaultModes[prov] != "" {
 				tab.NewMode = a.defaultModeFor(prov)
 			} else {
-				tab.NewMode = agent.NormalizePermissionMode(agent.Provider(prov), tab.NewMode)
+				tab.NewMode = a.providerRegistry().NormalizePermissionMode(agent.Provider(prov), tab.NewMode)
 			}
 			a.rememberModelSelection(prov, modelID, effort, false)
 		} else if th := a.threadByID(tab.ThreadID); th != nil {
@@ -803,7 +799,7 @@ func (a *App) handoffWorktreeToAgent(pane *ChatPane, src *Thread, targetProv Pro
 		ModelID:      modelID,
 		Effort:       effort,
 		ModelLabel:   displayLabel,
-		Mode:         agent.NormalizePermissionMode(agent.Provider(targetProv), agent.ModeAsk),
+		Mode:         a.providerRegistry().NormalizePermissionMode(agent.Provider(targetProv), agent.ModeAsk),
 		Status:       StatusReady,
 		IsDemo:       src.IsDemo,
 		Files:        cloneHandoffFiles(src),
@@ -1037,8 +1033,8 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 				}
 				renderModels := func() {
 					ui.Row().Style(s.Width(s.Fill), s.Padding(2, 4), s.Gap(7), s.Align(s.Center)).Children(func() {
-						renderProviderIcon(viewingProv, 14, pal)
-						ui.Text(a.tf("model.selectModelFor", map[string]any{"agent": providerDisplayName(viewingProv)})).
+						a.renderProviderIcon(viewingProv, 14, pal)
+						ui.Text(a.tf("model.selectModelFor", map[string]any{"agent": a.providerDisplayName(viewingProv)})).
 							Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
 					})
 
@@ -1093,7 +1089,7 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 						ui.ScrollView().Key("switch-agents-"+tab.ID).TrackScroll(agentScroll).Style(s.Width(s.Fill), s.MaxHeight(246)).Children(func() {
 							ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 								for _, o := range agents {
-									brandGhostButton(pal, o.Name+" ›", o.Provider, o.Provider == viewingProv).Key("switch-"+tab.ID+"-"+string(o.Provider)).Style(s.Width(s.Fill), s.Justify(s.Start)).OnClick(func() {
+									a.brandGhostButton(pal, o.Name+" ›", o.Provider, o.Provider == viewingProv).Key("switch-"+tab.ID+"-"+string(o.Provider)).Style(s.Width(s.Fill), s.Justify(s.Start)).OnClick(func() {
 										a.ModelPicker.Provider = o.Provider
 										a.ModelPicker.SubmenuIdx = -1
 										a.refreshWorkspaceModelsAsync(o.Provider, a.ModelPicker.workDir)
@@ -1154,7 +1150,7 @@ func (a *App) renderHandoffPicker(pal components.Palette, pane *ChatPane, thread
 						continue
 					}
 					found = true
-					brandGhostButton(pal, option.Name, option.Provider, false).
+					a.brandGhostButton(pal, option.Name, option.Provider, false).
 						Key(key+string(option.Provider)).
 						Style(s.Width(s.Fill), s.Height(rowHeight), s.Justify(s.Start), s.Gap(8), s.TextColor(pal.Text)).
 						OnClick(func() { a.handoffWorktreeToAgent(pane, thread, option.Provider) })
@@ -1213,8 +1209,8 @@ func (a *App) renderSettingsModelPickerPopoverContent(pal components.Palette, wi
 		card.Style(s.Padding(10), s.Gap(8)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(2, 4), s.Gap(7), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-					renderProviderIcon(prov, 14, pal)
-					ui.Text(a.tf("model.selectModelFor", map[string]any{"agent": providerDisplayName(prov)})).
+					a.renderProviderIcon(prov, 14, pal)
+					ui.Text(a.tf("model.selectModelFor", map[string]any{"agent": a.providerDisplayName(prov)})).
 						Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
 				})
 				if prov != "" {
@@ -1276,7 +1272,7 @@ func (a *App) renderModelChoiceList(
 				if choice.ID == "" {
 					label = a.t("model.default")
 				}
-				ic, icColor := modelIconAndColor(choice.IconKind, pal)
+				ic, icColor := a.modelIconAndColor(choice.IconKind, pal)
 				multiplier := ""
 				rowLabel := label
 				if choice.TokenMultiplier > 0 {

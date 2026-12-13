@@ -62,7 +62,7 @@ func (a *App) renderQuotaSummary(pal components.Palette, model modelOption) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(8), s.Background(pal.SurfaceMuted),
 				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-				renderProviderIcon(provider, 16, pal)
+				a.renderProviderIcon(provider, 16, pal)
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Text(model.Name).Style(s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
@@ -106,7 +106,7 @@ func (a *App) canRefreshQuota() bool {
 func (a *App) renderAgentQuota(pal components.Palette, model modelOption, installed bool) {
 	provider := model.Provider
 	tracked := a.quota.tracked[provider]
-	if !agent.SupportsQuota(agent.Provider(provider)) || (!installed && !tracked) {
+	if !a.providerRegistry().SupportsQuota(agent.Provider(provider)) || (!installed && !tracked) {
 		return
 	}
 	entry := a.quota.entries[provider]

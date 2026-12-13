@@ -223,6 +223,9 @@ func TestNativeGoalShortcuts(t *testing.T) {
 			a := NewApp()
 			a.DisableLiveTerminal()
 			defer a.Close()
+			if tc.provider != ProviderClaude && tc.provider != ProviderCodex && tc.provider != ProviderAntigravity {
+				registerOfficialTestAgentPlugins(t, a, tc.provider)
+			}
 			a.ShowOnboarding = false
 			a.LocaleOverride = "en"
 			th := &Thread{ID: "mock", Workspace: WorkspaceQuick, Provider: tc.provider, SessionID: "mock-session", Status: StatusReady, AvailableCommands: []agent.SlashCommand{{Name: tc.name}}}
@@ -362,6 +365,7 @@ func TestDroidMissionDraft(t *testing.T) {
 	a := NewApp()
 	a.DisableLiveTerminal()
 	defer a.Close()
+	registerOfficialTestAgentPlugins(t, a, ProviderDroid)
 	a.ShowOnboarding = false
 	a.LocaleOverride = "en"
 	th := &Thread{ID: "mock", Workspace: WorkspaceQuick, Provider: ProviderDroid, SessionID: "mock-session", Status: StatusReady}
@@ -396,6 +400,7 @@ func TestBusyAgentGoalQueuesWithoutSteering(t *testing.T) {
 	a := NewApp()
 	a.DisableLiveTerminal()
 	defer a.Close()
+	registerOfficialTestAgentPlugins(t, a, ProviderKimi)
 	a.ShowOnboarding = false
 	a.LocaleOverride = "en"
 	th := &Thread{ID: "mock", Workspace: WorkspaceQuick, Provider: ProviderKimi, SessionID: "mock-session", Status: StatusRunning, AvailableCommands: []agent.SlashCommand{{Name: "goal"}}}
@@ -504,6 +509,7 @@ func TestCompactGoalComposer(t *testing.T) {
 	a := NewApp()
 	a.DisableLiveTerminal()
 	defer a.Close()
+	registerOfficialTestAgentPlugins(t, a, ProviderOpenCode)
 	a.ShowOnboarding = false
 	a.LocaleOverride = "zh-Hans"
 	a.SidebarHidden = false
@@ -554,6 +560,9 @@ func TestGoalEditorOnlyShowsObjective(t *testing.T) {
 			a := NewApp()
 			a.DisableLiveTerminal()
 			defer a.Close()
+			if tc.provider != ProviderClaude && tc.provider != ProviderCodex && tc.provider != ProviderAntigravity {
+				registerOfficialTestAgentPlugins(t, a, tc.provider)
+			}
 			a.ShowOnboarding = false
 			a.LocaleOverride = "en"
 			th := &Thread{ID: "mock", Workspace: WorkspaceQuick, Provider: tc.provider, SessionID: "mock-session", Status: StatusReady, AvailableCommands: []agent.SlashCommand{{Name: tc.command}}}

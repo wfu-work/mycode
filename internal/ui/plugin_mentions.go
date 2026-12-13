@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/contract/plugin"
+	"mycode/internal/core"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -57,29 +57,7 @@ func (st *mentionTabState) setItems(items []plugin.MentionItem) {
 // parseActiveMentionToken inspects the trailing token of input for an active @mention
 // expression (e.g. "@", "@issue", "@issue:", "@issue:auth", "@doc:mcp").
 func parseActiveMentionToken(input string) (prefix, query string, startIdx int, ok bool) {
-	if input == "" {
-		return "", "", 0, false
-	}
-	// Do not trigger if trailing char is whitespace.
-	runes := []rune(input)
-	if unicode.IsSpace(runes[len(runes)-1]) {
-		return "", "", 0, false
-	}
-	// Find start of trailing whitespace-delimited token.
-	idx := strings.LastIndexFunc(input, unicode.IsSpace)
-	tokenStart := idx + 1
-	tok := input[tokenStart:]
-	if !strings.HasPrefix(tok, "@") {
-		return "", "", 0, false
-	}
-	body := tok[1:]
-	if body == "" {
-		return "", "", tokenStart, true
-	}
-	if colon := strings.IndexByte(body, ':'); colon >= 0 {
-		return strings.ToLower(strings.TrimSpace(body[:colon])), strings.TrimSpace(body[colon+1:]), tokenStart, true
-	}
-	return "", strings.ToLower(strings.TrimSpace(body)), tokenStart, true
+	return core.ParseActiveMentionToken(input)
 }
 
 func (a *App) ensureMentionResults(tab *ChatTab, t *Thread, prefix, query string) *mentionTabState {
@@ -335,16 +313,39 @@ func (a *App) renderMentionMenu(pal components.Palette, pane *ChatPane, tab *Cha
 }
 
 func formatMentionContextBlocks(chips []AttachedMention) string {
-	var parts []string
-	for _, c := range chips {
-		if md := strings.TrimSpace(c.ContextMarkdown); md != "" {
-			parts = append(parts, fmt.Sprintf("<context ref=\"@%s\">\n%s\n</context>", c.Token, md))
-		}
-	}
-	if len(parts) == 0 {
+	if len(chips) == 0 {
 		return ""
 	}
-	return strings.Join(parts, "\n\n") + "\n\n"
+	refs := make([]core.MentionRef, 0, len(chips))
+	for _, c := range chips {
+		refs = append(refs, core.MentionRef{
+			PluginID:        c.PluginID,
+			Prefix:          c.Prefix,
+			ID:              c.ID,
+			Token:           c.Token,
+			Label:           c.Label,
+			ContextMarkdown: c.ContextMarkdown,
+		})
+	}
+	return core.FormatMentionContextBlocks(refs)
+}
+
+func attachedMentionsFromCore(refs []core.MentionRef) []AttachedMention {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]AttachedMention, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, AttachedMention{
+			PluginID:        r.PluginID,
+			Prefix:          r.Prefix,
+			ID:              r.ID,
+			Token:           r.Token,
+			Label:           r.Label,
+			ContextMarkdown: r.ContextMarkdown,
+		})
+	}
+	return out
 }
 
 func (a *App) tryInvokePluginComposerCommand(tab *ChatTab, t *Thread, text string) (handled bool, rewrittenPrompt string) {

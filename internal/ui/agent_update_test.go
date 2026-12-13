@@ -434,6 +434,7 @@ func TestAgentInstallFlowCopyErrorCancelAndPostInstallDetection(t *testing.T) {
 	}
 
 	app, tester := newHeadlessApp(false, "zh-Hans")
+	registerOfficialTestAgentPlugins(t, app, ProviderOpenCode, ProviderHermes, ProviderZCode)
 	app.AgentUpdater = updater
 	app.CLIStatus = map[agent.Provider]agent.CLIStatus{
 		agent.ProviderClaude:   {Provider: agent.ProviderClaude, Binary: "claude", Installed: true, Path: "/Users/dev/.local/bin/claude"},

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 )
@@ -22,55 +20,6 @@ func TestClaudeSlashCommands(t *testing.T) {
 	want := []SlashCommand{{Name: "compact"}, {Name: "Check-Example"}}
 	if !slices.Equal(commands, want) {
 		t.Fatalf("Claude command list = %+v, want %+v", commands, want)
-	}
-}
-
-func TestZCodeSlashCommands(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a Unix shell fixture")
-	}
-	root := t.TempDir()
-	bin := filepath.Join(root, "zcode")
-	script := `#!/bin/sh
-set -eu
-if [ "$*" = 'commands list --json' ]; then
-  printf '%s\n' '{"commands":[{"name":"mock:check","description":"Check example","argumentHint":"[example]"},{"name":"terminal-only","disableNonInteractive":true}]}'
-  exit 0
-fi
-while IFS= read -r request; do
-  case "$request" in
-    *session/create*) printf '%s\n' '{"id":1,"result":{"sessionId":"test-session"}}' ;;
-    *session/subscribe*) printf '%s\n' '{"id":2,"result":{}}' ;;
-    *session/send*\/mock:check*)
-      printf '%s\n' '{"id":3,"result":{"turnId":"test-turn"}}'
-      printf '%s\n' '{"method":"session/event","params":{"sessionId":"test-session","event":{"type":"turn.completed"}}}' ;;
-    *) exit 1 ;;
-  esac
-done
-`
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", root)
-	events := make(chan Event, 24)
-	h, err := NewExecRunner().Start(t.Context(), RunRequest{Provider: ProviderZCode, WorktreePath: root, Prompt: "/mock:check"}, func(ev Event) { events <- ev })
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-h.Done()
-	close(events)
-	var commands []SlashCommand
-	for ev := range events {
-		switch ev.Kind {
-		case EventCommands:
-			commands = ev.Commands
-		case EventError:
-			t.Fatal(ev.Err)
-		}
-	}
-	want := []SlashCommand{{Name: "mock:check", Description: "Check example", InputHint: "[example]"}}
-	if !slices.Equal(commands, want) {
-		t.Fatalf("ZCode command list = %+v, want %+v", commands, want)
 	}
 }
 

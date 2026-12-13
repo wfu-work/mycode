@@ -78,6 +78,7 @@ type ManagerConfig struct {
 	ReadinessTimeout   time.Duration
 	HookTimeout        time.Duration
 	AllowPrivateHosts  bool
+	DisableOSKeyring   bool // Force local file fallback instead of OS Keychain / DPAPI / Secret Service
 	CatalogDirs        []string
 	CatalogIndexURL    string       // Optional remote official/custom catalog.json URL
 	HTTPClient         *http.Client // Optional HTTP client for remote catalog fetches & downloads
@@ -173,7 +174,9 @@ func NewManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 		trusted = signing.OfficialRootPublicKeys()
 	}
 
-	box, err := openSecretBox(cfg.DataDir)
+	box, err := openSecretBoxWithOptions(cfg.DataDir, secretBoxOptions{
+		DisableOSKeyring: cfg.DisableOSKeyring,
+	})
 	if err != nil {
 		if ownsStore {
 			_ = st.Close()
@@ -289,6 +292,16 @@ func (m *Manager) SetSafeMode(ctx context.Context, enabled bool) error {
 // HostCallbacks returns the permission-gated HostCallbacks wired to this Manager.
 func (m *Manager) HostCallbacks() plugin.HostCallbacks {
 	return m.callbacks
+}
+
+// SecretCustodyBackend reports which master-key custody backend protects
+// plugin secrets at rest ("env", "macos-keychain", "windows-dpapi",
+// "linux-secret-service", "isolated-file-fallback", or "file-fallback").
+func (m *Manager) SecretCustodyBackend() string {
+	if m == nil || m.secrets == nil {
+		return "none"
+	}
+	return m.secrets.Backend()
 }
 
 // SidecarProcess returns the supervised *sidecar.Process for pluginID, if registered.
@@ -480,7 +493,7 @@ func (m *Manager) InstallFromArchive(ctx context.Context, r io.Reader, opts Inst
 	if granted == nil && len(meta.Manifest.Permissions) > 0 && !opts.HasGrantedOverride {
 		granted = append([]plugin.Permission(nil), meta.Manifest.Permissions...)
 	}
-	cfgPlain, encSecrets, err := m.splitAndEncryptConfig(meta.Manifest.ConfigSchema, opts.ConfigPlain, "")
+	cfgPlain, encSecrets, err := m.splitAndEncryptConfig(pluginID, meta.Manifest.ConfigSchema, opts.ConfigPlain, "")
 	if err != nil {
 		return nil, fmt.Errorf("pluginhost: encrypt secrets for %q: %w", pluginID, err)
 	}
@@ -588,7 +601,7 @@ func (m *Manager) Upgrade(ctx context.Context, pluginID string, r io.Reader, opt
 		candidate.GrantedPermissions = append([]plugin.Permission(nil), opts.GrantedPermissions...)
 	}
 	if opts.ConfigPlain != nil {
-		cfgPlain, encSecrets, err := m.splitAndEncryptConfig(meta.Manifest.ConfigSchema, opts.ConfigPlain, prev.EncryptedSecrets)
+		cfgPlain, encSecrets, err := m.splitAndEncryptConfig(pluginID, meta.Manifest.ConfigSchema, opts.ConfigPlain, prev.EncryptedSecrets)
 		if err != nil {
 			return nil, fmt.Errorf("pluginhost: encrypt secrets for %q: %w", pluginID, err)
 		}
@@ -720,7 +733,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, cfgPlain ma
 	if err != nil {
 		return err
 	}
-	plainOnly, encSecrets, err := m.splitAndEncryptConfig(pl.Manifest.ConfigSchema, cfgPlain, pl.EncryptedSecrets)
+	plainOnly, encSecrets, err := m.splitAndEncryptConfig(pluginID, pl.Manifest.ConfigSchema, cfgPlain, pl.EncryptedSecrets)
 	if err != nil {
 		return err
 	}
@@ -1126,6 +1139,7 @@ func (m *Manager) startRuntimeMode(ctx context.Context, pl plugin.InstalledPlugi
 			Command:            cmdStr,
 			Args:               args,
 			Env:                env,
+			InheritHostEnv:     hasPermission(&pl, plugin.PermAgentProvider),
 			WorkDir:            pl.ExtractDir,
 			Manifest:           pl.Manifest,
 			GrantedPermissions: pl.GrantedPermissions,

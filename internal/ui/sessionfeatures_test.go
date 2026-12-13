@@ -25,6 +25,7 @@ func TestACPCLISessionSettingsPicker(t *testing.T) {
 			app := NewApp()
 			app.DisableLiveTerminal()
 			t.Cleanup(app.Close)
+			registerOfficialTestAgentPlugins(t, app, ProviderCodeBuddy)
 			runner := &sessionConfigRunner{requests: make(chan agent.RunRequest, 1)}
 			app.Runner = runner
 			app.ShowOnboarding = false

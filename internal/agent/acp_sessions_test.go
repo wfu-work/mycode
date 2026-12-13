@@ -207,7 +207,8 @@ func TestACPCLISessionConfig(t *testing.T) {
 			cwd := startACPSessionFixture(t, tc.provider, "config")
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			runner := NewExecRunner()
+			reg := newTestRegistryWithOfficialPlugins(t, tc.provider)
+			runner := NewExecRunnerWithRegistry(reg)
 			defer runner.Close()
 			events := make(chan Event, 24)
 			h, err := runner.Start(ctx, RunRequest{
@@ -273,7 +274,8 @@ func TestOhMyPiNativeSteering(t *testing.T) {
 			worktree := startACPSessionFixture(t, ProviderOhMyPi, tc.scenario)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			runner := NewExecRunner()
+			reg := newTestRegistryWithOfficialPlugins(t, ProviderOhMyPi)
+			runner := NewExecRunnerWithRegistry(reg)
 			defer runner.Close()
 			events := make(chan Event, 24)
 			h, err := runner.Start(ctx, RunRequest{
@@ -382,13 +384,15 @@ func TestACPProviderCommands(t *testing.T) {
 			cwd := startACPSessionFixture(t, tc.provider, tc.scenario)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
+			reg := newTestRegistryWithOfficialPlugins(t, tc.provider)
 			if tc.scenario == "commands" {
-				models, err := FetchWorkspaceModels(ctx, tc.provider, DetectCLIs()[tc.provider].Path, cwd)
-				if !UsesWorkspaceModels(tc.provider) || err != nil || len(models) != 2 || models[0].ID != "" || models[1].ID != "mock/short" {
+				cli := reg.DetectLocalCLIs(ctx)[tc.provider]
+				models, err := reg.FetchModels(ctx, cli, cwd)
+				if !reg.UsesWorkspaceModels(tc.provider) || err != nil || len(models) != 2 || models[0].ID != "" || models[1].ID != "mock/short" {
 					t.Fatalf("workspace models %v: %v", models, err)
 				}
 			}
-			runner := NewExecRunner()
+			runner := NewExecRunnerWithRegistry(reg)
 			defer runner.Close()
 			req := RunRequest{Provider: tc.provider, ThreadID: "mock-thread", WorktreePath: cwd, Prompt: "mock start"}
 			turns := 3

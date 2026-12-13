@@ -22,9 +22,6 @@ const (
 	quotaHTTPTimeout = 10 * time.Second
 	codexUsageURL    = "https://chatgpt.com/backend-api/wham/usage"
 	claudeUsageURL   = "https://api.anthropic.com/api/oauth/usage"
-	openCodeUsageURL = "https://opencode.ai/zen/go/v1/usage"
-	grokUsageURL     = "https://cli-chat-proxy.grok.com/v1/billing"
-	zcodeUsagePath   = "/api/monitor/usage/quota/limit"
 )
 
 var (
@@ -89,22 +86,6 @@ func (s quotaSource) quotaReader(cli CLIStatus) func(context.Context) (Quota, er
 		return s.claude
 	case ProviderAntigravity:
 		return func(ctx context.Context) (Quota, error) { return s.antigravity(ctx, cli.Path) }
-	case ProviderOpenCode:
-		return s.openCode
-	case ProviderHermes:
-		return func(ctx context.Context) (Quota, error) { return s.hermes(ctx, cli.Path) }
-	case ProviderZCode:
-		return s.zcode
-	case ProviderPi:
-		return s.pi
-	case ProviderGrok:
-		return s.grok
-	case ProviderKimi:
-		return s.kimi
-	case ProviderDSH:
-		return s.dsh
-	case ProviderDroid:
-		return s.droid
 	default:
 		return nil
 	}
@@ -362,21 +343,4 @@ func (s quotaSource) antigravity(ctx context.Context, bin string) (Quota, error)
 		return Quota{}, ErrQuotaUnavailable
 	}
 	return parseAntigravityQuota(out)
-}
-
-func (s quotaSource) hermes(ctx context.Context, bin string) (Quota, error) {
-	if bin == "" {
-		return Quota{}, ErrQuotaUnavailable
-	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	out, err := s.run(ctx, bin, nil, "usage", "--json")
-	if err != nil {
-		return Quota{}, ErrQuotaUnavailable
-	}
-	q, err := parseHermesQuota(out)
-	if err != nil && !errors.Is(err, ErrQuotaUnavailable) {
-		return Quota{}, errQuotaRead
-	}
-	return q, err
 }

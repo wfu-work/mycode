@@ -292,12 +292,12 @@ func (p Preferences) KeepInMenuBarOn() bool {
 }
 
 // DefaultPreferences returns initial first-launch defaults (follow system
-// language, all supported agents pre-selected for quick confirmation).
+// language, Core built-in agents pre-selected for quick confirmation).
 func DefaultPreferences() Preferences {
 	return Preferences{
 		Onboarded:      false,
 		Locale:         "",
-		EnabledAgents:  []string{"claude", "codex", "antigravity", "opencode", "hermes", "zcode", "pi", "mimocode", "kimi", "dsh", "droid"},
+		EnabledAgents:  []string{"claude", "codex", "antigravity"},
 		WorkspaceName:  "MyCode Workspace",
 		FontSize:       DefaultFontSize,
 		WorktreeRoot:   "~/.worktrees",

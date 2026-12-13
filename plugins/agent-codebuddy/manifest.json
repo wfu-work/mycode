@@ -66,6 +66,11 @@
       "args": ["--acp"],
       "label": "codebuddy --acp",
       "default_mode_id": "ask",
+      "mode_map": {
+        "manual": "default",
+        "accept-edits": "acceptEdits",
+        "accept_edits": "acceptEdits"
+      },
       "windows_npm_entry": {
         "runtime": "node",
         "package": "@tencent-ai/codebuddy-code",

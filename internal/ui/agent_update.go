@@ -48,9 +48,12 @@ const maxAgentUpdateLogLines = 80
 
 func (a *App) agentUpdater() *agent.CLIUpdater {
 	if a.AgentUpdater != nil {
+		if a.AgentUpdater.Registry == nil {
+			a.AgentUpdater.Registry = a.providerRegistry()
+		}
 		return a.AgentUpdater
 	}
-	return agent.NewCLIUpdater()
+	return agent.NewCLIUpdaterWithRegistry(a.providerRegistry())
 }
 
 func (a *App) agentUpdateEntry(prov Provider) *AgentUpdateEntry {
@@ -279,7 +282,7 @@ func (a *App) UpdateAgent(prov Provider) {
 	a.markSettings()
 	a.markSidebar()
 
-	agentName := modelLabelFor(prov)
+	agentName := a.modelLabelFor(prov)
 	go func() {
 		runErr := u.RunUpdate(ctx, plan, func(line string) {
 			a.runOnUI(func() {
@@ -386,7 +389,7 @@ func (a *App) CancelAgentInstall(prov Provider) {
 // AgentInstallCommandPreview returns the shell command MyCode will run (or
 // recommend copying) to install prov locally.
 func (a *App) AgentInstallCommandPreview(prov Provider) string {
-	return agent.InstallCommandPreview(agent.Provider(prov), a.agentUpdater().LookPath)
+	return a.providerRegistry().InstallCommandPreview(agent.Provider(prov), a.agentUpdater().LookPath)
 }
 
 // InstallAgent runs the resolved vendor install script or package manager
@@ -402,7 +405,7 @@ func (a *App) InstallAgent(prov Provider) {
 	}
 
 	u := a.agentUpdater()
-	plan, err := agent.ResolveInstallPlan(agent.Provider(prov), u.LookPath)
+	plan, err := a.providerRegistry().ResolveInstallPlan(agent.Provider(prov), u.LookPath)
 	if err != nil {
 		entry.Phase = AgentUpdateError
 		entry.ErrorMsg = err.Error()
@@ -430,7 +433,7 @@ func (a *App) InstallAgent(prov Provider) {
 	a.markSettings()
 	a.markSidebar()
 
-	agentName := modelLabelFor(prov)
+	agentName := a.modelLabelFor(prov)
 	go func() {
 		runErr := u.RunUpdate(ctx, plan, func(line string) {
 			a.runOnUI(func() {
@@ -483,7 +486,7 @@ func (a *App) InstallAgent(prov Provider) {
 				cur.cancel = nil
 				cur.Phase = AgentUpdateError
 				cur.ErrorMsg = a.tf("settings.agents.installNotDetected", map[string]any{
-					"cli": agent.BinaryName(agent.Provider(prov)),
+					"cli": a.providerRegistry().BinaryName(agent.Provider(prov)),
 				})
 				cur.LogsOpen = true
 				a.toast(a.tf("toast.agentInstallFailed", map[string]any{
@@ -508,7 +511,7 @@ func (a *App) InstallAgent(prov Provider) {
 				authStatus = u.ProbeAuthFn(agent.Provider(prov))
 				hasAuth = true
 			} else if u.RunUpdateFn == nil {
-				authStatus = agent.ProbeAuthStatus(agent.Provider(prov))
+				authStatus = a.providerRegistry().ProbeAuth(context.Background(), agent.Provider(prov))
 				hasAuth = true
 			}
 		}
@@ -637,13 +640,13 @@ func (a *App) renderSidebarAgentUpdatePill(pal components.Palette) {
 	isBusy := len(installing) > 0 || len(updating) > 0
 	if len(installing) > 0 {
 		if len(installing) == 1 {
-			label = a.tf("settings.agents.sidebarInstallingOne", map[string]any{"agent": providerShortName(installing[0])})
+			label = a.tf("settings.agents.sidebarInstallingOne", map[string]any{"agent": a.providerDisplayName(installing[0])})
 		} else {
 			label = a.tf("settings.agents.sidebarInstallingMany", map[string]any{"count": len(installing)})
 		}
 	} else if len(updating) > 0 {
 		if len(updating) == 1 {
-			label = a.tf("settings.agents.sidebarUpdatingOne", map[string]any{"agent": providerShortName(updating[0])})
+			label = a.tf("settings.agents.sidebarUpdatingOne", map[string]any{"agent": a.providerDisplayName(updating[0])})
 		} else {
 			label = a.tf("settings.agents.sidebarUpdatingMany", map[string]any{"count": len(updating)})
 		}
@@ -654,7 +657,7 @@ func (a *App) renderSidebarAgentUpdatePill(pal components.Palette) {
 			ver = formatAgentVersion(entry.LatestVersion)
 		}
 		label = a.tf("settings.agents.sidebarUpdateOne", map[string]any{
-			"agent":   providerShortName(prov),
+			"agent":   a.providerDisplayName(prov),
 			"version": ver,
 		})
 	} else {

@@ -417,6 +417,7 @@ func fetch(send func() int) int {
     return code
 }
 `)}
+			registerOfficialTestAgentPlugins(t, a, ProviderKimi)
 			a.EnabledAgents = map[Provider]bool{ProviderClaude: true, ProviderCodex: true, ProviderKimi: true}
 			tab := a.activeTab()
 			draftText := "Check the request count for repeated 503 responses."

@@ -30,6 +30,7 @@ func (s *Server) registerPluginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/plugins/catalog", s.requireAuth(s.handlePluginCatalog))
 	mux.HandleFunc("GET /api/v1/plugins/capabilities", s.requireAuth(s.handlePluginCapabilities))
 	mux.HandleFunc("POST /api/v1/plugins/mentions/search", s.requireAuth(s.handleSearchPluginMentions))
+	mux.HandleFunc("POST /api/v1/plugins/mentions/resolve", s.requireAuth(s.handleResolvePluginMention))
 	mux.HandleFunc("POST /api/v1/plugins/install", s.requireAuth(s.handleInstallPlugin))
 	mux.HandleFunc("POST /api/v1/plugins/safe-mode", s.requireAuth(s.handleSetSafeMode))
 	mux.HandleFunc("POST /api/v1/plugins/{id}/enabled", s.requireAuth(s.handleSetPluginEnabled))
@@ -79,6 +80,7 @@ func (s *Server) handlePluginCapabilities(w http.ResponseWriter, _ *http.Request
 	pm := s.pluginManager()
 	if pm == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
+			"safe_mode":         false,
 			"mention_providers": []pluginhost.RegisteredMentionProvider{},
 			"composer_commands": []pluginhost.RegisteredComposerCommand{},
 			"tool_renderers":    []pluginhost.RegisteredToolRenderer{},
@@ -86,6 +88,7 @@ func (s *Server) handlePluginCapabilities(w http.ResponseWriter, _ *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"safe_mode":         pm.SafeMode(),
 		"mention_providers": pm.MentionProviders(),
 		"composer_commands": pm.ComposerCommands(),
 		"tool_renderers":    pm.ToolOutputRenderers(),
@@ -108,7 +111,54 @@ func (s *Server) handleSearchPluginMentions(w http.ResponseWriter, r *http.Reque
 		writePluginError(w, err)
 		return
 	}
+	if items == nil {
+		items = []plugin.MentionItem{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleResolvePluginMention(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	var body struct {
+		PluginID     string `json:"plugin_id"`
+		Prefix       string `json:"prefix"`
+		ID           string `json:"id"`
+		Token        string `json:"token"`
+		WorktreePath string `json:"worktree_path,omitempty"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	pluginID := strings.TrimSpace(body.PluginID)
+	prefix := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(body.Prefix), "@"))
+	if pluginID == "" && prefix != "" {
+		for _, p := range pm.MentionProviders() {
+			if strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(p.Spec.Prefix), "@"), prefix) {
+				pluginID = p.PluginID
+				break
+			}
+		}
+	}
+	if pluginID == "" {
+		writeJSONError(w, http.StatusBadRequest, "plugin_id or matching prefix is required")
+		return
+	}
+	res, err := pm.ResolveMention(r.Context(), pluginID, plugin.MentionResolveRequest{
+		Prefix:       prefix,
+		ID:           strings.TrimSpace(body.ID),
+		Token:        strings.TrimPrefix(strings.TrimSpace(body.Token), "@"),
+		WorktreePath: strings.TrimSpace(body.WorktreePath),
+	})
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request, _ PairedDevice) {

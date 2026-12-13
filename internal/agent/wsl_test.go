@@ -40,9 +40,6 @@ func TestDetectCLIsFallsBackToWSL(t *testing.T) {
 		if status[ProviderAntigravity].Installed {
 			t.Fatal("WSL discovery enabled a missing provider")
 		}
-		if st := status[ProviderOpenCode]; !st.Installed || !st.InWSL() || st.Path != "/home/mock/.local/bin/opencode" {
-			t.Fatalf("OpenCode = %+v", st)
-		}
 	}
 }
 
@@ -58,12 +55,9 @@ func TestParseWSLCLIsIgnoresShellAliasesAndIncompleteOutput(t *testing.T) {
 	}
 }
 
-func TestWSLDiscoveryIncludesEveryProvider(t *testing.T) {
+func TestWSLDiscoveryIncludesEveryCoreProvider(t *testing.T) {
 	providers := []Provider{
-		ProviderClaude, ProviderCodex, ProviderAntigravity, ProviderOpenCode, ProviderHermes,
-		ProviderZCode, ProviderPi, ProviderGrok, ProviderMiMoCode, ProviderKimi,
-		ProviderDSH, ProviderDroid, ProviderOhMyPi, ProviderCodeBuddy, "cursor",
-		"copilot", "qwen", "kiro", "cline",
+		ProviderClaude, ProviderCodex, ProviderAntigravity,
 	}
 	output := "mycode-wsl\x00Mock Linux\x00/usr/bin\x00/home/mock\x00"
 	for _, p := range providers {
@@ -155,10 +149,6 @@ func TestWSLProbeLoadsUserShellPATH(t *testing.T) {
 	if status.Path != bin || status.wsl == nil || !strings.HasPrefix(status.wsl.pathEnv, root+":") {
 		t.Fatalf("Codex = %+v", status)
 	}
-	spec, err := statuses[ProviderZCode].BuildInteractiveCommand(RunRequest{Provider: ProviderZCode})
-	if err != nil || len(spec.Command) < 10 || spec.Command[8] != "node" || spec.Command[9] != zcode {
-		t.Fatalf("ZCode command = %q, %v", spec.Command, err)
-	}
 }
 
 func TestWSLWindowsPathsUseDistroMounts(t *testing.T) {
@@ -191,36 +181,22 @@ func TestWSLACPFileLinkAndEnvironment(t *testing.T) {
 	if err := os.WriteFile(file, []byte("sample"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cli := parseWSLCLIs(mockWSL, mockWSLProbe)[ProviderOpenCode]
+	cli := parseWSLCLIs(mockWSL, mockWSLProbe)[ProviderClaude]
 	req := RunRequest{
-		Provider: ProviderOpenCode, Files: []string{file}, Mode: ModeOpenCodeAllowAll,
+		Provider: ProviderClaude, Files: []string{file}, Mode: ModeClaudeAuto,
 		wsl: &wslRun{cli: cli.wsl, files: []string{"/home/mock/mock file.txt"}},
 	}
 	blocks := acpPromptBlocks(req)
 	if len(blocks) != 2 || blocks[1]["uri"] != "file:///home/mock/mock%20file.txt" {
 		t.Fatalf("ACP prompt blocks = %v", blocks)
 	}
-	t.Setenv("WSLENV", "MOCK_HOME/p:OPENCODE_PERMISSION/u")
-	cmd, err := newCLIProcess(req, cli.Path, []string{"acp"}, buildOpenCodeACPEnv(req))
+	t.Setenv("WSLENV", "MOCK_HOME/p:MYCODE_EXTRA_OPT/u")
+	cmd, err := newCLIProcess(req, cli.Path, []string{"acp"}, []string{"MYCODE_EXTRA_OPT=1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(cmd.Env, "WSLENV=MOCK_HOME/p:MYCODE_HOOK_URL:MYCODE_THREAD_ID:OPENCODE_PERMISSION") || !slices.Contains(cmd.Env, "OPENCODE_PERMISSION="+openCodeAllowAllPermission) {
-		t.Fatal("CLI launch did not forward the OpenCode settings to WSL")
-	}
-}
-
-func TestWSLZCodeImageReadsHostAndSendsLinuxPath(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "mock.png")
-	if err := os.WriteFile(file, []byte("mock-image"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	const guest = "/home/mock/mock.png"
-	blocks, attachments := buildZCodeMultimodalPayload(RunRequest{
-		Images: []string{file}, wsl: &wslRun{images: []string{guest}},
-	})
-	if len(blocks) != 2 || len(attachments) != 1 || blocks[1]["path"] != guest || attachments[0]["path"] != guest || attachments[0]["data"] != "bW9jay1pbWFnZQ==" {
-		t.Fatalf("ZCode payload = %v, %v", blocks, attachments)
+	if !slices.Contains(cmd.Env, "WSLENV=MOCK_HOME/p:MYCODE_HOOK_URL:MYCODE_THREAD_ID:MYCODE_EXTRA_OPT") || !slices.Contains(cmd.Env, "MYCODE_EXTRA_OPT=1") {
+		t.Fatal("CLI launch did not forward ACP extra environment settings to WSL")
 	}
 }
 
@@ -278,7 +254,11 @@ IFS= read -r unused || :`},
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			var complete, session atomic.Bool
-			runner := NewExecRunner()
+			reg := NewCoreRegistry()
+			if fixture.provider == ProviderOpenCode {
+				reg = newTestRegistryWithOfficialPlugins(t, ProviderOpenCode)
+			}
+			runner := NewExecRunnerWithRegistry(reg)
 			defer runner.Close()
 			handle, err := runner.startCLI(ctx, cli, RunRequest{Provider: fixture.provider, WorktreePath: worktree, Prompt: "Mock prompt"}, func(event Event) {
 				switch event.Kind {
@@ -315,26 +295,25 @@ IFS= read -r unused || :`)
 	for _, tc := range []struct {
 		provider Provider
 		args     []string
+		plugin   bool
 	}{
-		{ProviderClaude, []string{"-p", "--input-format", "stream-json"}},
-		{ProviderCodex, []string{"app-server", "--stdio"}},
-		{ProviderAntigravity, []string{"acp"}},
-		{ProviderOpenCode, []string{"acp"}},
-		{ProviderHermes, []string{"acp", "--accept-hooks"}},
-		{ProviderZCode, []string{"app-server", "--stdio"}},
-		{ProviderPi, []string{"--mode", "rpc"}},
-		{ProviderGrok, []string{"--no-auto-update", "agent", "stdio"}},
-		{ProviderMiMoCode, []string{"acp"}},
-		{ProviderKimi, []string{"acp"}},
-		{ProviderDSH, []string{"--profile", "acp"}},
-		{ProviderDroid, []string{"exec", "--output-format", "acp"}},
-		{ProviderOhMyPi, []string{"acp"}},
-		{ProviderCodeBuddy, []string{"--acp"}},
-		{"copilot", []string{"--acp"}},
-		{"qwen", []string{"--acp"}},
-		{"kiro", []string{"acp"}},
-		{"cline", []string{"--acp"}},
-		{"cursor", []string{"--disable-auto-update", "acp"}},
+		{ProviderClaude, []string{"-p", "--input-format", "stream-json"}, false},
+		{ProviderCodex, []string{"app-server", "--stdio"}, false},
+		{ProviderAntigravity, []string{"acp"}, false},
+		{ProviderOpenCode, []string{"acp"}, true},
+		{ProviderHermes, []string{"acp", "--accept-hooks"}, true},
+		{ProviderGrok, []string{"--no-auto-update", "agent", "stdio"}, true},
+		{ProviderMiMoCode, []string{"acp"}, true},
+		{ProviderKimi, []string{"acp"}, true},
+		{ProviderDSH, []string{"--profile", "acp"}, true},
+		{ProviderDroid, []string{"exec", "--output-format", "acp"}, true},
+		{ProviderOhMyPi, []string{"acp"}, true},
+		{ProviderCodeBuddy, []string{"--acp"}, true},
+		{ProviderCopilot, []string{"--acp"}, true},
+		{ProviderQwen, []string{"--acp"}, true},
+		{ProviderKiro, []string{"acp"}, true},
+		{ProviderCline, []string{"--acp"}, true},
+		{ProviderCursor, []string{"--disable-auto-update", "acp"}, true},
 	} {
 		t.Run(string(tc.provider), func(t *testing.T) {
 			capture := filepath.Join(t.TempDir(), "argv")
@@ -342,7 +321,11 @@ IFS= read -r unused || :`)
 			status := CLIStatus{Provider: tc.provider, Path: "/mock/" + BinaryName(tc.provider), wsl: &wslCLI{
 				launcher: launcher, distro: "Mock Linux", pathEnv: "/usr/bin:/bin",
 			}}
-			runner := NewExecRunner()
+			reg := NewCoreRegistry()
+			if tc.plugin {
+				reg = newTestRegistryWithOfficialPlugins(t, tc.provider)
+			}
+			runner := NewExecRunnerWithRegistry(reg)
 			defer runner.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()

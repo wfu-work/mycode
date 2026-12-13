@@ -34,7 +34,7 @@ func (a *App) StartQuotaPolling() {
 }
 
 func (a *App) setAgentQuotaTracking(provider Provider, enabled bool) {
-	if enabled == a.quota.tracked[provider] || a.quota.closed || (enabled && !agent.SupportsQuota(agent.Provider(provider))) {
+	if enabled == a.quota.tracked[provider] || a.quota.closed || (enabled && !a.providerRegistry().SupportsQuota(agent.Provider(provider))) {
 		return
 	}
 	if enabled {
@@ -74,7 +74,7 @@ func (a *App) refreshAgentQuotas(force bool) {
 		if a.Win == nil {
 			return
 		}
-		read = agent.ReadQuota
+		read = a.providerRegistry().ReadQuota
 	}
 	now := time.Now()
 	var soonest time.Time

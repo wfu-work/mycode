@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -46,6 +47,8 @@ type ProcessSpec struct {
 	Command            string
 	Args               []string
 	Env                []string
+	AllowedEnv         []string
+	InheritHostEnv     bool
 	WorkDir            string
 	Manifest           plugin.Manifest
 	GrantedPermissions []plugin.Permission
@@ -560,9 +563,7 @@ func (p *Process) spawnAndHandshake(ctx context.Context) (*managedProc, *rpcConn
 	if p.spec.WorkDir != "" {
 		cmd.Dir = p.spec.WorkDir
 	}
-	if len(p.spec.Env) > 0 {
-		cmd.Env = append(cmd.Environ(), p.spec.Env...)
-	}
+	cmd.Env = BuildSanitizedEnv(os.Environ(), p.spec)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

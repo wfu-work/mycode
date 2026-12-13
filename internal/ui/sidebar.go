@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
 
@@ -1125,6 +1126,14 @@ func shortModelTag(th *Thread) string {
 // on untitled sessions, falling back to the agent/model label and suppressing
 // redundant right-side model tags.
 func sessionDisplayLabel(th *Thread, worktreeShortBranch string) (title, tag string) {
+	return sessionDisplayLabelWithRegistry(agent.DefaultRegistry(), th, worktreeShortBranch)
+}
+
+func (a *App) sessionDisplayLabel(th *Thread, worktreeShortBranch string) (title, tag string) {
+	return sessionDisplayLabelWithRegistry(a.providerRegistry(), th, worktreeShortBranch)
+}
+
+func sessionDisplayLabelWithRegistry(reg *agent.ProviderRegistry, th *Thread, worktreeShortBranch string) (title, tag string) {
 	if th == nil {
 		return "", ""
 	}
@@ -1140,12 +1149,23 @@ func sessionDisplayLabel(th *Thread, worktreeShortBranch string) (title, tag str
 		return rawTitle, tag
 	}
 
+	displayName := func(p Provider) string {
+		if reg != nil {
+			if prov, ok := reg.Get(agent.Provider(p)); ok {
+				if name := strings.TrimSpace(prov.Descriptor().Name); name != "" {
+					return name
+				}
+			}
+		}
+		return providerDisplayName(p)
+	}
+
 	title = strings.TrimSpace(th.ModelLabel)
 	if title == "" {
 		if th.Provider == "" {
-			title = providerDisplayName(ProviderClaude)
+			title = displayName(ProviderClaude)
 		} else {
-			title = providerDisplayName(th.Provider)
+			title = displayName(th.Provider)
 		}
 	}
 	if tag != "" && strings.Contains(strings.ToLower(title), strings.ToLower(tag)) {
@@ -1201,7 +1221,7 @@ func (a *App) renderSessionRow(pal components.Palette, keyPrefix string, th *Thr
 	type sessionLabel struct{ title, tag string }
 	label := ui.NewMemo(func() sessionLabel {
 		trackRev(&th.sessionRev)
-		title, tag := sessionDisplayLabel(th, worktreeShortBranch)
+		title, tag := a.sessionDisplayLabel(th, worktreeShortBranch)
 		return sessionLabel{title, tag}
 	})
 	wrapAttrs := []s.Attr{
@@ -1277,7 +1297,7 @@ func (a *App) renderSessionRow(pal components.Palette, keyPrefix string, th *Thr
 					}
 				}
 			})
-			renderProviderIcon(th.Provider, 13, pal)
+			a.renderProviderIcon(th.Provider, 13, pal)
 			ui.Text(func() string { return label.Get().title }).Style(
 				s.FontSize(12),
 				s.Dynamic(func() s.Attr {

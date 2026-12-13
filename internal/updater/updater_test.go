@@ -202,6 +202,21 @@ func TestDownloadAndVerifyRejectsChecksumMismatch(t *testing.T) {
 	}
 }
 
+func TestDownloadAndVerifyRejectsMissingChecksumManifest(t *testing.T) {
+	if DefaultRepo != "wfu-work/mycode" {
+		t.Fatalf("expected DefaultRepo=wfu-work/mycode, got %q", DefaultRepo)
+	}
+	client := &Client{GOOS: "linux", GOARCH: "amd64"}
+	rel := &Release{
+		Version:   "v0.2.0",
+		AssetName: "MyCode-v0.2.0-linux-amd64.tar.gz",
+		AssetURL:  "https://example.invalid/MyCode-v0.2.0-linux-amd64.tar.gz",
+	}
+	if _, err := client.DownloadAndVerify(context.Background(), rel, t.TempDir(), nil); err == nil || !strings.Contains(err.Error(), ChecksumAssetName) {
+		t.Fatalf("expected fail-closed missing checksum manifest error, got %v", err)
+	}
+}
+
 func TestCheckHandles404NoReleaseYet(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()

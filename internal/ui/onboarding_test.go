@@ -115,6 +115,7 @@ func TestOnboardingGrokBuild(t *testing.T) {
 	mockCLIPath(t, grok)
 	app := NewApp()
 	app.DisableLiveTerminal()
+	registerOfficialTestAgentPlugins(t, app, grok)
 	app.ApplyPreferences("", config.DefaultPreferences())
 	app.RefreshCLIStatus()
 
@@ -145,6 +146,7 @@ func TestOnboardingKimiAndDSH(t *testing.T) {
 	mockCLIPath(t, ProviderKimi, ProviderDSH)
 	app := NewApp()
 	app.DisableLiveTerminal()
+	registerOfficialTestAgentPlugins(t, app, ProviderKimi, ProviderDSH)
 	app.ApplyPreferences("", config.DefaultPreferences())
 	app.RefreshCLIStatus()
 
@@ -191,6 +193,7 @@ func TestOnboardingDroid(t *testing.T) {
 	mockCLIPath(t, ProviderDroid)
 	app := NewApp()
 	app.DisableLiveTerminal()
+	registerOfficialTestAgentPlugins(t, app, ProviderDroid)
 	app.ApplyPreferences("", config.DefaultPreferences())
 	app.RefreshCLIStatus()
 
@@ -246,6 +249,7 @@ func TestOnboardingMiMoCode(t *testing.T) {
 	mockCLIPath(t, provider)
 	app := NewApp()
 	app.DisableLiveTerminal()
+	registerOfficialTestAgentPlugins(t, app, provider)
 	app.ApplyPreferences("", config.DefaultPreferences())
 	app.RefreshCLIStatus()
 
@@ -290,6 +294,7 @@ func TestOnboardingACPAgents(t *testing.T) {
 	mockCLIPath(t, omp, codebuddy, cursor, "copilot", "qwen", "kiro", "cline")
 	app := NewApp()
 	app.DisableLiveTerminal()
+	registerOfficialTestAgentPlugins(t, app, omp, codebuddy, cursor, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline)
 	app.ApplyPreferences("", config.DefaultPreferences())
 	app.RefreshCLIStatus()
 

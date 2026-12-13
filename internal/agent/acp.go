@@ -16,6 +16,50 @@ import (
 	"time"
 )
 
+const (
+	miMoCodeQuietPeriod = 150 * time.Millisecond
+	miMoCodeDrainLimit  = time.Second
+)
+
+type miMoCodeDrain chan struct{}
+
+func newMiMoCodeDrain(provider Provider) miMoCodeDrain {
+	if provider != ProviderMiMoCode {
+		return nil
+	}
+	return make(miMoCodeDrain, 1)
+}
+
+func (d miMoCodeDrain) received() {
+	select {
+	case d <- struct{}{}:
+	default:
+	}
+}
+
+func (d miMoCodeDrain) wait(ctx context.Context, outputClosed <-chan struct{}) error {
+	if d == nil {
+		return nil
+	}
+	// MiMo Code ACP can send updates after end_turn (upstream #2709).
+	quiet := time.NewTimer(miMoCodeQuietPeriod)
+	defer quiet.Stop()
+	limit := time.NewTimer(miMoCodeDrainLimit)
+	defer limit.Stop()
+	for {
+		select {
+		case <-d:
+			quiet.Reset(miMoCodeQuietPeriod)
+			continue
+		case <-quiet.C:
+		case <-limit.C:
+		case <-ctx.Done():
+		case <-outputClosed:
+		}
+		return ctx.Err()
+	}
+}
+
 type acpConfig struct {
 	Label            string // Short process label for logs & errors (e.g. "agy acp", "opencode acp")
 	ProviderName     string // Human-readable provider name for approval prompts (e.g. "Antigravity", "OpenCode")

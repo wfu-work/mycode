@@ -56,6 +56,9 @@ func (b *builtinProvider) UsesWorkspaceModels() bool {
 }
 
 func (b *builtinProvider) FetchModels(ctx context.Context, cli CLIStatus, workDir string) ([]ModelChoice, error) {
+	if b.desc.ID == ProviderAntigravity {
+		return FetchAntigravityModels(ctx)
+	}
 	return builtinFetchWorkspaceModels(ctx, b.desc.ID, cli.Path, workDir)
 }
 
@@ -119,29 +122,6 @@ var builtinCatalogDefs = []builtinDef{
 		id: ProviderAntigravity, core: true, name: "Antigravity", label: "Antigravity", descKey: "onboarding.agentAntigravityDesc", order: 30,
 		caps: plugin.AgentCapabilities{SupportsResume: true, SupportsFork: true, SupportsInteractive: true, SupportsGoals: true, SupportsQuota: true, SupportsSlashCmds: true, SupportsAddDirs: true},
 	},
-	// Legacy built-ins (slated for 3-wave migration to official .mcpkg plugins in Phase 4)
-	{id: ProviderOpenCode, name: "OpenCode", label: "OpenCode", descKey: "onboarding.agentOpenCodeDesc", order: 40, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsQuota: true, SupportsSlashCmds: true}},
-	{id: ProviderHermes, name: "Hermes", label: "Hermes", descKey: "onboarding.agentHermesDesc", order: 50, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsQuota: true, SupportsSlashCmds: true}},
-	{id: ProviderZCode, name: "ZCode", label: "ZCode", descKey: "onboarding.agentZCodeDesc", order: 60, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsSteer: true, SupportsInteractive: true, SupportsQuota: true, SupportsSlashCmds: true}},
-	{id: ProviderPi, name: "Pi", label: "Pi", descKey: "onboarding.agentPiDesc", order: 70, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsQuota: true, SupportsSlashCmds: true}},
-	{id: ProviderGrok, name: "Grok Build", label: "Grok Build", descKey: "onboarding.agentGrokDesc", order: 80, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsQuota: true, SupportsSlashCmds: true}},
-	{id: ProviderMiMoCode, name: "MiMo Code", label: "MiMo Code", descKey: "onboarding.agentMiMoCodeDesc", order: 90, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsSlashCmds: true}},
-	{id: ProviderKimi, name: "Kimi", label: "Kimi Code", descKey: "onboarding.agentKimiDesc", order: 100, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsQuota: true, SupportsSlashCmds: true}},
-	{id: ProviderDSH, name: "DSH", label: "DeepSeek Harness", descKey: "onboarding.agentDSHDesc", order: 110, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsQuota: true, SupportsSlashCmds: true}},
-	{id: ProviderDroid, name: "Droid", label: "Factory Droid", descKey: "onboarding.agentDroidDesc", order: 120, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsQuota: true, SupportsSlashCmds: true}},
-	{id: ProviderOhMyPi, name: "Oh My Pi", label: "Oh My Pi", descKey: "onboarding.agentOhMyPiDesc", order: 130, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsSlashCmds: true}},
-	{id: ProviderCodeBuddy, name: "CodeBuddy", label: "CodeBuddy", descKey: "onboarding.agentCodeBuddyDesc", order: 140, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsSlashCmds: true}},
-	{id: ProviderCursor, name: "Cursor Agent", label: "Cursor Agent", descKey: "onboarding.agentCursorDesc", order: 150, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsSlashCmds: true}},
-	{id: ProviderCopilot, name: "GitHub Copilot CLI", label: "GitHub Copilot CLI", descKey: "onboarding.agentCopilotDesc", order: 160, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsSlashCmds: true}},
-	{id: ProviderQwen, name: "Qwen Code", label: "Qwen Code", descKey: "onboarding.agentQwenDesc", order: 170, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsSlashCmds: true}},
-	{id: ProviderKiro, name: "Kiro", label: "Kiro", descKey: "onboarding.agentKiroDesc", order: 180, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsSlashCmds: true}},
-	{id: ProviderCline, name: "Cline", label: "Cline", descKey: "onboarding.agentClineDesc", order: 190, caps: plugin.AgentCapabilities{SupportsResume: true, SupportsInteractive: true, SupportsSlashCmds: true}},
-}
-
-func registerBuiltinProviders(r *ProviderRegistry) {
-	for _, def := range builtinCatalogDefs {
-		registerBuiltinDef(r, def)
-	}
 }
 
 func registerCoreBuiltinProviders(r *ProviderRegistry) {

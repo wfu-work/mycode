@@ -359,11 +359,11 @@ type handoffInput struct {
 	context, snapshot string
 }
 
-func handoffMode(kind handoffKind, target Provider) agent.PermissionMode {
+func (a *App) handoffMode(kind handoffKind, target Provider) agent.PermissionMode {
 	if kind == handoffReview && target == ProviderCodex {
 		return agent.ModeCodexReadOnly
 	}
-	return agent.NormalizePermissionMode(agent.Provider(target), agent.ModeAsk)
+	return a.providerRegistry().NormalizePermissionMode(agent.Provider(target), agent.ModeAsk)
 }
 
 func (a *App) makeHandoff(th *Thread, kind handoffKind, target Provider, goal, patch string, extended bool) *handoffInput {
@@ -374,7 +374,7 @@ func (a *App) makeHandoff(th *Thread, kind handoffKind, target Provider, goal, p
 		kind: kind, goal: goal,
 		sourceID: th.ID, messages: len(th.Messages),
 		from: th.Provider, target: target,
-		mode: handoffMode(kind, target),
+		mode: a.handoffMode(kind, target),
 	}
 	var task, background string
 	switch kind {
@@ -388,7 +388,7 @@ func (a *App) makeHandoff(th *Thread, kind handoffKind, target Provider, goal, p
 		task = a.t("handoff.continuePrompt")
 		background, h.snapshot = handoffHistory(th, handoffBudget, extended)
 	}
-	h.context = fmt.Sprintf("%s\n\n[MyCode · %s] %s\n%s\n[/MyCode]\n\n", task, providerDisplayName(th.Provider), a.t("handoff.reference"), background)
+	h.context = fmt.Sprintf("%s\n\n[MyCode · %s] %s\n%s\n[/MyCode]\n\n", task, a.providerDisplayName(th.Provider), a.t("handoff.reference"), background)
 	return h
 }
 

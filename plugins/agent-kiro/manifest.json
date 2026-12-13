@@ -57,6 +57,10 @@
       "windows_script": "irm 'https://cli.kiro.dev/install.ps1' | iex",
       "brew_formula": "kiro-cli"
     },
+    "update": {
+      "latest_url": "https://desktop-release.q.us-east-1.amazonaws.com/latest/manifest.json",
+      "release_url": "https://kiro.dev/docs/cli/"
+    },
     "auth_probe": {
       "env_keys": ["AWS_ACCESS_KEY_ID", "KIRO_API_KEY"],
       "files": ["~/.kiro/auth.json", "~/.aws/sso/cache"]

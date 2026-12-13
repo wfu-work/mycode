@@ -17,6 +17,9 @@ import (
 func TestPiModelPicker(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		app, tester := newHeadlessApp(dark, "en")
+		registerOfficialTestAgentPlugins(t, app, ProviderPi)
+		app.Sync()
+		tester.Frame()
 		if err := tester.Click("New"); err != nil {
 			t.Fatal(err)
 		}

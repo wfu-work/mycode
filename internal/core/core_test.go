@@ -500,9 +500,10 @@ func TestEngineAgentsCatalogDirectoryListingAndQuickThread(t *testing.T) {
 	}
 	defer eng.Close()
 
-	// 1. Desktop agents are exposed in Snapshot.Agents.
+	// 1. Core Top-3 built-in agents are exposed in Snapshot.Agents by default
+	// (migrated long-tail agents appear dynamically when their .mcpkg plugins are enabled).
 	snap := eng.Snapshot()
-	wantIDs := []string{"claude", "codex", "antigravity", "opencode", "hermes", "zcode", "pi", "grok", "mimocode", "kimi", "dsh", "droid", "ohmypi", "codebuddy", "cursor", "copilot", "qwen", "kiro", "cline"}
+	wantIDs := []string{"claude", "codex", "antigravity"}
 	if len(snap.Agents) != len(wantIDs) {
 		t.Fatalf("expected %d agents in catalog, got %d", len(wantIDs), len(snap.Agents))
 	}

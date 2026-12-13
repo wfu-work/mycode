@@ -160,6 +160,8 @@ func RunServeCLI(args []string, version string) error {
 		notifier = apns
 	}
 
+	reg := agent.NewCoreRegistry()
+	agent.SetDefaultRegistry(reg)
 	eng, err := core.NewEngine(core.Options{
 		PrefsPath:     prefsPath,
 		HostName:      *hostName,
@@ -167,7 +169,7 @@ func RunServeCLI(args []string, version string) error {
 		Version:       version,
 		HookPort:      *hookPort,
 		Notifier:      notifier,
-		Registry:      agent.NewCoreRegistry(),
+		Registry:      reg,
 	})
 	if err != nil {
 		return fmt.Errorf("init mycode core engine: %w", err)

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/core"
 	"mycode/internal/pluginhost"
 )
 
@@ -36,13 +37,7 @@ type DesktopEvent struct {
 	Baseline           *DesktopDiffBaseline   `json:"baseline,omitempty"`
 }
 
-type DesktopDiffBaseline struct {
-	Head        string
-	ReflogCount int
-	StartedAt   time.Time
-	Snap        map[string]string
-	Valid       bool
-}
+type DesktopDiffBaseline = core.TurnDiffBaseline
 
 type DesktopRunRequest struct {
 	agent.RunRequest

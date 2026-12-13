@@ -16,24 +16,17 @@ type acpInitialization struct {
 	} `json:"_meta"`
 }
 
-func isBuiltinACPCLISession(provider Provider) bool {
-	switch provider {
-	case ProviderOhMyPi, ProviderCodeBuddy, ProviderCursor, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline:
-		return true
-	}
-	return false
-}
-
 func supportsACPCLISessions(provider Provider) bool {
-	if isBuiltinACPCLISession(provider) {
-		return true
-	}
-	if defaultRegReady.Load() {
-		if prov, ok := DefaultRegistry().Get(provider); ok && isExternalProvider(prov) {
+	if reg := defaultReg.Load(); reg != nil {
+		if prov, ok := reg.Get(provider); ok && isExternalProvider(prov) {
 			if cap, ok := prov.(acpSessionCapable); ok && cap.usesACPSessionProtocol() {
 				return true
 			}
 		}
+	}
+	switch provider {
+	case ProviderOhMyPi, ProviderCodeBuddy, ProviderCursor, ProviderCopilot, ProviderQwen, ProviderKiro, ProviderCline:
+		return true
 	}
 	return false
 }

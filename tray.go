@@ -3,12 +3,8 @@
 package main
 
 import (
-	"bytes"
+	_ "embed"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
-	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -540,60 +536,11 @@ func renderTrayMenuItem(pal components.Palette, key, label string, danger bool, 
 	})
 }
 
-// renderMyCodeTrayIcon draws a crisp 36x36 Retina monochrome template PNG
-// matching MyCode's folded-M monogram and bottom terminal cursor bar.
+//go:embed assets/tray-icon.png
+var trayIconPNG []byte
+
+// renderMyCodeTrayIcon returns the embedded 36x36 Retina monochrome template PNG
+// of MyCode's Swirl Vortex tri-petal multi-agent emblem.
 func renderMyCodeTrayIcon() []byte {
-	const size = 36
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-
-	setAlpha := func(x, y int, a float64) {
-		if x < 0 || y < 0 || x >= size || y >= size || a <= 0 {
-			return
-		}
-		if a > 1 {
-			a = 1
-		}
-		cur := img.NRGBAAt(x, y)
-		na := uint8(math.Round(a * 255))
-		if na > cur.A {
-			img.SetNRGBA(x, y, color.NRGBA{R: 0, G: 0, B: 0, A: na})
-		}
-	}
-
-	distSeg := func(px, py, ax, ay, bx, by float64) float64 {
-		vx, vy := bx-ax, by-ay
-		wx, wy := px-ax, py-ay
-		c1 := wx*vx + wy*vy
-		if c1 <= 0 {
-			return math.Hypot(px-ax, py-ay)
-		}
-		c2 := vx*vx + vy*vy
-		if c2 <= c1 {
-			return math.Hypot(px-bx, py-by)
-		}
-		t := c1 / c2
-		return math.Hypot(px-(ax+t*vx), py-(ay+t*vy))
-	}
-
-	const stroke = 1.65
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			px, py := float64(x), float64(y)
-			// Folded M monogram strokes
-			d1 := distSeg(px, py, 6.5, 28.0, 6.5, 9.0) - stroke
-			d2 := distSeg(px, py, 6.5, 9.0, 17.5, 19.5) - stroke
-			d3 := distSeg(px, py, 17.5, 19.5, 28.5, 9.0) - stroke
-			d4 := distSeg(px, py, 28.5, 9.0, 28.5, 28.0) - stroke
-			// Bottom emerald-inspired cursor accent bar
-			d5 := distSeg(px, py, 14.0, 28.0, 21.0, 28.0) - 1.55
-			d := math.Min(math.Min(d1, d2), math.Min(math.Min(d3, d4), d5))
-			if d < 1.0 {
-				setAlpha(x, y, 0.5-d)
-			}
-		}
-	}
-
-	var buf bytes.Buffer
-	_ = png.Encode(&buf, img)
-	return buf.Bytes()
+	return trayIconPNG
 }

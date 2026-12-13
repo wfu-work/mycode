@@ -30,6 +30,9 @@ type Repo struct {
 	Branches   []string `json:"branches,omitempty"`
 	NonGit     bool     `json:"non_git,omitempty"`
 	SubRepos   []string `json:"sub_repos,omitempty"`
+	RemoteHost string   `json:"remote_host,omitempty"`
+	RemoteSlug string   `json:"remote_slug,omitempty"`
+	AvatarPath string   `json:"avatar_path,omitempty"`
 }
 
 // PlanStep represents one checklist item inside an assistant turn.
@@ -108,36 +111,41 @@ type DiffFile struct {
 
 // Thread is a live or persisted agent conversation attached to a worktree or repo.
 type Thread struct {
-	ID             string               `json:"id"`
-	RepoID         string               `json:"repo_id,omitempty"`
-	RepoName       string               `json:"repo_name"`
-	Title          string               `json:"title"`
-	Snippet        string               `json:"snippet"`
-	Branch         string               `json:"branch"`
-	BaseBranch     string               `json:"base_branch"`
-	WorktreePath   string               `json:"worktree_path,omitempty"`
-	Workspace      string               `json:"workspace,omitempty"` // "worktree", "main", "quick"
-	Provider       string               `json:"provider"`
-	Model          string               `json:"model"`
-	ModelID        string               `json:"model_id,omitempty"`
-	Effort         string               `json:"effort,omitempty"`
-	SessionID      string               `json:"session_id,omitempty"`
-	Unread         bool                 `json:"unread,omitempty"`
-	Status         string               `json:"status"` // "waiting", "running", "ready"
-	UpdatedAt      time.Time            `json:"updated_at"`
-	Added          int                  `json:"added"`
-	Deleted        int                  `json:"deleted"`
-	PRNumber       string               `json:"pr_number,omitempty"`
-	PRURL          string               `json:"pr_url,omitempty"`
-	Messages       []Message            `json:"messages,omitempty"`
-	CanManageQueue bool                 `json:"can_manage_queue,omitempty"`
-	QueuedMessages []Message            `json:"queued_messages"`
-	Diffs          []DiffFile           `json:"diffs,omitempty"`
-	PermissionMode agent.PermissionMode `json:"permission_mode,omitempty"`
-	customTitle    string
-	serviceTier    string
-	queue          []queuedMessage
-	reviewNotes    []config.SavedReviewNote
+	ID              string               `json:"id"`
+	RepoID          string               `json:"repo_id,omitempty"`
+	RepoName        string               `json:"repo_name"`
+	Title           string               `json:"title"`
+	Snippet         string               `json:"snippet"`
+	Branch          string               `json:"branch"`
+	BaseBranch      string               `json:"base_branch"`
+	WorktreePath    string               `json:"worktree_path,omitempty"`
+	Workspace       string               `json:"workspace,omitempty"` // "worktree", "main", "quick"
+	Provider        string               `json:"provider"`
+	Model           string               `json:"model"`
+	ModelID         string               `json:"model_id,omitempty"`
+	Effort          string               `json:"effort,omitempty"`
+	SessionID       string               `json:"session_id,omitempty"`
+	Unread          bool                 `json:"unread,omitempty"`
+	Status          string               `json:"status"` // "waiting", "running", "ready"
+	UpdatedAt       time.Time            `json:"updated_at"`
+	Added           int                  `json:"added"`
+	Deleted         int                  `json:"deleted"`
+	PRNumber        string               `json:"pr_number,omitempty"`
+	PRURL           string               `json:"pr_url,omitempty"`
+	Messages        []Message            `json:"messages,omitempty"`
+	CanManageQueue  bool                 `json:"can_manage_queue,omitempty"`
+	QueuedMessages  []Message            `json:"queued_messages"`
+	Diffs           []DiffFile           `json:"diffs,omitempty"`
+	PermissionMode  agent.PermissionMode `json:"permission_mode,omitempty"`
+	customTitle     string
+	serviceTier     string
+	pinned          bool
+	goal            *config.SavedGoal
+	handoffSource   string
+	handoffGoal     string
+	contextWindowID string
+	queue           []queuedMessage
+	reviewNotes     []config.SavedReviewNote
 }
 
 // Approval represents an interactive tool permission gate (PreToolUse hook or ACP).
@@ -171,8 +179,12 @@ type PermissionOption struct {
 // AgentInfo describes one CLI coding agent configured on the host.
 type AgentInfo struct {
 	ID           string             `json:"id"`
+	PluginID     string             `json:"plugin_id,omitempty"`
+	BuiltIn      bool               `json:"built_in,omitempty"`
+	Core         bool               `json:"core,omitempty"`
 	Name         string             `json:"name"`
 	Label        string             `json:"label"`
+	Description  string             `json:"description,omitempty"`
 	Enabled      bool               `json:"enabled"`
 	Installed    bool               `json:"installed"`
 	DefaultModel string             `json:"default_model,omitempty"`
@@ -213,19 +225,30 @@ type Event struct {
 	Payload   any       `json:"payload,omitempty"`
 }
 
+// MentionRef represents a plugin @mention item attached to or parsed from a prompt.
+type MentionRef struct {
+	PluginID        string `json:"plugin_id,omitempty"`
+	Prefix          string `json:"prefix,omitempty"`
+	ID              string `json:"id,omitempty"`
+	Token           string `json:"token"`
+	Label           string `json:"label,omitempty"`
+	ContextMarkdown string `json:"context_markdown,omitempty"`
+}
+
 // CreateThreadInput describes a remote request to launch a new agent task.
 type CreateThreadInput struct {
-	RepoName       string  `json:"repo_name,omitempty"`
-	RepoPath       string  `json:"repo_path,omitempty"`
-	WorkspaceMode  string  `json:"workspace_mode"` // "worktree", "main", or "quick"
-	BaseBranch     string  `json:"base_branch,omitempty"`
-	Provider       string  `json:"provider"`
-	Model          string  `json:"model,omitempty"`    // Legacy model field.
-	ModelID        *string `json:"model_id,omitempty"` // An explicit empty ID selects the CLI default.
-	ModelLabel     string  `json:"model_label,omitempty"`
-	Effort         string  `json:"effort,omitempty"`
-	Prompt         string  `json:"prompt"`
-	PermissionMode string  `json:"permission_mode,omitempty"`
+	RepoName       string       `json:"repo_name,omitempty"`
+	RepoPath       string       `json:"repo_path,omitempty"`
+	WorkspaceMode  string       `json:"workspace_mode"` // "worktree", "main", or "quick"
+	BaseBranch     string       `json:"base_branch,omitempty"`
+	Provider       string       `json:"provider"`
+	Model          string       `json:"model,omitempty"`    // Legacy model field.
+	ModelID        *string      `json:"model_id,omitempty"` // An explicit empty ID selects the CLI default.
+	ModelLabel     string       `json:"model_label,omitempty"`
+	Effort         string       `json:"effort,omitempty"`
+	Prompt         string       `json:"prompt"`
+	Mentions       []MentionRef `json:"mentions,omitempty"`
+	PermissionMode string       `json:"permission_mode,omitempty"`
 }
 
 // UpdateThreadInput updates the model settings or the shared unread state.
@@ -242,6 +265,7 @@ type SendMessageInput struct {
 	Text            string             `json:"text"`
 	AttachedSummary string             `json:"attached_summary,omitempty"`
 	QuotedFiles     []string           `json:"quoted_files,omitempty"`
+	Mentions        []MentionRef       `json:"mentions,omitempty"`
 	PermissionMode  string             `json:"permission_mode,omitempty"` // "ask", "auto_edit", "plan_only"
 }
 
@@ -249,4 +273,69 @@ type SendMessageInput struct {
 type PRResult struct {
 	Number string `json:"number"`
 	URL    string `json:"url"`
+}
+
+// CreateWorktreeRequest describes a workspace worktree creation request shared
+// between headless core.Engine and embedded desktop orchestration.
+type CreateWorktreeRequest struct {
+	RepoID         string
+	RepoName       string
+	RepoPath       string
+	ThreadID       string
+	WorktreePath   string
+	Branch         string
+	BaseBranch     string
+	Provider       string
+	RunSetupScript *bool // nil uses the Engine's configured preference
+}
+
+// RemoveWorktreeRequest describes a worktree removal request shared between
+// headless core.Engine and desktop UI.
+type RemoveWorktreeRequest struct {
+	RepoID         string
+	RepoName       string
+	RepoPath       string
+	ThreadID       string
+	WorktreePath   string
+	Branch         string
+	BaseBranch     string
+	Provider       string
+	DiscardIgnored bool
+}
+
+// CommitWorktreeRequest describes a commit (and optional push) operation gated
+// by pre_commit workspace plugin hooks.
+type CommitWorktreeRequest struct {
+	RepoID       string
+	RepoName     string
+	ThreadID     string
+	WorktreePath string
+	Branch       string
+	BaseBranch   string
+	Provider     string
+	Message      string
+	Push         bool
+}
+
+// CreatePRRequest describes a pull request creation operation gated by
+// pre_create_pr workspace plugin hooks.
+type CreatePRRequest struct {
+	RepoID       string
+	RepoName     string
+	ThreadID     string
+	WorktreePath string
+	Branch       string
+	BaseBranch   string
+	Provider     string
+	Title        string
+	Body         string
+}
+
+// PreToolUseResult reports the outcome of workspace pre_tool_use plugin hooks.
+// Security invariant: plugins may Deny or Annotate risk, never bypass approval.
+type PreToolUseResult struct {
+	Allowed     bool
+	BlockCode   string
+	BlockReason string
+	Annotations []string
 }

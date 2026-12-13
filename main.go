@@ -239,6 +239,7 @@ func main() {
 	app := mycodeui.NewApp()
 	app.AppVersion = version
 	app.Registry = agent.NewCoreRegistry()
+	agent.SetDefaultRegistry(app.Registry)
 	app.Updater = updater.NewClient()
 	if pluginMgr, err := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
 		Role:              plugin.RoleDesktop,

@@ -66,10 +66,10 @@ var availableModels = []modelOption{
 	{Provider: ProviderOhMyPi, Name: "Oh My Pi", Label: "Oh My Pi", CLI: "omp", DescKey: "onboarding.agentOhMyPiDesc"},
 	{Provider: ProviderCodeBuddy, Name: "CodeBuddy", Label: "CodeBuddy", CLI: "codebuddy", DescKey: "onboarding.agentCodeBuddyDesc"},
 	{Provider: ProviderCursor, Name: "Cursor Agent", Label: "Cursor Agent", CLI: "cursor-agent", DescKey: "onboarding.agentCursorDesc"},
-	{Provider: ProviderCopilot, Name: "GitHub Copilot CLI", Label: "GitHub Copilot CLI", CLI: agent.BinaryName(agent.ProviderCopilot), DescKey: "onboarding.agentCopilotDesc"},
-	{Provider: ProviderQwen, Name: "Qwen Code", Label: "Qwen Code", CLI: agent.BinaryName(agent.ProviderQwen), DescKey: "onboarding.agentQwenDesc"},
-	{Provider: ProviderKiro, Name: "Kiro", Label: "Kiro", CLI: agent.BinaryName(agent.ProviderKiro), DescKey: "onboarding.agentKiroDesc"},
-	{Provider: ProviderCline, Name: "Cline", Label: "Cline", CLI: agent.BinaryName(agent.ProviderCline), DescKey: "onboarding.agentClineDesc"},
+	{Provider: ProviderCopilot, Name: "GitHub Copilot CLI", Label: "GitHub Copilot CLI", CLI: "copilot", DescKey: "onboarding.agentCopilotDesc"},
+	{Provider: ProviderQwen, Name: "Qwen Code", Label: "Qwen Code", CLI: "qwen", DescKey: "onboarding.agentQwenDesc"},
+	{Provider: ProviderKiro, Name: "Kiro", Label: "Kiro", CLI: "kiro-cli", DescKey: "onboarding.agentKiroDesc"},
+	{Provider: ProviderCline, Name: "Cline", Label: "Cline", CLI: "cline", DescKey: "onboarding.agentClineDesc"},
 }
 
 // ThreadStatus summarizes the live state of an agent running in a worktree.

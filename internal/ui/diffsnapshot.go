@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 
+	"mycode/internal/core"
 	"mycode/internal/git"
 )
 
@@ -90,10 +91,10 @@ func (a *App) openTurnDiff(th *Thread, file *DiffFile) {
 	go func() {
 		defer a.diffRefreshWG.Done()
 		defer cancel()
-		if acquireDiffWorker(ctx) != nil {
+		if core.AcquireDiffWorker(ctx) != nil {
 			return
 		}
-		defer releaseDiffWorker()
+		defer core.ReleaseDiffWorker()
 		if ctx.Err() != nil {
 			return
 		}

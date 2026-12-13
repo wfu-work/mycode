@@ -889,21 +889,6 @@ func TestModelsEffortsAndAuthProbe(t *testing.T) {
 		t.Fatalf("unexpected ParseClaudeSettingsModels: %+v", parsedClaude)
 	}
 
-	// OpenCode #variant parsing and Hermes efforts.
-	ocModels := ParseOpenCodeModels("anthropic/claude-opus-5\nanthropic/claude-opus-5#high\nanthropic/claude-opus-5#low\n")
-	if len(ocModels) != 1 || len(ocModels[0].Efforts) < 2 {
-		t.Fatalf("unexpected OpenCode variant grouping: %+v", ocModels)
-	}
-	hermesModels := ParseHermesConfigModels([]byte("model:\n  default: anthropic/claude-sonnet-4-6\n"))
-	if len(hermesModels) != 1 || len(hermesModels[0].Efforts) == 0 {
-		t.Fatalf("expected Hermes models to expose reasoning efforts, got %+v", hermesModels)
-	}
-
-	// Hermes ACP passes --accept-hooks.
-	if got := strings.Join(buildHermesACPArgs(RunRequest{}), " "); !strings.Contains(got, "--accept-hooks") {
-		t.Fatalf("expected --accept-hooks in buildHermesACPArgs, got %q", got)
-	}
-
 	// Codex args include danger-full-access, web_search, fork, and resume approval_policy.
 	forkArgs := buildCodexArgs(RunRequest{
 		Provider:    ProviderCodex,

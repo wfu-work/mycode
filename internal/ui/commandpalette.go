@@ -527,7 +527,7 @@ func (a *App) renderCommandPalette(pal components.Palette) {
 								row.Children(func() {
 									ui.Row().Style(s.Gap(9), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
 										if item.hasProv {
-											renderProviderIcon(item.provider, 14, pal)
+											a.renderProviderIcon(item.provider, 14, pal)
 										} else if item.icon != nil {
 											ui.Icon(item.icon).Style(
 												s.FontSize(13),

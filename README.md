@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo.svg" width="84" height="84" alt="MyCode Logo" />
+
 # MyCode
 
 **纯 Go 零 CGO 原生 GPU 渲染的多 AI Coding Agent 桌面工作台与无头守护服务**

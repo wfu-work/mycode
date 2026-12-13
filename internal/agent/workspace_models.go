@@ -16,11 +16,10 @@ func UsesWorkspaceModels(p Provider) bool {
 
 func builtinUsesWorkspaceModels(p Provider) bool {
 	switch p {
-	case ProviderClaude, ProviderCodex, ProviderOpenCode, ProviderMiMoCode, ProviderGrok,
-		ProviderKimi, ProviderDSH, ProviderDroid:
+	case ProviderClaude, ProviderCodex:
 		return true
 	}
-	return supportsACPCLISessions(p)
+	return false
 }
 
 // FetchWorkspaceModels uses the same directory and local executable as a session.
@@ -53,19 +52,6 @@ func builtinFetchWorkspaceModels(ctx context.Context, p Provider, bin, workDir s
 			return models, nil
 		}
 		return FetchCodexModels()
-	case ProviderOpenCode:
-		return fetchCLIModels(ctx, p, bin, workDir, standardEfforts(false))
-	case ProviderMiMoCode:
-		return fetchCLIModels(ctx, p, bin, workDir, nil)
-	case ProviderKimi:
-		return fetchKimiModels(ctx, bin, workDir)
-	case ProviderDSH:
-		return fetchDSHModels(ctx, bin, workDir)
-	case ProviderDroid:
-		return fetchDroidModels(ctx, bin, workDir)
-	}
-	if supportsACPCLISessions(p) || p == ProviderGrok {
-		return fetchACPCLIModels(ctx, p, bin, workDir)
 	}
 	return nil, fmt.Errorf("workspace model discovery is unavailable for %s", p)
 }

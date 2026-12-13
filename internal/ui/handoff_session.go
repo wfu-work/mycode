@@ -131,6 +131,6 @@ func (a *App) returnHandoff(pane *ChatPane, t *Thread, text string) {
 	if tab.ComposerInput != "" {
 		tab.ComposerInput += "\n\n"
 	}
-	tab.ComposerInput += providerDisplayName(t.Provider) + "\n" + strings.TrimSpace(text)
+	tab.ComposerInput += a.providerDisplayName(t.Provider) + "\n" + strings.TrimSpace(text)
 	a.Sync()
 }

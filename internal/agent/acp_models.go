@@ -65,10 +65,10 @@ type acpSessionProbeResult struct {
 
 // probeACPModels requests the inventory advertised by a session in cwd without sending a prompt.
 func probeACPModels(ctx context.Context, binPath string, args []string, provider Provider) ([]ModelChoice, error) {
-	return probeACPModelsInDir(ctx, binPath, args, provider, "", nil)
+	return probeACPModelsInDir(ctx, binPath, args, provider, "", nil, nil)
 }
 
-func probeACPModelsInDir(ctx context.Context, binPath string, args []string, provider Provider, cwd string, authMethod func(json.RawMessage) (string, error)) ([]ModelChoice, error) {
+func probeACPModelsInDir(ctx context.Context, binPath string, args []string, provider Provider, cwd string, extraEnv []string, authMethod func(json.RawMessage) (string, error)) ([]ModelChoice, error) {
 	if strings.TrimSpace(binPath) == "" {
 		return nil, errors.New("empty ACP binary path")
 	}
@@ -77,8 +77,8 @@ func probeACPModelsInDir(ctx context.Context, binPath string, args []string, pro
 	}
 	cmd := newAgentProcess(exec.Command(binPath, args...))
 	cmd.Dir = cwd
-	if extra := acpCLIConfig(RunRequest{Provider: provider}).ExtraEnv; len(extra) > 0 {
-		cmd.Env = append(cmd.Environ(), extra...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(cmd.Environ(), extraEnv...)
 	}
 	return withModelProbe(ctx, cmd, func(rpc modelProbeRPC) ([]ModelChoice, error) {
 		capabilities := map[string]any{}

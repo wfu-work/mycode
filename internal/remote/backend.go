@@ -37,7 +37,10 @@ type queueBackend interface {
 	UpdateQueue(ctx context.Context, threadID, messageID, action string) (bool, error)
 }
 
-var _ WorkspaceBackend = (*core.Engine)(nil)
+var (
+	_ WorkspaceBackend = (*core.Engine)(nil)
+	_ queueBackend     = (*core.Engine)(nil)
+)
 
 // DefaultAuthPath returns the shared paired-devices store path used by both
 // desktop MyCode and headless `mycode serve` so paired phones stay authenticated.
