@@ -238,10 +238,13 @@ func main() {
 
 	app := mycodeui.NewApp()
 	app.AppVersion = version
+	app.Registry = agent.NewCoreRegistry()
 	app.Updater = updater.NewClient()
 	if pluginMgr, err := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
 		Role:              plugin.RoleDesktop,
 		SafeMode:          safeMode,
+		CatalogDirs:       pluginhost.DefaultCatalogDirs(),
+		CatalogIndexURL:   os.Getenv("MYCODE_PLUGIN_CATALOG_URL"),
 		WorkspaceProvider: app.WorkspaceSnapshot,
 	}); err != nil {
 		log.Printf("plugin host disabled: %v", err)
@@ -254,6 +257,7 @@ func main() {
 	if prefsPath, err := config.DefaultPath(); err == nil {
 		if prefs, err := config.Load(prefsPath); err == nil {
 			app.ApplyPreferences(prefsPath, prefs)
+			app.RefreshLegacyMigrationAsync()
 			if runtime.GOOS == "darwin" {
 				if executable, err := os.Executable(); err == nil {
 					app.EnableBackgroundRuns(remote.NewDesktopClient(prefsPath, executable))

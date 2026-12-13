@@ -1,0 +1,65 @@
+{
+  "id": "mycode-agent-zcode",
+  "name": {
+    "en": "ZCode",
+    "zh-Hans": "智谱 ZCode"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official L2 Sidecar plugin for ZCode CLI (zcode app-server --stdio) with streaming deltas, tool approvals, questionnaires, and mid-turn steering.",
+    "zh-Hans": "智谱 ZCode 官方 L2 Sidecar 插件（zcode app-server --stdio），支持流式输出、审批交互、问答与中途引导（Steer）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-agent-zcode",
+  "lazy_activation": true,
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "zcode",
+    "display_name": "ZCode",
+    "label": "ZCode",
+    "description": {
+      "en": "Zhipu GLM ZCode app-server coding agent",
+      "zh-Hans": "智谱 GLM ZCode 终端编程助手"
+    },
+    "binary": "zcode",
+    "sort_order": 60,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_steer": true,
+      "supports_interactive": true,
+      "supports_quota": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "zcode" },
+      { "id": "GLM-5.3", "label": "GLM-5.3", "icon_kind": "zcode" },
+      { "id": "GLM-5.3-Flash", "label": "GLM-5.3 Flash", "icon_kind": "zcode" },
+      { "id": "GLM-5.1", "label": "GLM-5.1", "icon_kind": "zcode" },
+      { "id": "GLM-5", "label": "GLM-5", "icon_kind": "zcode" },
+      { "id": "GLM-5-Turbo", "label": "GLM-5 Turbo", "icon_kind": "zcode" },
+      { "id": "GLM-4.7", "label": "GLM-4.7", "icon_kind": "zcode" },
+      { "id": "GLM-4.7-Flash", "label": "GLM-4.7 Flash", "icon_kind": "zcode" }
+    ],
+    "permissions": [
+      { "id": "build", "flag_hint": "--mode build", "label": { "en": "Build", "zh-Hans": "构建" }, "label_key": "perm.zcode.build", "desc_key": "perm.zcode.buildDesc" },
+      { "id": "edit", "flag_hint": "--mode edit", "label": { "en": "Edit", "zh-Hans": "编辑" }, "label_key": "perm.zcode.edit", "desc_key": "perm.zcode.editDesc" },
+      { "id": "plan", "flag_hint": "--mode plan", "label": { "en": "Plan", "zh-Hans": "规划" }, "label_key": "perm.zcode.plan", "desc_key": "perm.zcode.planDesc" },
+      { "id": "guarded", "flag_hint": "--mode guarded", "label": { "en": "Guarded", "zh-Hans": "受控" }, "label_key": "perm.zcode.guarded", "desc_key": "perm.zcode.guardedDesc" },
+      { "id": "yolo", "flag_hint": "--mode yolo", "label": { "en": "YOLO", "zh-Hans": "全自动" }, "label_key": "perm.zcode.yolo", "desc_key": "perm.zcode.yoloDesc", "danger": true }
+    ],
+    "install": {
+      "npm_pkg": "zcode-app-cli"
+    },
+    "update": {
+      "npm_pkg": "zcode-app-cli"
+    },
+    "auth_probe": {
+      "env_keys": ["ZHIPU_API_KEY", "BIGMODEL_API_KEY", "GLM_API_KEY"],
+      "files": ["~/.zcode/v2/auth.json", "~/.zcode/v2/provider_config.json", "~/.zcode/cli/config.json"]
+    }
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "id": "mycode-agent-pi",
+  "name": {
+    "en": "Pi",
+    "zh-Hans": "Pi"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official L2 Sidecar plugin for Pi Coding Agent (pi --mode rpc) with NDJSON streaming, tool tracking, slash command discovery, and workspace model listing.",
+    "zh-Hans": "Pi Coding Agent 官方 L2 Sidecar 插件（pi --mode rpc），支持 NDJSON 流式输出、工具追踪、斜杠命令发现与模型列表拉取。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-agent-pi",
+  "lazy_activation": true,
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "pi",
+    "display_name": "Pi",
+    "label": "Pi",
+    "description": {
+      "en": "Pi terminal coding agent over NDJSON RPC",
+      "zh-Hans": "基于 NDJSON RPC 的 Pi 编程助手"
+    },
+    "binary": "pi",
+    "sort_order": 70,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": true,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "pi" }
+    ],
+    "permissions": [
+      {
+        "id": "pi-default",
+        "label": { "en": "Pi Policy", "zh-Hans": "Pi 策略" },
+        "description": { "en": "Controlled by Pi's own configuration and extensions", "zh-Hans": "由 Pi 自身配置与扩展控制权限" },
+        "label_key": "perm.pi.default",
+        "desc_key": "perm.pi.defaultDesc"
+      }
+    ],
+    "install": {
+      "npm_pkg": "@earendil-works/pi-coding-agent"
+    },
+    "update": {
+      "npm_pkg": "@earendil-works/pi-coding-agent"
+    },
+    "auth_probe": {
+      "env_keys": ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"],
+      "files": ["~/.pi/agent/auth.json", "~/.pi/config.json"]
+    }
+  }
+}

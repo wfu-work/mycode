@@ -105,12 +105,13 @@ func runDesktopServe(dir, pluginsDir string, safeMode bool) error {
 	defer listener.Close()
 
 	agent.HydrateShellPATH()
-	reg := agent.NewDefaultRegistry()
+	reg := agent.NewCoreRegistry()
 	runs := newDesktopRuns(filepath.Join(dir, "runs"), agent.NewExecRunnerWithRegistry(reg))
 	if pluginMgr, pErr := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
-		DataDir:  pluginsDir,
-		Role:     plugin.RoleBackgroundWorker,
-		SafeMode: safeMode,
+		DataDir:     pluginsDir,
+		Role:        plugin.RoleBackgroundWorker,
+		SafeMode:    safeMode,
+		CatalogDirs: pluginhost.DefaultCatalogDirs(),
 	}); pErr == nil {
 		pluginMgr.BindProviderRegistry(reg)
 		if sErr := pluginMgr.Start(context.Background()); sErr == nil {

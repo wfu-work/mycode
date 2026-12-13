@@ -1,0 +1,80 @@
+{
+  "id": "mycode-agent-kimi",
+  "name": {
+    "en": "Kimi Code",
+    "zh-Hans": "Kimi Code"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Moonshot AI Kimi Code CLI (kimi acp) with --add-dir support.",
+    "zh-Hans": "月之暗面 Kimi Code CLI 官方 ACP 插件（kimi acp），支持 --add-dir 多目录上下文。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "kimi",
+    "display_name": "Kimi",
+    "label": "Kimi Code",
+    "description": {
+      "en": "Moonshot AI Kimi Code CLI agent over ACP",
+      "zh-Hans": "月之暗面 Kimi Code 终端编程助手（ACP）"
+    },
+    "binary": "kimi",
+    "sort_order": 100,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true,
+      "supports_add_dirs": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "kimi" },
+      { "id": "kimi-for-coding", "label": "Kimi for Coding", "icon_kind": "kimi" }
+    ],
+    "permissions": [
+      { "id": "yolo", "flag_hint": "--yolo", "label": { "en": "Ask When Needed", "zh-Hans": "按需审批" }, "label_key": "perm.kimi.yolo", "desc_key": "perm.kimi.yoloDesc" },
+      { "id": "default", "flag_hint": "default", "label": { "en": "Default", "zh-Hans": "默认审批" }, "label_key": "perm.kimi.default", "desc_key": "perm.kimi.defaultDesc" },
+      { "id": "plan", "flag_hint": "--plan", "label": { "en": "Plan", "zh-Hans": "规划模式" }, "label_key": "perm.kimi.plan", "desc_key": "perm.kimi.planDesc" },
+      { "id": "full-auto", "flag_hint": "--auto", "label": { "en": "Full Auto", "zh-Hans": "全自动" }, "label_key": "perm.kimi.auto", "desc_key": "perm.kimi.autoDesc", "danger": true }
+    ],
+    "acp": {
+      "args": ["acp"],
+      "label": "kimi acp",
+      "send_add_dirs": true,
+      "default_mode_id": "yolo",
+      "mode_map": {
+        "auto": "yolo",
+        "ask": "default",
+        "plan": "plan",
+        "full-auto": "auto"
+      }
+    },
+    "interactive": {
+      "resume_flag": "--session",
+      "model_flag": "--model",
+      "add_dir_flag": "--add-dir",
+      "mode_args": {
+        "yolo": ["--yolo"],
+        "full-auto": ["--auto"],
+        "plan": ["--plan"]
+      }
+    },
+    "install": {
+      "posix_script": "curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash",
+      "posix_shell": "bash",
+      "windows_script": "irm https://code.kimi.ai/kimi-code/install.ps1 | iex",
+      "npm_pkg": "@moonshot-ai/kimi-code"
+    },
+    "update": {
+      "npm_pkg": "@moonshot-ai/kimi-code"
+    },
+    "auth_probe": {
+      "env_keys": ["KIMI_API_KEY", "MOONSHOT_API_KEY"],
+      "files": ["~/.kimi-code/credentials.json", "~/.kimi-code/oauth.json", "~/.kimi-code/auth.json", "~/.kimi-code/config.toml", "~/.kimi/auth.json"]
+    }
+  }
+}

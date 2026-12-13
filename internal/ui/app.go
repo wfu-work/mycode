@@ -153,17 +153,19 @@ type App struct {
 	OnKeepInMenuBarChange func(bool)
 	MobileSyncEnabled     bool
 	// MobileSyncNetwork is "" (auto: relay -> custom -> tailscale -> lan), "relay", "custom", "tailscale", or "lan".
-	MobileSyncNetwork string
-	MobileQRModalOpen bool
-	CustomSyncURL     string
-	RelayEnabled      bool
-	RelayURL          string
-	RelaySecret       string
-	RelayHostID       string
-	RelayPairCode     string
-	RelayOAuthPending bool
-	relayOAuthMu      sync.Mutex
-	relayOAuthCancel  context.CancelFunc
+	MobileSyncNetwork         string
+	MobileQRModalOpen         bool
+	CustomSyncURL             string
+	RelayEnabled              bool
+	RelayURL                  string
+	RelaySecret               string
+	RelayHostID               string
+	RelayPairCode             string
+	RelayOAuthPending         bool
+	relayOAuthMu              sync.Mutex
+	relayOAuthCancel          context.CancelFunc
+	PluginMigrationDismissed  bool
+	legacyMigrationCandidates []LegacyAgentCandidate
 
 	// Sidebar filters & per-section / per-repo / per-worktree collapse state.
 	SearchQuery              string
@@ -390,6 +392,7 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.RelayEnabled = p.RelayEnabled
 	a.RelayURL = strings.TrimSpace(p.RelayURL)
 	a.RelayHostID = strings.TrimSpace(p.RelayHostID)
+	a.PluginMigrationDismissed = p.PluginMigrationDismissed
 	if secPath := a.relaySecretPath(); secPath != "" {
 		if sec, err := remote.LoadRelaySecret(secPath); err == nil {
 			a.RelaySecret = sec
@@ -1105,12 +1108,23 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		return
 	}
 	var enabled, quotaAgents []string
+	seenEnabled := make(map[string]bool, len(a.EnabledAgents))
 	for _, m := range a.providerCatalog() {
 		if a.EnabledAgents[m.Provider] {
-			enabled = append(enabled, string(m.Provider))
+			id := string(m.Provider)
+			enabled = append(enabled, id)
+			seenEnabled[id] = true
 		}
 		if a.quota.tracked[m.Provider] {
 			quotaAgents = append(quotaAgents, string(m.Provider))
+		}
+	}
+	// Preserve legacy migrated agent selections even before their plugins are installed.
+	for _, mig := range agent.OfficialMigratedAgents() {
+		id := string(mig.Provider)
+		if !seenEnabled[id] && a.EnabledAgents[Provider(id)] {
+			enabled = append(enabled, id)
+			seenEnabled[id] = true
 		}
 	}
 	sidebar := config.SavedSidebar{
@@ -1242,45 +1256,46 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 	keepInMenuBar := a.KeepInMenuBar
 	mobileSyncOn := a.MobileSyncEnabled
 	indexPrefs := config.Preferences{
-		Onboarded:         !a.ShowOnboarding,
-		Locale:            a.LocaleOverride,
-		EnabledAgents:     enabled,
-		QuotaAgents:       quotaAgents,
-		LastProvider:      string(a.LastProvider),
-		DefaultModels:     defaultModels,
-		DefaultEfforts:    defaultEfforts,
-		DefaultModes:      defaultModes,
-		LastBaseBranches:  lastBaseBranches,
-		Repos:             savedRepos,
-		Threads:           savedThreads,
-		ChatLayout:        a.savePaneLayout(a.chatLayout, activeIDs),
-		Sidebar:           sidebar,
-		WorkspaceName:     a.WorkspaceName,
-		ExternalEditor:    a.ExternalEditor,
-		ThemeMode:         a.ThemeMode,
-		CompactDensity:    a.CompactDensity,
-		DiffLayout:        a.DiffLayout,
-		FontSize:          a.EffectiveFontSize(),
-		UIFont:            strings.TrimSpace(a.UIFont),
-		MonoFont:          strings.TrimSpace(a.MonoFont),
-		WorktreeRoot:      a.WorktreeRoot,
-		BaseBranch:        a.DefaultBaseBranch,
-		RunSetupScript:    a.RunSetupScript,
-		TmuxPersist:       a.TmuxPersist,
-		NotifyApproval:    a.NotifyApproval,
-		NotifyComplete:    a.NotifyComplete,
-		HookPort:          a.HookPort,
-		HideHookOutput:    a.HideHookOutput,
-		DisableAutoUpdate: a.DisableAutoUpdate,
-		SkippedVersion:    a.SkippedVersion,
-		BackgroundRuns:    &backgroundRuns,
-		KeepInMenuBar:     &keepInMenuBar,
-		MobileSyncEnabled: &mobileSyncOn,
-		MobileSyncNetwork: a.MobileSyncNetwork,
-		CustomSyncURL:     strings.TrimSpace(a.CustomSyncURL),
-		RelayEnabled:      a.RelayEnabled,
-		RelayURL:          strings.TrimSpace(a.RelayURL),
-		RelayHostID:       strings.TrimSpace(a.RelayHostID),
+		Onboarded:                !a.ShowOnboarding,
+		Locale:                   a.LocaleOverride,
+		EnabledAgents:            enabled,
+		QuotaAgents:              quotaAgents,
+		LastProvider:             string(a.LastProvider),
+		DefaultModels:            defaultModels,
+		DefaultEfforts:           defaultEfforts,
+		DefaultModes:             defaultModes,
+		LastBaseBranches:         lastBaseBranches,
+		Repos:                    savedRepos,
+		Threads:                  savedThreads,
+		ChatLayout:               a.savePaneLayout(a.chatLayout, activeIDs),
+		Sidebar:                  sidebar,
+		WorkspaceName:            a.WorkspaceName,
+		ExternalEditor:           a.ExternalEditor,
+		ThemeMode:                a.ThemeMode,
+		CompactDensity:           a.CompactDensity,
+		DiffLayout:               a.DiffLayout,
+		FontSize:                 a.EffectiveFontSize(),
+		UIFont:                   strings.TrimSpace(a.UIFont),
+		MonoFont:                 strings.TrimSpace(a.MonoFont),
+		WorktreeRoot:             a.WorktreeRoot,
+		BaseBranch:               a.DefaultBaseBranch,
+		RunSetupScript:           a.RunSetupScript,
+		TmuxPersist:              a.TmuxPersist,
+		NotifyApproval:           a.NotifyApproval,
+		NotifyComplete:           a.NotifyComplete,
+		HookPort:                 a.HookPort,
+		HideHookOutput:           a.HideHookOutput,
+		DisableAutoUpdate:        a.DisableAutoUpdate,
+		SkippedVersion:           a.SkippedVersion,
+		BackgroundRuns:           &backgroundRuns,
+		KeepInMenuBar:            &keepInMenuBar,
+		MobileSyncEnabled:        &mobileSyncOn,
+		MobileSyncNetwork:        a.MobileSyncNetwork,
+		CustomSyncURL:            strings.TrimSpace(a.CustomSyncURL),
+		RelayEnabled:             a.RelayEnabled,
+		RelayURL:                 strings.TrimSpace(a.RelayURL),
+		RelayHostID:              strings.TrimSpace(a.RelayHostID),
+		PluginMigrationDismissed: a.PluginMigrationDismissed,
 	}
 
 	a.enqueuePersist(func() {

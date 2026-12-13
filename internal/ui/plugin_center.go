@@ -229,7 +229,7 @@ func (a *App) confirmInstallReviewedPlugin() {
 			HasGrantedOverride: true,
 			Enable:             true,
 		}
-		if isUpgrade {
+		if isUpgrade && entry.LocalPath != "" {
 			f, err := os.Open(entry.LocalPath)
 			if err != nil {
 				return nil, err
@@ -237,7 +237,10 @@ func (a *App) confirmInstallReviewedPlugin() {
 			defer f.Close()
 			return a.Plugins.Upgrade(ctx, entry.Manifest.ID, f, opts)
 		}
-		return a.Plugins.InstallFromFile(ctx, entry.LocalPath, opts)
+		if entry.LocalPath != "" {
+			return a.Plugins.InstallFromFile(ctx, entry.LocalPath, opts)
+		}
+		return a.Plugins.InstallFromCatalog(ctx, entry.Manifest.ID, opts)
 	}
 	onDone := func(inst *plugin.InstalledPlugin, err error) {
 		if err != nil {
@@ -272,9 +275,19 @@ func (a *App) renderSettingsPlugins(pal components.Palette, q string) bool {
 		matchedPlugin := false
 		if list, err := a.Plugins.List(context.Background()); err == nil {
 			for _, pl := range list {
-				if matchesQuery(q, pl.ID, pl.Manifest.Name.Resolve(a.lang(), pl.ID), string(pl.Manifest.Runtime)) {
+				if matchesQuery(q, pl.ID, pl.Manifest.Name.Resolve(a.lang(), pl.ID), pl.Manifest.Description.Resolve(a.lang(), ""), string(pl.Manifest.Runtime)) {
 					matchedPlugin = true
 					break
+				}
+			}
+		}
+		if !matchedPlugin {
+			if entries, err := a.Plugins.ListCatalog(context.Background()); err == nil {
+				for _, cat := range entries {
+					if matchesQuery(q, cat.Manifest.ID, cat.Manifest.Name.Resolve(a.lang(), cat.Manifest.ID), cat.Manifest.Description.Resolve(a.lang(), ""), string(cat.Manifest.Runtime)) {
+						matchedPlugin = true
+						break
+					}
 				}
 			}
 		}
@@ -313,6 +326,9 @@ func (a *App) renderSettingsPlugins(pal components.Palette, q string) bool {
 				}
 			})
 		})
+
+		// Legacy migrated CLI one-click recovery banner (when applicable)
+		a.renderLegacyMigrationBanner(pal)
 
 		// Safe Mode switch & banner
 		if mgr != nil {
@@ -358,10 +374,22 @@ func (a *App) renderSettingsPlugins(pal components.Palette, q string) bool {
 		}
 
 		// Catalog section (local/official .mcpkg archives)
-		if len(catalog) > 0 {
+		filteredCatalog := catalog
+		if strings.TrimSpace(q) != "" {
+			filteredCatalog = make([]plugin.CatalogEntry, 0, len(catalog))
+			for _, entry := range catalog {
+				if matchesQuery(q, entry.Manifest.ID, entry.Manifest.Name.Resolve(a.lang(), entry.Manifest.ID), entry.Manifest.Description.Resolve(a.lang(), ""), string(entry.Manifest.Runtime)) {
+					filteredCatalog = append(filteredCatalog, entry)
+				}
+			}
+			if len(filteredCatalog) == 0 {
+				filteredCatalog = catalog
+			}
+		}
+		if len(filteredCatalog) > 0 {
 			ui.Column().Key("plugins-catalog").Style(s.Width(s.Fill), s.Gap(8), s.Padding(8, 0, 0, 0)).Children(func() {
 				ui.Text(a.t("plugins.catalogTitle")).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextSecondary))
-				for _, entry := range catalog {
+				for _, entry := range filteredCatalog {
 					cat := entry
 					a.renderCatalogPluginRow(pal, cat)
 				}
@@ -640,6 +668,7 @@ func (a *App) renderPluginLogsDrawer(pal components.Palette, pluginID string) {
 func (a *App) renderCatalogPluginRow(pal components.Palette, cat plugin.CatalogEntry) {
 	name := cat.Manifest.Name.Resolve(a.lang(), cat.Manifest.ID)
 	desc := cat.Manifest.Description.Resolve(a.lang(), "")
+	upToDate := cat.Installed && cat.InstalledVer == cat.Manifest.Version
 	btnLabel := a.t("plugins.install")
 	if cat.Installed {
 		btnLabel = a.t("plugins.upgrade")
@@ -662,11 +691,15 @@ func (a *App) renderCatalogPluginRow(pal components.Palette, cat plugin.CatalogE
 					ui.Text(desc).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 				}
 			})
-			components.SecondaryButton(pal, btnLabel, icons.arrowDown).
-				Key("plugin-cat-install-" + cat.Manifest.ID).
-				OnClick(func() {
-					a.openPluginPermissionModal(cat)
-				})
+			if upToDate {
+				components.Badge(pal.SuccessBg, pal.Success, a.t("cli.installed"))
+			} else {
+				components.SecondaryButton(pal, btnLabel, icons.arrowDown).
+					Key("plugin-cat-install-" + cat.Manifest.ID).
+					OnClick(func() {
+						a.openPluginPermissionModal(cat)
+					})
+			}
 		})
 	})
 }

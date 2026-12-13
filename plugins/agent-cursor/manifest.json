@@ -1,0 +1,88 @@
+{
+  "id": "mycode-agent-cursor",
+  "name": {
+    "en": "Cursor Agent",
+    "zh-Hans": "Cursor Agent"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Cursor Agent CLI (cursor-agent acp).",
+    "zh-Hans": "Cursor Agent CLI 官方声明式 ACP 插件（cursor-agent acp）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "cursor",
+    "display_name": "Cursor Agent",
+    "label": "Cursor Agent",
+    "description": {
+      "en": "Cursor terminal coding agent over ACP",
+      "zh-Hans": "基于 ACP 协议的 Cursor Agent 终端编程助手"
+    },
+    "binary": "cursor-agent",
+    "sort_order": 150,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": true,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "cursor" }
+    ],
+    "permissions": [
+      {
+        "id": "agent",
+        "label": { "en": "Agent", "zh-Hans": "代理模式" },
+        "description": { "en": "Cursor default agent mode", "zh-Hans": "Cursor 默认代理执行模式" },
+        "label_key": "perm.cursor.agent",
+        "desc_key": "perm.cli.defaultDesc"
+      },
+      {
+        "id": "ask",
+        "flag_hint": "--mode ask",
+        "label": { "en": "Ask (Read-Only)", "zh-Hans": "只读问答" },
+        "description": { "en": "Read-only Q&A mode without editing files", "zh-Hans": "只读问答模式，不修改代码文件" },
+        "label_key": "perm.cursor.ask",
+        "desc_key": "perm.cursor.askDesc"
+      },
+      {
+        "id": "plan",
+        "flag_hint": "--mode plan",
+        "label": { "en": "Plan", "zh-Hans": "规划模式" },
+        "description": { "en": "Plan changes before execution", "zh-Hans": "执行前先制定修改计划" },
+        "label_key": "perm.cli.plan",
+        "desc_key": "perm.cursor.planDesc"
+      }
+    ],
+    "acp": {
+      "args": ["--disable-auto-update", "acp"],
+      "label": "cursor-agent acp",
+      "mode_per_turn": true,
+      "default_mode_id": "agent",
+      "mode_map": {
+        "auto": "agent",
+        "ask": "ask",
+        "plan": "plan"
+      }
+    },
+    "interactive": {
+      "resume_flag": "--resume",
+      "model_flag": "--model",
+      "mode_flag": "--mode",
+      "skip_mode_values": ["agent"]
+    },
+    "install": {
+      "posix_script": "curl -fsSL https://cursor.com/install | bash",
+      "posix_shell": "bash",
+      "windows_script": "irm 'https://cursor.com/install?win32=true' | iex"
+    },
+    "auth_probe": {
+      "env_keys": ["CURSOR_API_KEY"],
+      "files": ["~/.cursor/auth.json"]
+    }
+  }
+}

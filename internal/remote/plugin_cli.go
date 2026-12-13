@@ -166,6 +166,32 @@ func runPluginCLI(args []string, version string, out io.Writer) error {
 		fmt.Fprintf(out, "Uninstalled %s (purge_kv=%v)\n", id, *purgeKV)
 		return nil
 
+	case "catalog":
+		fs := flag.NewFlagSet("plugin catalog", flag.ContinueOnError)
+		dataDir := fs.String("data-dir", pluginhost.DefaultDataDir(), "plugin data directory")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		mgr, err := openCLIPluginManager(ctx, *dataDir)
+		if err != nil {
+			return err
+		}
+		defer mgr.Close(ctx)
+		entries, err := mgr.ListCatalog(ctx)
+		if err != nil {
+			return err
+		}
+		if len(entries) == 0 {
+			fmt.Fprintln(out, "No catalog plugins found.")
+			return nil
+		}
+		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tVERSION\tRUNTIME\tINSTALLED\tSOURCE")
+		for _, e := range entries {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%s\n", e.Manifest.ID, e.Manifest.Version, e.Manifest.Runtime, e.Installed, e.Source)
+		}
+		return tw.Flush()
+
 	case "doctor":
 		fs := flag.NewFlagSet("plugin doctor", flag.ContinueOnError)
 		dataDir := fs.String("data-dir", pluginhost.DefaultDataDir(), "plugin data directory")
@@ -205,9 +231,10 @@ func runPluginCLI(args []string, version string, out io.Writer) error {
 func openCLIPluginManager(ctx context.Context, dataDir string) (*pluginhost.Manager, error) {
 	// Open in SafeMode so CLI inspection/mutations do not spawn long-lived sidecars or cron loops.
 	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
-		DataDir:  dataDir,
-		Role:     plugin.RoleHeadlessServe,
-		SafeMode: true,
+		DataDir:     dataDir,
+		Role:        plugin.RoleHeadlessServe,
+		SafeMode:    true,
+		CatalogDirs: pluginhost.DefaultCatalogDirs(),
 	})
 	if err != nil {
 		return nil, err
@@ -224,6 +251,7 @@ func printPluginCLIUsage(out io.Writer) {
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "Commands:")
 	fmt.Fprintln(out, "  list        List installed plugins")
+	fmt.Fprintln(out, "  catalog     List available local/bundled catalog .mcpkg plugins")
 	fmt.Fprintln(out, "  install     Verify and install a .mcpkg plugin archive")
 	fmt.Fprintln(out, "  enable      Enable an installed plugin")
 	fmt.Fprintln(out, "  disable     Disable an installed plugin")

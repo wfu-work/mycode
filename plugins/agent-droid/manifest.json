@@ -1,0 +1,78 @@
+{
+  "id": "mycode-agent-droid",
+  "name": {
+    "en": "Factory Droid",
+    "zh-Hans": "Factory Droid"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Factory AI Droid CLI (droid exec --output-format acp).",
+    "zh-Hans": "Factory AI Droid CLI 官方 ACP 插件（droid exec --output-format acp）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "droid",
+    "display_name": "Droid",
+    "label": "Factory Droid",
+    "description": {
+      "en": "Factory AI Droid coding agent over ACP",
+      "zh-Hans": "基于 ACP 协议的 Factory AI Droid 编程助手"
+    },
+    "binary": "droid",
+    "sort_order": 120,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "droid" }
+    ],
+    "permissions": [
+      { "id": "auto-medium", "flag_hint": "--auto medium", "label": { "en": "Auto Medium", "zh-Hans": "自动（中）" }, "label_key": "perm.droid.autoMedium", "desc_key": "perm.droid.autoMediumDesc" },
+      { "id": "auto-low", "flag_hint": "--auto low", "label": { "en": "Auto Low", "zh-Hans": "自动（低）" }, "label_key": "perm.droid.autoLow", "desc_key": "perm.droid.autoLowDesc" },
+      { "id": "normal", "flag_hint": "normal", "label": { "en": "Normal", "zh-Hans": "标准" }, "label_key": "perm.droid.normal", "desc_key": "perm.droid.normalDesc" },
+      { "id": "spec", "flag_hint": "--use-spec", "label": { "en": "Spec Mode", "zh-Hans": "规格模式" }, "label_key": "perm.droid.spec", "desc_key": "perm.droid.specDesc" },
+      { "id": "auto-high", "flag_hint": "--auto high", "label": { "en": "Auto High", "zh-Hans": "自动（高）" }, "label_key": "perm.droid.autoHigh", "desc_key": "perm.droid.autoHighDesc", "danger": true }
+    ],
+    "acp": {
+      "args": ["exec", "--output-format", "acp"],
+      "label": "droid exec --output-format acp",
+      "default_mode_id": "auto-medium",
+      "mode_map": {
+        "auto": "auto-medium",
+        "ask": "normal",
+        "plan": "spec"
+      }
+    },
+    "interactive": {
+      "resume_flag": "--resume",
+      "model_flag": "--model",
+      "effort_flag": "--reasoning-effort",
+      "mode_args": {
+        "auto-low": ["--auto", "low"],
+        "auto-medium": ["--auto", "medium"],
+        "auto-high": ["--auto", "high"],
+        "spec": ["--use-spec"]
+      }
+    },
+    "install": {
+      "posix_script": "curl -fsSL https://app.factory.ai/cli | sh",
+      "posix_shell": "sh",
+      "windows_script": "irm https://app.factory.ai/cli/windows | iex",
+      "npm_pkg": "droid"
+    },
+    "update": {
+      "npm_pkg": "droid"
+    },
+    "auth_probe": {
+      "env_keys": ["FACTORY_API_KEY"],
+      "files": ["~/.factory/auth.v2.file", "~/.factory/auth.json", "~/.factory/credentials.json", "~/.factory/settings.json"]
+    }
+  }
+}

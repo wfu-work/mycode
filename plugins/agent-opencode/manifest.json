@@ -1,0 +1,100 @@
+{
+  "id": "mycode-agent-opencode",
+  "name": {
+    "en": "OpenCode",
+    "zh-Hans": "OpenCode"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for OpenCode (opencode acp) with build/plan/allow-all permission modes.",
+    "zh-Hans": "OpenCode 官方 ACP 插件（opencode acp），支持 build / plan / allow-all 权限模式。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "opencode",
+    "display_name": "OpenCode",
+    "label": "OpenCode",
+    "description": {
+      "en": "Multi-model open-source terminal coding agent over ACP",
+      "zh-Hans": "多模型开源终端编程助手（ACP）"
+    },
+    "binary": "opencode",
+    "sort_order": 40,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": true,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "opencode" },
+      { "id": "anthropic/claude-sonnet-4-5", "label": "Claude Sonnet 4.5", "icon_kind": "claude" },
+      { "id": "openai/gpt-5", "label": "GPT-5", "icon_kind": "codex" },
+      { "id": "google/gemini-2.5-pro", "label": "Gemini 2.5 Pro", "icon_kind": "gemini" },
+      { "id": "deepseek/deepseek-reasoner", "label": "DeepSeek Reasoner", "icon_kind": "opencode" }
+    ],
+    "permissions": [
+      {
+        "id": "build",
+        "flag_hint": "--agent build",
+        "label": { "en": "Build", "zh-Hans": "构建" },
+        "label_key": "perm.opencode.build",
+        "desc_key": "perm.opencode.buildDesc"
+      },
+      {
+        "id": "plan",
+        "flag_hint": "--agent plan",
+        "label": { "en": "Plan", "zh-Hans": "规划" },
+        "label_key": "perm.opencode.plan",
+        "desc_key": "perm.opencode.planDesc"
+      },
+      {
+        "id": "allow-all",
+        "flag_hint": "OPENCODE_PERMISSION",
+        "label": { "en": "Allow All", "zh-Hans": "全部放行" },
+        "label_key": "perm.opencode.allowAll",
+        "desc_key": "perm.opencode.allowAllDesc",
+        "danger": true
+      }
+    ],
+    "acp": {
+      "args": ["acp"],
+      "label": "opencode acp",
+      "default_mode_id": "build",
+      "mode_map": {
+        "auto": "build",
+        "ask": "build",
+        "plan": "plan"
+      },
+      "mode_env": {
+        "allow-all": ["OPENCODE_PERMISSION={\"*\":\"allow\"}"]
+      }
+    },
+    "interactive": {
+      "resume_flag": "--session",
+      "mode_args": {
+        "allow-all": ["--auto"]
+      },
+      "mode_env": {
+        "allow-all": ["OPENCODE_PERMISSION={\"*\":\"allow\"}"]
+      }
+    },
+    "install": {
+      "posix_script": "curl -fsSL https://opencode.ai/install | bash",
+      "posix_shell": "bash",
+      "npm_pkg": "opencode-ai",
+      "brew_formula": "opencode"
+    },
+    "update": {
+      "npm_pkg": "opencode-ai"
+    },
+    "auth_probe": {
+      "env_keys": ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY"],
+      "files": ["~/.local/share/opencode/auth.json", "~/.config/opencode/opencode.json", "~/.opencode/auth.json"]
+    }
+  }
+}

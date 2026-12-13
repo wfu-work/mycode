@@ -1,0 +1,72 @@
+name: Release Official Plugins
+
+on:
+  push:
+    tags:
+      - "plugins-v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. plugins-v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Test SDK, Plugins & Core Boundaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run SDK & plugin unit/compliance tests + pack verification
+        run: ./scripts/test-plugins.sh
+      - name: Run Core archcheck & pluginhost integration tests
+        run: CGO_ENABLED=0 go test -count=1 ./tools/archcheck/... ./internal/contract/... ./internal/pluginhost/...
+
+  package-and-release:
+    name: Build, Sign & Publish .mcpkg Catalog
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "base_url=https://github.com/${{ github.repository }}/releases/download/${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Package universal & multi-OS official .mcpkg archives
+        env:
+          MYCODE_PLUGIN_SIGNING_KEY_HEX: ${{ secrets.MYCODE_PLUGIN_SIGNING_KEY_HEX }}
+        run: |
+          mkdir -p dist/release
+          ./scripts/package-plugins.sh --out dist/release --goos darwin  --goarch arm64 --base-url "${{ steps.meta.outputs.base_url }}"
+          ./scripts/package-plugins.sh --out dist/release --goos darwin  --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --only agent-zcode,agent-pi,quota-monitor
+          ./scripts/package-plugins.sh --out dist/release --goos linux   --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --only agent-zcode,agent-pi,quota-monitor
+          ./scripts/package-plugins.sh --out dist/release --goos linux   --goarch arm64 --base-url "${{ steps.meta.outputs.base_url }}" --only agent-zcode,agent-pi,quota-monitor
+          ./scripts/package-plugins.sh --out dist/release --goos windows --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --only agent-zcode,agent-pi,quota-monitor
+          (cd dist/release && sha256sum *.mcpkg | sort -k2 > SHA256SUMS.txt)
+
+      - name: Publish GitHub Release (never hijacks desktop /releases/latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "MyCode Official Plugins ${{ steps.meta.outputs.tag }}"
+          make_latest: false
+          prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
+          files: |
+            dist/release/*.mcpkg
+            dist/release/catalog.json
+            dist/release/SHA256SUMS.txt

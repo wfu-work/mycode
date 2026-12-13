@@ -1,0 +1,70 @@
+{
+  "id": "mycode-agent-copilot",
+  "name": {
+    "en": "GitHub Copilot CLI",
+    "zh-Hans": "GitHub Copilot CLI"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for GitHub Copilot CLI (copilot --acp).",
+    "zh-Hans": "GitHub Copilot CLI 官方声明式 ACP 插件（copilot --acp）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "copilot",
+    "display_name": "GitHub Copilot CLI",
+    "label": "GitHub Copilot CLI",
+    "description": {
+      "en": "GitHub Copilot terminal coding agent over ACP",
+      "zh-Hans": "基于 ACP 协议的 GitHub Copilot 终端编程助手"
+    },
+    "binary": "copilot",
+    "sort_order": 160,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": true,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "copilot" }
+    ],
+    "permissions": [
+      {
+        "id": "ask",
+        "label": { "en": "Default", "zh-Hans": "默认" },
+        "description": { "en": "Follow GitHub Copilot CLI default approval policy", "zh-Hans": "遵循 GitHub Copilot CLI 默认审批策略" },
+        "label_key": "model.default",
+        "desc_key": "perm.cli.defaultDesc"
+      }
+    ],
+    "acp": {
+      "args": ["--acp"],
+      "label": "copilot --acp",
+      "default_mode_id": "ask",
+      "windows_npm_entry": {
+        "runtime": "node",
+        "package": "@github/copilot",
+        "entry": "npm-loader.js"
+      }
+    },
+    "interactive": {
+      "resume_flag": "--resume",
+      "model_flag": "--model"
+    },
+    "install": {
+      "npm_pkg": "@github/copilot"
+    },
+    "update": {
+      "npm_pkg": "@github/copilot"
+    },
+    "auth_probe": {
+      "env_keys": ["GITHUB_TOKEN", "GH_TOKEN", "COPILOT_GITHUB_TOKEN"],
+      "files": ["~/.config/github-copilot/apps.json", "~/.config/gh/hosts.yml"]
+    }
+  }
+}

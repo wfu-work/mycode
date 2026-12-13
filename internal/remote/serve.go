@@ -167,6 +167,7 @@ func RunServeCLI(args []string, version string) error {
 		Version:       version,
 		HookPort:      *hookPort,
 		Notifier:      notifier,
+		Registry:      agent.NewCoreRegistry(),
 	})
 	if err != nil {
 		return fmt.Errorf("init mycode core engine: %w", err)
@@ -174,9 +175,11 @@ func RunServeCLI(args []string, version string) error {
 	defer eng.Close()
 
 	pluginMgr, err := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
-		DataDir:  *pluginsDir,
-		Role:     plugin.RoleHeadlessServe,
-		SafeMode: *safeMode,
+		DataDir:         *pluginsDir,
+		Role:            plugin.RoleHeadlessServe,
+		SafeMode:        *safeMode,
+		CatalogDirs:     pluginhost.DefaultCatalogDirs(),
+		CatalogIndexURL: os.Getenv("MYCODE_PLUGIN_CATALOG_URL"),
 		WorkspaceProvider: func(context.Context) (*plugin.WorkspaceSnapshot, error) {
 			return eng.WorkspaceSnapshot(), nil
 		},

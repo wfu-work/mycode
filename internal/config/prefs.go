@@ -272,11 +272,12 @@ type Preferences struct {
 	// MobileSyncNetwork selects the URL embedded in the pairing QR code:
 	// "" auto-prefers Relay -> Custom -> Tailscale -> LAN,
 	// "relay", "custom", "tailscale", or "lan" pins the corresponding route.
-	MobileSyncNetwork string `json:"mobile_sync_network,omitempty"`
-	CustomSyncURL     string `json:"custom_sync_url,omitempty"`
-	RelayEnabled      bool   `json:"relay_enabled,omitempty"`
-	RelayURL          string `json:"relay_url,omitempty"`
-	RelayHostID       string `json:"relay_host_id,omitempty"`
+	MobileSyncNetwork        string `json:"mobile_sync_network,omitempty"`
+	CustomSyncURL            string `json:"custom_sync_url,omitempty"`
+	RelayEnabled             bool   `json:"relay_enabled,omitempty"`
+	RelayURL                 string `json:"relay_url,omitempty"`
+	RelayHostID              string `json:"relay_host_id,omitempty"`
+	PluginMigrationDismissed bool   `json:"plugin_migration_dismissed,omitempty"`
 }
 
 // MobileSyncOn reports whether embedded LAN mobile sync should auto-start (default true).

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
 	uisdui "mycode/internal/ui/sdui"
@@ -59,6 +60,16 @@ func (a *App) RefreshPluginUI() {
 		}
 		if a.pluginUI.activeSettingsKey != "" && a.findSettingsTabByKey(a.pluginUI.activeSettingsKey) == nil {
 			a.pluginUI.activeSettingsKey = ""
+		}
+		if len(a.legacyMigrationCandidates) > 0 {
+			reg := a.providerRegistry()
+			kept := a.legacyMigrationCandidates[:0]
+			for _, cand := range a.legacyMigrationCandidates {
+				if _, registered := reg.Get(agent.Provider(cand.Provider)); !registered {
+					kept = append(kept, cand)
+				}
+			}
+			a.legacyMigrationCandidates = kept
 		}
 		a.markPluginUIAll()
 	}

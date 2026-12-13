@@ -1,0 +1,48 @@
+{
+  "id": "mycode-prompt-library",
+  "name": {
+    "en": "Prompt Template Library",
+    "zh-Hans": "提示词模板库"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Reusable engineering prompt templates with one-click insert into the active chat composer, clipboard copy, and custom templates persisted in isolated plugin KV storage.",
+    "zh-Hans": "内置代码评审、根因排查、重构规划与单测生成等高频工程提示词，支持一键插入对话输入框、复制及本地自定义模板持久化。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-prompt-library",
+  "lazy_activation": true,
+  "permissions": ["ui.slot", "kv.storage"],
+  "pages": [
+    {
+      "id": "prompts",
+      "route": "prompts",
+      "title": {
+        "en": "Prompts",
+        "zh-Hans": "提示词库"
+      },
+      "priority": 15
+    }
+  ],
+  "settings_tabs": [
+    {
+      "id": "manage",
+      "title": {
+        "en": "Prompt Templates",
+        "zh-Hans": "提示词模板"
+      },
+      "priority": 15
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "chat.composer.toolbar",
+      "title": {
+        "en": "Prompt Library Shortcut",
+        "zh-Hans": "提示词快捷入口"
+      },
+      "priority": 15
+    }
+  ]
+}

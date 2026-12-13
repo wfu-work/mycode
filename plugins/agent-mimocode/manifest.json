@@ -1,0 +1,76 @@
+{
+  "id": "mycode-agent-mimocode",
+  "name": {
+    "en": "MiMo Code",
+    "zh-Hans": "小米 MiMo Code"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Xiaomi MiMo Code CLI (mimo acp).",
+    "zh-Hans": "小米 MiMo Code CLI 官方声明式 ACP 插件（mimo acp）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "mimocode",
+    "display_name": "MiMo Code",
+    "label": "MiMo Code",
+    "description": {
+      "en": "Xiaomi MiMo Code terminal agent over ACP",
+      "zh-Hans": "基于 ACP 协议的小米 MiMo Code 编程助手"
+    },
+    "binary": "mimo",
+    "sort_order": 90,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "mimocode" }
+    ],
+    "permissions": [
+      {
+        "id": "build",
+        "flag_hint": "--agent build",
+        "label": { "en": "Build", "zh-Hans": "构建模式" },
+        "label_key": "perm.opencode.build",
+        "desc_key": "perm.mimocode.buildDesc"
+      },
+      {
+        "id": "plan",
+        "flag_hint": "--agent plan",
+        "label": { "en": "Plan", "zh-Hans": "规划模式" },
+        "label_key": "perm.opencode.plan",
+        "desc_key": "perm.opencode.planDesc"
+      }
+    ],
+    "acp": {
+      "args": ["acp"],
+      "label": "mimo acp",
+      "default_mode_id": "build",
+      "mode_map": {
+        "auto": "build",
+        "ask": "build",
+        "plan": "plan"
+      }
+    },
+    "interactive": {
+      "resume_flag": "--session",
+      "model_flag": "--model",
+      "mode_flag": "--agent"
+    },
+    "install": {
+      "posix_script": "curl -fsSL https://mimo.xiaomi.com/coder/install.sh | bash",
+      "posix_shell": "bash"
+    },
+    "auth_probe": {
+      "env_keys": ["MIMO_API_KEY", "XIAOMI_API_KEY"],
+      "files": ["~/.mimo/config.json"]
+    }
+  }
+}

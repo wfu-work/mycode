@@ -23,7 +23,7 @@ import (
 const maxCatalogIndexBytes int64 = 4 << 20
 
 var (
-	ErrCatalogEntryNotFound = errors.New("pluginhost: catalog entry not found")
+	ErrCatalogEntryNotFound  = errors.New("pluginhost: catalog entry not found")
 	ErrArchiveDigestMismatch = errors.New("pluginhost: downloaded archive sha256 mismatch")
 )
 
@@ -40,6 +40,47 @@ func (m *Manager) catalogHTTPClient() *http.Client {
 		return m.cfg.HTTPClient
 	}
 	return &http.Client{Timeout: 15 * time.Second}
+}
+
+// DefaultCatalogDirs returns existing local directories scanned for bundled
+// official .mcpkg archives: MYCODE_PLUGINS_CATALOG_DIR override, packaged app
+// bundle Resources/catalog, binary-adjacent catalog/, and dev ./build/catalog.
+func DefaultCatalogDirs() []string {
+	var candidates []string
+	if envDir := strings.TrimSpace(os.Getenv("MYCODE_PLUGINS_CATALOG_DIR")); envDir != "" {
+		candidates = append(candidates, envDir)
+	}
+	if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "..", "Resources", "catalog"),
+			filepath.Join(exeDir, "catalog"),
+		)
+	}
+	if cwd, err := os.Getwd(); err == nil && strings.TrimSpace(cwd) != "" {
+		candidates = append(candidates,
+			filepath.Join(cwd, "build", "catalog"),
+			filepath.Join(cwd, "dist", "catalog"),
+		)
+	}
+	seen := make(map[string]bool, len(candidates))
+	out := make([]string, 0, len(candidates))
+	for _, raw := range candidates {
+		clean := filepath.Clean(raw)
+		if seen[clean] {
+			continue
+		}
+		st, err := os.Stat(clean)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	return out
 }
 
 // ListCatalog merges local .mcpkg files from CatalogDirs / <DataDir>/catalog
@@ -81,7 +122,17 @@ func (m *Manager) ListCatalog(ctx context.Context) ([]plugin.CatalogEntry, error
 		}
 	}
 
-	sort.Slice(out, func(i, j int) bool { return out[i].Manifest.ID < out[j].Manifest.ID })
+	sort.Slice(out, func(i, j int) bool {
+		ai := out[i].Manifest.Agent != nil
+		aj := out[j].Manifest.Agent != nil
+		if ai != aj {
+			return !ai // Surface desktop utility plugins ahead of coding agent adapters.
+		}
+		if ai && aj && out[i].Manifest.Agent.SortOrder != out[j].Manifest.Agent.SortOrder {
+			return out[i].Manifest.Agent.SortOrder < out[j].Manifest.Agent.SortOrder
+		}
+		return out[i].Manifest.ID < out[j].Manifest.ID
+	})
 	return out, nil
 }
 

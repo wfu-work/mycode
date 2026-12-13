@@ -647,3 +647,45 @@ func (c *HostClient) KVDelete(ctx context.Context, collection, key string) error
 func (c *HostClient) Notify(ctx context.Context, title, body string, tone sdui.Tone) error {
 	return c.Call(ctx, "host.notify", map[string]any{"title": title, "body": body, "tone": tone}, nil)
 }
+
+// RepoSummary mirrors MyCode's plugin.RepoSummary JSON ABI.
+type RepoSummary struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Path       string `json:"path"`
+	BaseBranch string `json:"base_branch,omitempty"`
+	NonGit     bool   `json:"non_git,omitempty"`
+}
+
+// WorkspaceSnapshot mirrors MyCode's plugin.WorkspaceSnapshot JSON ABI.
+type WorkspaceSnapshot struct {
+	ActiveThreadID string        `json:"active_thread_id,omitempty"`
+	Repos          []RepoSummary `json:"repos,omitempty"`
+}
+
+// WorkspaceInfo queries registered workspace repositories (requires workspace.read).
+func (c *HostClient) WorkspaceInfo(ctx context.Context) (*WorkspaceSnapshot, error) {
+	var out WorkspaceSnapshot
+	if err := c.Call(ctx, "host.workspace.info", map[string]any{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ReadWorkspaceFile reads a relative file inside a registered repo/worktree root (requires workspace.read).
+func (c *HostClient) ReadWorkspaceFile(ctx context.Context, root, relPath string, maxBytes int64) ([]byte, error) {
+	var resp struct {
+		Data []byte `json:"data"`
+	}
+	req := map[string]any{
+		"root":     root,
+		"rel_path": relPath,
+	}
+	if maxBytes > 0 {
+		req["max_bytes"] = maxBytes
+	}
+	if err := c.Call(ctx, "host.workspace.read_file", req, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Data, nil
+}

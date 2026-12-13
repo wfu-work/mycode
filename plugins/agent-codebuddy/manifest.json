@@ -1,0 +1,90 @@
+{
+  "id": "mycode-agent-codebuddy",
+  "name": {
+    "en": "CodeBuddy",
+    "zh-Hans": "腾讯 CodeBuddy"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Tencent CodeBuddy CLI (codebuddy --acp).",
+    "zh-Hans": "腾讯 CodeBuddy CLI 官方声明式 ACP 插件（codebuddy --acp）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "codebuddy",
+    "display_name": "CodeBuddy",
+    "label": "CodeBuddy",
+    "description": {
+      "en": "Tencent CodeBuddy CLI coding agent over ACP",
+      "zh-Hans": "基于 ACP 协议的腾讯 CodeBuddy 编程助手"
+    },
+    "binary": "codebuddy",
+    "sort_order": 140,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_fork": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "codebuddy" }
+    ],
+    "permissions": [
+      {
+        "id": "ask",
+        "label": { "en": "Default", "zh-Hans": "默认" },
+        "label_key": "model.default",
+        "desc_key": "perm.cli.defaultDesc"
+      },
+      {
+        "id": "default",
+        "flag_hint": "--permission-mode default",
+        "label": { "en": "Manual", "zh-Hans": "手动审批" },
+        "label_key": "perm.codebuddy.manual",
+        "desc_key": "perm.codebuddy.manualDesc"
+      },
+      {
+        "id": "acceptEdits",
+        "flag_hint": "--permission-mode acceptEdits",
+        "label": { "en": "Accept Edits", "zh-Hans": "自动接受编辑" },
+        "label_key": "perm.codebuddy.acceptEdits",
+        "desc_key": "perm.codebuddy.acceptEditsDesc"
+      },
+      {
+        "id": "plan",
+        "flag_hint": "--permission-mode plan",
+        "label": { "en": "Plan", "zh-Hans": "规划" },
+        "label_key": "perm.cli.plan",
+        "desc_key": "perm.codebuddy.planDesc"
+      }
+    ],
+    "acp": {
+      "args": ["--acp"],
+      "label": "codebuddy --acp",
+      "default_mode_id": "ask",
+      "windows_npm_entry": {
+        "runtime": "node",
+        "package": "@tencent-ai/codebuddy-code",
+        "entry": "bin/codebuddy"
+      }
+    },
+    "interactive": {
+      "resume_flag": "--resume",
+      "model_flag": "--model",
+      "effort_flag": "--effort",
+      "mode_flag": "--permission-mode",
+      "skip_mode_values": ["ask"]
+    },
+    "install": {
+      "npm_pkg": "@tencent-ai/codebuddy-code"
+    },
+    "update": {
+      "npm_pkg": "@tencent-ai/codebuddy-code"
+    }
+  }
+}

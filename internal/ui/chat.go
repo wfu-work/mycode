@@ -4352,6 +4352,14 @@ func (a *App) renderMissingProviderBanner(pal components.Palette, pane *ChatPane
 				})
 			})
 			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				if _, isMigrated := agent.LookupOfficialMigratedAgent(agent.Provider(t.Provider)); isMigrated && a.Plugins != nil {
+					components.PrimaryButton(pal, a.t("chat.missingProviderInstall"), icons.arrowDown).
+						Key("missing-prov-install-" + pane.ID + "-" + tab.ID).
+						OnClick(func() {
+							a.focusPane(pane)
+							a.openPluginInstallForProvider(t.Provider)
+						})
+				}
 				if len(a.selectableAgents()) > 0 {
 					components.SecondaryButton(pal, a.t("chat.missingProviderHandoff"), icons.arrowRight).
 						Key("missing-prov-handoff-" + pane.ID + "-" + tab.ID).
@@ -4365,7 +4373,7 @@ func (a *App) renderMissingProviderBanner(pal components.Palette, pane *ChatPane
 					OnClick(func() {
 						a.focusPane(pane)
 						a.SettingsSearch = ""
-						a.SettingsSection = settingsSecAgents
+						a.SettingsSection = settingsSecPlugins
 						a.OpenSettings()
 						a.Sync()
 					})

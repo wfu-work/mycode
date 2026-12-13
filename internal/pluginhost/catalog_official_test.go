@@ -1,0 +1,270 @@
+package pluginhost
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"mycode/internal/agent"
+	"mycode/internal/contract/plugin"
+	"mycode/internal/pluginhost/signing"
+)
+
+func packOfficialPluginDir(t *testing.T, dirName string, priv ed25519.PrivateKey) ([]byte, string, plugin.Manifest) {
+	t.Helper()
+	pDir := filepath.Join("..", "..", "plugins", dirName)
+	rawMf, err := os.ReadFile(filepath.Join(pDir, "manifest.json"))
+	if err != nil {
+		t.Fatalf("read %s/manifest.json: %v", dirName, err)
+	}
+	var mf plugin.Manifest
+	if err := json.Unmarshal(rawMf, &mf); err != nil {
+		t.Fatalf("parse %s/manifest.json: %v", dirName, err)
+	}
+	var files []signing.PackageFile
+	if mf.Agent != nil && mf.Agent.BrandSVGFile != "" {
+		svgData, err := os.ReadFile(filepath.Join(pDir, filepath.FromSlash(mf.Agent.BrandSVGFile)))
+		if err != nil {
+			t.Fatalf("read %s/%s: %v", dirName, mf.Agent.BrandSVGFile, err)
+		}
+		files = append(files, signing.PackageFile{Name: mf.Agent.BrandSVGFile, Data: svgData, Mode: 0o644})
+	}
+	if mf.Runtime == plugin.RuntimeSidecar {
+		entry := mf.Entrypoint
+		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(entry), ".exe") {
+			entry += ".exe"
+			mf.Entrypoint = entry
+		}
+		outBin := filepath.Join(t.TempDir(), entry)
+		cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", outBin, ".")
+		cmd.Dir = pDir
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build sidecar %s: %v\n%s", dirName, err, string(out))
+		}
+		binBytes, err := os.ReadFile(outBin)
+		if err != nil {
+			t.Fatalf("read sidecar bin %s: %v", outBin, err)
+		}
+		files = append(files, signing.PackageFile{Name: entry, Data: binBytes, Mode: 0o755})
+	}
+	if len(priv) > 0 {
+		if err := signing.SignManifest(&mf, priv); err != nil {
+			t.Fatalf("sign %s: %v", dirName, err)
+		}
+	}
+	raw, digest, err := signing.BuildArchiveBytes(mf, files)
+	if err != nil {
+		t.Fatalf("pack %s: %v", dirName, err)
+	}
+	return raw, digest, mf
+}
+
+func TestRemoteCatalogIndexDownloadVerifyAndTamperReject(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+
+	clinePkg, clineDigest, clineMf := packOfficialPluginDir(t, "agent-cline", priv)
+	tamperedPkg, _, tamperedMf := packOfficialPluginDir(t, "agent-copilot", priv)
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog.json":
+			idx := CatalogIndex{
+				SchemaVersion: 1,
+				GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
+				Plugins: []plugin.CatalogEntry{
+					{
+						Manifest:      clineMf,
+						Source:        "official",
+						DownloadURL:   srvURL + "/cline.mcpkg",
+						ArchiveSHA256: clineDigest,
+						SizeBytes:     int64(len(clinePkg)),
+						Verified:      true,
+					},
+					{
+						Manifest:      tamperedMf,
+						Source:        "official",
+						DownloadURL:   srvURL + "/tampered.mcpkg",
+						ArchiveSHA256: "0000000000000000000000000000000000000000000000000000000000000000",
+						SizeBytes:     int64(len(tamperedPkg)),
+						Verified:      true,
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(idx)
+		case "/cline.mcpkg":
+			_, _ = w.Write(clinePkg)
+		case "/tampered.mcpkg":
+			_, _ = w.Write(tamperedPkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	reg := agent.NewCoreRegistry()
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir:          t.TempDir(),
+		Role:             plugin.RoleDesktop,
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+		CatalogIndexURL:  srv.URL + "/catalog.json",
+		HTTPClient:       srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+	mgr.BindProviderRegistry(reg)
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	entries, err := mgr.ListCatalog(ctx)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("expected 2 remote catalog entries, got %d (err=%v)", len(entries), err)
+	}
+	if !entries[0].Verified {
+		t.Fatalf("expected catalog entry verified=true")
+	}
+
+	// Valid download installs & registers Cline into CoreRegistry.
+	inst, err := mgr.InstallFromCatalog(ctx, "mycode-agent-cline", InstallOptions{Enable: true})
+	if err != nil {
+		t.Fatalf("InstallFromCatalog cline: %v", err)
+	}
+	if !inst.Verified || inst.ID != "mycode-agent-cline" {
+		t.Fatalf("unexpected installed cline: %+v", inst)
+	}
+	if _, ok := reg.Get(agent.ProviderCline); !ok {
+		t.Fatalf("expected cline registered in CoreRegistry after InstallFromCatalog")
+	}
+
+	// Tampered SHA-256 must be rejected before extraction.
+	if _, err := mgr.InstallFromCatalog(ctx, "mycode-agent-copilot", InstallOptions{Enable: true}); !errors.Is(err, ErrArchiveDigestMismatch) {
+		t.Fatalf("expected ErrArchiveDigestMismatch, got %v", err)
+	}
+}
+
+func TestCoreRegistryLoadsAll16OfficialAgentPluginsAndQuotaMonitor(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+
+	reg := agent.NewCoreRegistry()
+	if got := len(reg.Descriptors()); got != 3 {
+		t.Fatalf("expected NewCoreRegistry to contain strictly 3 Core providers, got %d", got)
+	}
+
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir:          t.TempDir(),
+		Role:             plugin.RoleDesktop,
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+		ReadinessTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+	mgr.BindProviderRegistry(reg)
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	// Install all 16 official agent plugins (Waves A, B, C) + quota-monitor.
+	officialDirs := []string{
+		// Wave A (8 zero-binary acp_spec)
+		"agent-copilot", "agent-qwen", "agent-kiro", "agent-cline",
+		"agent-cursor", "agent-ohmypi", "agent-codebuddy", "agent-mimocode",
+		// Wave B (6 enhanced acp_spec + quota-monitor sidecar)
+		"agent-opencode", "agent-hermes", "agent-grok", "agent-kimi", "agent-dsh", "agent-droid",
+		"quota-monitor",
+		// Wave C (2 custom-protocol L2 sidecars)
+		"agent-zcode", "agent-pi",
+	}
+
+	for _, dir := range officialDirs {
+		raw, _, _ := packOfficialPluginDir(t, dir, priv)
+		pl, err := mgr.InstallFromArchive(ctx, bytes.NewReader(raw), InstallOptions{Source: "official", Enable: true})
+		if err != nil {
+			t.Fatalf("install %s: %v", dir, err)
+		}
+		if !pl.Verified {
+			t.Fatalf("expected %s verified=true", dir)
+		}
+	}
+
+	// All 19 agents (3 Core + 16 official plugins) must now be active in CoreRegistry!
+	descs := reg.Descriptors()
+	if len(descs) != 19 {
+		t.Fatalf("expected 19 total providers (3 Core + 16 migrated plugins), got %d", len(descs))
+	}
+
+	for _, mig := range agent.OfficialMigratedAgents() {
+		prov, ok := reg.Get(mig.Provider)
+		if !ok {
+			t.Fatalf("migrated provider %s not registered from plugin %s", mig.Provider, mig.PluginID)
+		}
+		d := prov.Descriptor()
+		if d.BuiltIn || d.PluginID != mig.PluginID {
+			t.Fatalf("provider %s expected plugin %s (BuiltIn=false), got %+v", mig.Provider, mig.PluginID, d)
+		}
+		if !strings.Contains(d.BrandSVG, "<svg") {
+			t.Fatalf("provider %s missing brand SVG", mig.Provider)
+		}
+	}
+
+	// Spot-check enhanced interactive specs for Wave B & C plugins.
+	kimiProv, _ := reg.Get(agent.ProviderKimi)
+	kimiSpec, err := kimiProv.BuildInteractiveCommand(agent.RunRequest{
+		Provider:  agent.ProviderKimi,
+		SessionID: "k-1",
+		Mode:      agent.ModeKimiYolo,
+		AddDirs:   []string{"/tmp/extra"},
+	}, agent.CLIStatus{}, false)
+	if err != nil || !strings.Contains(kimiSpec.Display, "--add-dir /tmp/extra") || !strings.Contains(kimiSpec.Display, "--yolo") {
+		t.Fatalf("unexpected kimi interactive spec: %+v (err=%v)", kimiSpec, err)
+	}
+
+	opencodeProv, _ := reg.Get(agent.ProviderOpenCode)
+	ocSpec, err := opencodeProv.BuildInteractiveCommand(agent.RunRequest{
+		Provider: agent.ProviderOpenCode,
+		Mode:     agent.ModeOpenCodeAllowAll,
+	}, agent.CLIStatus{}, false)
+	if err != nil || !strings.Contains(ocSpec.Display, "--auto") || len(ocSpec.Env) == 0 {
+		t.Fatalf("unexpected opencode interactive spec: %+v (err=%v)", ocSpec, err)
+	}
+
+	// Verify live L2 Sidecar quota-monitor renders Page + Inspector + Sidebar Footer Slot!
+	qPage, err := mgr.RenderPage(ctx, "mycode-quota-monitor", "quota")
+	if err != nil || qPage.Root == nil || qPage.Root.ID != "quota-page-root" {
+		t.Fatalf("quota-monitor RenderPage failed: resp=%+v err=%v", qPage, err)
+	}
+	bundle, err := mgr.BuildUIManifest(ctx, true)
+	if err != nil {
+		t.Fatalf("BuildUIManifest: %v", err)
+	}
+	if len(bundle.Pages) != 1 || len(bundle.InspectorPanels) != 1 || len(bundle.Slots) != 1 {
+		t.Fatalf("expected quota-monitor page+inspector+slot, got pages=%d panels=%d slots=%d", len(bundle.Pages), len(bundle.InspectorPanels), len(bundle.Slots))
+	}
+}

@@ -1,0 +1,70 @@
+{
+  "id": "mycode-agent-qwen",
+  "name": {
+    "en": "Qwen Code",
+    "zh-Hans": "通义千问 Qwen Code"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Qwen Code CLI (qwen --acp).",
+    "zh-Hans": "Qwen Code CLI 官方声明式 ACP 插件（qwen --acp）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "qwen",
+    "display_name": "Qwen Code",
+    "label": "Qwen Code",
+    "description": {
+      "en": "Alibaba Qwen Code terminal agent over ACP",
+      "zh-Hans": "基于 ACP 协议的 Qwen Code 编程助手"
+    },
+    "binary": "qwen",
+    "sort_order": 170,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "qwen" }
+    ],
+    "permissions": [
+      {
+        "id": "ask",
+        "label": { "en": "Default", "zh-Hans": "默认" },
+        "description": { "en": "Follow Qwen Code CLI default approval policy", "zh-Hans": "遵循 Qwen Code 默认审批策略" },
+        "label_key": "model.default",
+        "desc_key": "perm.cli.defaultDesc"
+      }
+    ],
+    "acp": {
+      "args": ["--acp"],
+      "label": "qwen --acp",
+      "default_mode_id": "ask",
+      "windows_npm_entry": {
+        "runtime": "node",
+        "package": "@qwen-code/qwen-code",
+        "entry": "cli-entry.js"
+      }
+    },
+    "interactive": {
+      "resume_flag": "--resume",
+      "model_flag": "--model"
+    },
+    "install": {
+      "npm_pkg": "@qwen-code/qwen-code"
+    },
+    "update": {
+      "npm_pkg": "@qwen-code/qwen-code"
+    },
+    "auth_probe": {
+      "env_keys": ["DASHSCOPE_API_KEY", "OPENAI_API_KEY"],
+      "files": ["~/.qwen/oauth_creds.json", "~/.qwen/settings.json"]
+    }
+  }
+}

@@ -81,6 +81,16 @@ bundle_terminal_library() {
 # MyGo resolves the terminal library from Resources in a packaged app.
 bundle_terminal_library
 
+echo "==> Packaging bundled MyCode plugins (darwin/${ARCH})"
+(
+  cd "${ROOT_DIR}"
+  CGO_ENABLED=0 go run ./tools/packplugins \
+    -src plugins \
+    -out "${RESOURCES_DIR}/catalog" \
+    -os darwin \
+    -arch "${ARCH}"
+)
+
 echo "==> Building ${APP_NAME} ${VERSION} (darwin/${ARCH})"
 (
   cd "${ROOT_DIR}"

@@ -1,0 +1,80 @@
+{
+  "id": "mycode-agent-ohmypi",
+  "name": {
+    "en": "Oh My Pi",
+    "zh-Hans": "Oh My Pi"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Oh My Pi (omp acp).",
+    "zh-Hans": "Oh My Pi 官方声明式 ACP 插件（omp acp）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "ohmypi",
+    "display_name": "Oh My Pi",
+    "label": "Oh My Pi",
+    "description": {
+      "en": "Oh My Pi coding agent over ACP",
+      "zh-Hans": "基于 ACP 协议的 Oh My Pi 编程助手"
+    },
+    "binary": "omp",
+    "sort_order": 130,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_fork": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "ohmypi" }
+    ],
+    "permissions": [
+      {
+        "id": "ask",
+        "label": { "en": "Default", "zh-Hans": "默认" },
+        "label_key": "model.default",
+        "desc_key": "perm.cli.defaultDesc"
+      },
+      {
+        "id": "default",
+        "label": { "en": "Standard", "zh-Hans": "标准" },
+        "label_key": "perm.ohmypi.standard",
+        "desc_key": "perm.ohmypi.standardDesc"
+      },
+      {
+        "id": "plan",
+        "label": { "en": "Plan", "zh-Hans": "规划" },
+        "label_key": "perm.cli.plan",
+        "desc_key": "perm.ohmypi.planDesc"
+      }
+    ],
+    "acp": {
+      "args": ["acp"],
+      "label": "omp acp",
+      "default_mode_id": "ask",
+      "windows_npm_entry": {
+        "runtime": "bun",
+        "package": "@oh-my-pi/pi-coding-agent",
+        "entry": "dist/cli.js"
+      }
+    },
+    "interactive": {
+      "resume_flag": "--resume",
+      "model_flag": "--model",
+      "effort_in_model": ":"
+    },
+    "install": {
+      "npm_pkg": "@oh-my-pi/pi-coding-agent",
+      "prefer_bun": true
+    },
+    "update": {
+      "npm_pkg": "@oh-my-pi/pi-coding-agent"
+    }
+  }
+}

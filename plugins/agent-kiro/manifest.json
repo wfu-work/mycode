@@ -1,0 +1,66 @@
+{
+  "id": "mycode-agent-kiro",
+  "name": {
+    "en": "Kiro",
+    "zh-Hans": "Kiro"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Kiro CLI (kiro-cli acp).",
+    "zh-Hans": "Kiro CLI 官方声明式 ACP 插件（kiro-cli acp）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "kiro",
+    "display_name": "Kiro",
+    "label": "Kiro",
+    "description": {
+      "en": "Kiro agentic CLI over ACP",
+      "zh-Hans": "基于 ACP 协议的 Kiro 编程助手"
+    },
+    "binary": "kiro-cli",
+    "sort_order": 180,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "kiro" }
+    ],
+    "permissions": [
+      {
+        "id": "ask",
+        "label": { "en": "Default", "zh-Hans": "默认" },
+        "description": { "en": "Follow Kiro CLI default approval policy", "zh-Hans": "遵循 Kiro CLI 默认审批策略" },
+        "label_key": "model.default",
+        "desc_key": "perm.cli.defaultDesc"
+      }
+    ],
+    "acp": {
+      "args": ["acp"],
+      "label": "kiro-cli acp",
+      "default_mode_id": "ask"
+    },
+    "interactive": {
+      "base_args": ["chat"],
+      "resume_flag": "--resume-id",
+      "model_flag": "--model"
+    },
+    "install": {
+      "posix_script": "curl -fsSL https://cli.kiro.dev/install | bash",
+      "posix_shell": "bash",
+      "windows_script": "irm 'https://cli.kiro.dev/install.ps1' | iex",
+      "brew_formula": "kiro-cli"
+    },
+    "auth_probe": {
+      "env_keys": ["AWS_ACCESS_KEY_ID", "KIRO_API_KEY"],
+      "files": ["~/.kiro/auth.json", "~/.aws/sso/cache"]
+    }
+  }
+}

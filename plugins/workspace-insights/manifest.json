@@ -1,0 +1,48 @@
+{
+  "id": "mycode-workspace-insights",
+  "name": {
+    "en": "Workspace Insights",
+    "zh-Hans": "工作区洞察"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Read-only workspace inventory and stack detector inspecting registered Git repositories and folders via MyCode's workspace.read host API.",
+    "zh-Hans": "通过 MyCode 受控只读工作区接口分析已注册 Git 仓库、默认分支与技术栈构成，提供独立看板页、右侧检查面板与底栏状态摘要。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-workspace-insights",
+  "lazy_activation": true,
+  "permissions": ["ui.slot", "workspace.read"],
+  "pages": [
+    {
+      "id": "insights",
+      "route": "insights",
+      "title": {
+        "en": "Workspace Insights",
+        "zh-Hans": "工作区洞察"
+      },
+      "priority": 25
+    }
+  ],
+  "inspector_panels": [
+    {
+      "id": "insights_panel",
+      "title": {
+        "en": "Insights",
+        "zh-Hans": "洞察"
+      },
+      "priority": 25
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "sidebar.footer.widgets",
+      "title": {
+        "en": "Workspace Repo Count",
+        "zh-Hans": "工作区仓库计数"
+      },
+      "priority": 25
+    }
+  ]
+}

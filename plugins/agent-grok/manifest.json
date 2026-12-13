@@ -1,0 +1,62 @@
+{
+  "id": "mycode-agent-grok",
+  "name": {
+    "en": "Grok Build",
+    "zh-Hans": "Grok Build"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for xAI Grok Build CLI (grok agent stdio).",
+    "zh-Hans": "xAI Grok Build CLI 官方 ACP 插件（grok agent stdio）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "grok",
+    "display_name": "Grok Build",
+    "label": "Grok Build",
+    "description": {
+      "en": "xAI Grok Build coding agent over ACP",
+      "zh-Hans": "xAI Grok Build 编程助手（ACP）"
+    },
+    "binary": "grok",
+    "sort_order": 80,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": true,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "grok" }
+    ],
+    "permissions": [
+      { "id": "ask", "label": { "en": "Default", "zh-Hans": "默认" }, "label_key": "perm.grok.default", "desc_key": "perm.grok.defaultDesc" }
+    ],
+    "acp": {
+      "args": ["--no-auto-update", "agent", "stdio"],
+      "label": "grok agent stdio",
+      "auth_method": "auto",
+      "default_mode_id": "ask"
+    },
+    "interactive": {
+      "resume_flag": "--resume",
+      "model_flag": "--model"
+    },
+    "install": {
+      "posix_script": "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+      "posix_shell": "bash",
+      "windows_script": "irm https://x.ai/cli/install.ps1 | iex"
+    },
+    "update": {
+      "latest_url": "https://x.ai/cli/unified/latest"
+    },
+    "auth_probe": {
+      "env_keys": ["XAI_API_KEY"],
+      "files": ["~/.xai/auth.json", "~/.config/grok/auth.json"]
+    }
+  }
+}

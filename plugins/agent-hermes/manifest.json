@@ -1,0 +1,81 @@
+{
+  "id": "mycode-agent-hermes",
+  "name": {
+    "en": "Hermes",
+    "zh-Hans": "Hermes"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for Nous Research Hermes Agent (hermes acp --accept-hooks).",
+    "zh-Hans": "Nous Research Hermes Agent 官方 ACP 插件（hermes acp --accept-hooks）。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "hermes",
+    "display_name": "Hermes",
+    "label": "Hermes",
+    "description": {
+      "en": "Nous Research Hermes coding agent over ACP",
+      "zh-Hans": "Nous Research Hermes 编程助手（ACP）"
+    },
+    "binary": "hermes",
+    "sort_order": 50,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      { "id": "", "label": "Default (CLI)", "icon_kind": "hermes" },
+      { "id": "anthropic/claude-sonnet-4-6", "label": "Claude Sonnet 4.6", "icon_kind": "claude" },
+      { "id": "openai/gpt-5", "label": "GPT-5", "icon_kind": "codex" },
+      { "id": "google/gemini-2.5-pro", "label": "Gemini 2.5 Pro", "icon_kind": "gemini" },
+      { "id": "nousresearch/hermes-4-405b", "label": "Hermes 4 405B", "icon_kind": "hermes" }
+    ],
+    "permissions": [
+      { "id": "accept_edits", "flag_hint": "accept_edits", "label": { "en": "Accept Edits", "zh-Hans": "自动接受编辑" }, "label_key": "perm.hermes.acceptEdits", "desc_key": "perm.hermes.acceptEditsDesc" },
+      { "id": "default", "flag_hint": "default", "label": { "en": "Default", "zh-Hans": "默认" }, "label_key": "perm.hermes.default", "desc_key": "perm.hermes.defaultDesc" },
+      { "id": "dont_ask", "flag_hint": "dont_ask", "label": { "en": "Don't Ask", "zh-Hans": "免询问" }, "label_key": "perm.hermes.dontAsk", "desc_key": "perm.hermes.dontAskDesc" },
+      { "id": "yolo", "flag_hint": "--yolo", "label": { "en": "YOLO", "zh-Hans": "YOLO 全自动" }, "label_key": "perm.hermes.yolo", "desc_key": "perm.hermes.yoloDesc", "danger": true }
+    ],
+    "acp": {
+      "args": ["acp", "--accept-hooks"],
+      "label": "hermes acp",
+      "default_mode_id": "accept_edits",
+      "mode_map": {
+        "auto": "accept_edits",
+        "ask": "default",
+        "plan": "default",
+        "yolo": "dont_ask"
+      },
+      "mode_env": {
+        "yolo": ["HERMES_YOLO_MODE=1"]
+      }
+    },
+    "interactive": {
+      "base_args": ["chat", "--tui", "--accept-hooks", "--checkpoints"],
+      "resume_flag": "--resume",
+      "model_flag": "--model",
+      "mode_args": {
+        "yolo": ["--yolo"]
+      },
+      "mode_env": {
+        "yolo": ["HERMES_YOLO_MODE=1"]
+      }
+    },
+    "install": {
+      "posix_script": "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+      "posix_shell": "bash",
+      "windows_script": "irm https://hermes-agent.nousresearch.com/install.ps1 | iex"
+    },
+    "auth_probe": {
+      "env_keys": ["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "HERMES_API_KEY", "NOUS_API_KEY"],
+      "files": ["~/.hermes/.env", "~/.hermes/auth.json"]
+    }
+  }
+}

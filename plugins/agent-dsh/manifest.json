@@ -1,0 +1,92 @@
+{
+  "id": "mycode-agent-dsh",
+  "name": {
+    "en": "DeepSeek Harness (DSH)",
+    "zh-Hans": "DeepSeek Harness (DSH)"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official declarative ACP plugin for DeepSeek Harness (dsh --profile acp).",
+    "zh-Hans": "DeepSeek Harness（dsh --profile acp）官方 ACP 插件。"
+  },
+  "author": "MyCode Official",
+  "homepage": "https://github.com/wfu/mycode",
+  "runtime": "acp_spec",
+  "permissions": ["agent.provider"],
+  "agent": {
+    "provider_id": "dsh",
+    "display_name": "DSH",
+    "label": "DeepSeek Harness",
+    "description": {
+      "en": "DeepSeek Harness terminal coding agent over ACP",
+      "zh-Hans": "基于 ACP 协议的 DeepSeek Harness 编程助手"
+    },
+    "binary": "dsh",
+    "sort_order": 110,
+    "brand_svg_file": "brand.svg",
+    "brand_monochrome": false,
+    "capabilities": {
+      "supports_resume": true,
+      "supports_interactive": true,
+      "supports_slash_cmds": true
+    },
+    "default_models": [
+      {
+        "id": "",
+        "label": "Default (CLI)",
+        "icon_kind": "dsh"
+      },
+      {
+        "id": "deepseek-v4-pro",
+        "label": "DeepSeek V4 Pro",
+        "icon_kind": "dsh",
+        "default_effort": "high",
+        "efforts": [
+          { "level": "low", "label": "Low" },
+          { "level": "medium", "label": "Medium" },
+          { "level": "high", "label": "High" },
+          { "level": "max", "label": "Max" }
+        ]
+      },
+      {
+        "id": "deepseek-v4-flash",
+        "label": "DeepSeek V4 Flash",
+        "icon_kind": "dsh",
+        "default_effort": "medium"
+      },
+      {
+        "id": "deepseek-reasoner",
+        "label": "DeepSeek Reasoner",
+        "icon_kind": "dsh",
+        "default_effort": "high"
+      },
+      {
+        "id": "deepseek-chat",
+        "label": "DeepSeek Chat",
+        "icon_kind": "dsh"
+      }
+    ],
+    "permissions": [
+      { "id": "ask", "label": { "en": "Default", "zh-Hans": "默认" }, "label_key": "perm.dsh.default", "desc_key": "perm.dsh.defaultDesc" }
+    ],
+    "acp": {
+      "args": ["--profile", "acp"],
+      "label": "dsh --profile acp",
+      "default_mode_id": "ask"
+    },
+    "interactive": {
+      "base_args": ["--profile", "tui"],
+      "resume_flag": "--resume"
+    },
+    "install": {
+      "npm_pkg": "@deepseek-ai/dsh"
+    },
+    "update": {
+      "npm_pkg": "@deepseek-ai/dsh"
+    },
+    "auth_probe": {
+      "env_keys": ["DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
+      "files": ["~/.dsh/.credentials.yaml", "~/.dsh/settings.yaml"]
+    }
+  }
+}
