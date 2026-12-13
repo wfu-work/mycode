@@ -10,7 +10,6 @@
     "zh-Hans": "Factory AI Droid CLI 官方 ACP 插件（droid exec --output-format acp）。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "acp_spec",
   "permissions": ["agent.provider"],
   "agent": {

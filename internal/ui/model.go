@@ -415,6 +415,7 @@ type QueuedMessage struct {
 	ID             string
 	Text           string
 	QuotedRefs     []string
+	MentionChips   []AttachedMention
 	Attachments    []Attachment
 	PermissionMode agent.PermissionMode
 	asyncAnswer    *QuestionCardState

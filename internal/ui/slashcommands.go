@@ -60,6 +60,15 @@ func (a *App) slashCommandsForThread(pane *ChatPane, tab *ChatTab, t *Thread) []
 		Name:        "review",
 		Description: a.t("chat.slashReviewDesc"),
 	})
+	if a.Plugins != nil && !a.Plugins.SafeMode() {
+		for _, pcmd := range a.Plugins.ComposerCommands() {
+			add(slashCommandOption{
+				Name:        pcmd.Spec.Name,
+				Description: pcmd.Spec.Description.Resolve(a.lang(), ""),
+				InputHint:   pcmd.Spec.InputHint,
+			})
+		}
+	}
 	if t.canFork() {
 		add(slashCommandOption{
 			Name:        "fork",

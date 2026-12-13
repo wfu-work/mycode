@@ -1,0 +1,57 @@
+{
+  "id": "mycode-mcp-hub",
+  "name": {
+    "en": "MCP Hub & Docs Context",
+    "zh-Hans": "MCP 服务中心与文档引用"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Discovers local MCP servers across Claude, Cursor, and MyCode configs, provides a native MCP Hub PluginTab, @doc context mentions, and the /mcp composer command.",
+    "zh-Hans": "自动发现 Claude、Cursor 与 MyCode 配置中的本地 MCP 服务，提供原生 MCP Hub 标签页、@doc 文档上下文引用与 /mcp 斜杠命令。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-mcp-hub",
+  "lazy_activation": true,
+  "permissions": [
+    "ui.slot",
+    "composer.ext",
+    "kv.storage"
+  ],
+  "pages": [
+    {
+      "id": "hub",
+      "route": "hub",
+      "title": { "en": "MCP Hub", "zh-Hans": "MCP 中心" },
+      "priority": 25
+    }
+  ],
+  "inspector_panels": [
+    {
+      "id": "mcp_servers",
+      "title": { "en": "MCP", "zh-Hans": "MCP" },
+      "priority": 25
+    }
+  ],
+  "mention_providers": [
+    {
+      "prefix": "doc",
+      "title": { "en": "MCP Docs & Resources", "zh-Hans": "MCP 文档与资源" },
+      "description": { "en": "Attach MCP server capabilities and workspace reference docs", "zh-Hans": "引用 MCP 服务能力说明与工作区文档" }
+    }
+  ],
+  "composer_commands": [
+    {
+      "name": "mcp",
+      "description": { "en": "Open MCP Hub or inspect configured MCP servers", "zh-Hans": "打开 MCP 服务中心查看已配置服务" },
+      "input_hint": "[server-name]"
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "chat.composer.toolbar",
+      "title": { "en": "MCP Badge", "zh-Hans": "MCP 状态" },
+      "priority": 25
+    }
+  ]
+}

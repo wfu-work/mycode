@@ -83,6 +83,7 @@ type ChatTab struct {
 	ComposerInput     string
 	ComposerCaret     int // >= 0 sets caret rune offset on next frame after Cmd+Enter newline
 	ComposerSelStart  int
+	MentionChips      []AttachedMention
 	ComposerSelEnd    int
 	ComposerLastLen   int
 	QuotedRefs        []string

@@ -24,13 +24,17 @@ type ViewRequest struct {
 // Core built-in adapters, progressive migration, and deterministic unit tests while
 // preserving full permission gating, SDUI validation, and SafeMode semantics.
 type InProcessHandler struct {
-	HookStages   []plugin.HookStage
-	EvaluateHook func(ctx context.Context, req plugin.HookRequest) (*plugin.HookDecision, error)
-	RenderView   func(ctx context.Context, req ViewRequest) (*sdui.UIResponse, error)
-	HandleEvent  func(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error)
-	GetPatches   func(ctx context.Context) ([]sdui.UIPatch, error)
-	RunCron      func(ctx context.Context, taskName string) error
-	Health       func(ctx context.Context) error
+	HookStages        []plugin.HookStage
+	EvaluateHook      func(ctx context.Context, req plugin.HookRequest) (*plugin.HookDecision, error)
+	RenderView        func(ctx context.Context, req ViewRequest) (*sdui.UIResponse, error)
+	HandleEvent       func(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error)
+	GetPatches        func(ctx context.Context) ([]sdui.UIPatch, error)
+	RunCron           func(ctx context.Context, taskName string) error
+	Health            func(ctx context.Context) error
+	SearchMentions    func(ctx context.Context, req plugin.MentionSearchRequest) ([]plugin.MentionItem, error)
+	ResolveMention    func(ctx context.Context, req plugin.MentionResolveRequest) (*plugin.MentionResolveResponse, error)
+	RenderToolOutput  func(ctx context.Context, req plugin.ToolOutputRenderRequest) (*plugin.ToolOutputRenderResponse, error)
+	InvokeComposerCmd func(ctx context.Context, req plugin.ComposerCommandInvokeRequest) (*plugin.ComposerCommandInvokeResponse, error)
 }
 
 // RegisterInProcessPlugin installs and activates an L0 in-process plugin directly in Manager.

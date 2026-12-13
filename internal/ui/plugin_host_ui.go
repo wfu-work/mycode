@@ -22,6 +22,8 @@ type pluginUIState struct {
 	activeInspectorKey string // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
 	activeSettingsKey  string // "" = built-in Settings section, else "plugin:<pluginID>:<tabID>"
 	center             *pluginCenterState
+	mentions           map[string]*mentionTabState
+	toolViews          map[string]*toolRenderEntry
 }
 
 func (a *App) pluginPatchEngine() *uisdui.PatchEngine {
@@ -54,6 +56,8 @@ func (a *App) RefreshPluginUI() {
 		a.pluginUI.bundle = bundle
 		a.pluginUI.patches = uisdui.NewPatchEngine(bundle, safe)
 		a.pluginUI.loadedRev = make(map[string]int64)
+		a.pluginUI.toolViews = nil
+		a.pluginUI.mentions = nil
 		// Reset active plugin inspector/settings keys if the plugin was disabled/uninstalled.
 		if a.pluginUI.activeInspectorKey != "" && a.findInspectorPanelByKey(a.pluginUI.activeInspectorKey) == nil {
 			a.pluginUI.activeInspectorKey = ""

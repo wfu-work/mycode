@@ -22,7 +22,6 @@
     "de": "Wasm-Schutz (32 MiB Sandbox, Fail-Closed), der destruktive Befehle und Secret-Leaks blockiert und risikoreiche Aufrufe kommentiert."
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "wasm",
   "entrypoint": "tool-guard.wasm",
   "fail_closed": true,

@@ -10,7 +10,6 @@
     "zh-Hans": "OpenCode 官方 ACP 插件（opencode acp），支持 build / plan / allow-all 权限模式。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "acp_spec",
   "permissions": ["agent.provider"],
   "agent": {

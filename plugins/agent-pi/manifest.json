@@ -10,7 +10,6 @@
     "zh-Hans": "Pi Coding Agent 官方 L2 Sidecar 插件（pi --mode rpc），支持 NDJSON 流式输出、工具追踪、斜杠命令发现与模型列表拉取。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "sidecar",
   "entrypoint": "mycode-agent-pi",
   "lazy_activation": true,

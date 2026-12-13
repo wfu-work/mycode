@@ -107,3 +107,41 @@ func TestExtractArchiveRejectsTraversalAndSymlink(t *testing.T) {
 		t.Fatalf("expected ErrSymlinkEscape, got %v", err)
 	}
 }
+
+func TestOfficialRootPublicKeysAndEnvOverride(t *testing.T) {
+	base := OfficialRootPublicKeys()
+	if len(base) != 1 || len(base[0]) != 32 {
+		t.Fatalf("expected 1 valid 32-byte official root key, got %d", len(base))
+	}
+	extraPub, extraPriv, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("generate extra key: %v", err)
+	}
+	t.Setenv("MYCODE_PLUGIN_TRUSTED_PUBKEYS", string([]byte(hexEncode(extraPub)))+",invalid-hex")
+	merged := OfficialRootPublicKeys()
+	if len(merged) != 2 {
+		t.Fatalf("expected 2 merged keys, got %d", len(merged))
+	}
+	mf := plugin.Manifest{
+		ID:      "mycode-env-trusted",
+		Name:    sdui.LocalizedText{"en": "Env Trusted"},
+		Version: "1.0.0",
+		Runtime: plugin.RuntimeUIPatch,
+	}
+	if err := SignManifest(&mf, extraPriv); err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if err := VerifyManifest(mf); err != nil {
+		t.Fatalf("expected VerifyManifest with default keyring + env key to pass, got %v", err)
+	}
+}
+
+func hexEncode(b []byte) string {
+	const digits = "0123456789abcdef"
+	out := make([]byte, len(b)*2)
+	for i, v := range b {
+		out[i*2] = digits[v>>4]
+		out[i*2+1] = digits[v&0x0f]
+	}
+	return string(out)
+}

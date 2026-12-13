@@ -10,7 +10,6 @@
     "zh-Hans": "Cursor Agent CLI 官方声明式 ACP 插件（cursor-agent acp）。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "acp_spec",
   "permissions": ["agent.provider"],
   "agent": {

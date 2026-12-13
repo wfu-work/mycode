@@ -1,0 +1,74 @@
+{
+  "id": "mycode-linear-tracker",
+  "name": {
+    "en": "Linear / GitLab Tracker & Report Cards",
+    "zh-Hans": "Linear / GitLab 工单与结构化报告卡片"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Contributes @issue and @pr composer mentions, a right-hand Issues Inspector panel, and structured Arc SDUI cards for test suites and SQL/JSON tool outputs.",
+    "zh-Hans": "提供 @issue / @pr 上下文引用、右侧工单 Inspector 面板，以及测试报告与 SQL/JSON 表格工具输出的结构化 Arc SDUI 卡片渲染。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-linear-tracker",
+  "lazy_activation": true,
+  "permissions": [
+    "composer.ext",
+    "ui.slot",
+    "net.http_outbound",
+    "kv.storage"
+  ],
+  "allowed_hosts": [
+    "api.linear.app",
+    "gitlab.com"
+  ],
+  "config_schema": [
+    {
+      "key": "provider",
+      "label": { "en": "Tracker Platform", "zh-Hans": "工单平台" },
+      "type": "select",
+      "options": ["linear", "gitlab"],
+      "default_val": "linear"
+    },
+    {
+      "key": "api_token",
+      "label": { "en": "API Token", "zh-Hans": "API 访问令牌" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "team_key",
+      "label": { "en": "Team / Project Key", "zh-Hans": "团队或项目标识" },
+      "type": "string",
+      "default_val": "ENG"
+    }
+  ],
+  "inspector_panels": [
+    {
+      "id": "issues",
+      "title": { "en": "Issues", "zh-Hans": "工单" },
+      "priority": 20
+    }
+  ],
+  "mention_providers": [
+    {
+      "prefix": "issue",
+      "title": { "en": "Issues", "zh-Hans": "工单" },
+      "description": { "en": "Reference Linear issues or GitLab issues by key or title", "zh-Hans": "按编号或标题引用 Linear / GitLab 工单" }
+    },
+    {
+      "prefix": "pr",
+      "title": { "en": "Merge / Pull Requests", "zh-Hans": "合并请求" },
+      "description": { "en": "Reference open PRs or GitLab Merge Requests", "zh-Hans": "引用开放中的 PR / Merge Request" }
+    }
+  ],
+  "tool_renderers": [
+    {
+      "id": "structured-test-and-sql",
+      "tool_names": ["bash", "go test", "pytest", "jest", "vitest", "sql", "psql", "sqlite", "query"],
+      "mime_types": ["application/json", "text/plain"],
+      "priority": 10
+    }
+  ]
+}

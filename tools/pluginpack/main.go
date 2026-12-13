@@ -29,32 +29,22 @@ func main() {
 		targetOS     = flag.String("goos", runtime.GOOS, "target GOOS for L2 sidecar plugins")
 		targetArch   = flag.String("goarch", runtime.GOARCH, "target GOARCH for L2 sidecar plugins")
 		baseURL      = flag.String("base-url", "", "optional release base URL used to populate download_url in catalog.json")
-		signKeyHex   = flag.String("sign-key-hex", "", "optional hex-encoded Ed25519 private key (64 bytes = 128 hex chars)")
+		signKeyHex   = flag.String("sign-key-hex", "", "optional hex-encoded Ed25519 private key (32-byte seed or 64-byte full key)")
+		signKeyFile  = flag.String("sign-key-file", "", "optional path to file containing hex-encoded Ed25519 private key")
+		keygenPath   = flag.String("keygen", "", "generate a new Ed25519 signing keypair, write private key (0600) to path, and print public key hex")
 		ephemeralKey = flag.Bool("ephemeral-key", false, "generate an ephemeral Ed25519 signing key for local verification")
-		verify       = flag.Bool("verify", true, "re-inspect every generated .mcpkg archive after writing")
+		verify       = flag.Bool("verify", true, "extract and cryptographically verify every generated .mcpkg archive")
+		prune        = flag.Bool("prune", false, "remove pre-existing .mcpkg files in -out before packaging (ignored when -only is set)")
 		onlyFilter   = flag.String("only", "", "optional comma-separated directory names to package")
 	)
 	flag.Parse()
 
-	var (
-		privKey ed25519.PrivateKey
-		pubKey  ed25519.PublicKey
-	)
-	if hexStr := strings.TrimSpace(*signKeyHex); hexStr != "" {
-		raw, err := hex.DecodeString(hexStr)
-		if err != nil || len(raw) != ed25519.PrivateKeySize {
-			fatalf("invalid -sign-key-hex (expected %d hex bytes)", ed25519.PrivateKeySize)
-		}
-		privKey = ed25519.PrivateKey(raw)
-		pubKey = privKey.Public().(ed25519.PublicKey)
-	} else if *ephemeralKey {
-		pub, priv, err := signing.GenerateKeyPair()
-		if err != nil {
-			fatalf("generate ephemeral key: %v", err)
-		}
-		pubKey, privKey = pub, priv
-		fmt.Printf("ephemeral public key: %s\n", hex.EncodeToString(pubKey))
+	if kp := strings.TrimSpace(*keygenPath); kp != "" {
+		runKeygen(kp)
+		return
 	}
+
+	privKey, pubKey := resolveSigningKey(strings.TrimSpace(*signKeyHex), strings.TrimSpace(*signKeyFile), *ephemeralKey)
 
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		fatalf("mkdir %s: %v", *outDir, err)
@@ -65,6 +55,16 @@ func main() {
 		for _, p := range strings.Split(*onlyFilter, ",") {
 			if name := strings.TrimSpace(p); name != "" {
 				allowDirs[name] = true
+			}
+		}
+	}
+
+	if *prune && len(allowDirs) == 0 {
+		if old, err := os.ReadDir(*outDir); err == nil {
+			for _, de := range old {
+				if !de.IsDir() && strings.HasSuffix(strings.ToLower(de.Name()), ".mcpkg") {
+					_ = os.Remove(filepath.Join(*outDir, de.Name()))
+				}
 			}
 		}
 	}
@@ -111,7 +111,6 @@ func main() {
 		}
 
 		var pkgFiles []signing.PackageFile
-		// Attach brand SVG if declared.
 		if mf.Agent != nil && strings.TrimSpace(mf.Agent.BrandSVGFile) != "" {
 			rel := filepath.FromSlash(strings.TrimSpace(mf.Agent.BrandSVGFile))
 			svgData, err := os.ReadFile(filepath.Join(pDir, rel))
@@ -128,18 +127,7 @@ func main() {
 		archiveName := fmt.Sprintf("%s-%s.mcpkg", mf.ID, mf.Version)
 		switch mf.Runtime {
 		case plugin.RuntimeWasm:
-			tmpOut := filepath.Join(os.TempDir(), fmt.Sprintf("pluginpack-%s-%d.wasm", mf.ID, time.Now().UnixNano()))
-			defer os.Remove(tmpOut)
-			cmd := exec.Command("go", "build", "-buildmode=c-shared", "-ldflags=-s -w", "-o", tmpOut, ".")
-			cmd.Dir = pDir
-			cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				fatalf("build wasm %s: %v\n%s", pDir, err, string(out))
-			}
-			binBytes, err := os.ReadFile(tmpOut)
-			if err != nil {
-				fatalf("read built wasm %s: %v", tmpOut, err)
-			}
+			binBytes := compileWasm(pDir, mf.Entrypoint)
 			pkgFiles = append(pkgFiles, signing.PackageFile{Name: mf.Entrypoint, Data: binBytes, Mode: 0o644})
 
 		case plugin.RuntimeSidecar:
@@ -148,18 +136,7 @@ func main() {
 				entryName += ".exe"
 				mf.Entrypoint = entryName
 			}
-			tmpOut := filepath.Join(os.TempDir(), fmt.Sprintf("pluginpack-%s-%d", mf.ID, time.Now().UnixNano()))
-			defer os.Remove(tmpOut)
-			cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", tmpOut, ".")
-			cmd.Dir = pDir
-			cmd.Env = append(os.Environ(), "GOOS="+*targetOS, "GOARCH="+*targetArch, "CGO_ENABLED=0")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				fatalf("build sidecar %s (%s/%s): %v\n%s", pDir, *targetOS, *targetArch, err, string(out))
-			}
-			binBytes, err := os.ReadFile(tmpOut)
-			if err != nil {
-				fatalf("read built sidecar %s: %v", tmpOut, err)
-			}
+			binBytes := compileSidecar(pDir, entryName, *targetOS, *targetArch)
 			pkgFiles = append(pkgFiles, signing.PackageFile{Name: entryName, Data: binBytes, Mode: 0o755})
 			archiveName = fmt.Sprintf("%s-%s-%s-%s.mcpkg", mf.ID, mf.Version, *targetOS, *targetArch)
 		}
@@ -182,9 +159,14 @@ func main() {
 		}
 
 		if *verify {
-			meta, err := signing.InspectArchive(bytes.NewReader(archiveBytes))
+			verifyDir, err := os.MkdirTemp("", "pluginpack-verify-*")
 			if err != nil {
-				fatalf("verify %s: %v", archiveName, err)
+				fatalf("mkdir temp: %v", err)
+			}
+			meta, err := signing.ExtractArchive(bytes.NewReader(archiveBytes), verifyDir)
+			_ = os.RemoveAll(verifyDir)
+			if err != nil {
+				fatalf("verify extract %s: %v", archiveName, err)
 			}
 			if meta.ArchiveSHA256 != digest {
 				fatalf("verify %s: digest mismatch", archiveName)
@@ -209,7 +191,11 @@ func main() {
 			Verified:      verified,
 		})
 		checksumLines = append(checksumLines, fmt.Sprintf("%s  %s", digest, archiveName))
-		fmt.Printf("packaged %-44s (%6d bytes, %s)\n", archiveName, len(archiveBytes), mf.Runtime)
+		sigLabel := "unsigned"
+		if verified {
+			sigLabel = "signed"
+		}
+		fmt.Printf("packaged %-52s (%7d bytes, %-8s, %s)\n", archiveName, len(archiveBytes), mf.Runtime, sigLabel)
 	}
 
 	sort.Strings(checksumLines)
@@ -230,6 +216,114 @@ func main() {
 		fatalf("write catalog.json: %v", err)
 	}
 	fmt.Printf("wrote %d plugin(s) to %s (catalog.json + SHA256SUMS.txt)\n", len(catalogEntries), *outDir)
+}
+
+func runKeygen(destPath string) {
+	if strings.HasPrefix(destPath, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			destPath = filepath.Join(home, destPath[2:])
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
+		fatalf("create key dir: %v", err)
+	}
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		fatalf("generate keypair: %v", err)
+	}
+	if err := os.WriteFile(destPath, []byte(hex.EncodeToString(priv)+"\n"), 0o600); err != nil {
+		fatalf("write private key %s: %v", destPath, err)
+	}
+	pubPath := destPath + ".pub"
+	pubHex := hex.EncodeToString(pub)
+	if err := os.WriteFile(pubPath, []byte(pubHex+"\n"), 0o644); err != nil {
+		fatalf("write public key %s: %v", pubPath, err)
+	}
+	fmt.Printf("Private key (0600): %s\n", destPath)
+	fmt.Printf("Public key  (0644): %s\n", pubPath)
+	fmt.Printf("Public key hex:     %s\n", pubHex)
+}
+
+func resolveSigningKey(keyHex, keyFile string, ephemeral bool) (ed25519.PrivateKey, ed25519.PublicKey) {
+	rawHex := keyHex
+	if rawHex == "" && keyFile != "" {
+		p := keyFile
+		if strings.HasPrefix(p, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				p = filepath.Join(home, p[2:])
+			}
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			fatalf("read -sign-key-file %s: %v", p, err)
+		}
+		rawHex = strings.TrimSpace(string(b))
+	}
+	if rawHex != "" {
+		raw, err := hex.DecodeString(rawHex)
+		if err != nil {
+			fatalf("decode signing key hex: %v", err)
+		}
+		switch len(raw) {
+		case ed25519.SeedSize:
+			priv := ed25519.NewKeyFromSeed(raw)
+			return priv, priv.Public().(ed25519.PublicKey)
+		case ed25519.PrivateKeySize:
+			priv := ed25519.PrivateKey(raw)
+			return priv, priv.Public().(ed25519.PublicKey)
+		default:
+			fatalf("invalid signing key length %d bytes (expected %d or %d)", len(raw), ed25519.SeedSize, ed25519.PrivateKeySize)
+		}
+	}
+	if ephemeral {
+		pub, priv, err := signing.GenerateKeyPair()
+		if err != nil {
+			fatalf("generate ephemeral key: %v", err)
+		}
+		fmt.Printf("ephemeral public key: %s\n", hex.EncodeToString(pub))
+		return priv, pub
+	}
+	return nil, nil
+}
+
+func compileWasm(pluginDir, entry string) []byte {
+	tmpDir, err := os.MkdirTemp("", "pluginpack-wasm-*")
+	if err != nil {
+		fatalf("mkdir temp: %v", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	outFile := filepath.Join(tmpDir, filepath.Base(entry))
+	cmd := exec.Command("go", "build", "-buildmode=c-shared", "-trimpath", "-ldflags=-s -w", "-o", outFile, ".")
+	cmd.Dir = pluginDir
+	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fatalf("build wasm %s: %v\n%s", pluginDir, err, string(out))
+	}
+	binBytes, err := os.ReadFile(outFile)
+	if err != nil {
+		fatalf("read built wasm %s: %v", outFile, err)
+	}
+	return binBytes
+}
+
+func compileSidecar(pluginDir, entry, goos, goarch string) []byte {
+	tmpDir, err := os.MkdirTemp("", "pluginpack-sidecar-*")
+	if err != nil {
+		fatalf("mkdir temp: %v", err)
+	}
+	defer os.RemoveAll(tmpDir)
+	outFile := filepath.Join(tmpDir, filepath.Base(entry))
+	cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", outFile, ".")
+	cmd.Dir = pluginDir
+	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		fatalf("build sidecar %s (%s/%s): %v\n%s", pluginDir, goos, goarch, err, string(out))
+	}
+	binBytes, err := os.ReadFile(outFile)
+	if err != nil {
+		fatalf("read built sidecar %s: %v", outFile, err)
+	}
+	return binBytes
 }
 
 func fatalf(format string, args ...any) {

@@ -10,7 +10,6 @@
     "zh-Hans": "官方配额与凭证监控插件：汇总展示主力与插件 Agent 的本地 CLI 状态、离线登录凭证与额度信息，支持底栏状态槽与独立配额标签页。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "sidecar",
   "entrypoint": "mycode-quota-monitor",
   "lazy_activation": true,

@@ -10,7 +10,6 @@
     "zh-Hans": "Nous Research Hermes Agent 官方 ACP 插件（hermes acp --accept-hooks）。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "acp_spec",
   "permissions": ["agent.provider"],
   "agent": {

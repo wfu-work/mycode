@@ -1,0 +1,79 @@
+{
+  "id": "mycode-notify-bots",
+  "name": {
+    "en": "Team Notify Bots (Feishu / DingTalk / Slack / Discord)",
+    "zh-Hans": "团队通知机器人（飞书 / 钉钉 / Slack / Discord）"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Dispatches formatted workspace alerts on turn completion and pull-request creation to Feishu, DingTalk, Slack, and Discord webhooks.",
+    "zh-Hans": "在 Agent 回合完成或创建 PR 时，自动向飞书、钉钉、Slack 与 Discord Webhook 推送结构化卡片通知。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-notify-bots",
+  "lazy_activation": true,
+  "permissions": [
+    "workspace.hook",
+    "net.http_outbound",
+    "ui.slot",
+    "kv.storage"
+  ],
+  "allowed_hosts": [
+    "open.feishu.cn",
+    "oapi.dingtalk.com",
+    "hooks.slack.com",
+    "discord.com",
+    "discordapp.com"
+  ],
+  "hooks": [
+    "on_turn_completed",
+    "pre_create_pr"
+  ],
+  "config_schema": [
+    {
+      "key": "feishu_webhook",
+      "label": { "en": "Feishu Webhook URL", "zh-Hans": "飞书机器人 Webhook 地址" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "dingtalk_webhook",
+      "label": { "en": "DingTalk Webhook URL", "zh-Hans": "钉钉机器人 Webhook 地址" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "slack_webhook",
+      "label": { "en": "Slack Incoming Webhook URL", "zh-Hans": "Slack Webhook 地址" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "discord_webhook",
+      "label": { "en": "Discord Webhook URL", "zh-Hans": "Discord Webhook 地址" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "notify_on_turn_completed",
+      "label": { "en": "Notify when agent turns complete", "zh-Hans": "回合完成时发送通知" },
+      "type": "bool",
+      "default_val": true
+    },
+    {
+      "key": "notify_on_pr",
+      "label": { "en": "Notify before creating Pull Requests", "zh-Hans": "创建 PR 前发送提醒" },
+      "type": "bool",
+      "default_val": true
+    }
+  ],
+  "settings_tabs": [
+    {
+      "id": "channels",
+      "title": { "en": "Notify Bots", "zh-Hans": "通知机器人" },
+      "keywords": "feishu lark dingtalk slack discord webhook bot",
+      "priority": 40
+    }
+  ]
+}

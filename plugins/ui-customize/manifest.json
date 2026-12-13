@@ -22,7 +22,6 @@
     "de": "Deklaratives ui_patch-Plugin ohne Binärdatei zum Umbenennen/Ausblenden von Seitenleisten-Abschnitten und Anpassen des Themes."
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "ui_patch",
   "permissions": [
     "ui.patch",

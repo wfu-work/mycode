@@ -10,7 +10,6 @@
     "zh-Hans": "智谱 ZCode 官方 L2 Sidecar 插件（zcode app-server --stdio），支持流式输出、审批交互、问答与中途引导（Steer）。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "sidecar",
   "entrypoint": "mycode-agent-zcode",
   "lazy_activation": true,

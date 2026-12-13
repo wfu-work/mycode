@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-.PHONY: dev build build-serve test test-plugins plugins vet install-mac app-mac clean
+.PHONY: dev build build-serve test test-plugins plugins plugin-keygen vet install-mac app-mac clean
 
 VERSION ?= dev
 ARCH ?= $(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
@@ -27,16 +27,13 @@ test:
 	CGO_ENABLED=0 go test -count=1 ./...
 
 test-plugins:
-	@set -e; \
-	(cd sdk/plugin-go && CGO_ENABLED=0 go test -count=1 ./...); \
-	for mod in plugins/*/go.mod; do \
-	  dir=$$(dirname "$$mod"); \
-	  echo "==> testing $$dir"; \
-	  (cd "$$dir" && CGO_ENABLED=0 go test -count=1 ./...); \
-	done
+	./scripts/test-plugins.sh
 
 plugins:
-	CGO_ENABLED=0 go run ./tools/packplugins -src plugins -out build/catalog -os darwin -arch $(ARCH)
+	./scripts/package-plugins.sh --out build/catalog --goos darwin --goarch $(ARCH) --prune
+
+plugin-keygen:
+	CGO_ENABLED=0 go run ./tools/pluginpack -keygen ~/.config/mycode-signing/mycode-client-ed25519.key
 
 $(DYLIB_CACHE):
 	@mkdir -p $(CACHE_DIR)
@@ -63,7 +60,7 @@ app-mac: $(DYLIB_CACHE) plugins
 	@rm -rf "$(APP_BUILD)"
 	@mkdir -p "$(APP_BUILD)/Contents/MacOS" "$(APP_BUILD)/Contents/Resources/catalog"
 	@cp "$(DYLIB_CACHE)" "$(APP_BUILD)/Contents/Resources/libghostty-vt.dylib"
-	@cp build/catalog/*.mcpkg build/catalog/catalog.json build/catalog/SHA256SUMS "$(APP_BUILD)/Contents/Resources/catalog/"
+	@cp build/catalog/*.mcpkg build/catalog/catalog.json build/catalog/SHA256SUMS.txt "$(APP_BUILD)/Contents/Resources/catalog/"
 	@cp LICENSE "$(APP_BUILD)/Contents/Resources/LICENSE"
 	@if [[ -f assets/licenses/ghostty.txt ]]; then cp assets/licenses/ghostty.txt "$(APP_BUILD)/Contents/Resources/LICENSE.libghostty-vt"; fi
 	@echo "==> Building MyCode.app ($(VERSION), darwin/$(ARCH))"

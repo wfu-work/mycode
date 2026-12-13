@@ -2835,8 +2835,24 @@ func (a *App) renderToolRailItem(pal components.Palette, pane *ChatPane, t *Thre
 					a.renderToolRailItem(pal, pane, t, m, child.Peek(), false)
 				})
 			}
-			ui.Box().Key("tool-card-"+item.ID).Style(style.Padding(4, 0, 8, 22), style.Width(style.Fill), components.DisclosureTransition).Children(func() {
-				ui.Box().
+			sduiEntry := ui.NewMemo(func() *toolRenderEntry {
+				_ = a.sig.chatRev.Get()
+				det := detail.Get()
+				if det == "" {
+					return nil
+				}
+				entry := a.ensureToolRenderEntry(pane, t, item, det)
+				if entry == nil || !entry.ready.Get() || !entry.handled || entry.vs == nil || entry.vs.Root.Get() == nil {
+					return nil
+				}
+				return entry
+			})
+			sduiActive := ui.NewMemo(func() bool {
+				entry := sduiEntry.Get()
+				return entry != nil && !entry.rawMode.Get()
+			})
+			ui.Box().Key("tool-card-"+item.ID).Style(style.Padding(4, 8, 8, 22), style.Width(style.Fill), components.DisclosureTransition).Children(func() {
+				ui.Column().
 					Style(style.Width(style.Fill), style.Radius(10), style.Background(pal.Stage), style.BorderWidth(1), style.BorderColor(pal.BorderSubtle), style.Overflow(style.Clip)).
 					Children(func() {
 						ui.Dynamic(func() {
@@ -2851,24 +2867,42 @@ func (a *App) renderToolRailItem(pal components.Palette, pane *ChatPane, t *Thre
 							components.GhostButton(pal, label, nil, pal.TextSecondary, false).Key("output-" + pane.ID + "-" + item.ID).
 								OnClick(func() { showFull.Set(!showFull.Peek()) })
 						})
-						ui.ScrollView().Key("tool-out-"+item.ID).
-							Style(style.MaxHeight(220), style.Width(style.Fill), style.Padding(10, 12)).
-							Children(func() {
-								ui.Show(func() bool { return detail.Get() != "" }, func() {
-									ui.Text(detail).
-										Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.LineHeight(1.45), style.TextColor(pal.TextSecondary)).
-										Selectable()
-								})
-								ui.Show(func() bool {
-									a.trackChat(&m.activityRev)
-									return len(item.Images) > 0
-								}, func() {
+						ui.Show(func() bool { return sduiEntry.Get() != nil }, func() {
+							ui.Dynamic(func() {
+								_ = a.sig.locale.Get()
+								a.renderPluginToolOutputHeader(pal, pane, item, sduiEntry.Get())
+							})
+						})
+						ui.Show(sduiActive, func() {
+							ui.ScrollView().Key("tool-out-sdui-"+item.ID).
+								Style(style.MaxHeight(360), style.Width(style.Fill), style.Padding(10, 12)).
+								Children(func() {
 									ui.Dynamic(func() {
-										a.trackChat(&m.activityRev)
-										a.renderToolImages(pal, item.Images)
+										_ = a.sig.chatRev.Get()
+										_ = a.sig.locale.Get()
+										a.renderPluginToolOutputBody(pal, pane, item, sduiEntry.Get())
 									})
 								})
-							})
+						}, func() {
+							ui.ScrollView().Key("tool-out-"+item.ID).
+								Style(style.MaxHeight(220), style.Width(style.Fill), style.Padding(10, 12)).
+								Children(func() {
+									ui.Show(func() bool { return detail.Get() != "" }, func() {
+										ui.Text(detail).
+											Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.LineHeight(1.45), style.TextColor(pal.TextSecondary)).
+											Selectable()
+									})
+									ui.Show(func() bool {
+										a.trackChat(&m.activityRev)
+										return len(item.Images) > 0
+									}, func() {
+										ui.Dynamic(func() {
+											a.trackChat(&m.activityRev)
+											a.renderToolImages(pal, item.Images)
+										})
+									})
+								})
+						})
 					})
 			})
 		})
@@ -4033,7 +4067,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 					if len(t.Queue) > 0 {
 						a.renderQueueStrip(pal, pane, tab, t, isRunning)
 					}
-					if len(tab.QuotedRefs) > 0 {
+					if len(tab.QuotedRefs) > 0 || len(tab.MentionChips) > 0 {
 						ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
 							for _, ref := range tab.QuotedRefs {
 								r := ref
@@ -4043,6 +4077,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 										a.markChat()
 									})
 							}
+							a.renderMentionChips(pal, tab)
 						})
 					}
 				})
@@ -4053,6 +4088,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 					a.renderPluginSlot(pal, sdui.SlotChatBanner, "chat-banner-"+pane.ID+"-"+tab.ID, t.ID)
 					a.renderGoalFallback(pal, pane, tab, t)
 					a.renderSlashCommandMenu(pal, pane, tab, t, composerSig)
+					a.renderMentionMenu(pal, pane, tab, t, composerSig)
 				})
 
 				surface := components.ComposerSurface(pal).

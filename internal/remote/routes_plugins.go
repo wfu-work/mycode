@@ -28,6 +28,8 @@ func (s *Server) pluginManager() *pluginhost.Manager {
 func (s *Server) registerPluginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/plugins", s.requireAuth(s.handleListPlugins))
 	mux.HandleFunc("GET /api/v1/plugins/catalog", s.requireAuth(s.handlePluginCatalog))
+	mux.HandleFunc("GET /api/v1/plugins/capabilities", s.requireAuth(s.handlePluginCapabilities))
+	mux.HandleFunc("POST /api/v1/plugins/mentions/search", s.requireAuth(s.handleSearchPluginMentions))
 	mux.HandleFunc("POST /api/v1/plugins/install", s.requireAuth(s.handleInstallPlugin))
 	mux.HandleFunc("POST /api/v1/plugins/safe-mode", s.requireAuth(s.handleSetSafeMode))
 	mux.HandleFunc("POST /api/v1/plugins/{id}/enabled", s.requireAuth(s.handleSetPluginEnabled))
@@ -71,6 +73,42 @@ func (s *Server) handlePluginCatalog(w http.ResponseWriter, r *http.Request, _ P
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+}
+
+func (s *Server) handlePluginCapabilities(w http.ResponseWriter, _ *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"mention_providers": []pluginhost.RegisteredMentionProvider{},
+			"composer_commands": []pluginhost.RegisteredComposerCommand{},
+			"tool_renderers":    []pluginhost.RegisteredToolRenderer{},
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mention_providers": pm.MentionProviders(),
+		"composer_commands": pm.ComposerCommands(),
+		"tool_renderers":    pm.ToolOutputRenderers(),
+	})
+}
+
+func (s *Server) handleSearchPluginMentions(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []plugin.MentionItem{}})
+		return
+	}
+	var req plugin.MentionSearchRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	items, err := pm.SearchMentions(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request, _ PairedDevice) {

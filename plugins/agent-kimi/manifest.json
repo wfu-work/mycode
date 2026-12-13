@@ -10,7 +10,6 @@
     "zh-Hans": "月之暗面 Kimi Code CLI 官方 ACP 插件（kimi acp），支持 --add-dir 多目录上下文。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "acp_spec",
   "permissions": ["agent.provider"],
   "agent": {

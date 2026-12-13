@@ -84,11 +84,11 @@ bundle_terminal_library
 echo "==> Packaging bundled MyCode plugins (darwin/${ARCH})"
 (
   cd "${ROOT_DIR}"
-  CGO_ENABLED=0 go run ./tools/packplugins \
-    -src plugins \
-    -out "${RESOURCES_DIR}/catalog" \
-    -os darwin \
-    -arch "${ARCH}"
+  ./scripts/package-plugins.sh \
+    --out "${RESOURCES_DIR}/catalog" \
+    --goos darwin \
+    --goarch "${ARCH}" \
+    --prune
 )
 
 echo "==> Building ${APP_NAME} ${VERSION} (darwin/${ARCH})"

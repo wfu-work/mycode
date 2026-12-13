@@ -10,7 +10,6 @@
     "zh-Hans": "腾讯 CodeBuddy CLI 官方声明式 ACP 插件（codebuddy --acp）。"
   },
   "author": "MyCode Official",
-  "homepage": "https://github.com/wfu/mycode",
   "runtime": "acp_spec",
   "permissions": ["agent.provider"],
   "agent": {

@@ -2487,20 +2487,27 @@ func (a *App) sendMessageInTab(pane *ChatPane, tab *ChatTab) {
 	text := strings.TrimSpace(tab.ComposerInput)
 	atts := cloneAttachments(tab.Attachments)
 	refs := append([]string(nil), tab.QuotedRefs...)
-	if text == "" && len(atts) == 0 {
+	mentions := append([]AttachedMention(nil), tab.MentionChips...)
+	if text == "" && len(atts) == 0 && len(mentions) == 0 {
 		return
 	}
 	a.focusPane(pane)
 	t := a.threadByID(tab.ThreadID)
+	if handled, rewritten := a.tryInvokePluginComposerCommand(tab, t, text); handled {
+		a.Sync()
+		return
+	} else {
+		text = rewritten
+	}
 	if h := tab.pendingSwitch; h != nil {
 		if !a.canStartHandoff(t, h) {
 			a.toast(a.t("handoff.busy"))
 			return
 		}
 		tab.pendingSwitch = nil
-		tab.ComposerInput, tab.QuotedRefs, tab.Attachments = "", nil, nil
+		tab.ComposerInput, tab.QuotedRefs, tab.MentionChips, tab.Attachments = "", nil, nil, nil
 		a.switchAgent(t, h)
-		a.dispatchQueuedMessage(tab, t, QueuedMessage{Text: text, QuotedRefs: refs, Attachments: atts, handoff: h})
+		a.dispatchQueuedMessage(tab, t, QueuedMessage{Text: text, QuotedRefs: refs, MentionChips: mentions, Attachments: atts, handoff: h})
 		a.Sync()
 		return
 	}
@@ -2521,14 +2528,19 @@ func (a *App) sendMessageInTab(pane *ChatPane, tab *ChatTab) {
 	}
 	a.setThreadUnread(t, false)
 	if tab.edit != nil {
-		a.sendMessageEdit(tab, t, QueuedMessage{Text: text, QuotedRefs: refs, Attachments: atts})
+		a.sendMessageEdit(tab, t, QueuedMessage{Text: text, QuotedRefs: refs, MentionChips: mentions, Attachments: atts})
 		return
 	}
 	tab.ComposerInput = ""
 	tab.QuotedRefs = nil
+	tab.MentionChips = nil
 	tab.Attachments = nil
 	if goalCommand && t.Provider == ProviderCodex {
 		a.sendGoalCommand(tab, t, text)
+		return
+	}
+	if len(mentions) > 0 {
+		a.dispatchQueuedMessage(tab, t, QueuedMessage{Text: text, QuotedRefs: refs, MentionChips: mentions, Attachments: atts})
 		return
 	}
 	a.sendOrQueuePrompt(tab, t, text, refs, atts)
@@ -2826,8 +2838,17 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 	if msg.PermissionMode != "" {
 		t.Mode = msg.PermissionMode
 	}
-	displayText := formatPromptDisplay(text, msg.QuotedRefs)
+	displayRefs := append([]string(nil), msg.QuotedRefs...)
+	for _, mc := range msg.MentionChips {
+		if mc.Token != "" {
+			displayRefs = append(displayRefs, mc.Token)
+		}
+	}
+	displayText := formatPromptDisplay(text, displayRefs)
 	agentPrompt, imagePaths, filePaths := buildAgentPromptWithFiles(displayText, atts)
+	if ctxBlocks := formatMentionContextBlocks(msg.MentionChips); ctxBlocks != "" {
+		agentPrompt = ctxBlocks + agentPrompt
+	}
 
 	// Upgrade a standalone worktree's placeholder branch title to the user's first prompt.
 	if len(t.Messages) == 0 {

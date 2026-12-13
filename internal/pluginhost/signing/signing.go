@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"regexp"
 	"sort"
@@ -19,8 +20,9 @@ import (
 )
 
 // OfficialRootPublicKeyHex is the built-in Ed25519 root public key (32 bytes hex)
-// used to verify official MyCode plugins. Operators may supply additional trusted keys.
-const OfficialRootPublicKeyHex = "8a3c5d91b74e2f10c4a8d96e5b1f3274e6c0a1935d7b2e48f10a3c5d9e7b1a2f"
+// used to verify official MyCode client plugins. Overridable at link time via
+// -ldflags "-X mycode/internal/pluginhost/signing.OfficialRootPublicKeyHex=<hex>".
+var OfficialRootPublicKeyHex = "114c7d8ba94ca3f348ae3da3657cdcee409bfa81a5fdedb3a87a712315d1c2f8"
 
 var (
 	ErrUnsignedManifest = errors.New("signing: manifest has no signature")
@@ -31,13 +33,30 @@ var (
 
 var pluginIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
 
-// OfficialRootPublicKeys returns the built-in official Ed25519 root public key(s).
+// OfficialRootPublicKeys returns the built-in official Ed25519 root public key(s),
+// merged with any extra comma-separated hex public keys in MYCODE_PLUGIN_TRUSTED_PUBKEYS.
 func OfficialRootPublicKeys() []ed25519.PublicKey {
-	b, err := hex.DecodeString(OfficialRootPublicKeyHex)
-	if err != nil || len(b) != ed25519.PublicKeySize {
-		return nil
+	var out []ed25519.PublicKey
+	seen := map[string]bool{}
+	addHex := func(raw string) {
+		norm := strings.ToLower(strings.TrimSpace(raw))
+		if norm == "" || seen[norm] {
+			return
+		}
+		b, err := hex.DecodeString(norm)
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			return
+		}
+		seen[norm] = true
+		out = append(out, ed25519.PublicKey(b))
 	}
-	return []ed25519.PublicKey{ed25519.PublicKey(b)}
+	addHex(OfficialRootPublicKeyHex)
+	if extra := strings.TrimSpace(os.Getenv("MYCODE_PLUGIN_TRUSTED_PUBKEYS")); extra != "" {
+		for _, tok := range strings.Split(extra, ",") {
+			addHex(tok)
+		}
+	}
+	return out
 }
 
 // GenerateKeyPair generates a fresh Ed25519 signing keypair.

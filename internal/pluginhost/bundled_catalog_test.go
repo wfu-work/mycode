@@ -59,8 +59,8 @@ func TestAllFirstPartyPluginManifestsValidAndCatalogOrder(t *testing.T) {
 		}
 	}
 
-	if count < 21 {
-		t.Fatalf("expected at least 21 first-party plugin manifests, got %d", count)
+	if count < 24 {
+		t.Fatalf("expected at least 24 first-party plugin manifests, got %d", count)
 	}
 
 	ctx := context.Background()
@@ -94,7 +94,7 @@ func TestAllFirstPartyPluginManifestsValidAndCatalogOrder(t *testing.T) {
 			seenAgent = true
 		}
 	}
-	if utilityCount < 5 {
-		t.Fatalf("expected at least 5 desktop utility plugins, got %d", utilityCount)
+	if utilityCount < 8 {
+		t.Fatalf("expected at least 8 desktop utility plugins, got %d", utilityCount)
 	}
 }
