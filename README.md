@@ -28,8 +28,7 @@ CGO_ENABLED=0 go test ./...
 
 - macOS：`./scripts/package-macos.sh <tag> dist`
 - Windows：`./scripts/package-windows.ps1`
-- iOS：`./scripts/package-ios.sh <tag> dist`
-- Android：`./scripts/package-android.sh <tag> dist`
+- 移动端（iOS / Android）已拆分为独立仓库 `mycode-app`（见 `../mycode-app/scripts/`）
 
 ## 目录结构
 
@@ -48,9 +47,6 @@ mycode/
 │   ├── remote/             # REST + SSE 远程协议、Relay 隧道与 APNs 推送
 │   ├── ui/                 # 桌面端主界面与交互视图
 │   └── updater/            # 应用更新检查与校验
-├── mobile/
-│   ├── ios/                # 原生 SwiftUI iOS 客户端（com.xiaoxi.mycode）
-│   └── android/            # 原生 Jetpack Compose Android 客户端（com.xiaoxi.mycode）
 ├── docs/                   # Relay 与 Tailscale 配置指南
-└── scripts/                # 多平台打包脚本
+└── scripts/                # 桌面与插件打包脚本
 ```
