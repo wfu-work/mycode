@@ -911,7 +911,27 @@ func (p *Process) handleReverse(ctx context.Context, method string, params json.
 		if err != nil {
 			return nil, mapCallbackErr(err)
 		}
-		return map[string]any{"content": data}, nil
+		return map[string]any{"content": data, "data": data}, nil
+
+	case "host.workspace.list_dir":
+		if !hasPerm(plugin.PermWorkspaceRead) {
+			return nil, &RPCError{Code: CodePermissionDenied, Message: "missing permission workspace.read"}
+		}
+		if p.cfg.Callbacks == nil {
+			return nil, &RPCError{Code: CodeInternalError, Message: "host callbacks unavailable"}
+		}
+		var req struct {
+			Root   string `json:"root"`
+			RelDir string `json:"rel_dir,omitempty"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil || strings.TrimSpace(req.Root) == "" {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "root is required"}
+		}
+		entries, err := p.cfg.Callbacks.ListWorkspaceDir(ctx, p.spec.PluginID, req.Root, req.RelDir)
+		if err != nil {
+			return nil, mapCallbackErr(err)
+		}
+		return map[string]any{"entries": entries}, nil
 
 	default:
 		return nil, &RPCError{Code: CodeMethodNotFound, Message: "unknown host callback: " + method}

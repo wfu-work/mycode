@@ -138,6 +138,9 @@ func (f *fakeCallbacks) WorkspaceInfo(context.Context, string) (*plugin.Workspac
 func (f *fakeCallbacks) ReadWorkspaceFile(context.Context, string, string, string, int64) ([]byte, error) {
 	return nil, plugin.ErrNotFound
 }
+func (f *fakeCallbacks) ListWorkspaceDir(context.Context, string, string, string) ([]plugin.WorkspaceDirEntry, error) {
+	return nil, nil
+}
 
 func helperSpec(id string, mode string, perms []plugin.Permission) ProcessSpec {
 	return ProcessSpec{

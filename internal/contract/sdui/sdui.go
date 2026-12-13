@@ -129,7 +129,7 @@ const (
 	NodeDivider   NodeKind = "divider"
 	NodeSpacer    NodeKind = "spacer"
 
-	// Data display primitives (10)
+	// Data display primitives (11)
 	NodeText        NodeKind = "text"
 	NodeKpiMetric   NodeKind = "kpi_metric"
 	NodeStatusPill  NodeKind = "status_pill"
@@ -140,6 +140,7 @@ const (
 	NodeProgress    NodeKind = "progress"
 	NodeMarkdown    NodeKind = "markdown"
 	NodeEmptyState  NodeKind = "empty_state"
+	NodeImage       NodeKind = "image"
 
 	// MyCode developer-specific primitives (4)
 	NodeCodeBlock   NodeKind = "code_block"
@@ -176,6 +177,7 @@ var validNodeKinds = map[NodeKind]bool{
 	NodeProgress:    true,
 	NodeMarkdown:    true,
 	NodeEmptyState:  true,
+	NodeImage:       true,
 	NodeCodeBlock:   true,
 	NodeDiffViewer:  true,
 	NodeFileChip:    true,

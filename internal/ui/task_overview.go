@@ -1,0 +1,1131 @@
+package mycodeui
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"mycode/internal/components"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+type taskOverviewState struct {
+	Open             bool
+	PluginsExpanded  bool
+	SubagentsOpen    bool
+	ShowAllSubagents bool
+	ShowAllTasks     bool
+	ShowAllArtifacts bool
+}
+
+// ToggleTaskOverview toggles the floating top-right Task Overview popover.
+func (a *App) ToggleTaskOverview() {
+	if a.ShowOnboarding || a.ShowSettings {
+		return
+	}
+	a.TaskOverview.Open = !a.TaskOverview.Open
+	if a.TaskOverview.Open {
+		a.closeTabContextMenu()
+		a.closeRightPanelMenus()
+		a.closeRepoMenu()
+		a.closeSessionMenu()
+		a.closeModelPicker()
+		a.closeFontPicker()
+		a.LangPicker.Open = false
+	}
+	a.markOverlays()
+	a.markTabs()
+	a.markRightPanel()
+}
+
+// CloseTaskOverview dismisses the floating Task Overview popover.
+func (a *App) CloseTaskOverview() {
+	if !a.TaskOverview.Open {
+		return
+	}
+	a.TaskOverview.Open = false
+	a.markOverlays()
+	a.markTabs()
+	a.markRightPanel()
+}
+
+type overviewSubagentItem struct {
+	key     string
+	title   string
+	meta    string
+	running bool
+	onClick func()
+}
+
+type overviewTaskItem struct {
+	key     string
+	title   string
+	running bool
+	onClick func()
+	onStop  func()
+}
+
+type overviewArtifactItem struct {
+	key     string
+	title   string
+	sub     string
+	icon    *ui.SVG
+	onClick func()
+}
+
+func (a *App) collectOverviewSubagents(th *Thread) []overviewSubagentItem {
+	var runningItems []overviewSubagentItem
+	var doneItems []overviewSubagentItem
+
+	if th != nil {
+		for mi := len(th.Messages) - 1; mi >= 0; mi-- {
+			msg := th.Messages[mi]
+			if msg == nil || msg.Tools == nil {
+				continue
+			}
+			for ti := len(msg.Tools.Items) - 1; ti >= 0; ti-- {
+				it := msg.Tools.Items[ti]
+				if it == nil || it.Kind != "subagent" {
+					continue
+				}
+				title := strings.TrimSpace(it.Summary)
+				if title == "" {
+					title = strings.TrimSpace(it.Target)
+				}
+				if title == "" {
+					title = strings.TrimSpace(it.Label)
+				}
+				if title == "" {
+					title = "Subagent"
+				}
+				m := msg
+				entry := overviewSubagentItem{
+					key:     fmt.Sprintf("ov-sub-%s-%d-%d", th.ID, mi, ti),
+					title:   title,
+					meta:    strings.TrimSpace(it.Meta),
+					running: it.Running,
+					onClick: func() {
+						m.WorkOpen = true
+						m.WorkLiveCollapsed = false
+						if m.Tools != nil {
+							m.Tools.Open = true
+						}
+						a.CloseTaskOverview()
+						a.markChat()
+					},
+				}
+				if it.Running {
+					runningItems = append(runningItems, entry)
+				} else {
+					doneItems = append(doneItems, entry)
+				}
+			}
+		}
+	}
+
+	// Include other running sibling threads in the same repository/worktree.
+	activeID := ""
+	activeRepo := ""
+	if th != nil {
+		activeID = th.ID
+		activeRepo = th.RepoID
+	}
+	for _, other := range a.Threads {
+		if other == nil || other.ID == activeID || other.Status != StatusRunning {
+			continue
+		}
+		if activeRepo != "" && other.RepoID != activeRepo {
+			continue
+		}
+		target := other
+		label := target.displayTitle()
+		runningItems = append(runningItems, overviewSubagentItem{
+			key:     "ov-sub-thread-" + target.ID,
+			title:   label,
+			meta:    target.shortBranch(),
+			running: true,
+			onClick: func() {
+				a.selectThread(target.ID)
+				a.CloseTaskOverview()
+				a.Sync()
+			},
+		})
+	}
+
+	return append(runningItems, doneItems...)
+}
+
+func (a *App) collectOverviewBackgroundTasks(th *Thread) (running []overviewTaskItem, history []overviewTaskItem) {
+	seenIDs := map[string]bool{}
+
+	// 1. Live provider-owned background tasks on the active thread.
+	if th != nil {
+		for _, task := range th.tasks {
+			tk := task
+			label := strings.TrimSpace(tk.Label)
+			if label == "" {
+				label = tk.ID
+			}
+			seenIDs[tk.ID] = true
+			if tk.ToolID != "" {
+				seenIDs[tk.ToolID] = true
+			}
+			var stopFn func()
+			if th.RunHandle != nil {
+				threadRef := th
+				stopFn = func() {
+					a.stopAgentTask(threadRef, tk.ID)
+				}
+			}
+			running = append(running, overviewTaskItem{
+				key:     "ov-bgtask-" + tk.ID,
+				title:   label,
+				running: true,
+				onStop:  stopFn,
+				onClick: func() {
+					if m, _ := th.taskTool(tk, ""); m != nil {
+						m.WorkOpen = true
+						m.WorkLiveCollapsed = false
+						if m.Tools != nil {
+							m.Tools.Open = true
+						}
+					}
+					a.CloseTaskOverview()
+					a.markChat()
+				},
+			})
+		}
+	}
+
+	// 2. Open native terminal tabs in the right panel host.
+	for _, tab := range a.RightPanel.Tabs {
+		if tab == nil || tab.Kind != RightPanelTerminal {
+			continue
+		}
+		tabID := tab.ID
+		title := a.rightPanelTabTitle(tab)
+		running = append(running, overviewTaskItem{
+			key:     "ov-term-" + tabID,
+			title:   title,
+			running: true,
+			onClick: func() {
+				a.RightPanel.Visible = true
+				a.RightPanel.ShowLauncher = false
+				a.activateRightPanelTab(tabID)
+				a.CloseTaskOverview()
+				a.markRightPanel()
+			},
+		})
+	}
+
+	// 3. Background-persisted running threads across the workspace.
+	for _, other := range a.Threads {
+		if other == nil || other.background == nil || other.Status != StatusRunning {
+			continue
+		}
+		target := other
+		running = append(running, overviewTaskItem{
+			key:     "ov-bgthread-" + target.ID,
+			title:   target.displayTitle(),
+			running: true,
+			onClick: func() {
+				a.selectThread(target.ID)
+				a.CloseTaskOverview()
+				a.Sync()
+			},
+		})
+	}
+
+	// 4. Command tool calls on the active thread (running first, completed in history).
+	if th != nil {
+		for mi := len(th.Messages) - 1; mi >= 0; mi-- {
+			msg := th.Messages[mi]
+			if msg == nil || msg.Tools == nil {
+				continue
+			}
+			for ti := len(msg.Tools.Items) - 1; ti >= 0; ti-- {
+				it := msg.Tools.Items[ti]
+				if it == nil || it.Kind != "command" {
+					continue
+				}
+				if it.ID != "" && seenIDs[it.ID] {
+					continue
+				}
+				label := strings.TrimSpace(it.Summary)
+				if label == "" {
+					label = strings.TrimSpace(it.Target)
+				}
+				if label == "" {
+					label = strings.TrimSpace(it.Label)
+				}
+				if label == "" {
+					continue
+				}
+				m := msg
+				entry := overviewTaskItem{
+					key:     fmt.Sprintf("ov-cmd-%s-%d-%d", th.ID, mi, ti),
+					title:   label,
+					running: it.Running,
+					onClick: func() {
+						m.WorkOpen = true
+						m.WorkLiveCollapsed = false
+						if m.Tools != nil {
+							m.Tools.Open = true
+						}
+						a.CloseTaskOverview()
+						a.markChat()
+					},
+				}
+				if it.Running {
+					running = append(running, entry)
+				} else {
+					history = append(history, entry)
+				}
+			}
+		}
+	}
+
+	return running, history
+}
+
+func overviewArtifactTitle(relPath string) string {
+	base := filepath.Base(strings.TrimSpace(relPath))
+	ext := strings.ToLower(filepath.Ext(base))
+	if ext == ".md" || ext == ".markdown" {
+		stem := strings.TrimSuffix(base, filepath.Ext(base))
+		stem = strings.NewReplacer("_", " ", "-", " ").Replace(stem)
+		words := strings.Fields(stem)
+		for i, w := range words {
+			if len(w) > 0 {
+				words[i] = strings.ToUpper(w[:1]) + w[1:]
+			}
+		}
+		if len(words) > 0 {
+			return strings.Join(words, " ")
+		}
+	}
+	return base
+}
+
+func (a *App) collectOverviewArtifacts(th *Thread) []overviewArtifactItem {
+	if th == nil {
+		return nil
+	}
+	var docs []overviewArtifactItem
+	var code []overviewArtifactItem
+	seen := map[string]bool{}
+
+	worktree := strings.TrimSpace(th.WorktreePath)
+	resolveAbs := func(p string) string {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return ""
+		}
+		if filepath.IsAbs(p) {
+			return filepath.Clean(p)
+		}
+		if worktree != "" {
+			return filepath.Join(worktree, p)
+		}
+		return p
+	}
+
+	// 1. Created PRs and attachments (newest messages first).
+	for mi := len(th.Messages) - 1; mi >= 0; mi-- {
+		msg := th.Messages[mi]
+		if msg == nil {
+			continue
+		}
+		if msg.CreatedPR != nil && strings.TrimSpace(msg.CreatedPR.URL) != "" {
+			pr := *msg.CreatedPR
+			k := "pr:" + pr.URL
+			if !seen[k] {
+				seen[k] = true
+				title := strings.TrimSpace(pr.Title)
+				if title == "" {
+					title = "PR #" + pr.Number
+				}
+				threadRef := th
+				docs = append(docs, overviewArtifactItem{
+					key:   "ov-art-pr-" + pr.Number,
+					title: title,
+					sub:   "#" + pr.Number,
+					icon:  icons.pullRequest,
+					onClick: func() {
+						a.openRightPanelPR(threadRef, pr.URL)
+						a.CloseTaskOverview()
+						a.markRightPanel()
+					},
+				})
+			}
+		}
+		for ai := len(msg.Attachments) - 1; ai >= 0; ai-- {
+			att := msg.Attachments[ai]
+			if att.IsDir || strings.TrimSpace(att.Path) == "" {
+				continue
+			}
+			norm := filepath.Clean(att.Path)
+			if seen[norm] {
+				continue
+			}
+			seen[norm] = true
+			attCopy := att
+			name := strings.TrimSpace(attCopy.Name)
+			if name == "" {
+				name = filepath.Base(norm)
+			}
+			ic := icons.file
+			docs = append(docs, overviewArtifactItem{
+				key:   fmt.Sprintf("ov-art-att-%d-%d", mi, ai),
+				title: overviewArtifactTitle(name),
+				icon:  ic,
+				onClick: func() {
+					if attCopy.IsImage {
+						a.openImageLightboxWithList(nil, norm)
+					} else {
+						a.OpenFileInPreviewPanel(norm, name)
+					}
+					a.CloseTaskOverview()
+					a.markOverlays()
+					a.markRightPanel()
+				},
+			})
+		}
+	}
+
+	// 2. Changed & created files from thread working tree & inline turn diffs.
+	addDiffFile := func(idx int, df *DiffFile, fromWorkingTree bool) {
+		if df == nil {
+			return
+		}
+		rel := strings.TrimSpace(df.Path)
+		if rel == "" {
+			rel = strings.TrimSpace(df.Name)
+		}
+		if rel == "" {
+			return
+		}
+		abs := resolveAbs(rel)
+		if seen[abs] {
+			return
+		}
+		seen[abs] = true
+		ext := strings.ToLower(filepath.Ext(rel))
+		isDoc := ext == ".md" || ext == ".markdown" || ext == ".mdx" || ext == ".txt" || ext == ".svg" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp"
+		isImg := ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp"
+		sub := ""
+		if df.Added > 0 || df.Deleted > 0 {
+			sub = fmt.Sprintf("+%d -%d", df.Added, df.Deleted)
+		}
+		fileIdx := idx
+		item := overviewArtifactItem{
+			key:   fmt.Sprintf("ov-art-file-%s", rel),
+			title: overviewArtifactTitle(rel),
+			sub:   sub,
+			icon:  icons.file,
+			onClick: func() {
+				if isImg {
+					a.openImageLightboxWithList(nil, abs)
+					a.CloseTaskOverview()
+					a.markOverlays()
+					return
+				}
+				if isDoc {
+					a.OpenFileInPreviewPanel(abs, rel)
+					a.CloseTaskOverview()
+					a.markRightPanel()
+					return
+				}
+				if fromWorkingTree && fileIdx >= 0 && fileIdx < len(th.Files) {
+					a.ActiveFileIdx = fileIdx
+					a.ShowDiff = true
+					a.openRightPanelDiff()
+				} else {
+					a.OpenFileInPreviewPanel(abs, rel)
+				}
+				a.CloseTaskOverview()
+				a.markDiff()
+				a.markRightPanel()
+			},
+		}
+		if isDoc {
+			docs = append(docs, item)
+		} else {
+			item.icon = icons.fileCode
+			code = append(code, item)
+		}
+	}
+
+	for i, df := range th.Files {
+		addDiffFile(i, df, true)
+	}
+	for mi := len(th.Messages) - 1; mi >= 0; mi-- {
+		msg := th.Messages[mi]
+		if msg == nil || msg.InlineDiff == nil {
+			continue
+		}
+		for _, df := range msg.InlineDiff.Files {
+			addDiffFile(-1, df, false)
+		}
+	}
+
+	return append(docs, code...)
+}
+
+func (a *App) latestPlanSteps(th *Thread) []PlanStep {
+	if th == nil {
+		return nil
+	}
+	for i := len(th.Messages) - 1; i >= 0; i-- {
+		if msg := th.Messages[i]; msg != nil && len(msg.PlanSteps) > 0 {
+			return msg.PlanSteps
+		}
+	}
+	return nil
+}
+
+func (a *App) overviewHasActiveWork() bool {
+	th := a.activeThread()
+	if th != nil && len(th.tasks) > 0 {
+		return true
+	}
+	if th != nil {
+		for i := len(th.Messages) - 1; i >= 0; i-- {
+			msg := th.Messages[i]
+			if msg == nil || msg.Tools == nil {
+				continue
+			}
+			for _, it := range msg.Tools.Items {
+				if it != nil && it.Running && (it.Kind == "subagent" || it.Kind == "command") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// renderTaskOverviewTrigger renders the compact top-right trigger button that
+// toggles the floating Task Overview popover.
+func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
+	active := a.sig.taskOverviewOpen.Get()
+	btn := ui.ButtonBase().
+		Key(key).
+		Label(a.t("overview.title")).
+		Tooltip(a.t("overview.toggleTooltip")).
+		Style(
+			s.Width(28),
+			s.Height(28),
+			s.Radius(6),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Cursor(s.CursorPointer),
+			s.NoShrink(true),
+			s.Background(func() s.Color {
+				if active {
+					return pal.SurfaceActive
+				}
+				return s.Transparent
+			}),
+			s.Hover(s.Background(pal.SurfaceHover)),
+			components.PressScale(0.92),
+			components.HoverTransition,
+		).OnClick(func() {
+		a.ToggleTaskOverview()
+	})
+	btn.Children(func() {
+		icCol := pal.IconMuted
+		if active {
+			icCol = pal.Text
+		}
+		ui.Icon(icons.overview).Style(s.FontSize(15.5), s.TextColor(icCol))
+		ui.Show(func() bool {
+			_ = a.sig.chatRev.Get()
+			_ = a.sig.tabsRev.Get()
+			return a.overviewHasActiveWork()
+		}, func() {
+			ui.Box().Key(key + "-dot").PassThrough(true).Style(
+				s.Position(s.Absolute),
+				s.Top(5),
+				s.Right(5),
+				s.Width(6),
+				s.Height(6),
+				s.Radius(components.RadiusPill),
+				s.Background(pal.Success),
+			)
+		})
+	})
+}
+
+// renderTaskOverviewPopover mounts the floating top-right "Overview" card overlay
+// above the workspace (modeled on compact floating task-overview panels).
+func (a *App) renderTaskOverviewPopover(pal components.Palette) {
+	ui.Show(a.sig.taskOverviewOpen, func() {
+		components.MenuBackdrop("task-overview-backdrop", 59, func() {
+			a.CloseTaskOverview()
+		})
+
+		ui.Column().Key("task-overview-popover").Style(
+			components.MenuSurface(pal),
+			components.PopoverDownTransition,
+			s.Position(s.Absolute),
+			s.Top(44),
+			s.Right(12),
+			s.Width(292),
+			s.ZIndex(60),
+			s.Radius(12),
+			s.Padding(0),
+			s.Overflow(s.Clip),
+		).Children(func() {
+			ui.Dynamic(func() {
+				_ = a.sig.overlayRev.Get()
+				_ = a.sig.chatRev.Get()
+				_ = a.sig.tabsRev.Get()
+				_ = a.sig.diffRev.Get()
+				_ = a.sig.rightPanelRev.Get()
+				_ = a.sig.locale.Get()
+
+				th := a.activeThread()
+				if th != nil {
+					trackRev(&th.filesRev)
+					trackRev(&th.outputRev)
+					trackRev(&th.turnRev)
+				}
+
+				subagents := a.collectOverviewSubagents(th)
+				runningTasks, historyTasks := a.collectOverviewBackgroundTasks(th)
+				totalTasks := len(runningTasks) + len(historyTasks)
+				artifacts := a.collectOverviewArtifacts(th)
+				planSteps := a.latestPlanSteps(th)
+
+				// 1. Header Row (`概览` + close button)
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Padding(10, 12, 6, 14),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Gap(8),
+					s.NoShrink(true),
+				).Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Text(a.t("overview.title")).Style(
+							s.FontSize(12.5),
+							s.FontWeight(components.WeightSemibold),
+							s.TextColor(pal.Text),
+							s.SingleLine(true),
+						)
+						if len(runningTasks) > 0 {
+							ui.Box().Style(
+								s.Width(6),
+								s.Height(6),
+								s.Radius(components.RadiusPill),
+								s.Background(pal.Success),
+								s.NoShrink(true),
+							)
+						}
+					})
+					closeBtn := ui.ButtonBase().Key("task-overview-close").Label(a.t("rightPanel.hide")).Style(
+						s.Width(22),
+						s.Height(22),
+						s.Radius(6),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(pal.SurfaceHover)),
+						components.HoverTransition,
+					).OnClick(func() {
+						a.CloseTaskOverview()
+					})
+					closeBtn.Children(func() {
+						ui.Icon(icons.closeX).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+					})
+				})
+
+				// 2. Scrollable Overview Sections
+				ui.ScrollView().Key("task-overview-scroll").Scrollbars(false).Style(
+					s.Width(s.Fill),
+					s.MaxHeight(540),
+				).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 6, 10, 6), s.Gap(2)).Children(func() {
+						// Section A: Quick Workspace Launchers (审阅 / 文件 / 终端 / 插件 ›)
+						diffCount := 0
+						if th != nil {
+							diffCount = len(th.Files)
+						}
+						termCount := 0
+						for _, rt := range a.RightPanel.Tabs {
+							if rt != nil && rt.Kind == RightPanelTerminal {
+								termCount++
+							}
+						}
+
+						renderOverviewActionRow(pal, "ov-act-review", icons.fileCode, a.t("overview.review"), diffCount, nil, func() {
+							a.ShowDiff = true
+							a.openRightPanelDiff()
+							a.CloseTaskOverview()
+							a.markDiff()
+							a.markRightPanel()
+						})
+						renderOverviewActionRow(pal, "ov-act-files", icons.folderTree, a.t("overview.files"), 0, nil, func() {
+							a.OpenRightPanel(RightPanelFiles)
+							a.CloseTaskOverview()
+							a.markRightPanel()
+						})
+						renderOverviewActionRow(pal, "ov-act-terminal", icons.terminalBox, a.t("overview.terminal"), termCount, nil, func() {
+							a.OpenRightPanel(RightPanelTerminal)
+							a.CloseTaskOverview()
+							a.markRightPanel()
+						})
+						plugTrail := icons.chevronR
+						if a.TaskOverview.PluginsExpanded {
+							plugTrail = icons.chevronD
+						}
+						renderOverviewActionRow(pal, "ov-act-plugins", icons.plugin, a.t("overview.plugins"), 0, plugTrail, func() {
+							a.TaskOverview.PluginsExpanded = !a.TaskOverview.PluginsExpanded
+							a.markOverlays()
+						})
+
+						if a.TaskOverview.PluginsExpanded {
+							a.renderOverviewPluginsSubmenu(pal)
+						}
+
+						// Hairline separator between quick actions and live session telemetry
+						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 6)).Children(func() {
+							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.BorderSubtle))
+						})
+
+						// Optional live Plan Steps summary when present on active thread
+						if len(planSteps) > 0 {
+							a.renderOverviewPlanSection(pal, planSteps)
+						}
+
+						// Section B: 子代理 (Subagents)
+						a.renderOverviewSubagentsSection(pal, subagents)
+
+						// Section C: 后台任务 (Background Tasks)
+						a.renderOverviewTasksSection(pal, runningTasks, historyTasks, totalTasks)
+
+						// Section D: 产物 (Artifacts)
+						a.renderOverviewArtifactsSection(pal, artifacts)
+					})
+				})
+			})
+		})
+	})
+}
+
+func renderOverviewActionRow(pal components.Palette, key string, icon *ui.SVG, label string, count int, trailingIcon *ui.SVG, onClick func()) {
+	btn := ui.ButtonBase().Key(key).Label(label).Style(
+		s.Width(s.Fill),
+		s.Height(30),
+		s.Padding(0, 8),
+		s.Radius(7),
+		s.Gap(8),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(pal.SurfaceHover)),
+		components.PressScale(0.985),
+		components.HoverTransition,
+	).OnClick(onClick)
+	btn.Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(9), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Box().Style(s.Width(16), s.Height(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Icon(icon).Style(s.FontSize(14.5), s.TextColor(pal.IconMuted))
+			})
+			ui.Text(label).Style(
+				s.FontSize(12.5),
+				s.FontWeight(components.WeightMedium),
+				s.TextColor(pal.Text),
+				s.SingleLine(true),
+				s.MinWidth(0),
+			)
+		})
+		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+			if count > 0 {
+				ui.Text(fmt.Sprintf("%d", count)).Style(
+					s.FontSize(11),
+					s.FontFeatures(components.TabularNums),
+					s.TextColor(pal.TextMuted),
+					s.SingleLine(true),
+				)
+			}
+			if trailingIcon != nil {
+				ui.Icon(trailingIcon).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
+			}
+		})
+	})
+}
+
+func (a *App) renderOverviewPluginsSubmenu(pal components.Palette) {
+	panels := a.inspectorPanels()
+	var pages []struct {
+		pluginID string
+		route    string
+		title    string
+	}
+	if b := a.pluginBundle(); b != nil && (a.Plugins == nil || !a.Plugins.SafeMode()) {
+		for _, pg := range b.Pages {
+			pages = append(pages, struct {
+				pluginID string
+				route    string
+				title    string
+			}{pg.PluginID, pg.Route, pg.Title.Resolve(a.lang(), pg.Route)})
+		}
+	}
+
+	ui.Column().Key("ov-plugins-sub").Style(
+		s.Width(s.Fill),
+		s.Padding(2, 4, 4, 22),
+		s.Gap(1),
+	).Children(func() {
+		for _, panel := range panels {
+			p := panel
+			title := p.Title.Resolve(a.lang(), p.ID)
+			btn := ui.ButtonBase().Key("ov-plug-insp-"+p.PluginID+"-"+p.ID).Label(title).Style(
+				s.Width(s.Fill),
+				s.Height(26),
+				s.Padding(0, 8),
+				s.Radius(6),
+				s.Gap(7),
+				s.Align(s.Center),
+				s.Justify(s.Start),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(pal.SurfaceHover)),
+				components.HoverTransition,
+			).OnClick(func() {
+				a.OpenPluginInspector(p.PluginID, p.ID)
+				a.CloseTaskOverview()
+				a.Sync()
+			})
+			btn.Children(func() {
+				ui.Icon(icons.sparkles).Style(s.FontSize(12), s.TextColor(pal.IconMuted), s.NoShrink(true))
+				ui.Text(title).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.SingleLine(true), s.MinWidth(0))
+			})
+		}
+		for _, pg := range pages {
+			page := pg
+			btn := ui.ButtonBase().Key("ov-plug-page-"+page.pluginID+"-"+page.route).Label(page.title).Style(
+				s.Width(s.Fill),
+				s.Height(26),
+				s.Padding(0, 8),
+				s.Radius(6),
+				s.Gap(7),
+				s.Align(s.Center),
+				s.Justify(s.Start),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(pal.SurfaceHover)),
+				components.HoverTransition,
+			).OnClick(func() {
+				a.OpenPluginTab(page.pluginID, page.route)
+				a.CloseTaskOverview()
+				a.Sync()
+			})
+			btn.Children(func() {
+				ui.Icon(icons.external).Style(s.FontSize(12), s.TextColor(pal.IconMuted), s.NoShrink(true))
+				ui.Text(page.title).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.SingleLine(true), s.MinWidth(0))
+			})
+		}
+		centerBtn := ui.ButtonBase().Key("ov-plug-open-center").Label(a.t("overview.openPluginCenter")).Style(
+			s.Width(s.Fill),
+			s.Height(26),
+			s.Padding(0, 8),
+			s.Radius(6),
+			s.Gap(7),
+			s.Align(s.Center),
+			s.Justify(s.Start),
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(pal.SurfaceHover)),
+			components.HoverTransition,
+		).OnClick(func() {
+			a.CloseTaskOverview()
+			a.OpenPluginCenter()
+			a.Sync()
+		})
+		centerBtn.Children(func() {
+			ui.Icon(icons.plugin).Style(s.FontSize(12), s.TextColor(pal.Link), s.NoShrink(true))
+			ui.Text(a.t("overview.openPluginCenter")).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Link), s.SingleLine(true))
+		})
+	})
+}
+
+func (a *App) renderOverviewPlanSection(pal components.Palette, steps []PlanStep) {
+	doneCount := 0
+	var activeStep *PlanStep
+	for i := range steps {
+		switch steps[i].Status {
+		case "done", "skipped":
+			doneCount++
+		case "in_progress":
+			if activeStep == nil {
+				activeStep = &steps[i]
+			}
+		}
+	}
+	ui.Column().Key("ov-sec-plan").Style(s.Width(s.Fill), s.Padding(2, 8, 6, 8), s.Gap(4)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(a.t("overview.plan")).Style(s.FontSize(11.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextMuted), s.SingleLine(true))
+			ui.Text(fmt.Sprintf("%d/%d", doneCount, len(steps))).Style(s.FontSize(11), s.FontFeatures(components.TabularNums), s.TextColor(pal.TextMuted.Alpha(0.75)), s.SingleLine(true))
+		})
+		if activeStep != nil {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7), s.Padding(2, 0)).Children(func() {
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(components.RadiusPill), s.Background(pal.Link), s.NoShrink(true))
+				ui.Text(activeStep.Title).Style(s.FontSize(12), s.TextColor(pal.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			})
+		}
+	})
+}
+
+func (a *App) renderOverviewSubagentsSection(pal components.Palette, items []overviewSubagentItem) {
+	runningCount := 0
+	for _, it := range items {
+		if it.running {
+			runningCount++
+		}
+	}
+	expanded := a.TaskOverview.SubagentsOpen || runningCount > 0
+
+	ui.Column().Key("ov-sec-subagents").Style(s.Width(s.Fill), s.Padding(2, 0, 4, 0), s.Gap(1)).Children(func() {
+		hdr := ui.ButtonBase().Key("overview-sec-subagents").Label(a.t("overview.subagents")).Style(
+			s.Width(s.Fill),
+			s.Height(26),
+			s.Padding(0, 8),
+			s.Radius(6),
+			s.Gap(6),
+			s.Align(s.Center),
+			s.Justify(s.SpaceBetween),
+			s.Cursor(s.CursorPointer),
+			s.Hover(s.Background(pal.SurfaceHover)),
+			components.HoverTransition,
+		).OnClick(func() {
+			a.TaskOverview.SubagentsOpen = !expanded
+			a.markOverlays()
+		})
+		hdr.Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text(a.t("overview.subagents")).Style(s.FontSize(11.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextMuted), s.SingleLine(true))
+				ui.Text(fmt.Sprintf("%d", len(items))).Style(s.FontSize(11), s.FontFeatures(components.TabularNums), s.TextColor(pal.TextMuted.Alpha(0.75)), s.SingleLine(true))
+			})
+			if runningCount > 0 {
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(components.RadiusPill), s.Background(pal.Success), s.NoShrink(true))
+			}
+		})
+
+		if !expanded {
+			return
+		}
+		if len(items) == 0 {
+			ui.Text(a.t("overview.noSubagents")).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted.Alpha(0.75)), s.Padding(2, 8, 4, 8))
+			return
+		}
+		limit := 3
+		if a.TaskOverview.ShowAllSubagents || len(items) <= limit {
+			limit = len(items)
+		}
+		for i := 0; i < limit; i++ {
+			it := items[i]
+			row := ui.ButtonBase().Key(it.key).Label(it.title).Style(
+				s.Width(s.Fill),
+				s.Height(28),
+				s.Padding(0, 8),
+				s.Radius(6),
+				s.Gap(8),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(pal.SurfaceHover)),
+				components.HoverTransition,
+			).OnClick(it.onClick)
+			row.Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+					if it.running {
+						ui.Spinner().Style(s.FontSize(11), s.TextColor(pal.Success), s.NoShrink(true))
+					} else {
+						ui.Icon(icons.check).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.NoShrink(true))
+					}
+					ui.Text(it.title).Style(s.FontSize(12), s.TextColor(pal.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				})
+				if it.meta != "" {
+					ui.Text(it.meta).Style(s.FontSize(10.5), s.TextColor(pal.TextMuted), s.SingleLine(true), s.NoShrink(true))
+				}
+			})
+		}
+		if len(items) > 3 {
+			toggleLbl := a.t("overview.showAll")
+			if a.TaskOverview.ShowAllSubagents {
+				toggleLbl = a.t("overview.showLess")
+			}
+			renderOverviewShowAllLink(pal, "ov-sub-more", toggleLbl, func() {
+				a.TaskOverview.ShowAllSubagents = !a.TaskOverview.ShowAllSubagents
+				a.markOverlays()
+			})
+		}
+	})
+}
+
+func (a *App) renderOverviewTasksSection(pal components.Palette, running, history []overviewTaskItem, total int) {
+	ui.Column().Key("ov-sec-tasks").Style(s.Width(s.Fill), s.Padding(4, 0, 4, 0), s.Gap(1)).Children(func() {
+		ui.Row().Key("overview-sec-tasks").Style(s.Width(s.Fill), s.Padding(2, 8, 3, 8), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(a.t("overview.backgroundTasks")).Style(s.FontSize(11.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextMuted), s.SingleLine(true))
+			ui.Text(fmt.Sprintf("%d", total)).Style(s.FontSize(11), s.FontFeatures(components.TabularNums), s.TextColor(pal.TextMuted.Alpha(0.75)), s.SingleLine(true))
+		})
+
+		shown := running
+		if a.TaskOverview.ShowAllTasks {
+			shown = append(append([]overviewTaskItem(nil), running...), history...)
+		} else if len(shown) == 0 && len(history) > 0 {
+			// Show the latest 1 command when nothing is actively running so the section stays informative.
+			shown = history[:1]
+		}
+		if len(shown) == 0 {
+			ui.Text(a.t("overview.noTasks")).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted.Alpha(0.75)), s.Padding(2, 8, 4, 8))
+			return
+		}
+		limit := 3
+		if a.TaskOverview.ShowAllTasks {
+			limit = min(len(shown), 12)
+		} else if len(shown) < limit {
+			limit = len(shown)
+		}
+		for i := 0; i < limit; i++ {
+			it := shown[i]
+			ui.Row().Key(it.key+"-wrap").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(2)).Children(func() {
+				row := ui.ButtonBase().Key(it.key).Label(it.title).Style(
+					s.Grow(1),
+					s.MinWidth(0),
+					s.Height(28),
+					s.Padding(0, 8),
+					s.Radius(6),
+					s.Gap(8),
+					s.Align(s.Center),
+					s.Justify(s.Start),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(pal.SurfaceHover)),
+					components.HoverTransition,
+				).OnClick(it.onClick)
+				row.Children(func() {
+					icCol := pal.IconMuted
+					if it.running {
+						icCol = pal.Text
+					}
+					ui.Icon(icons.terminal).Style(s.FontSize(13), s.TextColor(icCol), s.NoShrink(true))
+					ui.Text(it.title).Style(
+						s.FontSize(12),
+						s.TextColor(pal.Text),
+						s.SingleLine(true),
+						s.Grow(1),
+						s.MinWidth(0),
+					)
+				})
+				if it.onStop != nil {
+					stopBtn := ui.ButtonBase().Key(it.key + "-stop").Label(a.t("chat.stopTask")).Tooltip(a.t("chat.stopTask")).Style(
+						s.Width(22),
+						s.Height(22),
+						s.Radius(5),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.Cursor(s.CursorPointer),
+						s.NoShrink(true),
+						s.Hover(s.Background(pal.DangerBg)),
+						components.HoverTransition,
+					).OnClick(it.onStop)
+					stopBtn.Children(func() {
+						ui.Icon(icons.stopSquare).Style(s.FontSize(9), s.TextColor(pal.Danger))
+					})
+				}
+			})
+		}
+
+		if total > limit || a.TaskOverview.ShowAllTasks {
+			toggleLbl := a.t("overview.showAll")
+			if a.TaskOverview.ShowAllTasks {
+				toggleLbl = a.t("overview.showLess")
+			}
+			renderOverviewShowAllLink(pal, "ov-tasks-more", toggleLbl, func() {
+				a.TaskOverview.ShowAllTasks = !a.TaskOverview.ShowAllTasks
+				a.markOverlays()
+			})
+		}
+	})
+}
+
+func (a *App) renderOverviewArtifactsSection(pal components.Palette, items []overviewArtifactItem) {
+	ui.Column().Key("ov-sec-artifacts").Style(s.Width(s.Fill), s.Padding(4, 0, 2, 0), s.Gap(1)).Children(func() {
+		ui.Row().Key("overview-sec-artifacts").Style(s.Width(s.Fill), s.Padding(2, 8, 3, 8), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(a.t("overview.artifacts")).Style(s.FontSize(11.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextMuted), s.SingleLine(true))
+			ui.Text(fmt.Sprintf("%d", len(items))).Style(s.FontSize(11), s.FontFeatures(components.TabularNums), s.TextColor(pal.TextMuted.Alpha(0.75)), s.SingleLine(true))
+		})
+
+		if len(items) == 0 {
+			ui.Text(a.t("overview.noArtifacts")).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted.Alpha(0.75)), s.Padding(2, 8, 4, 8))
+			return
+		}
+
+		limit := 4
+		if a.TaskOverview.ShowAllArtifacts {
+			limit = min(len(items), 16)
+		} else if len(items) < limit {
+			limit = len(items)
+		}
+		for i := 0; i < limit; i++ {
+			it := items[i]
+			row := ui.ButtonBase().Key(it.key).Label(it.title).Style(
+				s.Width(s.Fill),
+				s.Height(28),
+				s.Padding(0, 8),
+				s.Radius(6),
+				s.Gap(8),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(pal.SurfaceHover)),
+				components.HoverTransition,
+			).OnClick(it.onClick)
+			row.Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Icon(it.icon).Style(s.FontSize(13.5), s.TextColor(pal.IconMuted), s.NoShrink(true))
+					ui.Text(it.title).Style(
+						s.FontSize(12),
+						s.TextColor(pal.Text),
+						s.SingleLine(true),
+						s.Grow(1),
+						s.MinWidth(0),
+					)
+				})
+				if it.sub != "" {
+					ui.Text(it.sub).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(10.5), s.TextColor(pal.TextMuted), s.SingleLine(true), s.NoShrink(true))
+				}
+			})
+		}
+
+		if len(items) > 4 {
+			toggleLbl := a.t("overview.showAll")
+			if a.TaskOverview.ShowAllArtifacts {
+				toggleLbl = a.t("overview.showLess")
+			}
+			renderOverviewShowAllLink(pal, "ov-art-more", toggleLbl, func() {
+				a.TaskOverview.ShowAllArtifacts = !a.TaskOverview.ShowAllArtifacts
+				a.markOverlays()
+			})
+		}
+	})
+}
+
+func renderOverviewShowAllLink(pal components.Palette, key, label string, onClick func()) {
+	btn := ui.ButtonBase().Key(key).Label(label).Style(
+		s.Width(s.Fill),
+		s.Height(24),
+		s.Padding(0, 8),
+		s.Radius(6),
+		s.Align(s.Center),
+		s.Justify(s.Start),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(pal.SurfaceHover)),
+		components.HoverTransition,
+	).OnClick(onClick)
+	btn.Children(func() {
+		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.SingleLine(true))
+	})
+}

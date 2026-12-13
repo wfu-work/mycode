@@ -13,8 +13,23 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *App) openQuotaView() {
+	a.ShowSettings = false
+	if a.SidebarHidden {
+		a.SidebarHidden = false
+		a.markScreen()
+	}
+	if a.sig.quotaPopoverOpen != nil {
+		a.sig.quotaPopoverOpen.Set(true)
+	}
+	a.Sync()
+}
+
 func (a *App) renderQuotaPopover(pal components.Palette) {
-	open := ui.NewSignal(false)
+	open := a.sig.quotaPopoverOpen
+	if open == nil {
+		open = ui.NewSignal(false)
+	}
 	trigger := components.IconButton(pal, a.t("quota.shortcut"), icons.gauge, false).
 		Key("agent-usage").Style(s.Background(func() s.Color {
 		if open.Get() {
@@ -25,7 +40,7 @@ func (a *App) renderQuotaPopover(pal components.Palette) {
 	ui.PopoverBase(trigger, open, func(panel ui.Element) {
 		panel.Key("quota-popover").Style(components.MenuSurface(pal), components.PopoverUpTransition,
 			s.Width(320), s.Padding(12), s.Gap(12)).Children(func() {
-			ui.Text(a.t("quota.title")).Style(s.Padding(0, 4), s.FontSize(14), s.FontWeight(components.WeightMedium),
+			ui.Text(a.t("quota.title")).Style(s.Padding(0, 4), s.FontSize(14), s.FontWeight(components.WeightSemibold),
 				s.LetterSpacing(components.TrackingHeading), s.TextColor(pal.Text))
 			ui.Dynamic(func() {
 				// Quota polling and tracking changes invalidate the settings and this view.

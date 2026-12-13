@@ -20,7 +20,7 @@ func TestPiModelPicker(t *testing.T) {
 		registerOfficialTestAgentPlugins(t, app, ProviderPi)
 		app.Sync()
 		tester.Frame()
-		if err := tester.Click("New"); err != nil {
+		if err := tester.Click("New Chat"); err != nil {
 			t.Fatal(err)
 		}
 		if err := tester.Click("Claude ▾"); err != nil {

@@ -8,7 +8,6 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
-	"mycode/internal/i18n"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/style"
@@ -209,10 +208,6 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 						})
 					})
 
-					ui.Show(tab.ensureShowTraySig(), func() {
-						a.renderTerminalTray(pal, tab, t)
-					})
-
 					a.renderComposer(pal, p, tab, t)
 				})
 			})
@@ -321,111 +316,64 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 		padL = bar.Left + 8
 	}
 	padR := float32(8)
-	if topRight && bar.Right > 0 && !(a.ShowDiff && a.activeThread() != nil) {
+	if topRight && bar.Right > 0 && !a.isRightPanelVisible() {
 		padR = bar.Right + 8
 	}
 
 	tabBar := ui.Row().Key("tab-bar-"+pane.ID).
 		Style(
 			style.Height(barH),
-			style.Padding(4, padR, 0, padL),
-			style.Background(pal.Stage),
+			style.Padding(0, padR, 0, padL),
+			style.Background(pal.Background),
 			style.BorderColor(pal.BorderSubtle),
-			style.Align(style.End),
+			style.Align(style.Center),
 			style.Justify(style.SpaceBetween),
-			style.Gap(6),
+			style.Gap(8),
 			style.NoShrink(true),
 			style.BorderWidth(0, 0, 1, 0),
 		).
 		DragWindow()
 
-	// Single drop target on the whole tab bar avoids flicker across the 3px gaps
-	// between tabs and lets trailing empty space append cleanly to the strip.
-	tabBar.OnDragMove(func(payload tabDragPayload, at ui.Point) {
-		rawIdx := tabInsertIndexAt(pane, at.X)
-		if finalIdx, noOp := a.resolveTabInsertIndex(pane, payload.PaneID, payload.TabID, rawIdx); !noOp {
-			dropIndicatorSig.Set(finalIdx)
-		} else {
-			dropIndicatorSig.Set(-1)
-		}
-	})
+	// Dropping a dragged session header from another split pane merges it into this pane.
 	tabBar.OnDragOver(func(payload tabDragPayload, over bool) {
 		if !over {
 			dropIndicatorSig.Set(-1)
 		}
 	})
-	tabBar.OnDrop(func(payload tabDragPayload, at ui.Point) {
+	tabBar.OnDrop(func(payload tabDragPayload, _ ui.Point) {
 		dropIndicatorSig.Set(-1)
-		rawIdx := tabInsertIndexAt(pane, at.X)
+		if payload.PaneID == pane.ID {
+			return
+		}
 		a.applyTabDrop(tabDropAction{
 			SrcPaneID: payload.PaneID,
 			SrcTabID:  payload.TabID,
 			DstPaneID: pane.ID,
-			InsertIdx: rawIdx,
+			InsertIdx: len(pane.Tabs),
 		})
 	})
 
 	tabBar.Children(func() {
-		if (len(pane.Tabs) > pane.LastTabCount && pane.LastTabCount > 0) ||
-			(pane.ActiveTab == len(pane.Tabs)-1 && len(pane.Tabs) > 1 && a.ShowDiff) {
-			pane.tabScroll().ScrollTo(math.MaxFloat32, 0)
-		}
 		pane.LastTabCount = len(pane.Tabs)
 		pane.tabEls = make([]ui.Element, len(pane.Tabs))
 
-		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(2), style.Align(style.End)).Children(func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(6), style.Align(style.Center)).Children(func() {
 			if topLeft && a.SidebarHidden {
-				// Keep the 28px toggle vertically centered inside the 40px bar (center y=20)
-				// so toggling Cmd+B never shifts the button vertically relative to traffic lights.
-				ui.Box().Style(style.Margin(0, 2, 6, 0), style.NoShrink(true)).Children(func() {
-					components.IconButton(pal, a.t("tab.toggleSidebarLabel"), icons.panelLeft, false).
-						Key("show-sidebar-" + pane.ID).
-						OnClick(func() {
-							a.SidebarHidden = false
-							a.markTabs()
-							a.markSidebar()
-						})
-				})
+				components.IconButton(pal, a.t("tab.toggleSidebarLabel"), icons.panelLeft, false).
+					Key("show-sidebar-" + pane.ID).
+					OnClick(func() {
+						a.SidebarHidden = false
+						a.markTabs()
+						a.markSidebar()
+					})
 			}
 
-			ui.ScrollView().
-				Key("tab-scroll-"+pane.ID).
-				TrackScroll(pane.tabScroll()).
-				Scrollbars(false).
-				Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0)).
-				Children(func() {
-					ui.Row().Style(style.Gap(3), style.Align(style.End)).Children(func() {
-						tabCount := len(pane.Tabs)
-						for i, tab := range pane.Tabs {
-							a.renderSingleTab(pal, pane, tab, i, tabCount, i == pane.ActiveTab, isFocused, dropIndicatorSig)
-						}
-					})
-				})
-
-			addBtn := ui.ButtonBase().Key("add-tab-"+pane.ID).
-				Style(
-					style.Width(28),
-					style.Height(28),
-					style.Margin(0, 0, 4, 2),
-					style.Radius(8),
-					style.Align(style.Center),
-					style.Justify(style.Center),
-					style.Cursor(style.CursorPointer),
-					style.NoShrink(true),
-					style.Hover(style.Background(pal.SurfaceHover)),
-					components.HoverTransition,
-					components.PressScale(0.92),
-				).
-				Label(a.t("tab.newTabLabel"))
-			addBtn.Children(func() {
-				ui.Icon(icons.plus).Style(style.FontSize(13), style.TextColor(pal.TextMuted))
-			})
-			addBtn.OnClick(func() {
-				a.openBlankTab(pane)
-			})
+			if activeTab := pane.currentTab(); activeTab != nil {
+				a.renderActivePaneHeader(pal, pane, activeTab, pane.ActiveTab, isFocused)
+			}
 		})
 
-		ui.Row().Style(style.Gap(4), style.Margin(0, 0, 4, 0), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			if len(a.Panes) > 1 {
 				components.IconButton(pal, a.t("tab.closeSplitLabel"), icons.closeX, false).
 					Key("close-split-" + pane.ID).
@@ -440,73 +388,8 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 						a.splitFocusedPane()
 					})
 
-				// Keep a reachable tab strip when the top-right pane is narrow.
+				// Keep the header uncluttered when the top-right pane is narrow.
 				ui.Show(func() bool { return len(a.Panes) == 1 || tabBar.Size().Get().Width >= 320 }, func() {
-					// Compact live language switcher popover ("EN", "中文", "日本語", …).
-					langAttrs := []style.Attr{
-						style.Height(28),
-						style.Padding(0, 8),
-						style.Radius(8),
-						style.Gap(4),
-						style.Align(style.Center),
-						style.Justify(style.Center),
-						style.Cursor(style.CursorPointer),
-						style.NoShrink(true),
-						components.HoverTransition,
-					}
-					langFg := pal.TextMuted
-					if a.LangPicker.Open {
-						langAttrs = append(langAttrs, style.Background(pal.SurfaceActive))
-						langFg = pal.Text
-					} else {
-						langAttrs = append(langAttrs, style.Hover(style.Background(pal.SurfaceHover)))
-					}
-					langBtn := ui.ButtonBase().Key("toggle-lang").
-						Group().
-						Style(langAttrs...).
-						Label(a.t("tab.toggleLangLabel"))
-					langBtn.Children(func() {
-						ui.Text(i18n.ShortLabel(a.lang())).Style(
-							style.FontSize(11),
-							style.FontWeight(components.WeightMedium),
-							style.TextColor(langFg),
-							style.GroupHover(style.TextColor(pal.Text)),
-							style.SingleLine(true),
-						)
-						ui.Icon(icons.chevronD).Style(
-							style.FontSize(10),
-							style.TextColor(langFg),
-							style.GroupHover(style.TextColor(pal.Text)),
-						)
-					})
-					langBtn.OnClick(func() {
-						a.TabMenu.Open = false
-						a.ModelPicker.Open = false
-						a.SimplePicker.Open = false
-						a.LangPicker.Anchor = langBtn.Bounds()
-						a.LangPicker.Open = !a.LangPicker.Open
-						a.markOverlays()
-						a.markTabs()
-					})
-
-					isDark := c.Theme().Dark
-					themeIcon := icons.moon
-					if isDark {
-						themeIcon = icons.sun
-					}
-					components.IconButton(pal, a.t("tab.toggleThemeLabel"), themeIcon, false).
-						Key("toggle-theme-btn").
-						OnClick(func() {
-							if c.Theme().Dark {
-								a.ThemeMode = 1
-							} else {
-								a.ThemeMode = 2
-							}
-							a.applyWindowTheme(c, a.ThemeMode)
-							a.savePreferences()
-							a.markTabs()
-						})
-
 					if active := a.activeThread(); active != nil && a.threadHasGitDiffs(active) {
 						ui.DynamicOn(func() int {
 							_ = a.sig.diffRev.Get()
@@ -524,12 +407,22 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 						})
 					}
 				})
+
+				ui.Show(func() bool { return !a.sig.rightPanelVisible.Get() }, func() {
+					a.renderTaskOverviewTrigger(pal, "task-overview-btn")
+					components.IconButton(pal, a.t("rightPanel.toggle"), icons.panelRight, false).
+						Key("toggle-right-panel-btn").
+						Tooltip(a.t("rightPanel.toggleShortcut")).
+						OnClick(func() {
+							a.ToggleRightPanel()
+						})
+				})
 			}
 		})
 	})
 }
 
-func (a *App) renderSingleTab(pal components.Palette, pane *ChatPane, tab *ChatTab, tabIdx, tabCount int, active, paneFocused bool, dropIndicatorSig *ui.Signal[int]) {
+func (a *App) renderActivePaneHeader(pal components.Palette, pane *ChatPane, tab *ChatTab, tabIdx int, paneFocused bool) {
 	if tab == nil {
 		return
 	}
@@ -541,78 +434,64 @@ func (a *App) renderSingleTab(pal components.Palette, pane *ChatPane, tab *ChatT
 		return a.tabTitle(a.lang(), tab)
 	})
 
+	var prefixRepo string
+	if th != nil && !th.isQuickChat() {
+		if repo := a.repoByID(th.RepoID); repo != nil {
+			prefixRepo = strings.TrimSpace(repo.Name)
+		}
+	} else if th == nil && !tab.isPluginTab() && tab.NewSessionMode != NewSessionQuick {
+		if tab.NewRepoIdx >= 0 && tab.NewRepoIdx < len(a.Repos) {
+			prefixRepo = strings.TrimSpace(a.Repos[tab.NewRepoIdx].Name)
+		}
+	}
+
 	accentColor := tabColorAt(tab.ColorIdx)
 	draggingSig := ui.NewSignal(false)
 
-	var baseAttrs []style.Attr
-	baseAttrs = append(baseAttrs,
-		style.Height(34),
-		style.MaxWidth(186),
-		style.MinWidth(100),
-		style.Padding(0, 6, 0, 10),
+	hdrAttrs := []style.Attr{
+		style.Height(28),
+		style.Padding(0, 10),
 		style.Gap(6),
 		style.Align(style.Center),
 		style.Shrink(1),
-		style.Radius(10, 10, 0, 0),
-	)
-	if active {
-		baseAttrs = append(baseAttrs,
-			style.Background(pal.Background),
-			style.BorderWidth(1, 1, 0, 1),
-			style.BorderColor(pal.Border),
-		)
-		if accentColor != style.Transparent {
-			baseAttrs = append(baseAttrs, style.BorderWidth(2.5, 1, 0, 1), style.BorderColor(accentColor))
-		} else if paneFocused && len(a.Panes) > 1 {
-			baseAttrs = append(baseAttrs, style.BorderWidth(2, 1, 0, 1), style.BorderColor(pal.BorderStrong))
-		}
-	} else {
-		baseAttrs = append(baseAttrs,
-			style.Background(style.Transparent),
-			style.BorderWidth(1, 1, 0, 1),
-			style.BorderColor(style.Transparent),
-			style.Hover(style.Background(pal.SurfaceHover.Alpha(0.55))),
-		)
-		if accentColor != style.Transparent {
-			baseAttrs = append(baseAttrs, style.BorderWidth(2, 0, 0, 0), style.BorderColor(accentColor.Alpha(0.75)))
-		}
-	}
-	baseAttrs = append(baseAttrs,
+		style.MinWidth(0),
+		style.Radius(7),
 		style.Dynamic(func() style.Attr {
 			if draggingSig.Get() {
-				// Dim the resting slot while MyGo's drag preview renders the
-				// floating framed card following the pointer.
 				return style.Of(
-					style.Opacity(0.35),
+					style.Opacity(0.4),
 					style.Background(pal.Surface),
-					style.BorderWidth(1, 1, 1, 1),
+					style.BorderWidth(1),
 					style.BorderColor(pal.BorderStrong),
-					style.Radius(10),
-					style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: pal.ShadowSoft}),
 				)
 			}
 			return components.HoverTransition
 		}),
-	)
-
-	tabBox := ui.Row().Key(tab.ID).
-		Group().
-		Style(baseAttrs...).
-		Drag(tabDragPayload{PaneID: pane.ID, TabID: tab.ID})
-	if tabIdx < len(pane.tabEls) {
-		pane.tabEls[tabIdx] = tabBox
 	}
-	tabBox.OnDragging(func(dragging bool) {
+	if paneFocused && len(a.Panes) > 1 {
+		hdrAttrs = append(hdrAttrs, style.Background(pal.SurfaceMuted.Alpha(0.7)))
+	} else {
+		hdrAttrs = append(hdrAttrs, style.Hover(style.Background(pal.SurfaceHover.Alpha(0.75))))
+	}
+
+	hdrBox := ui.Row().Key(tab.ID).
+		Group().
+		Style(hdrAttrs...).
+		Drag(tabDragPayload{PaneID: pane.ID, TabID: tab.ID})
+	if tabIdx >= 0 && tabIdx < len(pane.tabEls) {
+		pane.tabEls[tabIdx] = hdrBox
+	}
+	hdrBox.OnDragging(func(dragging bool) {
 		draggingSig.Set(dragging)
 		if dragging && a.TabMenu.Open {
 			a.closeTabContextMenu()
 		}
 	})
 
-	tabBox.Children(func() {
+	hdrBox.Children(func() {
 		sel := ui.ButtonBase().Key("sel-"+tab.ID).
 			Style(
-				style.Grow(1),
+				style.Shrink(1),
 				style.MinWidth(0),
 				style.Height(style.Fill),
 				style.Gap(6),
@@ -621,10 +500,6 @@ func (a *App) renderSingleTab(pal components.Palette, pane *ChatPane, tab *ChatT
 				style.Cursor(style.CursorPointer),
 			).
 			Label(func() string { return "Tab " + title.Get() }).
-			// Attach Drag on sel as well as tabBox: MyGo 1.0's dragger stops
-			// walking ancestors at any child with OnPointer, so having Drag on
-			// sel ensures pressing and dragging the tab label initiates drag
-			// while keeping double-click and right-click on sel working.
 			Drag(tabDragPayload{PaneID: pane.ID, TabID: tab.ID}).
 			OnDragging(func(dragging bool) {
 				draggingSig.Set(dragging)
@@ -637,27 +512,37 @@ func (a *App) renderSingleTab(pal components.Palette, pane *ChatPane, tab *ChatT
 				ui.Box().Style(style.Width(7), style.Height(7), style.Radius(components.RadiusPill), style.Background(accentColor), style.NoShrink(true))
 			}
 			if tab.isPluginTab() {
-				ui.Icon(a.pluginTabIcon(tab)).Style(style.FontSize(12), style.TextColor(pal.TextSecondary))
+				ui.Icon(a.pluginTabIcon(tab)).Style(style.FontSize(14), style.TextColor(pal.TextSecondary), style.NoShrink(true))
 			} else if th == nil {
-				ui.Icon(icons.chatIcon).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
+				ui.Icon(icons.chatIcon).Style(style.FontSize(14), style.TextColor(pal.IconMuted), style.NoShrink(true))
 			} else {
 				ui.Show(func() bool { return th.watchStatus() == StatusRunning }, func() {
-					ui.Spinner().Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+					ui.Spinner().Style(style.FontSize(12), style.TextColor(pal.TextMuted))
 				}, func() {
-					a.renderProviderIcon(th.Provider, 13, pal)
+					a.renderProviderIcon(th.Provider, 14, pal)
 				})
 			}
+			if prefixRepo != "" && prefixRepo != title.Get() {
+				ui.Text(prefixRepo).Style(
+					style.FontSize(12.5),
+					style.FontWeight(components.WeightRegular),
+					style.TextColor(pal.TextMuted),
+					style.SingleLine(true),
+					style.NoShrink(true),
+				)
+				ui.Text("/").Style(
+					style.FontSize(12),
+					style.TextColor(pal.TextMuted),
+					style.Opacity(0.55),
+					style.SingleLine(true),
+					style.NoShrink(true),
+				)
+			}
 			ui.Text(title).Style(
-				style.FontSize(12),
+				style.FontSize(13),
 				style.FontWeight(components.WeightMedium),
-				style.Dynamic(func() style.Attr {
-					if active || (th != nil && th.watchUnread()) {
-						return style.TextColor(pal.Text)
-					}
-					return style.TextColor(pal.TextMuted)
-				}),
+				style.TextColor(pal.Text),
 				style.SingleLine(true),
-				style.Grow(1),
 				style.MinWidth(0),
 			)
 			if th != nil {
@@ -679,10 +564,7 @@ func (a *App) renderSingleTab(pal components.Palette, pane *ChatPane, tab *ChatT
 				return
 			}
 			if ev.Button == 1 {
-				// Keep the currently active tab intact so right-clicking a
-				// background tab (e.g. to mark read/unread or close) does not
-				// hijack focus or implicitly mark it read.
-				a.openTabContextMenu(pane, tab, tabBox.Bounds())
+				a.openTabContextMenu(pane, tab, hdrBox.Bounds())
 				return
 			}
 			if ev.Button == 0 && ev.Clicks == 2 {
@@ -692,28 +574,20 @@ func (a *App) renderSingleTab(pal components.Palette, pane *ChatPane, tab *ChatT
 			}
 		})
 
-		if tab.Pinned {
-			ui.Icon(icons.pin).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
-		} else {
-			closeAttrs := []style.Attr{
-				style.Width(20),
-				style.Height(20),
-				style.Radius(6),
-				style.Align(style.Center),
-				style.Justify(style.Center),
-				style.Cursor(style.CursorPointer),
-				style.NoShrink(true),
-				style.Hover(style.Background(pal.SurfaceHover), style.Opacity(1)),
-				components.HoverTransition,
-				components.PressScale(0.9),
-			}
-			if active {
-				closeAttrs = append(closeAttrs, style.Opacity(1))
-			} else {
-				closeAttrs = append(closeAttrs, style.Opacity(0), style.GroupHover(style.Opacity(1)))
-			}
+		if tab.isPluginTab() {
 			closeBtn := ui.ButtonBase().Key("close-" + tab.ID).
-				Style(closeAttrs...).
+				Style(
+					style.Width(20),
+					style.Height(20),
+					style.Radius(6),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Cursor(style.CursorPointer),
+					style.NoShrink(true),
+					style.Hover(style.Background(pal.SurfaceHover)),
+					components.HoverTransition,
+					components.PressScale(0.9),
+				).
 				Label(func() string { return "Close " + title.Get() })
 			closeBtn.Children(func() {
 				ui.Icon(icons.closeX).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
@@ -722,43 +596,12 @@ func (a *App) renderSingleTab(pal components.Palette, pane *ChatPane, tab *ChatT
 				a.closeTab(pane, tabIdx)
 			})
 		}
-
-		ui.Show(func() bool {
-			return dropIndicatorSig.Get() == tabIdx
-		}, func() {
-			ui.Box().Style(
-				style.Position(style.Absolute),
-				style.Left(0),
-				style.Top(5),
-				style.Bottom(5),
-				style.Width(2.5),
-				style.Radius(2),
-				style.Background(pal.PrimaryBg),
-				style.ZIndex(5),
-			)
-		})
-		if tabIdx == tabCount-1 {
-			ui.Show(func() bool {
-				return dropIndicatorSig.Get() == tabCount
-			}, func() {
-				ui.Box().Style(
-					style.Position(style.Absolute),
-					style.Right(0),
-					style.Top(5),
-					style.Bottom(5),
-					style.Width(2.5),
-					style.Radius(2),
-					style.Background(pal.PrimaryBg),
-					style.ZIndex(5),
-				)
-			})
-		}
 	})
 }
 
 func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab *ChatTab, t *Thread) {
 	c := ui.Current()
-	compact := len(a.Panes) > 1 || a.ShowDiff
+	compact := len(a.Panes) > 1 || a.isRightPanelVisible()
 	warning := a.watchOverlap(t, "")
 	ui.Row().
 		Style(
@@ -785,7 +628,7 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 							style.MinWidth(0),
 						).
 						Children(func() {
-							ui.Icon(icons.chatIcon).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+							ui.Icon(icons.chatIcon).Style(style.FontSize(12.5), style.TextColor(pal.IconMuted))
 							ui.Text(a.t("chat.quickChatPill")).Style(style.FontSize(11), style.TextColor(pal.TextSecondary), style.SingleLine(true))
 						})
 				} else {
@@ -826,7 +669,7 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 						if t.isMainRepo() || isNonGit {
 							ic = icons.folder
 						}
-						fg := pal.TextMuted
+						fg := pal.IconMuted
 						lbl := t.Branch
 						if isNonGit {
 							if repo.isMultiRepo() {
@@ -847,7 +690,7 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 							if warn {
 								icon, color = icons.alertCircle, pal.Warning
 							}
-							ui.Icon(icon).Style(style.FontSize(11), style.TextColor(color)).ContentTransition(ui.ContentTransition{})
+							ui.Icon(icon).Style(style.FontSize(12.5), style.TextColor(color)).ContentTransition(ui.ContentTransition{})
 							ui.Text(lbl).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(color), style.SingleLine(true))
 						})
 					})

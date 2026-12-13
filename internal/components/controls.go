@@ -1,6 +1,8 @@
 package components
 
 import (
+	"sync"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -323,8 +325,8 @@ func Switch(pal Palette, key string, value *ui.Signal[bool], label string, onTog
 	return btn
 }
 
-// NavItem renders a settings-sidebar navigation row with a spring-matched
-// sliding rounded pill surface when active.
+// NavItem renders a settings-sidebar navigation row with an immersive,
+// borderless spring-sliding tonal pill surface when active.
 func NavItem[B ui.BoolValue](pal Palette, key string, icon *ui.SVG, label string, active B) ui.Element {
 	var isActive func() bool
 	switch v := any(active).(type) {
@@ -338,11 +340,14 @@ func NavItem[B ui.BoolValue](pal Palette, key string, icon *ui.SVG, label string
 		isActive = v.Get
 	}
 
+	activePillBg := MesoSettingsTokens().NavActiveBg
+
 	btn := ui.ButtonBase().Key(key).Label(label).Style(
 		s.Width(s.Fill),
-		s.Padding(8, 12),
-		s.Radius(RadiusControl),
-		s.Gap(10),
+		s.Height(30),
+		s.Padding(0, 8),
+		s.Radius(8),
+		s.Gap(8),
 		s.Align(s.Center),
 		s.Justify(s.Start),
 		s.Cursor(s.CursorPointer),
@@ -373,11 +378,8 @@ func NavItem[B ui.BoolValue](pal Palette, key string, icon *ui.SVG, label string
 				s.Width(s.Fill),
 				s.Height(s.Fill),
 				s.ZIndex(-1),
-				s.Radius(RadiusControl),
-				s.Background(pal.Surface),
-				s.BorderWidth(1),
-				s.BorderColor(pal.Border),
-				s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: pal.ShadowSoft}),
+				s.Radius(8),
+				s.Background(activePillBg),
 				ui.Animate(&ui.Transition{
 					Animation: AnimSpring,
 					Position:  true,
@@ -387,11 +389,21 @@ func NavItem[B ui.BoolValue](pal Palette, key string, icon *ui.SVG, label string
 			)
 		})
 		if icon != nil {
-			ui.Icon(icon).Style(s.ZIndex(1), s.FontSize(14), s.NoShrink(true))
+			ui.Box().Style(s.ZIndex(1), s.Width(20), s.Height(20), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+				ui.Icon(icon).Style(s.FontSize(16), s.TextColor(func() s.Color {
+					if isActive() {
+						return pal.Text
+					}
+					if pal.IconMuted.IsSet() {
+						return pal.IconMuted
+					}
+					return pal.TextMuted
+				}))
+			})
 		}
 		ui.Text(label).Style(
 			s.ZIndex(1),
-			s.FontSize(13),
+			s.FontSize(12.5),
 			s.FontWeight(func() s.Weight {
 				if isActive() {
 					return WeightMedium
@@ -402,6 +414,160 @@ func NavItem[B ui.BoolValue](pal Palette, key string, icon *ui.SVG, label string
 		)
 	})
 	return btn
+}
+
+// SettingsTokens holds cached s.LightDark color pairs for Meso-style Settings
+// surfaces so light/dark theme transitions repaint every surface immediately
+// without remounting the Settings tree.
+type SettingsTokens struct {
+	ShellBg      s.Color
+	NavActiveBg  s.Color
+	SearchBg     s.Color
+	GroupBg      s.Color
+	ControlBg    s.Color
+	NestedCardBg s.Color
+	AccentTint   s.Color
+	RadioIdleRim s.Color
+	FrameRim     s.Color
+	Indigo       s.Color
+	IndigoBg     s.Color
+}
+
+var (
+	settingsTokensOnce sync.Once
+	settingsTokensVal  SettingsTokens
+)
+
+// MesoSettingsTokens returns the singleton adaptive Light/Dark token set used
+// across Meso-styled Settings shells, grouped cards, inputs, and previews.
+func MesoSettingsTokens() SettingsTokens {
+	settingsTokensOnce.Do(func() {
+		darkPal := NewPalette(true)
+		settingsTokensVal = SettingsTokens{
+			ShellBg:      s.LightDark(s.Hex("#F5F5F7"), darkPal.Stage),
+			NavActiveBg:  s.LightDark(s.Hex("#E5E5EA"), s.RGBA(255, 255, 255, 0.11)),
+			SearchBg:     s.LightDark(s.RGBA(0, 0, 0, 0.055), s.RGBA(255, 255, 255, 0.075)),
+			GroupBg:      s.LightDark(s.Hex("#F7F7F8"), s.Oklch(0.228, 0, 0)),
+			ControlBg:    s.LightDark(s.RGBA(0, 0, 0, 0.048), s.RGBA(255, 255, 255, 0.075)),
+			NestedCardBg: s.LightDark(s.Hex("#FFFFFF"), s.Oklch(0.195, 0, 0)),
+			AccentTint:   s.LightDark(s.RGBA(0, 122, 255, 0.09), s.RGBA(110, 168, 254, 0.16)),
+			RadioIdleRim: s.LightDark(s.RGBA(0, 0, 0, 0.22), s.RGBA(255, 255, 255, 0.30)),
+			FrameRim:     s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.11)),
+			Indigo:       s.LightDark(s.Hex("#5E5CE6"), s.Hex("#8086F7")),
+			IndigoBg:     s.LightDark(s.RGBA(94, 92, 230, 0.12), s.RGBA(128, 134, 247, 0.18)),
+		}
+	})
+	return settingsTokensVal
+}
+
+// SettingsGroupBg returns the soft adaptive tonal fill for Meso grouped settings cards.
+func SettingsGroupBg(_ Palette) s.Color {
+	return MesoSettingsTokens().GroupBg
+}
+
+// GroupedSection renders a Meso-style grouped settings card with an optional
+// header title and bottom caption on a calm borderless tonal surface.
+func GroupedSection(pal Palette, key, title, footer string, fn func()) {
+	col := ui.Column().Style(s.Width(s.Fill), s.Gap(5))
+	if key != "" {
+		col.Key(key)
+	}
+	col.Children(func() {
+		if title != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 4)).Children(func() {
+				ui.Text(title).Style(
+					s.FontSize(12.5),
+					s.FontWeight(WeightSemibold),
+					s.TextColor(pal.Text),
+					s.SingleLine(true),
+				)
+			})
+		}
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Padding(2, 16),
+			s.Radius(13),
+			s.Background(SettingsGroupBg(pal)),
+		).Children(fn)
+		if footer != "" {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(2, 4, 4, 4)).Children(func() {
+				ui.Text(footer).Style(
+					s.FontSize(11.5),
+					s.TextColor(pal.TextMuted),
+				)
+			})
+		}
+	})
+}
+
+// InsetSettingRow renders a row inside a Meso GroupedSection with an optional
+// hairline divider above it.
+func InsetSettingRow(pal Palette, dividerAbove bool, title, description string, control func()) {
+	if dividerAbove {
+		ui.Box().Style(
+			s.Width(s.Fill),
+			s.Height(1),
+			s.Background(pal.BorderSubtle),
+			s.NoShrink(true),
+		)
+	}
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Padding(8, 0),
+		s.Gap(16),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+	).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(13), s.FontWeight(WeightMedium), s.TextColor(pal.Text))
+			if description != "" {
+				ui.Text(description).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted))
+			}
+		})
+		if control != nil {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(control)
+		}
+	})
+}
+
+// AppIconTile renders a macOS-style tinted rounded icon badge used in KPI strips and hero cards.
+func AppIconTile(icon *ui.SVG, bg, fg s.Color, size float32) {
+	if size <= 0 {
+		size = 26
+	}
+	rad := size * 0.27
+	iconSize := size * 0.52
+	ui.Box().Style(
+		s.Width(size),
+		s.Height(size),
+		s.Radius(rad),
+		s.Background(bg),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.NoShrink(true),
+	).Children(func() {
+		if icon != nil {
+			ui.Icon(icon).Style(s.FontSize(iconSize), s.TextColor(fg))
+		}
+	})
+}
+
+// ImmersiveTextField renders a calm borderless tonal single-line input for Settings cards.
+func ImmersiveTextField(pal Palette, key string, value *ui.Signal[string], placeholder string) *ui.TextInputElement {
+	in := ui.TextInputBase(value).Placeholder(placeholder)
+	in.Key(key).Style(
+		s.PlaceholderColor(pal.TextMuted),
+		s.Padding(7, 10),
+		s.Radius(8),
+		s.Background(MesoSettingsTokens().ControlBg),
+		s.FontSize(12.5),
+		s.TextColor(pal.Text),
+		s.Width(s.Fill),
+		s.Hover(s.Background(pal.SurfaceActive)),
+		s.Focused(s.Background(pal.SurfaceActive)),
+		HoverTransition,
+	)
+	return in
 }
 
 // SettingRow renders the two-column Arc Settings row: title + muted description

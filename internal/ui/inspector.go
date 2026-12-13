@@ -45,22 +45,26 @@ func (a *App) OpenPluginInspector(pluginID, panelID string) {
 	}
 	for _, p := range a.inspectorPanels() {
 		if p.ID == panelID && (pluginID == "" || p.PluginID == pluginID) {
-			a.pluginUI.activeInspectorKey = inspectorPanelKey(p.PluginID, p.ID)
-			a.ShowDiff = true
 			a.closePRPanel()
+			a.openRightPanelPlugin(p.PluginID, p.ID)
 			if pane := a.focusedPane(); pane != nil && pane.ActiveTab == len(pane.Tabs)-1 && len(pane.Tabs) > 1 {
 				pane.tabScroll().ScrollTo(1e9, 0)
 			}
-			a.markScreen()
-			a.markTabs()
-			a.markDiff()
 			return
 		}
 	}
 }
 
 func (a *App) renderInspectorPanelTabs(pal components.Palette) {
-	panels := a.inspectorPanels()
+	allPanels := a.inspectorPanels()
+	panels := make([]sdui.InspectorPanelDeclaration, 0, len(allPanels))
+	for _, p := range allPanels {
+		if (p.PluginID == fileExplorerPluginID && p.ID == fileExplorerPanelID) ||
+			(p.PluginID == deviceMirrorPluginID && p.ID == deviceMirrorPanelID) {
+			continue
+		}
+		panels = append(panels, p)
+	}
 	if len(panels) == 0 {
 		return
 	}
@@ -97,16 +101,14 @@ func (a *App) renderInspectorPanelTabs(pal components.Palette) {
 		}
 
 		renderPill("changes", a.t("diff.changes"), a.pluginUI.activeInspectorKey == "", func() {
-			a.pluginUI.activeInspectorKey = ""
-			a.markDiff()
+			a.openRightPanelDiff()
 		})
 		for _, panel := range panels {
 			p := panel
 			pkey := inspectorPanelKey(p.PluginID, p.ID)
 			label := p.Title.Resolve(a.lang(), p.ID)
 			renderPill(pkey, label, a.pluginUI.activeInspectorKey == pkey, func() {
-				a.pluginUI.activeInspectorKey = pkey
-				a.markDiff()
+				a.openRightPanelPlugin(p.PluginID, p.ID)
 			})
 		}
 	})
@@ -118,6 +120,11 @@ func (a *App) renderPluginInspectorBody(pal components.Palette, panel *sdui.Insp
 	}
 	ctxID := a.ActiveThreadID
 	scopeKey := "inspector:" + panel.PluginID + ":" + panel.ID + ":" + ctxID
+	if panel.PluginID == fileExplorerPluginID && panel.ID == fileExplorerPanelID {
+		scopeKey += ":" + a.activeWorkspaceRoot()
+	} else if panel.PluginID == deviceMirrorPluginID && panel.ID == deviceMirrorPanelID {
+		scopeKey = "inspector:" + panel.PluginID + ":" + panel.ID
+	}
 	viewID := "inspector:" + panel.ID
 
 	vs := a.ensurePluginViewLoaded(scopeKey, panel.PluginID, viewID, func(ctx context.Context) (*sdui.UIResponse, error) {

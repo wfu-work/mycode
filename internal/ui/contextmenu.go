@@ -1,6 +1,7 @@
 package mycodeui
 
 import (
+	"path/filepath"
 	"strings"
 
 	"mycode/internal/agent"
@@ -91,6 +92,7 @@ func (a *App) renderTabContextMenu(pal components.Palette) {
 	a.renderHandoffDialog(pal)
 	a.renderCommitModal(pal)
 	a.renderNewWorktreeModal(pal)
+	a.renderCreateProjectModal(pal)
 	a.renderFolderImportModal(pal)
 	a.renderMobileQRModal(pal)
 }
@@ -1287,6 +1289,186 @@ func (a *App) renderLangPickerPopover(pal components.Palette) {
 						})
 					}
 				})
+			})
+		})
+	})
+}
+
+func (a *App) renderCreateProjectModal(pal components.Palette) {
+	components.Modal(pal, a.sig.createProjectOpen, 448, "", func() {
+		// Header row: title on left, subtle close button on right.
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+			ui.Text(a.t("createProject.title")).Style(
+				s.FontSize(15),
+				s.FontWeight(components.WeightSemibold),
+				s.LetterSpacing(components.TrackingHeading),
+				s.TextColor(pal.Text),
+			)
+			closeBtn := ui.ButtonBase().Key("create-project-close").
+				Label("Close create project modal").
+				Style(
+					s.Width(26),
+					s.Height(26),
+					s.Radius(6),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+					s.NoShrink(true),
+					s.Hover(s.Background(pal.SurfaceHover)),
+					components.PressScale(0.92),
+					components.HoverTransition,
+				).OnClick(func() {
+				a.closeCreateProjectModal()
+			})
+			closeBtn.Children(func() {
+				ui.Icon(icons.closeX).Style(s.FontSize(14.5), s.TextColor(pal.IconMuted))
+			})
+		})
+
+		// Field 1: Project name input (kept outside ui.Dynamic so folder selection preserves focus).
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(a.t("createProject.nameLabel")).Style(
+				s.FontSize(12.5),
+				s.FontWeight(components.WeightMedium),
+				s.TextColor(pal.Text),
+			)
+			nameInput := components.TextField(pal, "create-project-name", a.sig.createProjectName, a.t("createProject.namePlaceholder"))
+			nameInput.OnSubmit(func() {
+				a.confirmCreateProject()
+			}).AutoFocus()
+			nameInput.Style(s.BorderWidth(1.5), s.Focused(s.BorderColor(pal.Link)))
+		})
+
+		// Field 2: Source folder picker card + Footer actions.
+		ui.Dynamic(func() {
+			a.sig.overlayRev.Get()
+			a.sig.locale.Get()
+			state := a.CreateProject
+			hasFolder := strings.TrimSpace(state.Folder) != ""
+
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+				ui.Text(a.t("createProject.sourceFolderLabel")).Style(
+					s.FontSize(12.5),
+					s.FontWeight(components.WeightMedium),
+					s.TextColor(pal.Text),
+				)
+
+				ui.Box().Key("create-project-folder-box").Style(
+					s.Width(s.Fill),
+					s.Padding(18, 16),
+					s.Radius(10),
+					s.Background(pal.SurfaceMuted.Alpha(0.35)),
+					s.BorderWidth(1),
+					s.BorderColor(pal.Border),
+				).Children(func() {
+					if !hasFolder {
+						ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(8, 0)).Children(func() {
+							addFolderBtn := ui.ButtonBase().Key("create-project-pick-folder").
+								Label(a.t("createProject.addFolder")).
+								Style(
+									s.Height(30),
+									s.Padding(0, 12),
+									s.Radius(7),
+									s.Gap(6),
+									s.Align(s.Center),
+									s.Justify(s.Center),
+									s.Background(pal.Surface),
+									s.BorderWidth(1),
+									s.BorderColor(pal.Border),
+									s.Cursor(s.CursorPointer),
+									s.Hover(s.Background(pal.SurfaceHover), s.BorderColor(pal.BorderStrong)),
+									components.PressScale(0.97),
+									components.HoverTransition,
+								).OnClick(func() {
+								a.pickCreateProjectFolder()
+							})
+							addFolderBtn.Children(func() {
+								ui.Icon(icons.folderPlus).Style(s.FontSize(15), s.TextColor(pal.IconMuted))
+								ui.Text(a.t("createProject.addFolder")).Style(s.FontSize(12.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
+							})
+							ui.Text(a.t("createProject.folderHint")).Style(
+								s.FontSize(12),
+								s.TextColor(pal.TextMuted),
+								s.TextAlign(s.Center),
+							)
+						})
+					} else {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+							ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(10), s.Align(s.Center)).Children(func() {
+								ui.Box().Style(s.Width(28), s.Height(28), s.Radius(7), s.Background(pal.Surface), s.BorderWidth(1), s.BorderColor(pal.BorderSubtle), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+									ui.Icon(icons.folder).Style(s.FontSize(15.5), s.TextColor(pal.IconMuted))
+								})
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+									ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+										folderName := filepath.Base(state.Folder)
+										if state.Info != nil && state.Info.Name != "" {
+											folderName = state.Info.Name
+										}
+										ui.Text(folderName).Style(s.FontSize(12.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
+										if state.Info != nil {
+											switch {
+											case !state.Info.IsGit && len(state.Info.SubRepos) > 0:
+												components.Badge(pal.Surface, pal.TextSecondary, a.tf("sidebar.multiRepoBadge", map[string]any{"count": len(state.Info.SubRepos)}))
+											case !state.Info.IsGit:
+												components.Badge(pal.Surface, pal.TextMuted, a.t("sidebar.folderBadge"))
+											case state.Info.BaseBranch != "":
+												components.Badge(pal.Surface, pal.TextSecondary, state.Info.BaseBranch)
+											}
+										}
+									})
+									ui.Text(state.Folder).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.TextColor(pal.TextMuted), s.SingleLine(true))
+								})
+							})
+							ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+								components.SecondaryButton(pal, a.t("createProject.changeFolder"), nil).
+									Key("create-project-change-folder").
+									OnClick(func() {
+										a.pickCreateProjectFolder()
+									})
+								clearBtn := ui.ButtonBase().Key("create-project-clear-folder").
+									Label("Clear source folder").
+									Style(
+										s.Width(26),
+										s.Height(26),
+										s.Radius(6),
+										s.Align(s.Center),
+										s.Justify(s.Center),
+										s.Cursor(s.CursorPointer),
+										s.Hover(s.Background(pal.SurfaceHover)),
+										components.PressScale(0.92),
+										components.HoverTransition,
+									).OnClick(func() {
+									a.CreateProject.Folder = ""
+									a.CreateProject.Info = nil
+									a.CreateProject.ErrorMsg = ""
+									a.markOverlays()
+								})
+								clearBtn.Children(func() {
+									ui.Icon(icons.closeX).Style(s.FontSize(13.5), s.TextColor(pal.IconMuted))
+								})
+							})
+						})
+					}
+				})
+
+				if state.ErrorMsg != "" {
+					ui.Text(state.ErrorMsg).Style(s.FontSize(11.5), s.TextColor(pal.Danger))
+				}
+			})
+
+			// Footer actions aligned bottom-right matching the reference layout.
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
+				components.GhostButton(pal, a.t("rename.cancel"), nil, pal.TextSecondary, false).
+					Key("create-project-cancel").
+					OnClick(func() {
+						a.closeCreateProjectModal()
+					})
+				components.PrimaryButton(pal, a.t("createProject.confirm"), nil).
+					Key("create-project-confirm").
+					Disabled(!hasFolder).
+					OnClick(func() {
+						a.confirmCreateProject()
+					})
 			})
 		})
 	})

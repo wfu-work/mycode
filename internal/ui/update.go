@@ -294,69 +294,21 @@ func (a *App) updateProgressPct() int {
 	return pct
 }
 
-// renderSidebarUpdatePill draws a quiet, clickable update pill above the
-// sidebar footer whenever a newer release is available, downloading, or ready.
-func (a *App) renderSidebarUpdatePill(pal components.Palette) {
-	if !a.shouldShowSidebarUpdatePill() {
-		return
-	}
-
-	var label string
+// sidebarAppUpdateLabel returns the localized one-line status text shown in the
+// sidebar's Local Service popover when a newer app release is available or active.
+func (a *App) sidebarAppUpdateLabel() string {
 	switch a.Update.Phase {
 	case UpdateDownloading, UpdateVerifying:
-		label = a.tf("update.sidebarDownloading", map[string]any{"pct": a.updateProgressPct()})
+		return a.tf("update.sidebarDownloading", map[string]any{"pct": a.updateProgressPct()})
 	case UpdateReady:
-		label = a.t("update.sidebarReady")
+		return a.t("update.sidebarReady")
 	default:
 		ver := ""
 		if a.Update.Release != nil {
 			ver = a.Update.Release.Version
 		}
-		label = a.tf("update.sidebarPill", map[string]any{"version": ver})
+		return a.tf("update.sidebarPill", map[string]any{"version": ver})
 	}
-
-	// Outer padded wrapper avoids combining FillWidth() with horizontal Margin().
-	ui.Box().Key("sidebar-update-wrap").Style(s.Width(s.Fill), s.Padding(0, 10, 6, 10), s.NoShrink(true)).Children(func() {
-		btnAttrs := []s.Attr{
-			s.Width(s.Fill),
-			s.Padding(7, 10),
-			s.Radius(10),
-			s.BorderWidth(1),
-			s.Justify(s.SpaceBetween),
-			s.Align(s.Center),
-			s.Gap(8),
-			s.Cursor(s.CursorPointer),
-			components.PressScale(0.98),
-			components.HoverTransition,
-		}
-		if a.Update.Phase == UpdateReady {
-			btnAttrs = append(btnAttrs, s.Background(pal.SuccessBg), s.BorderColor(pal.Success.Alpha(0.35)))
-		} else {
-			btnAttrs = append(btnAttrs, s.Background(pal.Surface), s.BorderColor(pal.Border), s.Hover(s.Background(pal.SurfaceHover), s.BorderColor(pal.BorderStrong)))
-		}
-		btn := ui.ButtonBase().Key("sidebar-update-pill").Label(label).Style(btnAttrs...).OnClick(func() {
-			a.Update.ModalOpen = true
-			a.markOverlays()
-		})
-		btn.Children(func() {
-			ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-				switch a.Update.Phase {
-				case UpdateDownloading, UpdateVerifying:
-					ui.Spinner().Style(s.FontSize(11), s.TextColor(pal.TextSecondary))
-				case UpdateReady:
-					ui.Icon(icons.check).Style(s.FontSize(12), s.TextColor(pal.Success))
-				default:
-					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(components.RadiusPill), s.Background(pal.Success), s.NoShrink(true))
-				}
-				fg := pal.Text
-				if a.Update.Phase == UpdateReady {
-					fg = pal.Success
-				}
-				ui.Text(label).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(fg), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-			})
-			ui.Icon(icons.chevronR).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
-		})
-	})
 }
 
 // renderUpdateModal draws the Software Update modal overlay above either the

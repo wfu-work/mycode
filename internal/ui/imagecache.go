@@ -186,6 +186,12 @@ func (a *App) loadLocalImage(path string, inSidebar bool) *cachedImage {
 	return a.loadImage(path, &a.imageCache, false, inSidebar)
 }
 
+func (a *App) loadLocalLogo(path string) *cachedImage {
+	return a.loadImageWithReader("logo:"+path, &a.imageCache, false, true, func(prevMod time.Time, prevSize int64) imageResult {
+		return readLocalLogoImage(path, prevMod, prevSize)
+	})
+}
+
 func (a *App) loadCachedRemoteImage(rawURL string) *cachedImage {
 	return a.loadRemoteImage(rawURL, false)
 }
@@ -209,14 +215,29 @@ func (a *App) loadLightboxImage(target string, remote bool) *cachedImage {
 
 // A nil cache confines the original to the currently open lightbox.
 func (a *App) loadImage(target string, cache *imageCache, remote, inSidebar bool) *cachedImage {
+	maxSide := imagePreviewSide
+	if cache == nil {
+		maxSide = 0
+	}
+	return a.loadImageWithReader(target, cache, remote, inSidebar, func(previousMod time.Time, previousSize int64) imageResult {
+		if !remote {
+			return readLocalImage(target, maxSide, previousMod, previousSize)
+		}
+		data, err := a.readRemoteImage(target)
+		if err != nil {
+			return imageResult{err: err}
+		}
+		return decodeImage(data, maxSide)
+	})
+}
+
+func (a *App) loadImageWithReader(target string, cache *imageCache, remote, inSidebar bool, reader func(previousMod time.Time, previousSize int64) imageResult) *cachedImage {
 	var entry *cachedImage
 	var key string
-	maxSide := imagePreviewSide
 	if cache != nil {
 		key = imageCacheKey(target)
 		entry = cache.get(key)
 	} else {
-		maxSide = 0
 		if a.lightboxImage == nil {
 			a.lightboxImage = &cachedImage{}
 		}
@@ -236,14 +257,7 @@ func (a *App) loadImage(target string, cache *imageCache, remote, inSidebar bool
 		previousMod, previousSize = entry.modTime, entry.size
 	}
 	load := func() imageResult {
-		if !remote {
-			return readLocalImage(target, maxSide, previousMod, previousSize)
-		}
-		data, err := a.readRemoteImage(target)
-		if err != nil {
-			return imageResult{err: err}
-		}
-		return decodeImage(data, maxSide)
+		return reader(previousMod, previousSize)
 	}
 	apply := func(result imageResult) {
 		if cache == nil && a.lightboxImage != entry || cache != nil && cache.entries[key] != entry {

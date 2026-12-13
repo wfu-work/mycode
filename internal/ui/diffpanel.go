@@ -14,20 +14,18 @@ import (
 
 func diffPath(file *DiffFile) string { return file.Path }
 
-func (a *App) renderDiffPanel(pal components.Palette) {
-	c := ui.Current()
-	bar := c.TitleBar()
-
+func (a *App) renderDiffPanelBody(pal components.Palette) {
 	ui.Column().Key("diff-drawer").Style(
+		s.Grow(1),
 		s.Width(s.Fill),
-		s.Height(s.Fill),
+		s.MinHeight(0),
 		s.Background(pal.Surface),
-		components.SidePanelRightTransition,
 	).Children(func() {
-		// Header: Changes + stats + Unified/Split segmented control + close button.
-		ui.Row().DragWindow().Style(
-			s.Height(func() s.Length { return s.Px(max(float32(40), bar.Get().Height)) }),
-			s.Padding(func() s.Edges { return s.Pad(0, max(float32(14), bar.Get().Right+10), 0, 14) }),
+		// Compact action subbar: Changes + stats + Refresh + Unified/Split toggle.
+		ui.Row().Style(
+			s.Height(36),
+			s.Width(s.Fill),
+			s.Padding(0, 12),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(pal.BorderSubtle),
 			s.Align(s.Center),
@@ -38,21 +36,14 @@ func (a *App) renderDiffPanel(pal components.Palette) {
 			ui.Dynamic(func() {
 				a.sig.diffRev.Get()
 				a.sig.locale.Get()
-				if panel := a.findInspectorPanelByKey(a.pluginUI.activeInspectorKey); panel != nil {
-					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-						ui.Text(panel.Title.Resolve(a.lang(), panel.ID)).Style(s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
-						components.Badge(pal.SurfaceMuted, pal.TextMuted, panel.PluginID)
-					})
-					return
-				}
 				t := a.activeThread()
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					hasDiffs := a.threadHasGitDiffs(t)
 					title := "diff.changes"
-					if !hasDiffs {
+					if !hasDiffs && a.activePreviewFile() != nil {
 						title = "diff.preview"
 					}
-					ui.Text(a.t(title)).Style(s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
+					ui.Text(a.t(title)).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
 					if hasDiffs {
 						add, del := t.diffStats()
 						ui.Row().Style(s.Gap(4)).Children(func() {
@@ -80,15 +71,6 @@ func (a *App) renderDiffPanel(pal components.Palette) {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Dynamic(func() {
 					a.sig.diffRev.Get()
-					if panel := a.findInspectorPanelByKey(a.pluginUI.activeInspectorKey); panel != nil {
-						scopeKey := "inspector:" + panel.PluginID + ":" + panel.ID + ":" + a.ActiveThreadID
-						components.IconButton(pal, a.t("diff.refresh"), icons.refresh, false).
-							Key("inspector-panel-refresh-" + panel.PluginID + "-" + panel.ID).
-							OnClick(func() {
-								a.reloadPluginView(scopeKey)
-							})
-						return
-					}
 					t := a.activeThread()
 					if a.threadHasGitDiffs(t) && !t.IsDemo {
 						components.IconButton(pal, a.t("diff.refresh"), icons.refresh, false).OnClick(func() {
@@ -99,9 +81,6 @@ func (a *App) renderDiffPanel(pal components.Palette) {
 				ui.Dynamic(func() {
 					a.sig.diffRev.Get()
 					a.sig.diffFileKey.Get()
-					if a.findInspectorPanelByKey(a.pluginUI.activeInspectorKey) != nil {
-						return
-					}
 					t := a.activeThread()
 					cur := a.activeDiffPanelFile()
 					hideLayoutSeg := cur != nil && (a.isShowingMarkdownPreview(t, cur) ||
@@ -109,11 +88,6 @@ func (a *App) renderDiffPanel(pal components.Palette) {
 					if !hideLayoutSeg {
 						components.Segmented(pal, a.sig.diffLayout, false, a.t("diff.unified"), a.t("diff.split"))
 					}
-				})
-				components.IconButton(pal, a.t("diff.closePanel"), icons.closeX, false).OnClick(func() {
-					a.ShowDiff = false
-					a.clearPreviewFile()
-					a.markScreen()
 				})
 			})
 		})

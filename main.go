@@ -222,6 +222,41 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "mcp":
+			if err := remote.RunMCPCLI(os.Args[2:], version); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "threads":
+			if err := remote.RunThreadsCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "run":
+			if err := remote.RunRunCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "say":
+			if err := remote.RunSayCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "devices":
+			if err := remote.RunDevicesCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "peers":
+			if err := remote.RunPeersCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "ask":
+			if err := remote.RunAskCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
 	}
 
@@ -253,6 +288,19 @@ func main() {
 		app.AttachPluginManager(pluginMgr)
 		if err := pluginMgr.Start(context.Background()); err != nil {
 			log.Printf("plugin host start warning: %v", err)
+		}
+		if !safeMode {
+			bundledChanged := false
+			for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror"} {
+				if err := pluginMgr.EnsureBundledPlugin(context.Background(), bundledID); err != nil {
+					log.Printf("bundled %s plugin warning: %v", bundledID, err)
+				} else {
+					bundledChanged = true
+				}
+			}
+			if bundledChanged {
+				app.RefreshPluginUI()
+			}
 		}
 	}
 	if prefsPath, err := config.DefaultPath(); err == nil {

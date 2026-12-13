@@ -36,10 +36,10 @@ func (a *App) resolvePalette() components.Palette {
 	mdTheme.Text = pal.Text
 	mdTheme.Muted = pal.TextMuted
 	mdTheme.Link = pal.Link
-	mdTheme.StrongWeight = components.WeightMedium
+	mdTheme.StrongWeight = components.WeightSemibold
 	mdTheme.LinkWeight = components.WeightMedium
 	for i := range mdTheme.Headings {
-		mdTheme.Headings[i].Weight = components.WeightMedium
+		mdTheme.Headings[i].Weight = components.WeightSemibold
 	}
 	a.MarkdownOpts.Theme = mdTheme
 	if a.MarkdownOpts.LoadImage == nil {
@@ -208,6 +208,24 @@ func (a *App) View() {
 		if a.ShowOnboarding {
 			return
 		}
+		if a.TaskOverview.Open {
+			a.CloseTaskOverview()
+			return
+		}
+		if a.ShowPluginCenter {
+			st := a.ensurePluginCenterState()
+			if a.CommandPalette.Open || a.Update.ModalOpen || st.permModalOpen.Peek() || st.uninstallOpen.Peek() || st.rollbackOpen.Peek() {
+				return
+			}
+			if st.detailModeSig.Peek() != "" {
+				a.closePluginDetail()
+			} else if strings.TrimSpace(st.searchSig.Peek()) != "" {
+				st.searchSig.Set("")
+			} else {
+				a.ClosePluginCenter()
+			}
+			return
+		}
 		if a.ShowSettings {
 			if a.CommandPalette.Open || a.Update.ModalOpen || a.MobileQRModalOpen {
 				return
@@ -236,6 +254,11 @@ func (a *App) View() {
 		} else if a.TabMenu.Open {
 			a.closeTabContextMenu()
 			a.markOverlays()
+		} else if a.RightPanel.AddMenuOpen || a.RightPanel.TabMenuOpen {
+			a.closeRightPanelMenus()
+		} else if a.RightPanel.Visible && a.RightPanel.ShowLauncher && len(a.RightPanel.Tabs) > 0 {
+			a.RightPanel.ShowLauncher = false
+			a.markRightPanel()
 		} else if a.sessionMenu.threadID != "" {
 			a.closeSessionMenu()
 		} else if a.repoMenu.id != "" {
@@ -249,18 +272,24 @@ func (a *App) View() {
 		} else if a.LangPicker.Open {
 			a.LangPicker.Open = false
 			a.markOverlays()
+		} else if a.SidebarSearchOpen || strings.TrimSpace(a.SearchQuery) != "" {
+			a.SidebarSearchOpen = false
+			a.SearchQuery = ""
+			a.Sync()
 		} else if tab := a.activeTab(); tab != nil && tab.edit != nil && !a.CommandPalette.Open {
 			a.finishMessageEdit(tab)
 		}
 	})
 
 	ui.Shortcut(ui.Cmd, ui.KeyB, a.ToggleSidebar)
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyB, a.ToggleRightPanel)
+	ui.Shortcut(ui.Alt|ui.Cmd, ui.KeyT, a.ShowRightPanelLauncher)
 	ui.Shortcut(ui.Cmd, ui.KeyD, a.ToggleDiffPanel)
 	openNewTab := func() {
 		if a.ShowOnboarding || a.ShowSettings {
 			return
 		}
-		a.openBlankTab(a.focusedPane())
+		a.openOrReuseBlankTab(a.focusedPane())
 		a.markTabs()
 	}
 	ui.Shortcut(ui.Cmd, ui.KeyT, openNewTab)
@@ -324,6 +353,12 @@ func (a *App) View() {
 			}
 		})
 	}
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyO, func() {
+		if a.ShowOnboarding || a.ShowSettings {
+			return
+		}
+		a.ToggleTaskOverview()
+	})
 	ui.Shortcut(ui.Ctrl, ui.KeyBackquote, func() {
 		if a.ShowOnboarding || a.ShowSettings {
 			return
@@ -334,7 +369,13 @@ func (a *App) View() {
 		}
 	})
 
-	root := ui.Box().Style(
+	root := ui.Box().Lang(func() string {
+		_ = a.sig.locale.Get()
+		if loc := strings.TrimSpace(c.Locale()); loc != "" {
+			a.lastLocale = i18n.Normalize(loc)
+		}
+		return components.UILangTag(a.lang())
+	}).Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
 		style.Background(pal.Background),
@@ -380,7 +421,7 @@ func (a *App) View() {
 							ui.Split(a.sig.sidebarWidth,
 								func() { a.renderSidebar(activePal) },
 								func() { a.renderMainArea(activePal) },
-							).Gap(0).Reset(defaultSidebarWidth).Style(style.Width(style.Fill), style.Height(style.Fill))
+							).Gap(0).Limits(sidebarSplitLimits).Reset(defaultSidebarWidth).DrawOver(nil).Style(style.Width(style.Fill), style.Height(style.Fill))
 						},
 					)
 				}
@@ -389,6 +430,9 @@ func (a *App) View() {
 			// Floating overlays, popovers, and modals stay outside the main workspace
 			// layout tree and mount/unmount independently via their own signals.
 			a.renderTabContextMenu(activePal)
+			a.renderRightPanelAddMenu(activePal)
+			a.renderRightPanelTabMenu(activePal)
+			a.renderTaskOverviewPopover(activePal)
 			a.renderRepoMenu(activePal)
 			a.renderSessionMenu(activePal)
 			a.renderModelPickerPopover(activePal)
@@ -495,17 +539,29 @@ func (a *App) renderToastViewport(pal components.Palette) {
 }
 
 func (a *App) renderMainArea(pal components.Palette) {
-	ui.Show(func() bool { return a.sig.showDiff.Get() },
+	ui.Show(func() bool { return a.sig.showPluginCenter.Get() },
 		func() {
-			ui.SplitPercent(a.sig.diffChatPct,
-				func() { a.renderChatPanes(pal) },
-				func() {
-					ui.Show(a.sig.showPR.Get, func() { a.renderPRPanel(pal) }, func() { a.renderDiffPanel(pal) })
-				},
-			).Reset(62).Style(style.Width(style.Fill), style.Height(style.Fill))
+			a.renderPluginCenterPage(pal)
 		},
 		func() {
-			a.renderChatPanes(pal)
+			ui.Show(func() bool { return a.sig.rightPanelVisible.Get() },
+				func() {
+					ui.Show(func() bool { return a.sig.rightPanelExpanded.Get() },
+						func() {
+							a.renderRightPanel(pal)
+						},
+						func() {
+							ui.SplitPercent(a.sig.diffChatPct,
+								func() { a.renderChatPanes(pal) },
+								func() { a.renderRightPanel(pal) },
+							).Reset(62).Style(style.Width(style.Fill), style.Height(style.Fill))
+						},
+					)
+				},
+				func() {
+					a.renderChatPanes(pal)
+				},
+			)
 		},
 	)
 }
@@ -602,29 +658,17 @@ func (a *App) navForward() {
 }
 
 func (a *App) toggleTerminalTrayForTab(tab *ChatTab) {
-	tab.ShowTray = !tab.ShowTray
-	if !tab.ShowTray || tab.ThreadID == "" {
+	if tab == nil {
 		return
 	}
-	t := a.threadByID(tab.ThreadID)
-	if t == nil || a.isRemovingWorktree(t) || t.Term != nil || a.openTerminal == nil {
+	active := a.activeRightPanelTab()
+	if a.RightPanel.Visible && !a.isRightPanelLauncherVisible() && active != nil && active.Kind == RightPanelTerminal {
+		a.ToggleRightPanel()
+		a.syncActiveTabShowTray()
 		return
 	}
-	var termEnv []string
-	if a.HookServer != nil {
-		termEnv = append(termEnv,
-			"MYCODE_HOOK_URL="+a.HookServer.ThreadURL(t.ID),
-			"MYCODE_THREAD_ID="+t.ID,
-		)
-	}
-	term, err := a.openTerminal(a.effectiveWorkDir(t), termEnv)
-	if err != nil {
-		t.TermErr = err.Error()
-		a.toast(a.tf("toast.termFallback", map[string]any{"err": err.Error()}))
-		return
-	}
-	t.Term = term
-	t.TermErr = ""
+	a.OpenRightPanel(RightPanelTerminal)
+	a.syncActiveTabShowTray()
 }
 
 func (a *App) addQuoteRefToTab(tab *ChatTab, ref string) {

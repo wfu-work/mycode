@@ -18,7 +18,7 @@ func TestBlankModelPickerColumns(t *testing.T) {
 	app.EnabledAgents = map[Provider]bool{ProviderClaude: true, ProviderCodex: true, ProviderAntigravity: true, ProviderOpenCode: true}
 	app.Sync()
 	tester.Frame()
-	for _, label := range []string{"新建", "Claude ▾", "Antigravity ›"} {
+	for _, label := range []string{"新对话", "Claude ▾", "Antigravity ›"} {
 		if err := tester.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -559,7 +559,7 @@ func TestBlankSpeed(t *testing.T) {
 	app, tester := newHeadlessApp(false, "en")
 	defer app.Close()
 	app.ProviderModels[ProviderClaude] = []agent.ModelChoice{{Label: "mock", ServiceTiers: []agent.ServiceTier{{ID: "default"}, {ID: "fast"}}}}
-	for _, label := range []string{"New", "Claude ▾", "Fast"} {
+	for _, label := range []string{"New Chat", "Claude ▾", "Fast"} {
 		if err := tester.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -571,7 +571,7 @@ func TestBlankSpeed(t *testing.T) {
 	if app.activeThread().ServiceTier != "fast" {
 		t.Fatal("speed lost on first prompt")
 	}
-	if err := tester.Click("New"); err != nil || app.activeTab().NewServiceTier != "" {
+	if err := tester.Click("New Chat"); err != nil || app.activeTab().NewServiceTier != "" {
 		t.Fatal("speed leaked to next tab")
 	}
 }
@@ -582,7 +582,7 @@ func TestModelPickersShowDetectedAgents(t *testing.T) {
 		dark                bool
 	}{
 		{name: "new worktree", open: "在 acme/web-console 新建 Worktree", trigger: "Agent Codex"},
-		{name: "blank chat", open: "新建", trigger: "Codex ▾", dark: true},
+		{name: "blank chat", open: "新对话", trigger: "Codex ▾", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mockCLIPath(t, ProviderCodex)

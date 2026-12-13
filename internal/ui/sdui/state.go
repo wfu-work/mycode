@@ -7,15 +7,50 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	contractsdui "mycode/internal/contract/sdui"
 
 	"github.com/egoist/mygo/ui"
 )
 
+// ImageSlot holds a single retained live image signal and pointer gesture state
+// for one NodeImage instance. Replacing Src drops the previous bitmap reference
+// immediately so live frame streams (e.g. device mirroring) never leak memory.
+type ImageSlot struct {
+	Src *ui.Signal[ui.ImageSource]
+	Err *ui.Signal[string]
+
+	mu          sync.Mutex
+	activeKey   string
+	loading     bool
+	pendingKey  string
+	pendingSrc  string
+	natW        float32
+	natH        float32
+	pressed     bool
+	pressX      float32
+	pressY      float32
+	pressTime   time.Time
+}
+
+func newImageSlot() *ImageSlot {
+	return &ImageSlot{
+		Src: ui.NewSignal[ui.ImageSource](nil),
+		Err: ui.NewSignal(""),
+	}
+}
+
+// NaturalSize returns the decoded source image's pixel dimensions (0,0 before load).
+func (slot *ImageSlot) NaturalSize() (float32, float32) {
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	return slot.natW, slot.natH
+}
+
 // ViewState holds retained MyGo 1.0 signals for one mounted plugin SDUI surface
-// so interactive form inputs, switches, segmented controls, and collapsibles keep
-// focus and state across asynchronous refreshes and incremental deltas.
+// so interactive form inputs, switches, segmented controls, images, and collapsibles
+// keep focus and state across asynchronous refreshes and incremental deltas.
 type ViewState struct {
 	ScopeKey string
 	PluginID string
@@ -30,6 +65,7 @@ type ViewState struct {
 	boolFields map[string]*ui.Signal[bool]
 	intFields  map[string]*ui.Signal[int]
 	openFields map[string]*ui.Signal[bool]
+	imgSlots   map[string]*ImageSlot
 }
 
 // NewViewState initializes a retained ViewState bound to a unique ScopeKey.
@@ -45,6 +81,7 @@ func NewViewState(scopeKey, pluginID, viewID string) *ViewState {
 		boolFields: make(map[string]*ui.Signal[bool]),
 		intFields:  make(map[string]*ui.Signal[int]),
 		openFields: make(map[string]*ui.Signal[bool]),
+		imgSlots:   make(map[string]*ImageSlot),
 	}
 }
 
@@ -61,6 +98,22 @@ func (s *ViewState) ensureMapsLocked() {
 	if s.openFields == nil {
 		s.openFields = make(map[string]*ui.Signal[bool])
 	}
+	if s.imgSlots == nil {
+		s.imgSlots = make(map[string]*ImageSlot)
+	}
+}
+
+// ImageSlot returns or creates the retained ImageSlot for nodeKey.
+func (s *ViewState) ImageSlot(nodeKey string) *ImageSlot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureMapsLocked()
+	if slot, ok := s.imgSlots[nodeKey]; ok {
+		return slot
+	}
+	slot := newImageSlot()
+	s.imgSlots[nodeKey] = slot
+	return slot
 }
 
 // StringSignal returns or creates the retained string signal for bindKey.
@@ -169,6 +222,30 @@ func (s *ViewState) ApplyResponse(resp *contractsdui.UIResponse) error {
 		s.Root.Set(cur)
 		s.LastErr.Set("")
 	}
+	return nil
+}
+
+// ApplyDelta applies a single unsolicited incremental NodeDelta (e.g. from a
+// sidecar ui_delta push) onto the retained Root signal.
+func (s *ViewState) ApplyDelta(delta contractsdui.NodeDelta) error {
+	if s == nil {
+		return nil
+	}
+	cur := s.Root.Peek()
+	if cur == nil {
+		return nil
+	}
+	next, err := ApplyDelta(cur, delta)
+	if err != nil {
+		return err
+	}
+	if next != nil {
+		if err := contractsdui.ValidateTree(next); err != nil {
+			return err
+		}
+	}
+	s.Root.Set(next)
+	s.LastErr.Set("")
 	return nil
 }
 

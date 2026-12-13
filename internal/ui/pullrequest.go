@@ -176,7 +176,7 @@ func (a *App) openPRPanel(th *Thread, raw string) {
 	a.selectThread(th.ID)
 	a.clearPreviewFile()
 	a.prs.panel = &prPanel{threadID: th.ID, url: raw}
-	a.ShowDiff = true
+	a.openRightPanelPR(th, raw)
 	if entry := a.prs.entries[raw]; entry == nil || (entry.err == nil && entry.pr.State == "OPEN") {
 		a.refreshPR(raw)
 	}

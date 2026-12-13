@@ -30,7 +30,7 @@ func Modal(pal Palette, open *ui.Signal[bool], width float32, title string, body
 				if title != "" {
 					ui.Text(title).Style(
 						s.FontSize(15),
-						s.FontWeight(WeightMedium),
+						s.FontWeight(WeightSemibold),
 						s.LetterSpacing(TrackingHeading),
 						s.TextColor(pal.Text),
 					)

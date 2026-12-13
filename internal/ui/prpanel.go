@@ -84,9 +84,8 @@ func (a *App) renderPRStatus(pal components.Palette, prefix string, t *Thread, p
 	})
 }
 
-func (a *App) renderPRPanel(pal components.Palette) {
-	bar := ui.Current().TitleBar()
-	ui.Column().Key("pr-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Surface), components.SidePanelRightTransition).Children(func() {
+func (a *App) renderPRPanelBody(pal components.Palette) {
+	ui.Column().Key("pr-panel").Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Background(pal.Surface)).Children(func() {
 		ui.Dynamic(func() {
 			a.sig.diffRev.Get()
 			p := a.prs.panel
@@ -99,10 +98,10 @@ func (a *App) renderPRPanel(pal components.Palette) {
 			}
 			slug, num, _ := git.ParseGitHubPR(p.url)
 			entry := a.prs.entries[p.url]
-			ui.Row().DragWindow().Style(s.Height(func() s.Length { return s.Px(max(float32(40), bar.Get().Height)) }),
-				s.Padding(func() s.Edges { return s.Pad(0, max(float32(12), bar.Get().Right+8), 0, 14) }), s.Gap(4), s.Align(s.Center), s.NoShrink(true),
+			ui.Row().Style(s.Height(36), s.Width(s.Fill),
+				s.Padding(0, 12), s.Gap(6), s.Align(s.Center), s.NoShrink(true),
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.BorderSubtle)).Children(func() {
-				ui.Icon(icons.github).Style(s.FontSize(15), s.TextColor(pal.Text))
+				ui.Icon(icons.github).Style(s.FontSize(14), s.TextColor(pal.Text))
 				ui.Text(slug).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				components.GhostButton(pal, "#"+num, icons.external, pal.Link, false).Key("pr-open").OnClick(func() { a.openExternalURL(p.url) })
 				if entry != nil && entry.cancel != nil {
@@ -110,7 +109,6 @@ func (a *App) renderPRPanel(pal components.Palette) {
 				} else {
 					components.IconButton(pal, a.t("pr.refresh"), icons.refresh, false).Key("pr-refresh").OnClick(func() { a.refreshPR(p.url); a.markDiff() })
 				}
-				components.IconButton(pal, a.t("pr.close"), icons.closeX, false).Key("pr-close").OnClick(func() { a.ShowDiff = false; a.clearPreviewFile(); a.markDiff() })
 			})
 			if entry == nil || entry.err != nil || entry.pr.State == "" {
 				key := "pr.loading"

@@ -37,6 +37,11 @@ func buildClaudeArgs(req RunRequest) []string {
 		}
 	}
 	args = appendClaudeSettings(args, req.ServiceTier, "")
+	if req.SessionMCP != nil && req.SessionMCP.Enabled {
+		if mcpArgs, err := BuildClaudeMCPArgs(*req.SessionMCP); err == nil {
+			args = append(args, mcpArgs...)
+		}
+	}
 	mode := NormalizePermissionMode(ProviderClaude, req.Mode)
 	args = append(args, "--permission-mode", string(mode))
 	args = append(args, "--", req.Prompt)
@@ -73,6 +78,11 @@ func buildClaudeStreamArgs(req RunRequest) []string {
 		}
 	}
 	args = appendClaudeSettings(args, req.ServiceTier, "")
+	if req.SessionMCP != nil && req.SessionMCP.Enabled {
+		if mcpArgs, err := BuildClaudeMCPArgs(*req.SessionMCP); err == nil {
+			args = append(args, mcpArgs...)
+		}
+	}
 	mode := NormalizePermissionMode(ProviderClaude, req.Mode)
 	args = append(args, "--permission-mode", string(mode))
 	return args

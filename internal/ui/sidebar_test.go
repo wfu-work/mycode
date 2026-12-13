@@ -2,13 +2,17 @@ package mycodeui
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/components"
 	"mycode/internal/config"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -95,8 +99,9 @@ func TestSidebarScopedDisclosure(t *testing.T) {
 				savePNG(t, filepath.Join(dir, "mycode-sidebar-projects-collapsed-"+tc.name+".png"), tester.Image())
 			}
 
-			click(app.t("sidebar.searchPlaceholder"))
-			tester.Type("synthetic feature")
+			app.SearchQuery = "synthetic feature"
+			app.Sync()
+			tester.Frame()
 			checkVisible(true, "Synthetic feature session")
 			if _, ok := tester.Find(expandProjects); ok {
 				t.Error("project disclosure should be hidden while search forces matched groups open")
@@ -125,6 +130,7 @@ func TestSidebarRestoresCollapseStateAcrossRestarts(t *testing.T) {
 			prefs.ThemeMode = tc.theme
 			prefs.Repos = []config.SavedRepo{{ID: "repo-1", Name: "mock-project", Path: t.TempDir()}}
 			prefs.Threads = []config.SavedThread{
+				{ID: "th-0", Title: "Pinned chat", Workspace: "quick", Pinned: true},
 				{ID: "th-1", Title: "Active chat", Workspace: "quick"},
 				{ID: "th-2", RepoID: "repo-1", Title: "Nested session", Branch: "feat/alpha", WorktreePath: t.TempDir()},
 				{ID: "th-3", RepoID: "repo-1", Title: "Main session", Workspace: "main", Branch: "main", WorktreePath: prefs.Repos[0].Path},
@@ -618,5 +624,766 @@ func TestSidebarWorktreeAndRepoRowFullHitArea(t *testing.T) {
 	}
 	if !app.NewWorktree.Open {
 		t.Fatalf("expected New Worktree modal open after clicking '+' button")
+	}
+}
+
+func TestSidebarDividerHiddenAndWidthClamped(t *testing.T) {
+	colorDist := func(a, b color.RGBA) int {
+		abs := func(v int) int {
+			if v < 0 {
+				return -v
+			}
+			return v
+		}
+		return abs(int(a.R)-int(b.R)) + abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
+	}
+
+	for _, tc := range []struct {
+		name      string
+		themeMode int
+		dark      bool
+	}{
+		{"light", 1, false},
+		{"dark", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := NewApp()
+			app.DisableLiveTerminal()
+			app.LocaleOverride = "en"
+			app.ThemeMode = tc.themeMode
+			app.Panes = []*ChatPane{{ID: "pane-1", Tabs: []*ChatTab{{ID: "tab-1"}}}}
+
+			tester := ui.NewTester(app.View, 1200, 760)
+			pal := components.NewPalette(tc.dark)
+			stageRGBA := color.RGBA{R: pal.Stage.R, G: pal.Stage.G, B: pal.Stage.B, A: 255}
+			bgRGBA := color.RGBA{R: pal.Background.R, G: pal.Background.G, B: pal.Background.B, A: 255}
+			accentRGBA := color.RGBA{R: pal.PrimaryBg.R, G: pal.PrimaryBg.G, B: pal.PrimaryBg.B, A: 255}
+
+			findDivider := func() ui.Rect {
+				t.Helper()
+				d, ok := tester.Find("Divider")
+				if !ok {
+					t.Fatal("could not find sidebar Divider")
+				}
+				return d
+			}
+
+			assertNoDividerLine := func(phase string, seamX int) {
+				t.Helper()
+				img := tester.Image()
+				// In the top bar (y=20) both sides share pal.Stage; in the body
+				// (y=220, 420) sidebar is pal.Stage and main area is pal.Background.
+				// Neither band may contain a vertical divider hairline (nor Accent).
+				for _, y := range []int{20, 220, 420} {
+					for x := seamX - 2; x <= seamX+2; x++ {
+						got := img.RGBAAt(x, y)
+						if colorDist(got, accentRGBA) < 24 {
+							t.Fatalf("%s: unexpected divider accent pixel %v at (%d, %d) (accent=%v)", phase, got, x, y, accentRGBA)
+						}
+						if colorDist(got, stageRGBA) > 8 && colorDist(got, bgRGBA) > 8 {
+							t.Fatalf("%s: unexpected seam pixel %v at (%d, %d) (want stage=%v or bg=%v)", phase, got, x, y, stageRGBA, bgRGBA)
+						}
+					}
+				}
+			}
+
+			divider := findDivider()
+			assertNoDividerLine("at rest", int(divider.X))
+
+			// Hovering the resize handle must keep CursorResizeEW without painting a divider line.
+			gripPt := ui.Point{X: divider.X - 1, Y: divider.Center().Y}
+			tester.MoveTo(gripPt)
+			if got := tester.Cursor(); got != style.CursorResizeEW {
+				t.Fatalf("hover cursor = %v, want %v", got, style.CursorResizeEW)
+			}
+			assertNoDividerLine("hovered", int(divider.X))
+
+			// Dragging far left must clamp at minSidebarWidth and paint no divider line.
+			tester.Press(gripPt, 0)
+			tester.MoveTo(ui.Point{X: 20, Y: gripPt.Y})
+			if app.SidebarWidth != minSidebarWidth {
+				t.Fatalf("drag far left width = %.1f, want %.1f", app.SidebarWidth, float32(minSidebarWidth))
+			}
+			divider = findDivider()
+			assertNoDividerLine("dragging at min", int(divider.X))
+			tester.Release(ui.Point{X: 20, Y: gripPt.Y})
+			assertNoDividerLine("after release at min", int(divider.X))
+
+			// Keyboard Left must also stay clamped at minSidebarWidth.
+			tester.Key(0, ui.KeyLeft)
+			if app.SidebarWidth != minSidebarWidth {
+				t.Fatalf("KeyLeft at min width = %.1f, want %.1f", app.SidebarWidth, float32(minSidebarWidth))
+			}
+
+			// Dragging far right must clamp at maxSidebarWidth and paint no divider line.
+			divider = findDivider()
+			tester.Drag(ui.Point{X: divider.X - 1, Y: divider.Center().Y}, ui.Point{X: 1100, Y: divider.Center().Y})
+			if app.SidebarWidth != maxSidebarWidth {
+				t.Fatalf("drag far right width = %.1f, want %.1f", app.SidebarWidth, float32(maxSidebarWidth))
+			}
+			divider = findDivider()
+			assertNoDividerLine("at max", int(divider.X))
+
+			// In a narrower window (760 DIPs at 14/13 zoom -> ~818px; use 820px width
+			// so room in DIPs is ~761 and SecondMin=420 caps sidebar well below 420).
+			tester.Resize(760, 760)
+			tester.Frame()
+			divider = findDivider()
+			tester.Drag(ui.Point{X: divider.X - 1, Y: divider.Center().Y}, ui.Point{X: 700, Y: divider.Center().Y})
+			if app.SidebarWidth < minSidebarWidth || app.SidebarWidth >= maxSidebarWidth {
+				t.Fatalf("narrow window drag right width = %.1f, want strictly between [%.1f, %.1f)", app.SidebarWidth, float32(minSidebarWidth), float32(maxSidebarWidth))
+			}
+
+			// Restore wide window and verify double-click resets to defaultSidebarWidth.
+			tester.Resize(1200, 760)
+			tester.Frame()
+			divider = findDivider()
+			tester.ClickCount(ui.Point{X: divider.X - 1, Y: divider.Center().Y}, 2)
+			tester.Frame()
+			if app.SidebarWidth != defaultSidebarWidth {
+				t.Fatalf("double-click reset width = %.1f, want %.1f", app.SidebarWidth, float32(defaultSidebarWidth))
+			}
+		})
+	}
+
+	// Out-of-bounds initial SidebarWidth values clamp on mount.
+	for _, initial := range []struct {
+		in, want float32
+	}{
+		{0, defaultSidebarWidth},
+		{80, minSidebarWidth},
+		{900, maxSidebarWidth},
+	} {
+		app := NewApp()
+		app.DisableLiveTerminal()
+		app.SidebarWidth = initial.in
+		app.Panes = []*ChatPane{{ID: "pane-1", Tabs: []*ChatTab{{ID: "tab-1"}}}}
+		_ = ui.NewTester(app.View, 1200, 760)
+		if app.SidebarWidth != initial.want {
+			t.Fatalf("initial SidebarWidth %.1f clamped to %.1f, want %.1f", initial.in, app.SidebarWidth, initial.want)
+		}
+	}
+}
+
+func TestSidebarScheme3CalmNavSearchAndLocalService(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		locale    string
+		themeMode int
+	}{
+		{"light-zh", "zh-Hans", 1},
+		{"dark-en", "en", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := NewApp()
+			app.DisableLiveTerminal()
+			app.LocaleOverride = tc.locale
+			app.ThemeMode = tc.themeMode
+			app.Repos = []Repo{{ID: "repo-empty", Name: "GPT", Path: "/tmp/gpt"}}
+			app.Threads = []*Thread{
+				{ID: "q-1", Title: "AI Identity Inquiry", Workspace: WorkspaceQuick, Provider: ProviderAntigravity, ModelID: "gemini-4-neon", Status: StatusReady, IsDemo: true},
+				{ID: "q-2", Title: "Go Escape Analysis", Workspace: WorkspaceQuick, Provider: ProviderClaude, ModelID: "claude-opus", Status: StatusWaiting, IsDemo: true},
+			}
+			app.Panes = []*ChatPane{{ID: "pane-1", Tabs: []*ChatTab{{ID: "tab-1", ThreadID: "q-1"}}}}
+
+			tester := ui.NewTester(app.View, 1200, 760)
+
+			// Status filter bar and waiting pill badge must not appear in Scheme 3.
+			for _, removed := range []string{
+				app.t("sidebar.filterAll"),
+				app.t("sidebar.filterWaiting"),
+				app.t("sidebar.filterRunning"),
+				app.t("sidebar.badgeWaiting"),
+			} {
+				if tester.HasText(removed) {
+					t.Fatalf("unexpected removed status UI %q in sidebar", removed)
+				}
+			}
+
+			// Empty Pinned section is hidden until at least one session is pinned.
+			if _, ok := tester.Find(app.t("sidebar.togglePinnedSection")); ok {
+				t.Fatalf("expected empty Pinned section hidden")
+			}
+
+			// Permanent search input is hidden at rest; clicking the borderless Search icon opens it.
+			if _, ok := tester.Find(app.t("sidebar.searchPlaceholder")); ok {
+				t.Fatalf("search input should stay hidden until Search icon is clicked")
+			}
+			if !tester.HasText(app.t("tab.newChat")) {
+				t.Fatalf("expected calm nav row New Chat, got %q", tester.Texts())
+			}
+			if tester.HasText(app.t("sidebar.addProject")) {
+				t.Fatalf("unexpected removed Add project row %q in sidebar", app.t("sidebar.addProject"))
+			}
+			if _, ok := tester.Find(app.t("sidebar.addRepoTitle")); !ok {
+				t.Fatalf("expected add-project button on Projects section header")
+			}
+			if !tester.HasText(app.t("sidebar.emptySessionsShort")) {
+				t.Fatalf("expected clean empty repo row %q", app.t("sidebar.emptySessionsShort"))
+			}
+
+			if err := tester.Click(app.t("sidebar.searchToggle")); err != nil {
+				t.Fatalf("click search toggle: %v", err)
+			}
+			if !app.CommandPalette.Open {
+				t.Fatalf("expected clicking Search icon to open floating Search / Command panel")
+			}
+			for _, want := range []string{
+				app.t("cmdPalette.groupActions"),
+				app.tf("cmdPalette.newSessionInProject", map[string]any{"name": "GPT"}),
+				app.t("cmdPalette.newSessionOtherProject"),
+				app.t("cmdPalette.newQuickChat"),
+				app.t("cmdPalette.createProject"),
+				app.t("cmdPalette.quotaAndUsage"),
+				app.t("cmdPalette.settingsItem"),
+				app.t("cmdPalette.groupRecentSessions"),
+				app.t("cmdPalette.groupRecentProjects"),
+			} {
+				if !tester.HasText(want) {
+					t.Fatalf("expected search panel entry %q among %q", want, tester.Texts())
+				}
+			}
+			tester.Type("Escape")
+			if !tester.HasText("Go Escape Analysis") {
+				t.Fatalf("search panel should match filtered sessions live, got %q", tester.Texts())
+			}
+			tester.Key(0, ui.KeyEscape)
+			tester.Frame()
+			if app.CommandPalette.Open || app.CommandPalette.Query != "" {
+				t.Fatalf("Escape should close and clear search panel, got open=%v query=%q", app.CommandPalette.Open, app.CommandPalette.Query)
+			}
+
+			// Pinning a session makes the Pinned section appear automatically.
+			app.togglePinThread("q-2")
+			tester.Frame()
+			if _, ok := tester.Find(app.t("sidebar.togglePinnedSection")); !ok {
+				t.Fatalf("expected Pinned section to appear after pinning a session")
+			}
+
+			// Footer shows Local Service trigger; clicking opens popover with Online badge & Hook port row.
+			if err := tester.Click(app.t("sidebar.localService")); err != nil {
+				t.Fatalf("click local service trigger: %v", err)
+			}
+			if !tester.HasText(app.t("sidebar.serviceOnline")) || !tester.HasText(app.t("sidebar.hookPortLabel")) {
+				t.Fatalf("expected Local Service popover details, got %q", tester.Texts())
+			}
+		})
+	}
+}
+
+func TestSidebarMultiRepoWorktreeRowNoOverlap(t *testing.T) {
+	subRepos := make([]string, 35)
+	for i := range subRepos {
+		subRepos[i] = fmt.Sprintf("repo-%02d", i+1)
+	}
+	for _, width := range []float32{defaultSidebarWidth, minSidebarWidth} {
+		t.Run(fmt.Sprintf("w%.0f", width), func(t *testing.T) {
+			app := NewApp()
+			app.DisableLiveTerminal()
+			app.LocaleOverride = "zh-Hans"
+			app.ThemeMode = 1
+			app.SidebarWidth = width
+			app.Repos = []Repo{{
+				ID:       "repo-gpt",
+				Name:     "GPT",
+				Path:     "/tmp/GPT",
+				NonGit:   true,
+				SubRepos: subRepos,
+				IsDemo:   true,
+			}}
+			app.Threads = []*Thread{{
+				ID:           "th-gpt",
+				RepoID:       "repo-gpt",
+				Title:        "Antigravity",
+				WorktreePath: "/tmp/GPT",
+				Workspace:    WorkspaceMainRepo,
+				Provider:     ProviderAntigravity,
+				ModelID:      "gemini-4-neon",
+				Status:       StatusReady,
+				IsDemo:       true,
+				Files:        []*DiffFile{{Path: "bulk.go", Added: 244695, Deleted: 232905}},
+			}}
+			app.Panes = []*ChatPane{{ID: "pane-1", Tabs: []*ChatTab{{ID: "tab-1", ThreadID: "th-gpt"}}}}
+
+			tester := ui.NewTester(app.View, 1200, 760)
+			labelText := app.tf("sidebar.multiRepoBadge", map[string]any{"count": 35})
+			lblRect, ok := tester.Find(labelText)
+			if !ok {
+				t.Fatalf("missing multi-repo label %q", labelText)
+			}
+			addRect, ok := tester.Find("+245k")
+			if !ok {
+				t.Fatalf("missing compact added diff '+245k' among %q", tester.Texts())
+			}
+			delRect, ok := tester.Find("-233k")
+			if !ok {
+				t.Fatalf("missing compact deleted diff '-233k' among %q", tester.Texts())
+			}
+			if lblRect.X+lblRect.W > addRect.X {
+				t.Fatalf("worktree label %q (%+v) overlaps added diff '+245k' (%+v)", labelText, lblRect, addRect)
+			}
+			if addRect.X+addRect.W > delRect.X {
+				t.Fatalf("added diff '+245k' (%+v) overlaps deleted diff '-233k' (%+v)", addRect, delRect)
+			}
+		})
+	}
+}
+
+func TestSidebarProjectSortAndHeaderActions(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		locale    string
+		themeMode int
+	}{
+		{"light-zh", "zh-Hans", 1},
+		{"dark-en", "en", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "preferences.json")
+			now := time.Now().Truncate(time.Second)
+			repoZ := t.TempDir()
+			repoA := t.TempDir()
+			repoM := t.TempDir()
+
+			prefs := config.DefaultPreferences()
+			prefs.Onboarded = true
+			prefs.Locale = tc.locale
+			prefs.ThemeMode = tc.themeMode
+			prefs.Repos = []config.SavedRepo{
+				{ID: "repo-z", Name: "Zebra", Path: repoZ},
+				{ID: "repo-a", Name: "Alpha", Path: repoA},
+				{ID: "repo-m", Name: "Middle", Path: repoM},
+			}
+			prefs.Threads = []config.SavedThread{
+				{ID: "th-z", RepoID: "repo-z", Title: "Zebra task", Workspace: "main", Branch: "main", WorktreePath: repoZ, LastActiveUnix: now.Add(-10 * time.Minute).Unix()},
+				{ID: "th-m", RepoID: "repo-m", Title: "Middle task", Workspace: "main", Branch: "main", WorktreePath: repoM, LastActiveUnix: now.Unix()},
+			}
+
+			app := NewApp()
+			app.DisableLiveTerminal()
+			app.ApplyPreferences(path, prefs)
+			defer app.Close()
+			tester := ui.NewTester(app.View, 1200, 760)
+
+			// Verify sort and add-project icons sit side by side on the Projects header row.
+			sortRect, okSort := tester.Find(app.t("sidebar.sortProjects"))
+			addRect, okAdd := tester.Find(app.t("sidebar.addRepoTitle"))
+			if !okSort || !okAdd || sortRect.X+sortRect.W > addRect.X || sortRect.Center().Y < addRect.Y || sortRect.Center().Y > addRect.Y+addRect.H {
+				t.Fatalf("expected sort button before add-project button on Projects header, got sort=%+v add=%+v", sortRect, addRect)
+			}
+
+			assertOrder := func(phase, first, second, third string) {
+				t.Helper()
+				r1, ok1 := tester.Find(first)
+				r2, ok2 := tester.Find(second)
+				r3, ok3 := tester.Find(third)
+				if !ok1 || !ok2 || !ok3 {
+					t.Fatalf("%s: missing repo rows (%v, %v, %v)", phase, ok1, ok2, ok3)
+				}
+				if !(r1.Y < r2.Y && r2.Y < r3.Y) {
+					t.Fatalf("%s: expected order %s < %s < %s, got Y=(%.1f, %.1f, %.1f)", phase, first, second, third, r1.Y, r2.Y, r3.Y)
+				}
+			}
+
+			// Default: Added order (Zebra, Alpha, Middle).
+			assertOrder("added", "Zebra", "Alpha", "Middle")
+
+			// Switch to Name sort (Alpha, Middle, Zebra).
+			if err := tester.Click(app.t("sidebar.sortProjects")); err != nil {
+				t.Fatalf("open sort popover: %v", err)
+			}
+			if err := tester.Click(app.t("sidebar.sortName")); err != nil {
+				t.Fatalf("pick name sort: %v", err)
+			}
+			if app.ProjectSort != ProjectSortName {
+				t.Fatalf("expected ProjectSort=%q, got %q", ProjectSortName, app.ProjectSort)
+			}
+			assertOrder("name", "Alpha", "Middle", "Zebra")
+
+			// Switch to Recent activity sort (Middle, Zebra, Alpha).
+			if err := tester.Click(app.t("sidebar.sortProjects")); err != nil {
+				t.Fatalf("reopen sort popover: %v", err)
+			}
+			if err := tester.Click(app.t("sidebar.sortRecent")); err != nil {
+				t.Fatalf("pick recent sort: %v", err)
+			}
+			if app.ProjectSort != ProjectSortRecent {
+				t.Fatalf("expected ProjectSort=%q, got %q", ProjectSortRecent, app.ProjectSort)
+			}
+			assertOrder("recent", "Middle", "Zebra", "Alpha")
+
+			// Switch back to Added order (Zebra, Alpha, Middle).
+			if err := tester.Click(app.t("sidebar.sortProjects")); err != nil {
+				t.Fatalf("reopen sort popover for added: %v", err)
+			}
+			if err := tester.Click(app.t("sidebar.sortAdded")); err != nil {
+				t.Fatalf("pick added sort: %v", err)
+			}
+			if app.ProjectSort != ProjectSortAdded {
+				t.Fatalf("expected ProjectSort=%q, got %q", ProjectSortAdded, app.ProjectSort)
+			}
+			assertOrder("restored-added", "Zebra", "Alpha", "Middle")
+
+			// Persistence round-trip for ProjectSort.
+			if err := tester.Click(app.t("sidebar.sortProjects")); err != nil {
+				t.Fatalf("open sort popover before restart: %v", err)
+			}
+			if err := tester.Click(app.t("sidebar.sortRecent")); err != nil {
+				t.Fatalf("pick recent sort before restart: %v", err)
+			}
+			app.Close()
+			saved, err := config.Load(path)
+			if err != nil {
+				t.Fatalf("reload prefs: %v", err)
+			}
+			if saved.Sidebar.ProjectSort != ProjectSortRecent {
+				t.Fatalf("expected persisted ProjectSort=%q, got %q", ProjectSortRecent, saved.Sidebar.ProjectSort)
+			}
+			app2 := NewApp()
+			app2.DisableLiveTerminal()
+			app2.ApplyPreferences(path, saved)
+			defer app2.Close()
+			tester = ui.NewTester(app2.View, 1200, 760)
+			assertOrder("persisted-recent", "Middle", "Zebra", "Alpha")
+		})
+	}
+}
+
+func TestSidebarCreateProjectModalFlow(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		locale    string
+		themeMode int
+	}{
+		{"dark-zh", "zh-Hans", 2},
+		{"light-en", "en", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpBase := t.TempDir()
+			if resolved, err := filepath.EvalSymlinks(tmpBase); err == nil {
+				tmpBase = resolved
+			}
+			gitDir := filepath.Join(tmpBase, "demo-service")
+			initSynthGitRepo(t, gitDir, "main")
+			plainDir := filepath.Join(tmpBase, "notes-dir")
+			if err := os.MkdirAll(plainDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			prefsPath := filepath.Join(t.TempDir(), "mycode", "preferences.json")
+			app := NewApp()
+			app.DisableLiveTerminal()
+			app.PrefsPath = prefsPath
+			app.LocaleOverride = tc.locale
+			app.ThemeMode = tc.themeMode
+			app.clearDemoData()
+			defer app.Close()
+
+			pickedDir := gitDir
+			app.pickFolderFunc = func() (string, error) { return pickedDir, nil }
+
+			tester := ui.NewTester(app.View, 1200, 760)
+
+			// 1. Click folderPlus on Projects section header -> opens Create Project modal.
+			if err := tester.Click(app.t("sidebar.addRepoTitle")); err != nil {
+				t.Fatalf("click add project icon: %v", err)
+			}
+			if !app.CreateProject.Open {
+				t.Fatalf("expected CreateProject modal open")
+			}
+			for _, want := range []string{
+				app.t("createProject.title"),
+				app.t("createProject.nameLabel"),
+				app.t("createProject.sourceFolderLabel"),
+				app.t("createProject.addFolder"),
+				app.t("createProject.folderHint"),
+			} {
+				if !tester.HasText(want) {
+					t.Fatalf("missing modal text %q among %q", want, tester.Texts())
+				}
+			}
+
+			// Confirm button is disabled until a source folder is selected.
+			app.confirmCreateProject()
+			if !app.CreateProject.Open || len(app.Repos) != 0 {
+				t.Fatalf("expected create blocked without source folder")
+			}
+
+			// 2. Pick a Git repository folder -> auto-fills project name and enables confirm.
+			if err := tester.Click(app.t("createProject.addFolder")); err != nil {
+				t.Fatalf("click Add folder button: %v", err)
+			}
+			if app.CreateProject.Folder != gitDir || app.CreateProject.Name != "demo-service" {
+				t.Fatalf("expected auto-filled folder/name, got folder=%q name=%q", app.CreateProject.Folder, app.CreateProject.Name)
+			}
+			if !tester.HasText(app.t("createProject.changeFolder")) {
+				t.Fatalf("expected Change folder button after picking folder")
+			}
+			if err := tester.Click(app.t("createProject.confirm")); err != nil {
+				t.Fatalf("click confirm create project: %v", err)
+			}
+			if app.CreateProject.Open {
+				t.Fatalf("expected CreateProject modal closed after confirm")
+			}
+			if len(app.Repos) != 1 || app.Repos[0].Name != "demo-service" || app.Repos[0].Path != gitDir {
+				t.Fatalf("unexpected created repo: %+v", app.Repos)
+			}
+
+			// 3. Open again, enter custom project name before picking a plain folder -> preserves custom name.
+			pickedDir = plainDir
+			if err := tester.Click(app.t("sidebar.addRepoTitle")); err != nil {
+				t.Fatalf("reopen create project modal: %v", err)
+			}
+			tester.Type("Custom Workspace")
+			if err := tester.Click(app.t("createProject.addFolder")); err != nil {
+				t.Fatalf("pick plain folder: %v", err)
+			}
+			if app.CreateProject.Name != "Custom Workspace" {
+				t.Fatalf("expected custom name preserved, got %q", app.CreateProject.Name)
+			}
+			if err := tester.Click(app.t("createProject.confirm")); err != nil {
+				t.Fatalf("confirm custom project: %v", err)
+			}
+			if len(app.Repos) != 2 || app.Repos[0].Name != "Custom Workspace" || !app.Repos[0].NonGit || app.Repos[0].Path != plainDir {
+				t.Fatalf("unexpected custom project repo: %+v", app.Repos)
+			}
+
+			// 4. Open again and cancel closes cleanly.
+			if err := tester.Click(app.t("sidebar.addRepoTitle")); err != nil {
+				t.Fatalf("reopen create project modal for cancel: %v", err)
+			}
+			if err := tester.Click(app.t("rename.cancel")); err != nil {
+				t.Fatalf("click cancel: %v", err)
+			}
+			if app.CreateProject.Open {
+				t.Fatalf("expected modal closed after Cancel")
+			}
+		})
+	}
+}
+
+func TestSidebarSearchPanelSubmodesAndActions(t *testing.T) {
+	app := NewApp()
+	app.DisableLiveTerminal()
+	app.LocaleOverride = "zh-Hans"
+	app.ThemeMode = 2
+	app.Repos = []Repo{
+		{ID: "repo-gpt", Name: "GPT", Path: "/Users/dev/Documents/GPT", NonGit: true, IsDemo: true},
+		{ID: "repo-api", Name: "api-server", Path: "/Users/dev/Documents/api-server", BaseBranch: "main", Branches: []string{"main"}, IsDemo: true},
+	}
+	app.Threads = []*Thread{
+		{
+			ID:           "th-1",
+			RepoID:       "repo-gpt",
+			Title:        "你是谁?",
+			WorktreePath: "/Users/dev/Documents/GPT",
+			Workspace:    WorkspaceMainRepo,
+			Provider:     ProviderAntigravity,
+			Status:       StatusReady,
+			LastActiveAt: time.Now().Add(-1 * time.Hour),
+			IsDemo:       true,
+		},
+	}
+	app.Panes = []*ChatPane{{ID: "pane-1", Tabs: []*ChatTab{{ID: "tab-1", ThreadID: "th-1"}}}}
+	defer app.Close()
+
+	tester := ui.NewTester(app.View, 1200, 760)
+
+	// 1. Open Search panel from sidebar icon -> displays relative time and project path.
+	if err := tester.Click(app.t("sidebar.searchToggle")); err != nil {
+		t.Fatalf("click search icon: %v", err)
+	}
+	if !tester.HasText("1 小时") || !tester.HasText("/Users/dev/Documents/GPT") {
+		t.Fatalf("expected recent session time and project path in search panel, got %q", tester.Texts())
+	}
+
+	// 2. Click "在其他项目新建会话…" -> enters PickProject sub-mode; Esc returns to main actions.
+	if err := tester.Click(app.t("cmdPalette.newSessionOtherProject")); err != nil {
+		t.Fatalf("click other project action: %v", err)
+	}
+	if !app.CommandPalette.Open || !app.CommandPalette.PickProject {
+		t.Fatalf("expected PickProject sub-mode active")
+	}
+	if !tester.HasText(app.t("cmdPalette.pickProjectTitle")) || !tester.HasText("api-server") {
+		t.Fatalf("expected project picker list, got %q", tester.Texts())
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if !app.CommandPalette.Open || app.CommandPalette.PickProject {
+		t.Fatalf("expected first Esc to return from PickProject sub-mode to main panel")
+	}
+
+	// 3. Click "新建项目" -> closes search panel and opens Create Project modal.
+	if err := tester.Click(app.t("cmdPalette.createProject")); err != nil {
+		t.Fatalf("click create project action: %v", err)
+	}
+	if app.CommandPalette.Open || !app.CreateProject.Open {
+		t.Fatalf("expected search panel closed and CreateProject modal open (palette=%v create=%v)", app.CommandPalette.Open, app.CreateProject.Open)
+	}
+	app.closeCreateProjectModal()
+	tester.Frame()
+
+	// 4. Click "额度与用量…" -> opens Quota popover.
+	if err := tester.Click(app.t("sidebar.searchToggle")); err != nil {
+		t.Fatalf("reopen search panel: %v", err)
+	}
+	if err := tester.Click(app.t("cmdPalette.quotaAndUsage")); err != nil {
+		t.Fatalf("click quota action: %v", err)
+	}
+	if app.CommandPalette.Open || !app.sig.quotaPopoverOpen.Peek() {
+		t.Fatalf("expected quota popover opened from search panel")
+	}
+}
+
+func TestSidebarProjectFilterSearchAndFlatDisplay(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		locale    string
+		themeMode int
+	}{
+		{"dark-zh", "zh-Hans", 2},
+		{"light-en", "en", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "preferences.json")
+			now := time.Now().Truncate(time.Second)
+			repoGPT := t.TempDir()
+			repoAlpha := t.TempDir()
+			repoMiddle := t.TempDir()
+
+			prefs := config.DefaultPreferences()
+			prefs.Onboarded = true
+			prefs.Locale = tc.locale
+			prefs.ThemeMode = tc.themeMode
+			prefs.Repos = []config.SavedRepo{
+				{ID: "repo-gpt", Name: "GPT", Path: repoGPT},
+				{ID: "repo-alpha", Name: "Alpha", Path: repoAlpha},
+				{ID: "repo-mid", Name: "Middle", Path: repoMiddle},
+			}
+			prefs.Threads = []config.SavedThread{
+				{ID: "th-old", RepoID: "repo-gpt", Title: "Old GPT task", Workspace: "main", Branch: "main", WorktreePath: repoGPT, LastActiveUnix: now.Add(-20 * time.Minute).Unix()},
+				{ID: "th-new", RepoID: "repo-mid", Title: "Newest Middle task", Workspace: "main", Branch: "main", WorktreePath: repoMiddle, LastActiveUnix: now.Unix()},
+				{ID: "th-mid", RepoID: "repo-alpha", Title: "Alpha task", Workspace: "main", Branch: "main", WorktreePath: repoAlpha, LastActiveUnix: now.Add(-5 * time.Minute).Unix()},
+			}
+
+			app := NewApp()
+			app.DisableLiveTerminal()
+			app.ApplyPreferences(path, prefs)
+			defer app.Close()
+			tester := ui.NewTester(app.View, 1200, 760)
+
+			// 1. Open filter popover and verify all sections match the design.
+			if err := tester.Click(app.t("sidebar.sortProjects")); err != nil {
+				t.Fatalf("open project filter popover: %v", err)
+			}
+			tester.Advance(220 * time.Millisecond)
+			for _, want := range []string{
+				app.t("sidebar.allProjects"),
+				app.t("sidebar.displayMode"),
+				app.t("sidebar.displayGrouped"),
+				app.t("sidebar.displayFlat"),
+				app.t("sidebar.sortProjects"),
+				app.t("sidebar.sortAdded"),
+				app.t("sidebar.sortName"),
+				app.t("sidebar.sortRecent"),
+			} {
+				if !tester.HasText(want) {
+					t.Fatalf("expected popover text %q in %v", want, tester.Texts())
+				}
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "project-filter-popover-"+tc.name+".png"), tester.Image())
+			}
+
+			// 2. Live search inside the popover narrows the project list.
+			app.sig.projectFilterSearch.Set("mid")
+			tester.Frame()
+			if err := tester.Click("Middle"); err != nil {
+				t.Fatalf("select filtered project Middle: %v", err)
+			}
+			if app.ProjectFilterID != "repo-mid" {
+				t.Fatalf("expected ProjectFilterID=repo-mid, got %q", app.ProjectFilterID)
+			}
+			if _, ok := tester.Find("Alpha"); ok {
+				t.Fatalf("expected Alpha to be hidden while filtered to Middle")
+			}
+			if _, ok := tester.Find("Alpha task"); ok {
+				t.Fatalf("expected Alpha task to be hidden while filtered to Middle")
+			}
+			if _, ok := tester.Find("Middle"); !ok {
+				t.Fatalf("expected filtered project Middle to remain visible")
+			}
+
+			// 3. Reopen popover (search auto-resets), switch back to All Projects, then switch to Flat by time.
+			if err := tester.Click(app.t("sidebar.sortProjects")); err != nil {
+				t.Fatalf("reopen filter popover: %v", err)
+			}
+			if got := app.sig.projectFilterSearch.Peek(); got != "" {
+				t.Fatalf("expected search input cleared on reopen, got %q", got)
+			}
+			if err := tester.Click(app.t("sidebar.allProjects")); err != nil {
+				t.Fatalf("click All projects: %v", err)
+			}
+			if app.ProjectFilterID != "" {
+				t.Fatalf("expected ProjectFilterID cleared, got %q", app.ProjectFilterID)
+			}
+
+			if err := tester.Click(app.t("sidebar.sortProjects")); err != nil {
+				t.Fatalf("reopen filter popover for flat display: %v", err)
+			}
+			if err := tester.Click(app.t("sidebar.displayFlat")); err != nil {
+				t.Fatalf("select flat display mode: %v", err)
+			}
+			if app.ProjectDisplay != ProjectDisplayFlat {
+				t.Fatalf("expected ProjectDisplay=%q, got %q", ProjectDisplayFlat, app.ProjectDisplay)
+			}
+			tester.Advance(280 * time.Millisecond)
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "project-filter-flat-"+tc.name+".png"), tester.Image())
+			}
+
+			// Verify chronological newest-first order: Newest Middle task -> Alpha task -> Old GPT task.
+			r1, ok1 := tester.Find("Newest Middle task")
+			r2, ok2 := tester.Find("Alpha task")
+			r3, ok3 := tester.Find("Old GPT task")
+			if !ok1 || !ok2 || !ok3 || !(r1.Y < r2.Y && r2.Y < r3.Y) {
+				t.Fatalf("expected chronological flat order (Newest < Alpha < Old), got ok=(%v,%v,%v) Y=(%.1f,%.1f,%.1f)", ok1, ok2, ok3, r1.Y, r2.Y, r3.Y)
+			}
+
+			// 4. Filter to repo-gpt while in Flat mode + verify persistence across restart.
+			if err := tester.Click(app.t("sidebar.sortProjects")); err != nil {
+				t.Fatalf("reopen popover for single-repo flat filter: %v", err)
+			}
+			app.sig.projectFilterSearch.Set("gpt")
+			tester.Frame()
+			if err := tester.Click("GPT"); err != nil {
+				t.Fatalf("pick GPT in flat mode: %v", err)
+			}
+			if _, ok := tester.Find("Newest Middle task"); ok {
+				t.Fatalf("expected non-GPT thread hidden in flat mode when filtered to GPT")
+			}
+			if _, ok := tester.Find("Old GPT task"); !ok {
+				t.Fatalf("expected GPT thread visible in flat mode when filtered to GPT")
+			}
+
+			app.Close()
+			saved, err := config.Load(path)
+			if err != nil {
+				t.Fatalf("reload prefs: %v", err)
+			}
+			if saved.Sidebar.ProjectDisplay != ProjectDisplayFlat || saved.Sidebar.ProjectFilterID != "repo-gpt" {
+				t.Fatalf("expected persisted display=flat filter=repo-gpt, got display=%q filter=%q", saved.Sidebar.ProjectDisplay, saved.Sidebar.ProjectFilterID)
+			}
+
+			// 5. Removing the filtered repo automatically resets ProjectFilterID.
+			app2 := NewApp()
+			app2.DisableLiveTerminal()
+			app2.ApplyPreferences(path, saved)
+			defer app2.Close()
+			app2.removeRepo("repo-gpt")
+			if app2.ProjectFilterID != "" {
+				t.Fatalf("expected removing filtered repo to reset ProjectFilterID, got %q", app2.ProjectFilterID)
+			}
+		})
 	}
 }

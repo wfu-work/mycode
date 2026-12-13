@@ -243,6 +243,11 @@ func (s *Server) Notify(method string, params any) error {
 	return s.writeMsg(RPCMessage{JSONRPC: "2.0", Method: method, Params: raw})
 }
 
+// NotifyUIDelta pushes an incremental Arc SDUI NodeDelta to the host UI.
+func (s *Server) NotifyUIDelta(delta sdui.NodeDelta) error {
+	return s.Notify("ui_delta", delta)
+}
+
 // EmitStreamFrame sends one correlated streaming frame notification to MyCode.
 func (s *Server) EmitStreamFrame(method, streamID string, payload any) error {
 	if method == "" {
@@ -659,8 +664,18 @@ type RepoSummary struct {
 
 // WorkspaceSnapshot mirrors MyCode's plugin.WorkspaceSnapshot JSON ABI.
 type WorkspaceSnapshot struct {
-	ActiveThreadID string        `json:"active_thread_id,omitempty"`
-	Repos          []RepoSummary `json:"repos,omitempty"`
+	ActiveThreadID     string            `json:"active_thread_id,omitempty"`
+	ActiveWorktreePath string            `json:"active_worktree_path,omitempty"`
+	ActiveChangedFiles map[string]string `json:"active_changed_files,omitempty"`
+	Repos              []RepoSummary     `json:"repos,omitempty"`
+}
+
+// WorkspaceDirEntry mirrors MyCode's plugin.WorkspaceDirEntry JSON ABI.
+type WorkspaceDirEntry struct {
+	Name    string `json:"name"`
+	RelPath string `json:"rel_path"`
+	IsDir   bool   `json:"is_dir"`
+	Size    int64  `json:"size,omitempty"`
 }
 
 // WorkspaceInfo queries registered workspace repositories (requires workspace.read).
@@ -670,6 +685,21 @@ func (c *HostClient) WorkspaceInfo(ctx context.Context) (*WorkspaceSnapshot, err
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ListWorkspaceDir lists immediate entries inside a registered repo/worktree dir (requires workspace.read).
+func (c *HostClient) ListWorkspaceDir(ctx context.Context, root, relDir string) ([]WorkspaceDirEntry, error) {
+	var resp struct {
+		Entries []WorkspaceDirEntry `json:"entries"`
+	}
+	req := map[string]any{
+		"root":    root,
+		"rel_dir": relDir,
+	}
+	if err := c.Call(ctx, "host.workspace.list_dir", req, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Entries, nil
 }
 
 // ReadWorkspaceFile reads a relative file inside a registered repo/worktree root (requires workspace.read).

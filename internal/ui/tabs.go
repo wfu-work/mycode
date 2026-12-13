@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"slices"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
@@ -308,6 +309,16 @@ type NewWorktreeModalState struct {
 	ModelSearch    string
 }
 
+// CreateProjectModalState holds the "Create Project" dialog state where the
+// user optionally names a project and picks a local source folder.
+type CreateProjectModalState struct {
+	Open     bool
+	Name     string
+	Folder   string
+	Info     *git.RepoInfo
+	ErrorMsg string
+}
+
 // FolderImportModalState holds the dialog shown when the user picks a non-Git
 // folder that contains one or more child Git repositories, letting them either
 // open the parent folder as a single multi-repo workspace or batch-import
@@ -422,11 +433,15 @@ func (p *ChatPane) threadTabIndex(threadID string) int {
 // openThreadInPane focuses an existing tab for threadID in pane, or replaces
 // an untouched blank tab, or appends a new tab.
 func (a *App) openThreadInPane(p *ChatPane, threadID string) {
+	a.ShowPluginCenter = false
 	a.FocusedPane = a.paneIndex(p)
 	a.ActiveThreadID = threadID
 	a.ActiveFileIdx = 0
 	a.recordNav(threadID)
-	a.setThreadUnread(a.threadByID(threadID), false)
+	if th := a.threadByID(threadID); th != nil {
+		th.LastActiveAt = time.Now()
+		a.setThreadUnread(th, false)
+	}
 
 	if i := p.threadTabIndex(threadID); i >= 0 {
 		p.ActiveTab = i
@@ -487,12 +502,39 @@ func (a *App) openBlankTabInMode(p *ChatPane, mode NewSessionMode) *ChatTab {
 
 // openBlankTab appends and activates a fresh "New Chat" tab inside pane.
 func (a *App) openBlankTab(p *ChatPane) *ChatTab {
+	a.ShowPluginCenter = false
 	a.FocusedPane = a.paneIndex(p)
 	tab := a.newBlankTab()
 	p.Tabs = append(p.Tabs, tab)
 	p.ActiveTab = len(p.Tabs) - 1
+	a.markScreen()
+	a.markSidebar()
 	a.markTabs()
 	return tab
+}
+
+// openOrReuseBlankTab focuses an existing untouched "New Chat" tab in pane when
+// present, or creates a fresh one — preventing repeated "+ New Chat" clicks from
+// piling up duplicate empty sessions.
+func (a *App) openOrReuseBlankTab(p *ChatPane) *ChatTab {
+	a.ShowPluginCenter = false
+	a.FocusedPane = a.paneIndex(p)
+	if cur := p.currentTab(); cur != nil && cur.ThreadID == "" && !cur.isPluginTab() && cur.NewPrompt == "" && cur.CustomTitle == "" {
+		a.markScreen()
+		a.markSidebar()
+		a.markTabs()
+		return cur
+	}
+	for i, t := range p.Tabs {
+		if t != nil && t.ThreadID == "" && !t.isPluginTab() && t.NewPrompt == "" && t.CustomTitle == "" {
+			p.ActiveTab = i
+			a.markScreen()
+			a.markSidebar()
+			a.markTabs()
+			return t
+		}
+	}
+	return a.openBlankTab(p)
 }
 
 // closeTab removes tabIdx from pane. Closing the last tab of a split pane

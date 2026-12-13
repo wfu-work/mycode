@@ -30,6 +30,7 @@ type Palette struct {
 	Text          s.Color
 	TextSecondary s.Color
 	TextMuted     s.Color
+	IconMuted     s.Color
 	Link          s.Color
 	Unread        s.Color
 
@@ -88,24 +89,47 @@ func ComposeFontStack(primary, fallback string) string {
 	return p + ", " + fallback
 }
 
-// Structural design tokens shared across all components.
-//
-// CoreText font smoothing renders Inter ~0.5–1 weight step thicker than CSS
-// antialiased text on the web. Mapping Arc UI's strict two-weight hierarchy
-// (web 400 Regular / 500 Medium, never 600 Semibold or 700 Bold) to
-// WeightRegular (300) and WeightMedium (400) keeps native desktop typography
-// calm, crisp, and visually aligned with uiarc.dev.
+// UILangTag returns the BCP-47 language tag passed to MyGo's text engine so
+// pure "system-ui" always resolves the right CJK + Latin optical cascade
+// (e.g. SF Pro + genuine .PingFangSC 400/500/600 on macOS).
+func UILangTag(lang string) string {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "zh-hant", "zh-tw", "zh-hk":
+		return "zh-Hant"
+	case "zh", "zh-hans", "zh-cn", "zh-sg":
+		return "zh-Hans"
+	case "ja", "ja-jp":
+		return "ja"
+	case "ko", "ko-kr":
+		return "ko"
+	case "de", "de-de":
+		return "de"
+	case "es", "es-es":
+		return "es"
+	case "fr", "fr-fr":
+		return "fr"
+	default:
+		return "en"
+	}
+}
+
+// Structural design tokens aligned with Apple macOS HIG / mytoken Meso optical
+// typography for SF Pro + PingFang SC. Weights are strictly limited to
+// 400 / 500 / 600 (never 700), paired with pure "system-ui" and explicit
+// BCP-47 Lang tags so CoreText resolves genuine Regular, Medium, and Semibold
+// CJK + Latin faces without falling back to Hiragino Sans GB.
 const (
 	RadiusControl   float32  = 10
 	RadiusPanel     float32  = 16
 	RadiusSurface   float32  = 20
 	RadiusPill      float32  = 999
-	WeightRegular   s.Weight = s.Light
-	WeightMedium    s.Weight = s.Regular
-	TrackingBody    float32  = -0.10
-	TrackingHeading float32  = -0.25
+	WeightRegular   s.Weight = s.Regular
+	WeightMedium    s.Weight = s.Medium
+	WeightSemibold  s.Weight = s.Semibold
+	TrackingBody    float32  = 0
+	TrackingHeading float32  = -0.15
 	TabularNums              = "tnum"
-	UIFont                   = "Inter, Hiragino Sans GB, PingFang SC, system-ui, sans-serif"
+	UIFont                   = "system-ui"
 	MonoFont                 = "SF Mono, Menlo, Monaco, Consolas, monospace"
 
 	// BaseFontSize is the 100% zoom body size used to convert absolute
@@ -119,7 +143,7 @@ func NewPalette(dark bool) Palette {
 		bg := s.Oklch(0.19, 0, 0)
 		surface := s.Oklch(0.215, 0, 0)
 		muted := s.Oklch(0.255, 0, 0)
-		fg := s.Oklch(0.935, 0, 0)
+		fg := s.Hex("#F2F2F5")
 		succ := s.Oklch(0.79, 0.14, 162)
 		warn := s.Oklch(0.83, 0.12, 78)
 		errC := s.Oklch(0.71, 0.155, 8)
@@ -135,8 +159,9 @@ func NewPalette(dark bool) Palette {
 			BorderSubtle:   fg.Alpha(0.045),
 			BorderStrong:   fg.Alpha(0.19),
 			Text:           fg,
-			TextSecondary:  s.Oklch(0.77, 0, 0),
-			TextMuted:      s.Oklch(0.64, 0, 0),
+			TextSecondary:  s.Hex("#AEAEB2"),
+			TextMuted:      s.Hex("#86868D"),
+			IconMuted:      s.Hex("#8E8E93"),
 			Link:           s.Oklch(0.76, 0.09, 250),
 			Unread:         s.Hex("#75B8FF"),
 			PrimaryBg:      s.Oklch(0.93, 0, 0),
@@ -161,7 +186,7 @@ func NewPalette(dark bool) Palette {
 	}
 
 	bg := s.Oklch(1.0, 0, 0)
-	fg := s.Oklch(0.19, 0, 0)
+	fg := s.Hex("#1D1D1F")
 	succ := s.Oklch(0.50, 0.12, 162)
 	warn := s.Oklch(0.55, 0.12, 68)
 	errC := s.Oklch(0.53, 0.18, 10)
@@ -177,8 +202,9 @@ func NewPalette(dark bool) Palette {
 		BorderSubtle:   fg.Alpha(0.045),
 		BorderStrong:   fg.Alpha(0.17),
 		Text:           fg,
-		TextSecondary:  s.Oklch(0.46, 0, 0),
-		TextMuted:      s.Oklch(0.56, 0, 0),
+		TextSecondary:  s.Hex("#5E5E63"),
+		TextMuted:      s.Hex("#8E8E93"),
+		IconMuted:      s.Hex("#6E6E73"),
 		Link:           s.Oklch(0.49, 0.11, 255),
 		Unread:         s.Hex("#005FCC"),
 		PrimaryBg:      s.Oklch(0.22, 0, 0),
@@ -227,6 +253,7 @@ func AdaptivePalette() Palette {
 			Text:           s.LightDark(l.Text, d.Text),
 			TextSecondary:  s.LightDark(l.TextSecondary, d.TextSecondary),
 			TextMuted:      s.LightDark(l.TextMuted, d.TextMuted),
+			IconMuted:      s.LightDark(l.IconMuted, d.IconMuted),
 			Link:           s.LightDark(l.Link, d.Link),
 			Unread:         s.LightDark(l.Unread, d.Unread),
 			PrimaryBg:      s.LightDark(l.PrimaryBg, d.PrimaryBg),

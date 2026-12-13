@@ -410,6 +410,126 @@ func (a *App) threadMultiSubRepos(th *Thread) (bool, []string) {
 	return false, nil
 }
 
+// openCreateProjectModal opens the "Create Project" dialog where the user can
+// set a project name and pick a local source folder before creating it.
+func (a *App) openCreateProjectModal() {
+	a.closeTabContextMenu()
+	a.closeModelPicker()
+	a.SimplePicker.Open = false
+	if a.sig.projectSortOpen != nil {
+		a.sig.projectSortOpen.Set(false)
+	}
+	a.CreateProject = CreateProjectModalState{Open: true}
+	if a.sig.createProjectName != nil {
+		a.sig.createProjectName.Set("")
+	}
+	if a.sig.createProjectOpen != nil {
+		a.sig.createProjectOpen.Set(true)
+	}
+	a.markOverlays()
+}
+
+func (a *App) closeCreateProjectModal() {
+	a.CreateProject = CreateProjectModalState{}
+	if a.sig.createProjectName != nil {
+		a.sig.createProjectName.Set("")
+	}
+	if a.sig.createProjectOpen != nil {
+		a.sig.createProjectOpen.Set(false)
+	}
+	a.markOverlays()
+}
+
+func (a *App) applyCreateProjectFolder(info git.RepoInfo, err error) {
+	if err != nil {
+		a.CreateProject.ErrorMsg = addLocalRepoErrorToast(a.currentLocaleTag(), err)
+		a.markOverlays()
+		return
+	}
+	infoCopy := info
+	a.CreateProject.Folder = info.Root
+	a.CreateProject.Info = &infoCopy
+	a.CreateProject.ErrorMsg = ""
+	curName := a.CreateProject.Name
+	if a.sig.createProjectName != nil {
+		curName = a.sig.createProjectName.Peek()
+	}
+	if strings.TrimSpace(curName) == "" {
+		a.CreateProject.Name = info.Name
+		if a.sig.createProjectName != nil {
+			a.sig.createProjectName.Set(info.Name)
+		}
+	}
+	a.markOverlays()
+}
+
+func (a *App) pickCreateProjectFolder() {
+	if a.pickFolderFunc != nil {
+		dir, err := a.pickFolderFunc()
+		if err != nil {
+			a.CreateProject.ErrorMsg = addLocalRepoErrorToast(a.currentLocaleTag(), err)
+			a.markOverlays()
+			return
+		}
+		if strings.TrimSpace(dir) == "" {
+			return
+		}
+		info, inspectErr := git.InspectWorkspace(context.Background(), dir)
+		a.applyCreateProjectFolder(info, inspectErr)
+		return
+	}
+	if a.Win == nil {
+		return
+	}
+	title := a.t("sidebar.addRepoTitle")
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:    a.Win,
+			Title:     title,
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		dir := paths[0]
+		info, inspectErr := git.InspectWorkspace(context.Background(), dir)
+		a.runOnUI(func() {
+			if !a.CreateProject.Open {
+				return
+			}
+			a.applyCreateProjectFolder(info, inspectErr)
+		})
+	}()
+}
+
+func (a *App) confirmCreateProject() {
+	if !a.CreateProject.Open || strings.TrimSpace(a.CreateProject.Folder) == "" {
+		return
+	}
+	var info git.RepoInfo
+	if a.CreateProject.Info != nil {
+		info = *a.CreateProject.Info
+	} else {
+		inspected, err := git.InspectWorkspace(context.Background(), a.CreateProject.Folder)
+		if err != nil {
+			a.CreateProject.ErrorMsg = addLocalRepoErrorToast(a.currentLocaleTag(), err)
+			a.markOverlays()
+			return
+		}
+		info = inspected
+	}
+	name := a.CreateProject.Name
+	if a.sig.createProjectName != nil {
+		name = a.sig.createProjectName.Peek()
+	}
+	if custom := strings.TrimSpace(name); custom != "" {
+		info.Name = custom
+	}
+	a.closeCreateProjectModal()
+	a.handlePickedDirectory(info)
+	a.Sync()
+}
+
 // addLocalRepoDialog opens the native OS folder picker and registers a local
 // Git repository, a plain non-Git directory, or prompts to open/import when
 // the selected folder contains child Git repositories.

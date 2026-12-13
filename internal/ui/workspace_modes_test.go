@@ -58,8 +58,8 @@ func TestBlankCanvasFourModesSwitchAndLaunch(t *testing.T) {
 	app, tester := newHeadlessApp(false, "zh-Hans")
 
 	// Open a fresh New Chat tab and capture the 4-mode switcher canvas.
-	if err := tester.Click("新建"); err != nil {
-		t.Fatalf("click 新建: %v", err)
+	if err := tester.Click("新对话"); err != nil {
+		t.Fatalf("click 新对话: %v", err)
 	}
 	if app.activeTab().NewSessionMode != NewSessionWorktree {
 		t.Fatalf("expected default NewSessionWorktree, got %v", app.activeTab().NewSessionMode)
@@ -96,8 +96,8 @@ func TestBlankCanvasFourModesSwitchAndLaunch(t *testing.T) {
 	}
 
 	// 2. Switch to Main Directory mode and launch directly in the main repo checkout.
-	if err := tester.Click("新建"); err != nil {
-		t.Fatalf("click 新建 for main dir: %v", err)
+	if err := tester.Click("新对话"); err != nil {
+		t.Fatalf("click 新对话 for main dir: %v", err)
 	}
 	if err := tester.Click("主目录"); err != nil {
 		t.Fatalf("click 主目录: %v", err)
@@ -135,8 +135,8 @@ func TestBlankCanvasFourModesSwitchAndLaunch(t *testing.T) {
 	}
 
 	// 3. Switch to Quick Chat mode and launch a lightweight session with no repo/worktree.
-	if err := tester.Click("新建"); err != nil {
-		t.Fatalf("click 新建 for quick chat: %v", err)
+	if err := tester.Click("新对话"); err != nil {
+		t.Fatalf("click 新对话 for quick chat: %v", err)
 	}
 	if err := tester.Click("轻量对话"); err != nil {
 		t.Fatalf("click 轻量对话: %v", err)
@@ -396,7 +396,10 @@ func TestSidebarThreeGroupsPinnedProjectsAndChats(t *testing.T) {
 			app, tester := newHeadlessApp(tc.dark, tc.locale)
 			tester.Frame()
 
-			for _, title := range []string{tc.secPinned, tc.secProjects, tc.secChats} {
+			if _, ok := tester.Find(tc.togglePinned); ok {
+				t.Fatalf("expected empty Pinned section %q hidden before any session is pinned", tc.secPinned)
+			}
+			for _, title := range []string{tc.secProjects, tc.secChats} {
 				if !tester.HasText(title) {
 					t.Fatalf("expected sidebar section heading %q", title)
 				}
@@ -510,24 +513,21 @@ func TestSidebarVisualHierarchyPopulatedAndEmptyRepos(t *testing.T) {
 		dark           bool
 		locale         string
 		toggleProjects string
-		emptyWorktrees string
-		emptyChats     string
+		emptySessions  string
 	}{
 		{
 			name:           "dark-zh",
 			dark:           true,
 			locale:         "zh-Hans",
 			toggleProjects: "展开或折叠项目分组",
-			emptyWorktrees: "暂无 Worktree，点右上角「新建」开始",
-			emptyChats:     "暂无对话，点右侧 + 开始",
+			emptySessions:  "暂无会话",
 		},
 		{
 			name:           "light-en",
 			dark:           false,
 			locale:         "en",
 			toggleProjects: "Toggle Projects section",
-			emptyWorktrees: "No worktrees yet. Click New to start.",
-			emptyChats:     "No chats yet. Click + to start.",
+			emptySessions:  "No sessions",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -542,28 +542,36 @@ func TestSidebarVisualHierarchyPopulatedAndEmptyRepos(t *testing.T) {
 			app.markSidebar()
 			tester.Frame()
 
+			countEmpty := func() int {
+				n := 0
+				for _, txt := range tester.Texts() {
+					if txt == tc.emptySessions {
+						n++
+					}
+				}
+				return n
+			}
+
 			if !tester.HasText("acme/empty-service") {
 				t.Fatalf("expected empty repo acme/empty-service rendered")
 			}
-			if !tester.HasText(tc.emptyWorktrees) {
-				t.Fatalf("expected empty repo hint %q rendered", tc.emptyWorktrees)
-			}
-			if !tester.HasText(tc.emptyChats) {
-				t.Fatalf("expected empty chats hint %q rendered", tc.emptyChats)
+			if got := countEmpty(); got < 2 {
+				t.Fatalf("expected empty hints %q under both empty repo and empty chats, got %d", tc.emptySessions, got)
 			}
 			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 				savePNG(t, filepath.Join(dir, "mycode-sidebar-hierarchy-"+tc.name+".png"), tester.Image())
 			}
 
-			// Collapsing the empty repo hides its nested empty-worktree hint.
+			// Collapsing the empty repo hides its nested empty-sessions row.
+			before := countEmpty()
 			if err := tester.Click("acme/empty-service"); err != nil {
 				t.Fatalf("click empty repo to collapse: %v", err)
 			}
 			if !app.RepoCollapsed["repo-empty"] {
 				t.Fatalf("expected repo-empty collapsed")
 			}
-			if tester.HasText(tc.emptyWorktrees) {
-				t.Fatalf("expected empty worktree hint hidden when repo collapsed")
+			if after := countEmpty(); after != before-1 {
+				t.Fatalf("expected empty repo hint hidden when repo collapsed (before=%d after=%d)", before, after)
 			}
 
 			// Collapsing the Projects section hides all nested repositories.

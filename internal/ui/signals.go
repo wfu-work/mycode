@@ -28,6 +28,7 @@ type appSignals struct {
 	tabsRev       *ui.Signal[int]
 	chatRev       *ui.Signal[int]
 	diffRev       *ui.Signal[int]
+	rightPanelRev *ui.Signal[int]
 	overlayRev    *ui.Signal[int]
 	settingsRev   *ui.Signal[int]
 	onboardingRev *ui.Signal[int]
@@ -38,20 +39,27 @@ type appSignals struct {
 	uiFont         *ui.Signal[string]
 	monoFont       *ui.Signal[string]
 	locale         *ui.Signal[string]
-	showOnboarding *ui.Signal[bool]
-	showSettings   *ui.Signal[bool]
-	sidebarHidden  *ui.Signal[bool]
-	showDiff       *ui.Signal[bool]
-	showPR         *ui.Signal[bool]
-	sidebarWidth   *ui.Signal[float32]
+	showOnboarding   *ui.Signal[bool]
+	showSettings     *ui.Signal[bool]
+	showPluginCenter *ui.Signal[bool]
+	sidebarHidden    *ui.Signal[bool]
+	showDiff           *ui.Signal[bool]
+	showPR             *ui.Signal[bool]
+	rightPanelVisible  *ui.Signal[bool]
+	rightPanelExpanded *ui.Signal[bool]
+	sidebarWidth       *ui.Signal[float32]
 	diffChatPct    *ui.Signal[float32]
 	chatLayout     *ui.Signal[*paneLayout]
 	diffFileKey    *ui.Signal[string]
 
 	// Sidebar & diff controls.
-	searchQuery  *ui.Signal[string]
-	statusFilter *ui.Signal[int]
-	diffLayout   *ui.Signal[int]
+	sidebarSearchOpen *ui.Signal[bool]
+	projectSortOpen     *ui.Signal[bool]
+	projectFilterSearch *ui.Signal[string]
+	quotaPopoverOpen  *ui.Signal[bool]
+	searchQuery       *ui.Signal[string]
+	statusFilter      *ui.Signal[int]
+	diffLayout        *ui.Signal[int]
 
 	// Settings controls.
 	settingsSearch    *ui.Signal[string]
@@ -86,12 +94,17 @@ type appSignals struct {
 	newWorktreeBranch       *ui.Signal[string]
 	newWorktreeBranchSearch *ui.Signal[string]
 	newWorktreeModelSearch  *ui.Signal[string]
+	createProjectOpen       *ui.Signal[bool]
+	createProjectName       *ui.Signal[string]
 	folderImportOpen        *ui.Signal[bool]
 	updateModalOpen         *ui.Signal[bool]
 	mobileQRModalOpen       *ui.Signal[bool]
-	tabMenuOpen             *ui.Signal[bool]
-	tabMenuSubmenu          *ui.Signal[bool]
-	modelPickerOpen         *ui.Signal[bool]
+	tabMenuOpen           *ui.Signal[bool]
+	tabMenuSubmenu        *ui.Signal[bool]
+	rightPanelAddMenuOpen *ui.Signal[bool]
+	rightPanelTabMenuOpen *ui.Signal[bool]
+	taskOverviewOpen      *ui.Signal[bool]
+	modelPickerOpen       *ui.Signal[bool]
 	simplePickerOpen        *ui.Signal[bool]
 	langPickerOpen          *ui.Signal[bool]
 	fontPickerOpen          *ui.Signal[bool]
@@ -113,6 +126,7 @@ func (a *App) ensureSignals() {
 	a.sig.tabsRev = ui.NewSignal(0)
 	a.sig.chatRev = ui.NewSignal(0)
 	a.sig.diffRev = ui.NewSignal(0)
+	a.sig.rightPanelRev = ui.NewSignal(0)
 	a.sig.overlayRev = ui.NewSignal(0)
 	a.sig.settingsRev = ui.NewSignal(0)
 	a.sig.onboardingRev = ui.NewSignal(0)
@@ -124,14 +138,23 @@ func (a *App) ensureSignals() {
 	a.sig.locale = ui.NewSignal(a.LocaleOverride)
 	a.sig.showOnboarding = ui.NewSignal(a.ShowOnboarding)
 	a.sig.showSettings = ui.NewSignal(a.ShowSettings)
+	a.sig.showPluginCenter = ui.NewSignal(a.ShowPluginCenter)
 	a.sig.sidebarHidden = ui.NewSignal(a.SidebarHidden)
+	a.syncRightPanelBridge()
 	a.sig.showDiff = ui.NewSignal(a.shouldShowDiffPanel())
 	a.sig.showPR = ui.NewSignal(a.prs.panel != nil)
+	a.sig.rightPanelVisible = ui.NewSignal(a.isRightPanelVisible())
+	a.sig.rightPanelExpanded = ui.NewSignal(a.isRightPanelExpanded())
+	a.SidebarWidth = clampSidebarWidth(a.SidebarWidth)
 	a.sig.sidebarWidth = ui.NewSignal(a.SidebarWidth)
 	a.sig.diffChatPct = ui.NewSignal(a.diffPctFromWidth())
 	a.sig.chatLayout = ui.NewSignal(a.chatLayout)
 	a.sig.diffFileKey = ui.NewSignal(a.activeDiffFileKey())
 
+	a.sig.sidebarSearchOpen = ui.NewSignal(a.SidebarSearchOpen)
+	a.sig.projectSortOpen = ui.NewSignal(false)
+	a.sig.projectFilterSearch = ui.NewSignal("")
+	a.sig.quotaPopoverOpen = ui.NewSignal(false)
 	a.sig.searchQuery = ui.NewSignal(a.SearchQuery)
 	a.sig.statusFilter = ui.NewSignal(a.StatusFilter)
 	a.sig.diffLayout = ui.NewSignal(a.DiffLayout)
@@ -167,11 +190,16 @@ func (a *App) ensureSignals() {
 	a.sig.newWorktreeBranch = ui.NewSignal(a.NewWorktree.BranchName)
 	a.sig.newWorktreeBranchSearch = ui.NewSignal(a.NewWorktree.BranchSearch)
 	a.sig.newWorktreeModelSearch = ui.NewSignal(a.NewWorktree.ModelSearch)
+	a.sig.createProjectOpen = ui.NewSignal(a.CreateProject.Open)
+	a.sig.createProjectName = ui.NewSignal(a.CreateProject.Name)
 	a.sig.folderImportOpen = ui.NewSignal(a.FolderImport.Open)
 	a.sig.updateModalOpen = ui.NewSignal(a.Update.ModalOpen)
 	a.sig.mobileQRModalOpen = ui.NewSignal(a.MobileQRModalOpen)
 	a.sig.tabMenuOpen = ui.NewSignal(a.TabMenu.Open)
 	a.sig.tabMenuSubmenu = ui.NewSignal(a.TabMenu.ShowSplitSubmenu)
+	a.sig.rightPanelAddMenuOpen = ui.NewSignal(a.RightPanel.AddMenuOpen)
+	a.sig.rightPanelTabMenuOpen = ui.NewSignal(a.RightPanel.TabMenuOpen)
+	a.sig.taskOverviewOpen = ui.NewSignal(a.TaskOverview.Open)
 	a.sig.modelPickerOpen = ui.NewSignal(a.ModelPicker.Open)
 	a.sig.simplePickerOpen = ui.NewSignal(a.SimplePicker.Open)
 	a.sig.langPickerOpen = ui.NewSignal(a.LangPicker.Open)
@@ -234,12 +262,31 @@ func (a *App) clearPreviewFile() {
 func (a *App) toggleDiffPanel() {
 	if a.prs.panel != nil {
 		a.closePRPanel()
+		a.openRightPanelDiff()
 		return
 	}
-	a.ShowDiff = !a.ShowDiff
-	if !a.ShowDiff {
+	active := a.activeRightPanelTab()
+	if a.RightPanel.Visible && !a.isRightPanelLauncherVisible() && active != nil && active.Kind == RightPanelDiff {
+		a.ShowDiff = false
 		a.clearPreviewFile()
+		a.CloseRightPanelTab(active.ID)
+		if len(a.RightPanel.Tabs) == 0 {
+			a.RightPanel.Visible = false
+			a.RightPanel.Expanded = false
+			a.RightPanel.ShowLauncher = false
+			a.markRightPanel()
+		}
+		return
 	}
+	if !a.ShowDiff || !a.RightPanel.Visible || a.isRightPanelLauncherVisible() || active == nil || active.Kind != RightPanelDiff {
+		a.ShowDiff = true
+		if a.shouldShowDiffPanel() {
+			a.openRightPanelDiff()
+		}
+		return
+	}
+	a.ShowDiff = false
+	a.clearPreviewFile()
 }
 
 func (a *App) shouldShowDiffPanel() bool {
@@ -485,23 +532,20 @@ func (a *App) syncScalarSignals() {
 	setIfDiff(a.sig.locale, a.LocaleOverride)
 	setIfDiff(a.sig.showOnboarding, a.ShowOnboarding)
 	setIfDiff(a.sig.showSettings, a.ShowSettings)
+	setIfDiff(a.sig.showPluginCenter, a.ShowPluginCenter)
 	setIfDiff(a.sig.sidebarHidden, a.SidebarHidden)
-	if p := a.prs.panel; p != nil {
-		tab := a.activeTab()
-		// A blank tab keeps the last ActiveThreadID for ordinary diffs.
-		// PR actions must always belong to the actual focused conversation.
-		if !a.ShowDiff || tab == nil || tab.ThreadID != p.threadID || a.ActiveThreadID != p.threadID || !a.matchesPRPanel(p, a.activeThread()) {
-			a.closePRPanel()
-			a.ShowDiff = false
-		}
-	}
+	a.syncRightPanelBridge()
 	setIfDiff(a.sig.showPR, a.prs.panel != nil)
 	setIfDiff(a.sig.showDiff, a.shouldShowDiffPanel())
+	setIfDiff(a.sig.rightPanelVisible, a.isRightPanelVisible())
+	setIfDiff(a.sig.rightPanelExpanded, a.isRightPanelExpanded())
+	a.SidebarWidth = clampSidebarWidth(a.SidebarWidth)
 	setIfDiff(a.sig.sidebarWidth, a.SidebarWidth)
 	setIfDiff(a.sig.diffChatPct, a.diffPctFromWidth())
 	setIfDiff(a.sig.chatLayout, a.chatLayout)
 	setIfDiff(a.sig.diffFileKey, a.activeDiffFileKey())
 
+	setIfDiff(a.sig.sidebarSearchOpen, a.SidebarSearchOpen)
 	setIfDiff(a.sig.searchQuery, a.SearchQuery)
 	setIfDiff(a.sig.statusFilter, a.StatusFilter)
 	setIfDiff(a.sig.diffLayout, a.DiffLayout)
@@ -537,11 +581,16 @@ func (a *App) syncScalarSignals() {
 	setIfDiff(a.sig.newWorktreeBranch, a.NewWorktree.BranchName)
 	setIfDiff(a.sig.newWorktreeBranchSearch, a.NewWorktree.BranchSearch)
 	setIfDiff(a.sig.newWorktreeModelSearch, a.NewWorktree.ModelSearch)
+	setIfDiff(a.sig.createProjectOpen, a.CreateProject.Open)
+	setIfDiff(a.sig.createProjectName, a.CreateProject.Name)
 	setIfDiff(a.sig.folderImportOpen, a.FolderImport.Open)
 	setIfDiff(a.sig.updateModalOpen, a.Update.ModalOpen)
 	setIfDiff(a.sig.mobileQRModalOpen, a.MobileQRModalOpen)
 	setIfDiff(a.sig.tabMenuOpen, a.TabMenu.Open)
 	setIfDiff(a.sig.tabMenuSubmenu, a.TabMenu.ShowSplitSubmenu)
+	setIfDiff(a.sig.rightPanelAddMenuOpen, a.RightPanel.AddMenuOpen)
+	setIfDiff(a.sig.rightPanelTabMenuOpen, a.RightPanel.TabMenuOpen)
+	setIfDiff(a.sig.taskOverviewOpen, a.TaskOverview.Open)
 	setIfDiff(a.sig.modelPickerOpen, a.ModelPicker.Open)
 	setIfDiff(a.sig.simplePickerOpen, a.SimplePicker.Open)
 	setIfDiff(a.sig.langPickerOpen, a.LangPicker.Open)
@@ -585,12 +634,14 @@ func (a *App) Sync() {
 	bumpSig(a.sig.tabsRev)
 	bumpSig(a.sig.chatRev)
 	bumpSig(a.sig.diffRev)
+	bumpSig(a.sig.rightPanelRev)
 	bumpSig(a.sig.overlayRev)
 	bumpSig(a.sig.settingsRev)
 	bumpSig(a.sig.onboardingRev)
 }
 
 func (a *App) markScreen() {
+	a.syncDeviceMirrorVisibility()
 	if !a.canSyncSignals() {
 		return
 	}
@@ -727,6 +778,7 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 	})
 	ui.Effect(func() { a.SidebarWidth = a.sig.sidebarWidth.Get() })
 	ui.Effect(func() { a.DiffWidth = (100 - a.sig.diffChatPct.Get()) * 11.5 })
+	ui.Effect(func() { a.SidebarSearchOpen = a.sig.sidebarSearchOpen.Get() })
 	ui.Effect(func() { a.SearchQuery = a.sig.searchQuery.Get() })
 	ui.Effect(func() { a.StatusFilter = a.sig.statusFilter.Get() })
 	ui.Effect(func() { a.DiffLayout = a.sig.diffLayout.Get() })
@@ -761,6 +813,8 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 	ui.Effect(func() { a.NewWorktree.BranchName = a.sig.newWorktreeBranch.Get() })
 	ui.Effect(func() { a.NewWorktree.BranchSearch = a.sig.newWorktreeBranchSearch.Get() })
 	ui.Effect(func() { a.NewWorktree.ModelSearch = a.sig.newWorktreeModelSearch.Get() })
+	ui.Effect(func() { a.CreateProject.Open = a.sig.createProjectOpen.Get() })
+	ui.Effect(func() { a.CreateProject.Name = a.sig.createProjectName.Get() })
 	ui.Effect(func() { a.FolderImport.Open = a.sig.folderImportOpen.Get() })
 	ui.Effect(func() { a.Update.ModalOpen = a.sig.updateModalOpen.Get() })
 	ui.Effect(func() { a.MobileQRModalOpen = a.sig.mobileQRModalOpen.Get() })

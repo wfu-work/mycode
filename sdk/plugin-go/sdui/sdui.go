@@ -89,6 +89,7 @@ const (
 	NodeProgress    NodeKind = "progress"
 	NodeMarkdown    NodeKind = "markdown"
 	NodeEmptyState  NodeKind = "empty_state"
+	NodeImage       NodeKind = "image"
 	NodeCodeBlock   NodeKind = "code_block"
 	NodeDiffViewer  NodeKind = "diff_viewer"
 	NodeFileChip    NodeKind = "file_chip"
@@ -106,7 +107,7 @@ var validKinds = map[NodeKind]bool{
 	NodeCard: true, NodeInset: true, NodeDivider: true, NodeSpacer: true,
 	NodeText: true, NodeKpiMetric: true, NodeStatusPill: true, NodeBadge: true,
 	NodeKeyValueRow: true, NodeListItem: true, NodeDataTable: true, NodeProgress: true,
-	NodeMarkdown: true, NodeEmptyState: true, NodeCodeBlock: true, NodeDiffViewer: true,
+	NodeMarkdown: true, NodeEmptyState: true, NodeImage: true, NodeCodeBlock: true, NodeDiffViewer: true,
 	NodeFileChip: true, NodeCollapsible: true, NodeButton: true, NodeSegmented: true,
 	NodeSwitch: true, NodeInput: true, NodeSecretInput: true, NodeSelect: true,
 }
@@ -377,4 +378,15 @@ func Input(id, bindKey, label, placeholder, value string) UINode {
 
 func Switch(id, bindKey, label string, checked bool, actionID string) UINode {
 	return UINode{ID: id, Kind: NodeSwitch, BindKey: bindKey, ActionID: actionID, Props: map[string]any{"label": label, "checked": checked}}
+}
+
+func Image(id, src string, props map[string]any, actionID string) UINode {
+	merged := make(map[string]any, len(props)+1)
+	for k, v := range props {
+		merged[k] = v
+	}
+	if src != "" {
+		merged["src"] = src
+	}
+	return UINode{ID: id, Kind: NodeImage, ActionID: actionID, Props: merged}
 }

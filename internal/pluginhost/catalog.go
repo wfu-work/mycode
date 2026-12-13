@@ -12,8 +12,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"mycode/internal/contract/plugin"
@@ -89,8 +91,7 @@ func (m *Manager) ListCatalog(ctx context.Context) ([]plugin.CatalogEntry, error
 	dirs := append([]string(nil), m.cfg.CatalogDirs...)
 	dirs = append(dirs, filepath.Join(m.dataDir, "catalog"))
 
-	seen := map[string]bool{}
-	out := make([]plugin.CatalogEntry, 0)
+	var archivePaths []string
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -100,14 +101,45 @@ func (m *Manager) ListCatalog(ctx context.Context) ([]plugin.CatalogEntry, error
 			if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".mcpkg") {
 				continue
 			}
-			full := filepath.Join(dir, de.Name())
-			item, err := m.InspectArchiveFile(full)
-			if err != nil || seen[item.Manifest.ID] {
-				continue
-			}
-			seen[item.Manifest.ID] = true
-			out = append(out, *item)
+			archivePaths = append(archivePaths, filepath.Join(dir, de.Name()))
 		}
+	}
+
+	inspected := make([]*plugin.CatalogEntry, len(archivePaths))
+	if len(archivePaths) > 1 {
+		workers := min(len(archivePaths), max(2, min(runtime.NumCPU(), 6)))
+		jobs := make(chan int, len(archivePaths))
+		for i := range archivePaths {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					if item, err := m.InspectArchiveFile(archivePaths[idx]); err == nil {
+						inspected[idx] = item
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	} else if len(archivePaths) == 1 {
+		if item, err := m.InspectArchiveFile(archivePaths[0]); err == nil {
+			inspected[0] = item
+		}
+	}
+
+	seen := map[string]bool{}
+	out := make([]plugin.CatalogEntry, 0, len(inspected))
+	for _, item := range inspected {
+		if item == nil || seen[item.Manifest.ID] {
+			continue
+		}
+		seen[item.Manifest.ID] = true
+		out = append(out, *item)
 	}
 
 	if idxURL := strings.TrimSpace(m.cfg.CatalogIndexURL); idxURL != "" {
@@ -230,4 +262,50 @@ func (m *Manager) InstallFromCatalog(ctx context.Context, pluginID string, opts 
 		}
 	}
 	return m.InstallFromArchive(ctx, bytes.NewReader(data), opts)
+}
+
+// EnsureBundledPlugin installs a local bundled official plugin once if it has not
+// yet been installed or previously bootstrapped (so user uninstalls are respected).
+func (m *Manager) EnsureBundledPlugin(ctx context.Context, pluginID string) error {
+	if m == nil || m.SafeMode() || strings.TrimSpace(pluginID) == "" {
+		return nil
+	}
+	if _, err := m.Get(ctx, pluginID); err == nil {
+		return nil
+	}
+	markerPath := filepath.Join(m.dataDir, "bootstrapped_bundled.json")
+	seen := map[string]bool{}
+	if raw, err := os.ReadFile(markerPath); err == nil {
+		_ = json.Unmarshal(raw, &seen)
+	}
+	if seen[pluginID] {
+		return nil
+	}
+	entries, err := m.ListCatalog(ctx)
+	if err != nil {
+		return err
+	}
+	var target *plugin.CatalogEntry
+	for i := range entries {
+		if entries[i].Manifest.ID == pluginID && entries[i].LocalPath != "" {
+			target = &entries[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil
+	}
+	if _, err := m.InstallFromFile(ctx, target.LocalPath, InstallOptions{
+		Source:             "official",
+		GrantedPermissions: target.Manifest.Permissions,
+		HasGrantedOverride: true,
+		Enable:             true,
+	}); err != nil && !errors.Is(err, ErrPluginAlreadyExist) {
+		return err
+	}
+	seen[pluginID] = true
+	if raw, err := json.MarshalIndent(seen, "", "  "); err == nil {
+		_ = os.WriteFile(markerPath, raw, 0o600)
+	}
+	return nil
 }

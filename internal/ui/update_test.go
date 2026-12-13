@@ -161,7 +161,11 @@ func TestInAppUpdateCheckDownloadStageAndRestartFlow(t *testing.T) {
 		savePNG(t, filepath.Join(dir, "mycode-update-sidebar-pill-zh.png"), tester.Image())
 	}
 
-	// Click sidebar update pill to reopen the modal, then download & verify.
+	// Open local service popover and click update pill to reopen the modal, then download & verify.
+	if err := tester.Click("本地服务"); err != nil {
+		t.Fatalf("open local service popover: %v", err)
+	}
+	tester.Advance(260 * time.Millisecond)
 	if err := tester.Click("更新 v0.2.0"); err != nil {
 		t.Fatalf("click sidebar update pill: %v", err)
 	}

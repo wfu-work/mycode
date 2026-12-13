@@ -186,23 +186,32 @@ func TestPhase4LegacyPreferencesUpgradeAndOneClickRecovery(t *testing.T) {
 		t.Fatalf("expected only Kimi remaining in legacyMigrationCandidates, got %+v", app.legacyMigrationCandidates)
 	}
 
-	// 2. Open Settings -> Plugins and verify the Legacy Migration Banner renders cleanly in Light & Dark!
-	app.ShowSettings = true
-	app.SettingsSection = settingsSecPlugins
+	// 2. Open Plugin Center and verify the Legacy Migration Banner & Catalog tab render cleanly in Light & Dark!
+	app.OpenPluginCenter()
 	app.Sync()
 	tester.Frame()
 	if !tester.HasText(app.t("plugins.migrationInstallAll")) {
-		t.Fatal("expected legacy migration banner with Install Matching Plugins button in Settings -> Plugins")
+		t.Fatal("expected legacy migration banner with Install Matching Plugins button in Plugin Center")
 	}
 
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		tester.Advance(300 * time.Millisecond)
 		savePNG(t, filepath.Join(dir, "phase4-migration-banner-light.png"), tester.Image())
+		app.ensurePluginCenterState().viewTabSig.Set(1)
+		tester.Frame()
+		tester.Advance(200 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase4-catalog-card-light.png"), tester.Image())
+		app.ensurePluginCenterState().viewModeSig.Set(1)
+		tester.Frame()
+		tester.Advance(200 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase4-catalog-list-light.png"), tester.Image())
 		app.ThemeMode = 2
 		app.Sync()
 		tester.Frame()
 		tester.Advance(300 * time.Millisecond)
-		savePNG(t, filepath.Join(dir, "phase4-migration-banner-dark.png"), tester.Image())
+		savePNG(t, filepath.Join(dir, "phase4-catalog-list-dark.png"), tester.Image())
+		app.ensurePluginCenterState().viewModeSig.Set(0)
+		app.ensurePluginCenterState().viewTabSig.Set(0)
 		app.ThemeMode = 1
 		app.Sync()
 		tester.Frame()

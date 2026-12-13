@@ -1,0 +1,82 @@
+{
+  "id": "mycode-agent-bots",
+  "name": {
+    "en": "Agent Personas & Multi-Bot Rooms",
+    "zh-Hans": "自定义人设 Bot 与多 Bot 群聊协作"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Persistent custom persona bots with @bot composer mentions, automatic 1-on-1 topic rotation with searchable archive transcripts, and 2-6 member group rooms featuring @mention routing, MAX_BOT_HOPS loop guards, and PASS silent tokens.",
+    "zh-Hans": "支持创建带独立系统指令、默认模型与工作目录的持久角色 Bot；支持 1v1 长对话上下文膨胀/变冷自动轮换新 Topic 并保留可检索历史；支持 2-6 成员多 Bot 群聊（@mention 路由 + MAX_BOT_HOPS 防环 + PASS 静默令牌）与 @bot 快捷引用。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-agent-bots",
+  "lazy_activation": true,
+  "permissions": [
+    "ui.slot",
+    "kv.storage",
+    "composer.ext",
+    "command.palette",
+    "workspace.hook",
+    "net.http_outbound"
+  ],
+  "allowed_hosts": [
+    "127.0.0.1",
+    "localhost"
+  ],
+  "mention_providers": [
+    {
+      "prefix": "bot",
+      "title": { "en": "Agent Bots", "zh-Hans": "角色 Bot" },
+      "description": { "en": "Inject a persona bot's role instructions into the prompt", "zh-Hans": "在输入中引用自定义角色 Bot 的系统人设与专长" }
+    }
+  ],
+  "composer_commands": [
+    {
+      "name": "bot",
+      "description": { "en": "Open persona bots directory or summon a bot (/bot architect <prompt>)", "zh-Hans": "打开角色 Bot 面板或直接召唤指定角色（/bot architect <问题>）" },
+      "input_hint": "architect Review the storage layer"
+    },
+    {
+      "name": "room",
+      "description": { "en": "Open multi-bot group collaboration rooms", "zh-Hans": "打开多 Bot 群聊协作空间" },
+      "input_hint": "list"
+    }
+  ],
+  "config_schema": [
+    {
+      "key": "mycode_server_url",
+      "label": { "en": "MyCode Local Server URL", "zh-Hans": "本机 MyCode 服务地址" },
+      "type": "string",
+      "default_val": "http://127.0.0.1:9420"
+    },
+    {
+      "key": "mycode_token",
+      "label": { "en": "MyCode API Token", "zh-Hans": "MyCode 接口令牌" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "max_bot_hops",
+      "label": { "en": "Max Group Chat Bot Hops", "zh-Hans": "群聊最大连续触发跳数" },
+      "type": "int",
+      "default_val": 4
+    }
+  ],
+  "pages": [
+    {
+      "id": "bots",
+      "route": "bots",
+      "title": { "en": "Agent Bots", "zh-Hans": "角色 Bot" },
+      "priority": 30
+    }
+  ],
+  "inspector_panels": [
+    {
+      "id": "bots_panel",
+      "title": { "en": "Bots", "zh-Hans": "角色" },
+      "priority": 30
+    }
+  ]
+}

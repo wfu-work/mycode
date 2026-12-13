@@ -1,0 +1,88 @@
+{
+  "id": "mycode-scheduled-tasks",
+  "name": {
+    "en": "Scheduled Tasks & Automated Inspections",
+    "zh-Hans": "定时任务与自动化巡检"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "User-facing Cron (5-field + IANA timezone), fixed-interval Every (>=5m floor), and one-shot At task scheduler that dispatches prompts to MyCode threads with 10m missed-run grace, cross-process locking, and active wake-locks.",
+    "zh-Hans": "用户级定时任务调度插件：支持 Cron（5 段 + IANA 时区）、固定间隔 Every（强制 ≥5 分钟下限）与单次定时 At，内置 10 分钟漏跑宽限、跨进程防重入锁、运行期防系统休眠与 /schedule 快捷命令。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-scheduled-tasks",
+  "lazy_activation": true,
+  "permissions": [
+    "task.cron",
+    "kv.storage",
+    "ui.slot",
+    "composer.ext",
+    "command.palette",
+    "notify.send",
+    "net.http_outbound"
+  ],
+  "allowed_hosts": [
+    "127.0.0.1",
+    "localhost"
+  ],
+  "cron_tasks": [
+    {
+      "name": "scheduler_tick",
+      "schedule": "@every 1m",
+      "timeout_seconds": 45
+    }
+  ],
+  "composer_commands": [
+    {
+      "name": "schedule",
+      "description": {
+        "en": "Create or list scheduled agent tasks (/schedule every 30m <prompt> | list)",
+        "zh-Hans": "创建或查看定时 Agent 任务（/schedule every 30m <提示词> | list）"
+      },
+      "input_hint": "every 30m Run test suite"
+    }
+  ],
+  "config_schema": [
+    {
+      "key": "mycode_server_url",
+      "label": { "en": "MyCode Local Server URL", "zh-Hans": "本机 MyCode 服务地址" },
+      "type": "string",
+      "default_val": "http://127.0.0.1:9420"
+    },
+    {
+      "key": "mycode_token",
+      "label": { "en": "MyCode API Token", "zh-Hans": "MyCode 接口令牌" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "default_agent",
+      "label": { "en": "Default Agent Provider", "zh-Hans": "默认执行 Agent" },
+      "type": "select",
+      "options": ["claude", "codex", "antigravity", "gemini"],
+      "default_val": "claude"
+    },
+    {
+      "key": "prevent_sleep",
+      "label": { "en": "Prevent System Sleep During Active Runs", "zh-Hans": "任务执行期间阻止系统休眠" },
+      "type": "bool",
+      "default_val": true
+    }
+  ],
+  "pages": [
+    {
+      "id": "tasks",
+      "route": "tasks",
+      "title": { "en": "Scheduled Tasks", "zh-Hans": "定时任务" },
+      "priority": 28
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "sidebar.footer.widgets",
+      "title": { "en": "Scheduled Tasks Summary", "zh-Hans": "定时任务状态" },
+      "priority": 44
+    }
+  ]
+}

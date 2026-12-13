@@ -266,6 +266,9 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		PinnedCollapsed:   a.PinnedSectionCollapsed,
 		ProjectsCollapsed: a.ProjectsSectionCollapsed,
 		ChatsCollapsed:    a.ChatsSectionCollapsed,
+		ProjectSort:       normalizeProjectSort(a.ProjectSort),
+		ProjectDisplay:    normalizeProjectDisplay(a.ProjectDisplay),
+		ProjectFilterID:   a.effectiveProjectFilterID(),
 	}
 	// Snapshot only live groups. The background writer must not share mutable UI maps.
 	var savedRepos []config.SavedRepo
@@ -347,6 +350,7 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 			HandoffSource:   th.HandoffSource,
 			HandoffGoal:     th.HandoffGoal,
 			ContextWindowID: th.ContextWindowID,
+			LastActiveUnix:  threadLastActiveUnix(th),
 		})
 	}
 	var defaultModels map[string]string
@@ -429,6 +433,7 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		RelayEnabled:             a.RelayEnabled,
 		RelayURL:                 strings.TrimSpace(a.RelayURL),
 		RelayHostID:              strings.TrimSpace(a.RelayHostID),
+		SSHServers:               slices.Clone(a.SSHServers),
 		PluginMigrationDismissed: a.PluginMigrationDismissed,
 	}
 
@@ -535,6 +540,7 @@ func (a *App) TrayStats() TraySnapshot {
 // OpenSettings toggles or opens the Arc-styled Settings page.
 func (a *App) OpenSettings() {
 	a.ShowOnboarding = false
+	a.ShowPluginCenter = false
 	a.LangPicker.Open = false
 	a.closeRepoMenu()
 	a.closeFontPicker()
@@ -545,6 +551,7 @@ func (a *App) OpenSettings() {
 
 // OpenOnboarding reopens the 2-step setup wizard from step 1.
 func (a *App) OpenOnboarding() {
+	a.ShowPluginCenter = false
 	a.LangPicker.Open = false
 	a.closeRepoMenu()
 	a.closeFontPicker()
@@ -893,6 +900,7 @@ func (a *App) Close() {
 	a.closeQuotaPolling()
 	a.stopPRPolling()
 	a.stopOverlapPolling()
+	a.closeRightPanelResources()
 	for _, t := range a.Threads {
 		if t.background == nil {
 			t.cancelTurn()

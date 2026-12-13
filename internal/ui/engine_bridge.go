@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 
 	"mycode/internal/contract/plugin"
@@ -102,16 +103,35 @@ func (a *App) syncEngineRepos() {
 }
 
 // WorkspaceSnapshot returns a sanitized read-only snapshot of registered repos
-// for PluginHost reverse workspace callbacks via the embedded core.Engine.
+// and the active conversation worktree for PluginHost reverse workspace callbacks.
 func (a *App) WorkspaceSnapshot(ctx context.Context) (*plugin.WorkspaceSnapshot, error) {
+	var snap *plugin.WorkspaceSnapshot
+	build := func() {
+		a.syncEngineRepos()
+		snap = a.ensureEngine().WorkspaceSnapshot()
+		if snap == nil {
+			snap = &plugin.WorkspaceSnapshot{}
+		}
+		snap.ActiveThreadID = a.ActiveThreadID
+		snap.ActiveWorktreePath = a.activeWorkspaceRoot()
+		if th := a.activeThread(); th != nil && len(th.Files) > 0 {
+			changed := make(map[string]string, len(th.Files))
+			for _, f := range th.Files {
+				if f != nil && f.Path != "" {
+					changed[filepath.ToSlash(f.Path)] = f.ChangeKind
+				}
+			}
+			snap.ActiveChangedFiles = changed
+		}
+	}
 	if a.Win != nil {
-		if err := a.runOnUISync(ctx, false, a.syncEngineRepos); err != nil {
+		if err := a.runOnUISync(ctx, false, build); err != nil {
 			return nil, err
 		}
-		return a.ensureEngine().WorkspaceSnapshot(), nil
+		return snap, nil
 	}
-	a.syncEngineRepos()
-	return a.ensureEngine().WorkspaceSnapshot(), nil
+	build()
+	return snap, nil
 }
 
 func (a *App) evaluatePluginHook(ctx context.Context, req plugin.HookRequest) (*plugin.HookDecision, error) {

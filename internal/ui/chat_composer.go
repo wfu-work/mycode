@@ -2,7 +2,6 @@ package mycodeui
 
 import (
 	"fmt"
-	"math"
 	"path"
 	"slices"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"mycode/internal/contract/sdui"
 	"mycode/internal/remote"
 
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -531,115 +529,6 @@ func (a *App) approveToolCall(t *Thread, m *Message, ap *ApprovalCard, always bo
 			Text: a.t("reply.approvedDone"),
 		})
 	}
-}
-
-func (a *App) renderTerminalTray(pal components.Palette, tab *ChatTab, t *Thread) {
-	trayInputSig := tab.ensureTrayInputSig()
-	ui.Watch(trayInputSig.Get, func(v, _ string) {
-		tab.TrayInput = v
-	})
-
-	ui.Column().Key("tray-"+tab.ID).
-		Style(
-			style.Height(200),
-			style.Width(style.Fill),
-			style.BorderColor(pal.BorderSubtle),
-			style.Background(pal.Surface),
-			style.NoShrink(true),
-			style.BorderWidth(1, 0, 0, 0),
-			components.TrayTransition,
-		).
-		Children(func() {
-			ui.Row().
-				Style(
-					style.Height(34),
-					style.Padding(0, 14),
-					style.BorderColor(pal.BorderSubtle),
-					style.Background(pal.SurfaceMuted),
-					style.Align(style.Center),
-					style.Justify(style.SpaceBetween),
-					style.NoShrink(true),
-					style.BorderWidth(0, 0, 1, 0),
-				).
-				Children(func() {
-					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-						ui.Icon(icons.terminal).Style(style.FontSize(12), style.TextColor(pal.Text))
-						ui.Text(string(t.Provider)+" · libghostty-vt").Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
-						trayPath := t.WorktreePath
-						if trayPath == "" {
-							trayPath = "~"
-						}
-						ui.Text(trayPath).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true))
-					})
-					ui.Dynamic(func() {
-						_ = a.sig.locale.Get()
-						components.GhostButton(pal, a.t("chat.hideTray"), nil, pal.TextMuted, false).
-							Key("hide-tray-" + tab.ID).
-							OnClick(func() {
-								tab.ShowTray = false
-								tab.ensureShowTraySig().Set(false)
-								a.markChat()
-							})
-					})
-				})
-
-			if t.Term != nil {
-				terminal.View(t.Term).Style(style.Grow(1), style.Width(style.Fill))
-				return
-			}
-
-			ui.Effect(func() {
-				a.trackChat(&t.terminalRev)
-				st := tab.trayScroll()
-				nearTrayBottom := ui.Untrack(func() bool {
-					return st.MaxY() <= 0 || st.Y() >= st.MaxY()-24
-				})
-				if len(t.TerminalLogs) != tab.LastTrayLines && nearTrayBottom {
-					st.ScrollTo(0, math.MaxFloat32)
-				}
-				tab.LastTrayLines = len(t.TerminalLogs)
-			})
-
-			ui.ScrollView().Key("tray-scroll-"+tab.ID).TrackScroll(tab.trayScroll()).Style(style.Grow(1), style.Width(style.Fill), style.Padding(8, 14), style.Background(pal.Background)).Children(func() {
-				ui.Dynamic(func() {
-					a.trackChat(&t.terminalRev)
-					ui.Column().Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
-						for _, line := range t.TerminalLogs {
-							col := pal.TextMuted
-							if strings.HasPrefix(line, "✓") {
-								col = pal.Success
-							} else if strings.HasPrefix(line, "$") {
-								col = pal.Text
-							}
-							ui.Text(line).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(col)).Selectable()
-						}
-					})
-				})
-			})
-
-			ui.Row().
-				Style(style.Padding(6, 14), style.BorderColor(pal.BorderSubtle), style.Align(style.Center), style.Gap(8), style.NoShrink(true), style.BorderWidth(1, 0, 0, 0)).
-				Children(func() {
-					ui.Text("$").Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(12), style.TextColor(pal.TextMuted))
-					ui.TextInputBase(trayInputSig).
-						Placeholder(func() string {
-							_ = a.sig.locale.Get()
-							return a.t("chat.trayPlaceholder")
-						}).
-						OnSubmit(func() {
-							cmd := strings.TrimSpace(trayInputSig.Peek())
-							if cmd == "" {
-								return
-							}
-							a.runFallbackShellCommand(t, cmd)
-							tab.TrayInput = ""
-							trayInputSig.Set("")
-							a.markChat()
-						}).
-						Key("tray-in-"+tab.ID).
-						Style(style.PlaceholderColor(pal.TextMuted), style.Font(pal.EffectiveMonoFont()), style.FontSize(12), style.TextColor(pal.Text), style.Grow(1))
-				})
-		})
 }
 
 type queueDragPayload struct {
@@ -1185,9 +1074,7 @@ func (a *App) renderMissingProviderBanner(pal components.Palette, pane *ChatPane
 					Key("missing-prov-settings-" + pane.ID + "-" + tab.ID).
 					OnClick(func() {
 						a.focusPane(pane)
-						a.SettingsSearch = ""
-						a.SettingsSection = settingsSecPlugins
-						a.OpenSettings()
+						a.OpenPluginCenter()
 						a.Sync()
 					})
 			})

@@ -917,6 +917,9 @@ func (a *App) removeRepo(repoID string) {
 	if a.stopBackgroundBefore(func() { a.removeRepo(repoID) }, threads...) {
 		return
 	}
+	if a.ProjectFilterID == repoID {
+		a.ProjectFilterID = ""
+	}
 
 	var removedIDs []string
 	for _, th := range a.Threads {

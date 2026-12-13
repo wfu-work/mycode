@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
 	"mycode/internal/pluginhost/sidecar"
@@ -53,8 +54,8 @@ func DefaultDataDir() string {
 	if env := strings.TrimSpace(os.Getenv("MYCODE_PLUGINS_DIR")); env != "" {
 		return env
 	}
-	if cfgDir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
-		return filepath.Join(cfgDir, "mycode", "plugins")
+	if dataDir, err := config.DataDir(); err == nil && strings.TrimSpace(dataDir) != "" {
+		return filepath.Join(dataDir, "plugins")
 	}
 	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
 		return filepath.Join(home, ".mycode", "plugins")
@@ -133,6 +134,18 @@ type Manager struct {
 	agentRegMu       sync.Mutex
 	providerReg      *agent.ProviderRegistry
 	registeredAgents map[string]registeredAgentEntry
+
+	archiveCacheMu sync.RWMutex
+	archiveCache   map[string]cachedArchiveEntry
+
+	onUIDeltaMu sync.RWMutex
+	onUIDelta   func(pluginID string, delta sdui.NodeDelta)
+}
+
+type cachedArchiveEntry struct {
+	size        int64
+	modUnixNano int64
+	entry       plugin.CatalogEntry
 }
 
 // NewManager initializes the Wasm engine, Sidecar supervisor, CronScheduler, and store.
@@ -242,8 +255,21 @@ func NewManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 			origStateChange(pluginID, state, lastErr)
 		}
 	}
-	if scCfg.OnUIDelta == nil {
-		scCfg.OnUIDelta = cfg.OnUIDelta
+	origUIDelta := scCfg.OnUIDelta
+	if origUIDelta == nil {
+		origUIDelta = cfg.OnUIDelta
+	}
+	scCfg.OnUIDelta = func(pluginID string, delta sdui.NodeDelta) {
+		m.onUIDeltaMu.RLock()
+		fn := m.onUIDelta
+		m.onUIDeltaMu.RUnlock()
+		if fn != nil {
+			fn(pluginID, delta)
+			return
+		}
+		if origUIDelta != nil {
+			origUIDelta(pluginID, delta)
+		}
 	}
 	m.sidecars = sidecar.NewSupervisor(scCfg)
 
@@ -256,6 +282,17 @@ func NewManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 // Role returns this Manager's HostRole (desktop, headless_serve, or background_worker).
 func (m *Manager) Role() plugin.HostRole {
 	return m.role
+}
+
+// SetOnUIDelta registers or replaces the live handler receiving unsolicited
+// sidecar ui_delta notifications (e.g. live frames or streaming updates).
+func (m *Manager) SetOnUIDelta(fn func(pluginID string, delta sdui.NodeDelta)) {
+	if m == nil {
+		return
+	}
+	m.onUIDeltaMu.Lock()
+	m.onUIDelta = fn
+	m.onUIDeltaMu.Unlock()
 }
 
 // SafeMode reports whether Safe Mode is currently active.
@@ -942,12 +979,32 @@ func (m *Manager) EvaluateHooks(ctx context.Context, req plugin.HookRequest) (*p
 }
 
 // InspectArchiveFile validates a local .mcpkg archive and reports its manifest, digest, and trust status.
+// Immutable archive verification results are memoized by (path, size, mtime) so repeated catalog
+// reads avoid re-decompressing and re-hashing unchanged .mcpkg bundles while still verifying
+// every new or modified archive on disk.
 func (m *Manager) InspectArchiveFile(localPath string) (*plugin.CatalogEntry, error) {
-	st, err := os.Stat(localPath)
+	cleanPath := filepath.Clean(localPath)
+	st, err := os.Stat(cleanPath)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(localPath)
+	size := st.Size()
+	modNano := st.ModTime().UnixNano()
+
+	m.archiveCacheMu.RLock()
+	cached, ok := m.archiveCache[cleanPath]
+	m.archiveCacheMu.RUnlock()
+	if ok && cached.size == size && cached.modUnixNano == modNano {
+		cp := cached.entry
+		cp.LocalPath = localPath
+		if inst, err := m.Get(context.Background(), cp.Manifest.ID); err == nil {
+			cp.Installed = true
+			cp.InstalledVer = inst.CurrentVersion
+		}
+		return &cp, nil
+	}
+
+	f, err := os.Open(cleanPath)
 	if err != nil {
 		return nil, err
 	}
@@ -958,19 +1015,32 @@ func (m *Manager) InspectArchiveFile(localPath string) (*plugin.CatalogEntry, er
 		return nil, err
 	}
 	verified := signing.VerifyArchive(meta, m.trustedKeys...) == nil
-	entry := &plugin.CatalogEntry{
+	base := plugin.CatalogEntry{
 		Manifest:      meta.Manifest,
 		Source:        "local",
-		LocalPath:     localPath,
+		LocalPath:     cleanPath,
 		ArchiveSHA256: meta.ArchiveSHA256,
-		SizeBytes:     st.Size(),
+		SizeBytes:     size,
 		Verified:      verified,
 	}
+	m.archiveCacheMu.Lock()
+	if m.archiveCache == nil {
+		m.archiveCache = make(map[string]cachedArchiveEntry)
+	}
+	m.archiveCache[cleanPath] = cachedArchiveEntry{
+		size:        size,
+		modUnixNano: modNano,
+		entry:       base,
+	}
+	m.archiveCacheMu.Unlock()
+
+	entry := base
+	entry.LocalPath = localPath
 	if inst, err := m.Get(context.Background(), meta.Manifest.ID); err == nil {
 		entry.Installed = true
 		entry.InstalledVer = inst.CurrentVersion
 	}
-	return entry, nil
+	return &entry, nil
 }
 
 func (m *Manager) invokeOneHook(ctx context.Context, pl *plugin.InstalledPlugin, req plugin.HookRequest) (*plugin.HookDecision, error) {
@@ -1134,12 +1204,17 @@ func (m *Manager) startRuntimeMode(ctx context.Context, pl plugin.InstalledPlugi
 		} else if runtime.GOOS != "windows" {
 			_ = os.Chmod(epPath, 0o755)
 		}
+		var allowedEnv []string
+		if hasPermission(&pl, plugin.PermDeviceBridge) {
+			allowedEnv = []string{"ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_AVD_HOME", "DEVELOPER_DIR"}
+		}
 		spec := sidecar.ProcessSpec{
 			PluginID:           pl.ID,
 			Command:            cmdStr,
 			Args:               args,
 			Env:                env,
 			InheritHostEnv:     hasPermission(&pl, plugin.PermAgentProvider),
+			AllowedEnv:         allowedEnv,
 			WorkDir:            pl.ExtractDir,
 			Manifest:           pl.Manifest,
 			GrantedPermissions: pl.GrantedPermissions,

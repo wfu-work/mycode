@@ -156,22 +156,26 @@ func TestAgentUpdatesSettingsSidebarAndInAppUpgradeFlow(t *testing.T) {
 		t.Fatalf("expected Claude changelog URL, got %q", openedURL)
 	}
 
-	// Close Settings -> sidebar shows quiet agent update pill; clicking it returns to Settings -> Agents.
+	// Close Settings -> sidebar Local Service popover exposes the agent update entry;
+	// clicking it returns to Settings -> Agents.
 	app.closeSettings()
 	tester.Frame()
 	tester.Advance(260 * time.Millisecond)
+	if err := tester.Click("本地服务"); err != nil {
+		t.Fatalf("open sidebar local service popover: %v", err)
+	}
 	if !tester.HasText("2 个 Agent 可更新") {
-		t.Fatalf("expected sidebar agent update pill '2 个 Agent 可更新'")
+		t.Fatalf("expected sidebar agent update entry '2 个 Agent 可更新' in local service popover")
 	}
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "mycode-agent-updates-sidebar-zh.png"), tester.Image())
 	}
 	if err := tester.Click("2 个 Agent 可更新"); err != nil {
-		t.Fatalf("click sidebar agent update pill: %v", err)
+		t.Fatalf("click sidebar agent update entry: %v", err)
 	}
 	tester.Frame()
 	if !app.ShowSettings || app.SettingsSection != settingsSecAgents {
-		t.Fatalf("expected clicking sidebar pill to open Settings -> Agents, got show=%v sec=%d", app.ShowSettings, app.SettingsSection)
+		t.Fatalf("expected clicking sidebar update entry to open Settings -> Agents, got show=%v sec=%d", app.ShowSettings, app.SettingsSection)
 	}
 
 	// Update Claude inside MyCode and verify live logs + updated version state.
@@ -202,11 +206,14 @@ func TestAgentUpdatesSettingsSidebarAndInAppUpgradeFlow(t *testing.T) {
 		t.Fatalf("expected Claude LogsOpen=false after clicking hide logs")
 	}
 
-	// Remaining single update (Codex) shows single-agent pill in sidebar.
+	// Remaining single update (Codex) shows single-agent entry in Local Service popover.
 	app.closeSettings()
 	tester.Frame()
+	if err := tester.Click("本地服务"); err != nil {
+		t.Fatalf("reopen sidebar local service popover: %v", err)
+	}
 	if !tester.HasText("Codex v0.175.0 可更新") {
-		t.Fatalf("expected single-agent sidebar pill for Codex v0.175.0")
+		t.Fatalf("expected single-agent update entry for Codex v0.175.0")
 	}
 }
 
@@ -529,6 +536,10 @@ func TestAgentInstallFlowCopyErrorCancelAndPostInstallDetection(t *testing.T) {
 	tester.Frame()
 	app.closeSettings()
 	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	if err := tester.Click("本地服务"); err != nil {
+		t.Fatalf("open local service popover: %v", err)
+	}
 	tester.Advance(260 * time.Millisecond)
 	if !tester.HasText("正在安装 Hermes…") {
 		t.Fatalf("expected sidebar pill '正在安装 Hermes…' while Hermes is installing")

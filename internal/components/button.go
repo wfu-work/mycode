@@ -125,13 +125,16 @@ func GhostButton(pal Palette, label string, icon *ui.SVG, textColor s.Color, act
 }
 
 // IconButton renders a square icon-only ghost button with an explicit
-// accessibility label.
+// accessibility label, aligned to mytoken's 28×28 optical hitbox & 15.5pt glyph grid.
 func IconButton(pal Palette, label string, icon *ui.SVG, active bool) ui.Element {
-	fg := pal.TextMuted
+	fg := pal.IconMuted
+	if !fg.IsSet() {
+		fg = pal.TextMuted
+	}
 	attrs := []s.Attr{
 		s.Width(28),
 		s.Height(28),
-		s.Radius(8),
+		s.Radius(6),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.Cursor(s.CursorPointer),
@@ -147,7 +150,7 @@ func IconButton(pal Palette, label string, icon *ui.SVG, active bool) ui.Element
 	}
 	btn := ui.ButtonBase().Label(label).Style(attrs...)
 	btn.Children(func() {
-		ui.Icon(icon).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(13))
+		ui.Icon(icon).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(15.5))
 	})
 	return btn
 }

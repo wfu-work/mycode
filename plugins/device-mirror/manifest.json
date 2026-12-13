@@ -1,0 +1,67 @@
+{
+  "id": "mycode-device-mirror",
+  "name": {
+    "en": "Device Mirror",
+    "zh-Hans": "手机镜像",
+    "zh-Hant": "手機鏡像",
+    "ja": "デバイスミラー",
+    "ko": "디바이스 미러",
+    "es": "Espejo de dispositivo",
+    "fr": "Miroir d'appareil",
+    "de": "Gerätespiegelung"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official native device mirror for MyCode's right sidebar. Streams live Android (adb) and iOS Simulator screens via Arc SDUI with tap/swipe control, virtual keys, simulator boot, and instant screenshots.",
+    "zh-Hans": "MyCode 官方原生手机镜像插件，基于 Arc SDUI 实时投屏 Android（真机/模拟器）与 iOS Simulator，支持点击/滑动操控、虚拟导航键、文本输入、一键启动模拟器与截屏预览。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-device-mirror",
+  "lazy_activation": true,
+  "permissions": ["ui.slot", "device.bridge"],
+  "config_schema": [
+    {
+      "key": "refresh_interval_ms",
+      "label": {
+        "en": "Frame Interval (ms)",
+        "zh-Hans": "刷新间隔（毫秒）"
+      },
+      "description": {
+        "en": "Delay between captured screen frames (200–2000 ms). Lower values feel smoother at higher CPU usage.",
+        "zh-Hans": "连续截屏帧间隔（200–2000 毫秒），越小越流畅但 CPU 占用略高。"
+      },
+      "type": "int",
+      "default_val": 400
+    },
+    {
+      "key": "auto_mirror",
+      "label": {
+        "en": "Auto-start Mirroring",
+        "zh-Hans": "打开面板自动投屏"
+      },
+      "description": {
+        "en": "Start streaming frames automatically whenever the Device panel is visible.",
+        "zh-Hans": "切换到设备面板时自动开始实时镜像，切走后自动暂停省电。"
+      },
+      "type": "bool",
+      "default_val": true
+    }
+  ],
+  "inspector_panels": [
+    {
+      "id": "device",
+      "title": {
+        "en": "Device",
+        "zh-Hans": "设备",
+        "zh-Hant": "裝置",
+        "ja": "デバイス",
+        "ko": "디바이스",
+        "es": "Dispositivo",
+        "fr": "Appareil",
+        "de": "Gerät"
+      },
+      "priority": 12
+    }
+  ]
+}

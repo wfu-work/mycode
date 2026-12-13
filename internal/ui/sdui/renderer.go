@@ -31,6 +31,7 @@ type RenderOptions struct {
 	OnCopyText      func(text string)
 	OnRetry         func()
 	OnDisablePlugin func(pluginID string)
+	RunOnUI         func(func())
 
 	// testNodeHook is used exclusively by white-box tests (e.g. panic boundary verification).
 	testNodeHook func(node contractsdui.UINode)
@@ -384,35 +385,95 @@ func renderNodeRec(opts RenderOptions, node contractsdui.UINode, pathID string, 
 		title := propString(node.Props, "title", opts.Locale)
 		subtitle := propString(node.Props, "subtitle", opts.Locale)
 		meta := propString(node.Props, "meta", opts.Locale)
+		dense := propBool(node.Props, "dense", false)
+		indent := float32(propFloat(node.Props, "indent", 0))
+		secActionID := strings.TrimSpace(propString(node.Props, "secondary_action_id", opts.Locale))
+		secLabel := propString(node.Props, "secondary_label", opts.Locale)
 		actionID := strings.TrimSpace(node.ActionID)
+
+		padV := float32(8)
+		padH := float32(10)
+		titleSize := float32(13)
+		if dense {
+			padV = 4
+			padH = 8
+			titleSize = 12
+		}
+		titleColor := pal.Text
+		if node.Tone != "" && node.Tone != contractsdui.ToneNeutral {
+			titleColor = toneTextColor(pal, node.Tone)
+		}
+		metaColor := pal.TextMuted
+		if node.Tone != "" && node.Tone != contractsdui.ToneNeutral {
+			metaColor = toneTextColor(pal, node.Tone)
+		}
+
+		renderTitleCol := func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(title).Style(s.FontSize(titleSize), s.FontWeight(components.WeightMedium), s.TextColor(titleColor), s.SingleLine(true))
+				if subtitle != "" {
+					ui.Text(subtitle).Style(s.FontSize(11), s.TextColor(pal.TextMuted), s.SingleLine(true))
+				}
+			})
+		}
+
 		rowAttrs := []s.Attr{
 			s.Width(s.Fill),
-			s.Padding(8, 10),
+			s.Padding(padV, padH, padV, padH+indent),
 			s.Radius(components.RadiusControl),
 			s.Justify(s.SpaceBetween),
 			s.Align(s.Center),
-			s.Gap(10),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(pal.BorderSubtle),
+			s.Gap(8),
 		}
-		renderInner := func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(title).Style(s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
-				if subtitle != "" {
-					ui.Text(subtitle).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.SingleLine(true))
+		if !dense {
+			rowAttrs = append(rowAttrs, s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.BorderSubtle))
+		}
+		if secActionID != "" && secLabel != "" {
+			rowAttrs = append(rowAttrs, s.Hover(s.Background(pal.SurfaceHover)), components.HoverTransition)
+			ui.Row().Key(key).Style(rowAttrs...).Children(func() {
+				if actionID != "" {
+					ui.ButtonBase().Key(key+"-main").Label(title).Style(
+						s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.Start), s.Cursor(s.CursorPointer),
+					).OnClick(func() {
+						fireAction(opts, actionID)
+					}).Children(renderTitleCol)
+				} else {
+					renderTitleCol()
 				}
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					if meta != "" {
+						ui.Text(meta).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(10), s.FontWeight(components.WeightMedium), s.FontFeatures(components.TabularNums), s.TextColor(metaColor), s.SingleLine(true))
+					}
+					ui.ButtonBase().Key(key+"-sec").Label(secLabel).Style(
+						s.Padding(2, 6),
+						s.Radius(5),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(pal.SurfaceActive)),
+						components.HoverTransition,
+					).OnClick(func() {
+						fireAction(opts, secActionID)
+					}).Children(func() {
+						ui.Text(secLabel).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(10), s.TextColor(pal.TextMuted), s.SingleLine(true))
+					})
+				})
 			})
-			if meta != "" {
-				ui.Text(meta).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.FontFeatures(components.TabularNums), s.TextColor(pal.TextMuted), s.SingleLine(true), s.NoShrink(true))
-			}
-		}
-		if actionID != "" {
+		} else if actionID != "" {
 			rowAttrs = append(rowAttrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.SurfaceHover)), components.HoverTransition)
 			ui.ButtonBase().Key(key).Label(title).Style(rowAttrs...).OnClick(func() {
 				fireAction(opts, actionID)
-			}).Children(renderInner)
+			}).Children(func() {
+				renderTitleCol()
+				if meta != "" {
+					ui.Text(meta).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.FontFeatures(components.TabularNums), s.TextColor(metaColor), s.SingleLine(true), s.NoShrink(true))
+				}
+			})
 		} else {
-			ui.Row().Key(key).Style(rowAttrs...).Children(renderInner)
+			ui.Row().Key(key).Style(rowAttrs...).Children(func() {
+				renderTitleCol()
+				if meta != "" {
+					ui.Text(meta).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.FontFeatures(components.TabularNums), s.TextColor(metaColor), s.SingleLine(true), s.NoShrink(true))
+				}
+			})
 		}
 
 	case contractsdui.NodeDataTable:
@@ -481,6 +542,9 @@ func renderNodeRec(opts RenderOptions, node contractsdui.UINode, pathID string, 
 			}
 			renderChildren(opts, node.Children, pathID, depth)
 		})
+
+	case contractsdui.NodeImage:
+		renderImageNode(opts, node, key)
 
 	// ---------------- MyCode Developer Primitives (4) ----------------
 	case contractsdui.NodeCodeBlock:
@@ -684,6 +748,9 @@ func renderNodeRec(opts RenderOptions, node contractsdui.UINode, pathID string, 
 				in := components.TextField(pal, key+"-in", strSig, placeholder)
 				if node.Kind == contractsdui.NodeSecretInput {
 					in.Password(true)
+				}
+				if node.ActionID != "" {
+					in.OnSubmit(func() { fireAction(opts, node.ActionID) })
 				}
 			}
 		})

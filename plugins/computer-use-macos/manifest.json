@@ -1,0 +1,64 @@
+{
+  "id": "mycode-computer-use-macos",
+  "name": {
+    "en": "macOS Computer Use (Per-App Accessibility Control)",
+    "zh-Hans": "macOS Computer Use 桌面控制"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Optional pure-Go (zero-CGO) macOS desktop automation sidecar exposing apps/state/open/click/type/key/scroll/drag/steps with fail-closed per-app authorization, sensitive-app guardrails, 15s TTL app cache, and an instant kill switch.",
+    "zh-Hans": "可选安装的纯 Go（零 CGO）macOS 桌面控制插件：提供 apps / state / open / click / type / key / scroll / drag / steps 动作集，内置默认拒绝的按 App 授权门禁、敏感应用硬拦截、15 秒 TTL 应用解析缓存与一键急停开关。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-computer-use-macos",
+  "lazy_activation": true,
+  "permissions": [
+    "ui.slot",
+    "kv.storage",
+    "composer.ext",
+    "command.palette"
+  ],
+  "composer_commands": [
+    {
+      "name": "desktop",
+      "description": {
+        "en": "Open macOS Computer Use permissions and action audit panel",
+        "zh-Hans": "打开 macOS 桌面控制按 App 授权与审计面板"
+      },
+      "input_hint": "status"
+    }
+  ],
+  "config_schema": [
+    {
+      "key": "enabled",
+      "label": { "en": "Enable Desktop Control Actions", "zh-Hans": "启用桌面控制动作（关闭即急停）" },
+      "type": "bool",
+      "default_val": true
+    },
+    {
+      "key": "allowed_apps",
+      "label": { "en": "Authorized Apps / Bundle IDs (comma-separated)", "zh-Hans": "已授权应用名或 Bundle ID（逗号分隔）" },
+      "type": "string"
+    },
+    {
+      "key": "denied_apps",
+      "label": { "en": "Explicitly Denied Apps (comma-separated)", "zh-Hans": "明确禁止控制的应用（逗号分隔）" },
+      "type": "string"
+    },
+    {
+      "key": "allow_sensitive_apps",
+      "label": { "en": "Allow Authorizing Sensitive System/Password Apps", "zh-Hans": "允许手动授权敏感系统/密码类应用" },
+      "type": "bool",
+      "default_val": false
+    }
+  ],
+  "pages": [
+    {
+      "id": "computer-use",
+      "route": "computer-use",
+      "title": { "en": "Computer Use", "zh-Hans": "桌面控制" },
+      "priority": 38
+    }
+  ]
+}

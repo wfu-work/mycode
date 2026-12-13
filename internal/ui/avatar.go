@@ -1,7 +1,6 @@
 package mycodeui
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -20,16 +19,9 @@ type repoMenuState struct {
 var githubAvatarOwner = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 func (a *App) repoAvatar(repo Repo) ui.ImageSource {
-	paths := []string{repo.AvatarPath}
-	if repo.Path != "" && !repo.IsDemo {
-		paths = append(paths, filepath.Join(expandHome(repo.Path), ".mycode", "icon.png"))
-	}
 	localPending := false
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		entry := a.loadLocalImage(path, true)
+	if repo.AvatarPath != "" {
+		entry := a.loadLocalLogo(repo.AvatarPath)
 		entry.mu.Lock()
 		src, done := entry.src, entry.done
 		entry.mu.Unlock()
@@ -37,6 +29,20 @@ func (a *App) repoAvatar(repo Repo) ui.ImageSource {
 			return src
 		}
 		localPending = localPending || !done
+	}
+	if repo.Path != "" && !repo.IsDemo {
+		discovered, scanPending := a.discoverRepoLogo(expandHome(repo.Path))
+		localPending = localPending || scanPending
+		if discovered != "" {
+			entry := a.loadLocalLogo(discovered)
+			entry.mu.Lock()
+			src, done := entry.src, entry.done
+			entry.mu.Unlock()
+			if src != nil {
+				return src
+			}
+			localPending = localPending || !done
+		}
 	}
 	// Wait for disk results before sending an owner lookup for a repo with a local icon.
 	if localPending || (a.Win == nil && a.remoteImageClient == nil) {
@@ -73,18 +79,18 @@ func (a *App) renderRepoAvatar(repo Repo, folderColor s.Color) {
 			ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
 			return
 		}
-		ui.Icon(icons.folder).Style(s.FontSize(12), s.TextColor(folderColor))
+		ui.Icon(icons.folder).Style(s.FontSize(15.5), s.TextColor(folderColor))
 	})
 }
 
 func (a *App) renderRepoMenuButton(pal components.Palette, repo Repo, header ui.Element) {
 	btn := ui.ButtonBase().Key("repo-options-"+repo.ID).
 		Label(a.tf("sidebar.repoOptions", map[string]any{"name": repo.Name})).
-		Style(s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center),
+		Style(s.Width(22), s.Height(22), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
 			s.Cursor(s.CursorPointer), s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Focused(s.Opacity(1)),
-			s.Hover(s.Opacity(1), s.Background(pal.SurfaceActive)), components.HoverTransition).
+			s.Hover(s.Opacity(1), s.Background(pal.SurfaceActive)), components.PressScale(0.92), components.HoverTransition).
 		OnClick(func() { a.openRepoMenu(repo.ID, header.Bounds()) })
-	btn.Children(func() { ui.Icon(icons.ellipsis).Style(s.FontSize(13), s.TextColor(pal.TextMuted)) })
+	btn.Children(func() { ui.Icon(icons.ellipsis).Style(s.FontSize(14), s.TextColor(pal.IconMuted)) })
 }
 
 func (a *App) openRepoMenu(id string, anchor ui.Rect) {
@@ -148,7 +154,7 @@ func (a *App) chooseRepoAvatar(id string) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent:  win,
 				Title:   title,
-				Filters: []mygo.FileFilter{{Name: title, Extensions: []string{"png", "jpg", "jpeg", "gif", "svg"}}},
+				Filters: []mygo.FileFilter{{Name: title, Extensions: []string{"png", "jpg", "jpeg", "gif", "webp", "ico", "svg"}}},
 			})
 		}
 	}
@@ -160,7 +166,7 @@ func (a *App) chooseRepoAvatar(id string) {
 		var path string
 		if err == nil {
 			path = paths[0]
-			_, err = decodeLocalImageFile(path)
+			_, _, err = DecodeAndTrimLogo(path)
 		}
 		apply := func() {
 			if err != nil {

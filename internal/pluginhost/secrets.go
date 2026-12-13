@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 )
 
@@ -159,6 +160,11 @@ func secureWipeFile(path string) {
 }
 
 func isolatedVaultKeyPath(account string) (string, error) {
+	if config.HasIsolatedHome() {
+		if dataDir, err := config.DataDir(); err == nil && strings.TrimSpace(dataDir) != "" {
+			return filepath.Join(dataDir, ".vault", account+".key"), nil
+		}
+	}
 	base, err := os.UserConfigDir()
 	if err != nil || strings.TrimSpace(base) == "" {
 		home, herr := os.UserHomeDir()

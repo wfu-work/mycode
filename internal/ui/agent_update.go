@@ -8,10 +8,6 @@ import (
 	"time"
 
 	"mycode/internal/agent"
-	"mycode/internal/components"
-
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 )
 
 // AgentUpdatePhase tracks the lifecycle of checking and updating one local CLI agent.
@@ -624,81 +620,38 @@ func (a *App) shouldShowSidebarAgentUpdatePill() bool {
 	return len(a.installingAgentProviders()) > 0 || len(a.updatingAgentProviders()) > 0 || len(a.enabledAvailableAgentUpdates()) > 0
 }
 
-// renderSidebarAgentUpdatePill draws a quiet clickable pill above the sidebar
-// footer when one or more CLI agents are installing, updating, or have updates
-// available. Clicking opens Settings -> Agents.
-func (a *App) renderSidebarAgentUpdatePill(pal components.Palette) {
-	if !a.shouldShowSidebarAgentUpdatePill() {
-		return
-	}
-
+// sidebarAgentUpdateLabel returns the localized one-line status text and busy
+// flag for CLI agent updates displayed inside the sidebar's Local Service popover.
+func (a *App) sidebarAgentUpdateLabel() (string, bool) {
 	installing := a.installingAgentProviders()
 	updating := a.updatingAgentProviders()
 	avail := a.enabledAvailableAgentUpdates()
 
-	var label string
 	isBusy := len(installing) > 0 || len(updating) > 0
 	if len(installing) > 0 {
 		if len(installing) == 1 {
-			label = a.tf("settings.agents.sidebarInstallingOne", map[string]any{"agent": a.providerDisplayName(installing[0])})
-		} else {
-			label = a.tf("settings.agents.sidebarInstallingMany", map[string]any{"count": len(installing)})
+			return a.tf("settings.agents.sidebarInstallingOne", map[string]any{"agent": a.providerDisplayName(installing[0])}), isBusy
 		}
-	} else if len(updating) > 0 {
+		return a.tf("settings.agents.sidebarInstallingMany", map[string]any{"count": len(installing)}), isBusy
+	}
+	if len(updating) > 0 {
 		if len(updating) == 1 {
-			label = a.tf("settings.agents.sidebarUpdatingOne", map[string]any{"agent": a.providerDisplayName(updating[0])})
-		} else {
-			label = a.tf("settings.agents.sidebarUpdatingMany", map[string]any{"count": len(updating)})
+			return a.tf("settings.agents.sidebarUpdatingOne", map[string]any{"agent": a.providerDisplayName(updating[0])}), isBusy
 		}
-	} else if len(avail) == 1 {
+		return a.tf("settings.agents.sidebarUpdatingMany", map[string]any{"count": len(updating)}), isBusy
+	}
+	if len(avail) == 1 {
 		prov := avail[0]
 		ver := ""
 		if entry := a.AgentUpdates[prov]; entry != nil {
 			ver = formatAgentVersion(entry.LatestVersion)
 		}
-		label = a.tf("settings.agents.sidebarUpdateOne", map[string]any{
+		return a.tf("settings.agents.sidebarUpdateOne", map[string]any{
 			"agent":   a.providerDisplayName(prov),
 			"version": ver,
-		})
-	} else {
-		label = a.tf("settings.agents.sidebarUpdateMany", map[string]any{"count": len(avail)})
+		}), isBusy
 	}
-
-	ui.Box().Key("sidebar-agent-update-wrap").Style(s.Width(s.Fill), s.Padding(0, 10, 6, 10), s.NoShrink(true)).Children(func() {
-		btn := ui.ButtonBase().Key("sidebar-agent-update-pill").
-			Label(label).
-			Style(
-				s.Width(s.Fill),
-				s.Padding(7, 10),
-				s.Radius(10),
-				s.Background(pal.Surface),
-				s.BorderWidth(1),
-				s.BorderColor(pal.Border),
-				s.Justify(s.SpaceBetween),
-				s.Align(s.Center),
-				s.Gap(8),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(pal.SurfaceHover), s.BorderColor(pal.BorderStrong)),
-				components.HoverTransition,
-				components.PressScale(0.98),
-			).
-			OnClick(func() {
-				a.SettingsSection = settingsSecAgents
-				a.OpenSettings()
-				a.Sync()
-			})
-		btn.Children(func() {
-			ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-				if isBusy {
-					ui.Spinner().Style(s.FontSize(11), s.TextColor(pal.TextSecondary))
-				} else {
-					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(components.RadiusPill), s.Background(pal.Success), s.NoShrink(true))
-				}
-				ui.Text(label).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-			})
-			ui.Icon(icons.chevronR).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
-		})
-	})
+	return a.tf("settings.agents.sidebarUpdateMany", map[string]any{"count": len(avail)}), isBusy
 }
 
 func providerShortName(p Provider) string {

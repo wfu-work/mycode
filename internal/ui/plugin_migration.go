@@ -169,24 +169,23 @@ func (a *App) attachCatalogEntriesToCandidates(ctx context.Context, candidates [
 func (a *App) openPluginInstallForProvider(p Provider) {
 	mig, ok := agent.LookupOfficialMigratedAgent(agent.Provider(p))
 	if !ok || a.Plugins == nil {
-		a.SettingsSearch = ""
-		a.SettingsSection = settingsSecPlugins
-		a.OpenSettings()
+		a.OpenPluginCenter()
 		a.Sync()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	entries, _ := a.Plugins.ListCatalog(ctx)
-	cancel()
+	entries := a.cachedCatalogPlugins()
+	if len(entries) == 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		entries, _ = a.Plugins.ListCatalog(ctx)
+		cancel()
+	}
 	for _, e := range entries {
 		if e.Manifest.ID == mig.PluginID {
 			a.openPluginPermissionModal(e)
 			return
 		}
 	}
-	a.SettingsSearch = mig.DisplayName
-	a.SettingsSection = settingsSecPlugins
-	a.OpenSettings()
+	a.OpenPluginCenterWithSearch(mig.DisplayName)
 	a.Sync()
 }
 
@@ -204,9 +203,7 @@ func (a *App) installLegacyMigrationCandidates() {
 		}
 	}
 	if len(matching) == 0 {
-		a.SettingsSearch = ""
-		a.SettingsSection = settingsSecPlugins
-		a.OpenSettings()
+		a.OpenPluginCenter()
 		a.Sync()
 		return
 	}

@@ -39,6 +39,8 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 
 	mux.HandleFunc("GET /api/v1/snapshot", s.requireAuth(s.handleSnapshot))
 	mux.HandleFunc("GET /api/v1/events", s.requireAuth(s.handleEventsSSE))
+	mux.HandleFunc("GET /api/v1/desktop/subscribe", s.requireAuth(s.handleDesktopSubscribe))
+	mux.HandleFunc("POST /api/v1/desktop/rpc", s.requireAuth(s.handleDesktopRPC))
 	mux.HandleFunc("GET /api/v1/fs/list", s.requireAuth(s.handleListDir))
 	mux.HandleFunc("POST /api/v1/repos", s.requireAuth(s.handleRegisterRepo))
 	mux.HandleFunc("POST /api/v1/threads", s.requireAuth(s.handleCreateThread))
@@ -89,8 +91,8 @@ func extractBearerToken(r *http.Request) string {
 		return strings.TrimSpace(hdr[7:])
 	}
 	// Allow EventSource clients that cannot set custom headers to pass token in query,
-	// restricted strictly to the SSE endpoint so bearer tokens never leak via query logs elsewhere.
-	if r.URL != nil && r.URL.Path == "/api/v1/events" {
+	// restricted strictly to SSE endpoints so bearer tokens never leak via query logs elsewhere.
+	if r.URL != nil && (r.URL.Path == "/api/v1/events" || r.URL.Path == "/api/v1/desktop/subscribe") {
 		if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
 			return q
 		}

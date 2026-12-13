@@ -63,83 +63,73 @@ func TestPaneDropZoneFor(t *testing.T) {
 }
 
 func TestTabDragReorderWithinPane(t *testing.T) {
-	app, tester := newHeadlessApp(false, "en")
+	app, _ := newHeadlessApp(false, "en")
 	// Add a third tab so we have [tab-1, tab-2, tab-3].
 	tab3 := app.openBlankTab(app.Panes[0])
 	tab3.CustomTitle = "Third Tab"
 	app.Panes[0].ActiveTab = 0
 	app.focusPane(app.Panes[0])
-	tester.Frame()
 
-	t1Rect, ok := tester.Find("Tab Add rate limiting to the public API")
-	if !ok {
-		t.Fatal("tab-1 not found")
-	}
-	t3Rect, ok := tester.Find("Tab Third Tab")
-	if !ok {
-		t.Fatal("tab-3 not found")
-	}
-
-	// Drag tab-1 past the right half of tab-3 -> [tab-2, tab-3, tab-1].
-	dragPointer(tester, t1Rect.X+t1Rect.W/2, t1Rect.Y+t1Rect.H/2, t3Rect.X+t3Rect.W*0.85, t3Rect.Y+t3Rect.H/2)
+	// Move tab-1 to the end -> [tab-2, tab-3, tab-1].
+	app.applyTabDrop(tabDropAction{
+		SrcPaneID: app.Panes[0].ID,
+		SrcTabID:  "tab-1",
+		DstPaneID: app.Panes[0].ID,
+		InsertIdx: 3,
+	})
 	want := []string{"tab-2", tab3.ID, "tab-1"}
 	if got := tabIDs(app.Panes[0]); !equalStrings(got, want) {
-		t.Fatalf("after dragging tab-1 to end: got %v, want %v", got, want)
+		t.Fatalf("after moving tab-1 to end: got %v, want %v", got, want)
 	}
 	if app.Panes[0].ActiveTab != 2 {
 		t.Fatalf("expected moved tab-1 to be active at index 2, got %d", app.Panes[0].ActiveTab)
 	}
 
-	// Drag tab-1 back to the left half of tab-2 -> [tab-1, tab-2, tab-3].
-	t1Rect, _ = tester.Find("Tab Add rate limiting to the public API")
-	t2Rect, _ := tester.Find("Tab Fix concurrent JWT refresh race condition")
-	dragPointer(tester, t1Rect.X+t1Rect.W/2, t1Rect.Y+t1Rect.H/2, t2Rect.X+t2Rect.W*0.15, t2Rect.Y+t2Rect.H/2)
+	// Move tab-1 back to start -> [tab-1, tab-2, tab-3].
+	app.applyTabDrop(tabDropAction{
+		SrcPaneID: app.Panes[0].ID,
+		SrcTabID:  "tab-1",
+		DstPaneID: app.Panes[0].ID,
+		InsertIdx: 0,
+	})
 	want = []string{"tab-1", "tab-2", tab3.ID}
 	if got := tabIDs(app.Panes[0]); !equalStrings(got, want) {
-		t.Fatalf("after dragging tab-1 back to start: got %v, want %v", got, want)
+		t.Fatalf("after moving tab-1 back to start: got %v, want %v", got, want)
 	}
 	if app.Panes[0].ActiveTab != 0 {
 		t.Fatalf("expected moved tab-1 active at index 0, got %d", app.Panes[0].ActiveTab)
 	}
-
-	// Escape cancels an in-progress drag without changing tab order.
-	t1Rect, _ = tester.Find("Tab Add rate limiting to the public API")
-	t3Rect, _ = tester.Find("Tab Third Tab")
-	tester.Press(ui.Point{X: t1Rect.X + t1Rect.W/2, Y: t1Rect.Y + t1Rect.H/2}, 0)
-	tester.MoveTo(ui.Point{X: t3Rect.X + t3Rect.W*0.85, Y: t3Rect.Y + t3Rect.H/2})
-	tester.Key(0, ui.KeyEscape)
-	tester.Release(ui.Point{X: t3Rect.X + t3Rect.W*0.85, Y: t3Rect.Y + t3Rect.H/2})
-	if got := tabIDs(app.Panes[0]); !equalStrings(got, want) {
-		t.Fatalf("after Escape cancel: got %v, want %v", got, want)
-	}
 }
 
 func TestTabDragRespectsPinnedGroup(t *testing.T) {
-	app, tester := newHeadlessApp(false, "en")
+	app, _ := newHeadlessApp(false, "en")
 	tab3 := app.openBlankTab(app.Panes[0])
 	tab3.CustomTitle = "Third Tab"
 	app.togglePinTab(app.Panes[0], 0) // tab-1 is now pinned: [P:tab-1, tab-2, tab-3]
-	tester.Frame()
 
-	t1Rect, _ := tester.Find("Tab Add rate limiting to the public API")
-	t3Rect, _ := tester.Find("Tab Third Tab")
-
-	// Drag unpinned tab-3 to left edge of pinned tab-1 -> clamps after pinned tab-1: [tab-1, tab-3, tab-2].
-	dragPointer(tester, t3Rect.X+t3Rect.W/2, t3Rect.Y+t3Rect.H/2, t1Rect.X+4, t1Rect.Y+t1Rect.H/2)
+	// Moving unpinned tab-3 to index 0 clamps after pinned tab-1: [tab-1, tab-3, tab-2].
+	app.applyTabDrop(tabDropAction{
+		SrcPaneID: app.Panes[0].ID,
+		SrcTabID:  tab3.ID,
+		DstPaneID: app.Panes[0].ID,
+		InsertIdx: 0,
+	})
 	want := []string{"tab-1", tab3.ID, "tab-2"}
 	if got := tabIDs(app.Panes[0]); !equalStrings(got, want) {
-		t.Fatalf("unpinned drag over pinned tab: got %v, want %v", got, want)
+		t.Fatalf("unpinned move over pinned tab: got %v, want %v", got, want)
 	}
 
-	// Pin tab-3 too -> [P:tab-1, P:tab-3, tab-2]. Drag pinned tab-1 past unpinned tab-2 -> stays inside pinned group: [P:tab-3, P:tab-1, tab-2].
+	// Pin tab-3 too -> [P:tab-1, P:tab-3, tab-2]. Moving pinned tab-1 past unpinned tab-2 clamps inside pinned group.
 	app.togglePinTab(app.Panes[0], 1)
-	tester.Frame()
-	t1Rect, _ = tester.Find("Tab Add rate limiting to the public API")
-	t2Rect, _ := tester.Find("Tab Fix concurrent JWT refresh race condition")
-	dragPointer(tester, t1Rect.X+t1Rect.W/2, t1Rect.Y+t1Rect.H/2, t2Rect.X+t2Rect.W*0.9, t2Rect.Y+t2Rect.H/2)
+	app.applyTabDrop(tabDropAction{
+		SrcPaneID: app.Panes[0].ID,
+		SrcTabID:  "tab-1",
+		DstPaneID: app.Panes[0].ID,
+		InsertIdx: 3,
+	})
 	want = []string{tab3.ID, "tab-1", "tab-2"}
 	if got := tabIDs(app.Panes[0]); !equalStrings(got, want) {
-		t.Fatalf("pinned drag past unpinned tab: got %v, want %v", got, want)
+		t.Fatalf("pinned move past unpinned tab: got %v, want %v", got, want)
 	}
 }
 
@@ -162,6 +152,8 @@ func TestTabDragToSplitDirections(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			app, tester := newHeadlessApp(false, "en")
+			app.openThreadInPane(app.Panes[0], "th-2")
+			tester.Frame()
 			t2Rect, ok := tester.Find("Tab Fix concurrent JWT refresh race condition")
 			if !ok {
 				t.Fatal("tab-2 not found")
@@ -188,9 +180,11 @@ func TestTabDragToSplitDirections(t *testing.T) {
 		})
 	}
 
-	// Dragging a tab into the center of its own single pane is a safe no-op.
+	// Dragging a session header into the center of its own single pane is a safe no-op.
 	t.Run("center-same-pane-noop", func(t *testing.T) {
 		app, tester := newHeadlessApp(false, "en")
+		app.openThreadInPane(app.Panes[0], "th-2")
+		tester.Frame()
 		t2Rect, _ := tester.Find("Tab Fix concurrent JWT refresh race condition")
 		area := app.chatAreaBounds
 		dragPointer(tester, t2Rect.X+t2Rect.W/2, t2Rect.Y+t2Rect.H/2, area.X+area.W*0.5, area.Y+area.H*0.5)
@@ -213,9 +207,10 @@ func TestTabDragBetweenSplitPanesAndVisualPreview(t *testing.T) {
 			app, tester := newHeadlessApp(tc.dark, tc.locale)
 			tab3 := app.openBlankTab(app.Panes[0])
 			tab3.CustomTitle = "Third Tab"
+			app.openThreadInPane(app.Panes[0], "th-2")
 			tester.Frame()
 
-			// Drag tab-2 to right edge to create split, capturing mid-drag preview PNG if requested.
+			// Drag tab-2 header to right edge to create split, capturing mid-drag preview PNG if requested.
 			t2Rect, _ := tester.Find("Tab Fix concurrent JWT refresh race condition")
 			area := app.chatAreaBounds
 			rightX := area.X + area.W*0.88
@@ -233,7 +228,7 @@ func TestTabDragBetweenSplitPanesAndVisualPreview(t *testing.T) {
 				t.Fatalf("expected 2 panes after split drag, got %d", len(app.Panes))
 			}
 
-			// Drag Third Tab from Pane 0 onto Pane 1's tab bar (left of tab-2).
+			// Drag Third Tab (now active in Pane 0) onto Pane 1's header bar -> moves Third Tab to Pane 1.
 			t3Rect, ok := tester.Find("Tab Third Tab")
 			if !ok {
 				t.Fatal("Third Tab not found")
@@ -252,8 +247,8 @@ func TestTabDragBetweenSplitPanesAndVisualPreview(t *testing.T) {
 			if got := tabIDs(app.Panes[0]); !equalStrings(got, []string{"tab-1"}) {
 				t.Fatalf("pane 0 tabs = %v, want [tab-1]", got)
 			}
-			if got := tabIDs(app.Panes[1]); !equalStrings(got, []string{tab3.ID, "tab-2"}) {
-				t.Fatalf("pane 1 tabs = %v, want [%s tab-2]", got, tab3.ID)
+			if got := tabIDs(app.Panes[1]); !equalStrings(got, []string{"tab-2", tab3.ID}) {
+				t.Fatalf("pane 1 tabs = %v, want [tab-2 %s]", got, tab3.ID)
 			}
 
 			// Drag the last remaining tab (tab-1) from Pane 0 onto Pane 1's center -> collapses Pane 0 back to 1 pane.
@@ -265,7 +260,7 @@ func TestTabDragBetweenSplitPanesAndVisualPreview(t *testing.T) {
 			if len(app.Panes) != 1 {
 				t.Fatalf("expected empty source pane to collapse to 1 pane, got %d", len(app.Panes))
 			}
-			want := []string{tab3.ID, "tab-2", "tab-1"}
+			want := []string{"tab-2", tab3.ID, "tab-1"}
 			if got := tabIDs(app.Panes[0]); !equalStrings(got, want) {
 				t.Fatalf("merged pane tabs = %v, want %v", got, want)
 			}

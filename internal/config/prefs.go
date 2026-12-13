@@ -163,6 +163,7 @@ type SavedThread struct {
 	HandoffGoal     string `json:"handoff_goal,omitempty"`
 	HandoffSource   string `json:"handoff_source,omitempty"`
 	ContextWindowID string `json:"context_window_id,omitempty"`
+	LastActiveUnix  int64  `json:"last_active_unix,omitempty"`
 }
 
 type SavedReviewNote struct {
@@ -223,12 +224,28 @@ type SavedPane struct {
 	Focused   bool       `json:"focused,omitempty"`
 }
 
+// SavedSSHServer persists a remote SSH development machine entry.
+type SavedSSHServer struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Host         string `json:"host"`
+	User         string `json:"user,omitempty"`
+	Port         int    `json:"port,omitempty"`
+	Auth         string `json:"auth,omitempty"`
+	IdentityFile string `json:"identity_file,omitempty"`
+	RemoteDir    string `json:"remote_dir,omitempty"`
+	RemotePort   int    `json:"remote_port,omitempty"`
+}
+
 // SavedSidebar records the user's folds independently of temporary search results.
 type SavedSidebar struct {
 	Hidden             bool            `json:"hidden,omitempty"`
 	PinnedCollapsed    bool            `json:"pinned_collapsed,omitempty"`
 	ProjectsCollapsed  bool            `json:"projects_collapsed,omitempty"`
 	ChatsCollapsed     bool            `json:"chats_collapsed,omitempty"`
+	ProjectSort        string          `json:"project_sort,omitempty"`      // "", "name", "recent"
+	ProjectDisplay     string          `json:"project_display,omitempty"`   // "", "flat"
+	ProjectFilterID    string          `json:"project_filter_id,omitempty"` // "", or specific Repo.ID
 	CollapsedRepos     map[string]bool `json:"collapsed_repos,omitempty"`
 	CollapsedWorktrees map[string]bool `json:"collapsed_worktrees,omitempty"`
 }
@@ -272,12 +289,13 @@ type Preferences struct {
 	// MobileSyncNetwork selects the URL embedded in the pairing QR code:
 	// "" auto-prefers Relay -> Custom -> Tailscale -> LAN,
 	// "relay", "custom", "tailscale", or "lan" pins the corresponding route.
-	MobileSyncNetwork        string `json:"mobile_sync_network,omitempty"`
-	CustomSyncURL            string `json:"custom_sync_url,omitempty"`
-	RelayEnabled             bool   `json:"relay_enabled,omitempty"`
-	RelayURL                 string `json:"relay_url,omitempty"`
-	RelayHostID              string `json:"relay_host_id,omitempty"`
-	PluginMigrationDismissed bool   `json:"plugin_migration_dismissed,omitempty"`
+	MobileSyncNetwork        string           `json:"mobile_sync_network,omitempty"`
+	CustomSyncURL            string           `json:"custom_sync_url,omitempty"`
+	RelayEnabled             bool             `json:"relay_enabled,omitempty"`
+	RelayURL                 string           `json:"relay_url,omitempty"`
+	RelayHostID              string           `json:"relay_host_id,omitempty"`
+	SSHServers               []SavedSSHServer `json:"ssh_servers,omitempty"`
+	PluginMigrationDismissed bool             `json:"plugin_migration_dismissed,omitempty"`
 }
 
 // MobileSyncOn reports whether embedded LAN mobile sync should auto-start (default true).
@@ -310,13 +328,14 @@ func DefaultPreferences() Preferences {
 	}
 }
 
-// DefaultPath returns the OS-standard preferences file path for MyCode.
+// DefaultPath returns the preferences file path inside DataDir().
+// Respects MYCODE_HOME and MYCODE_DEV when configured.
 func DefaultPath() (string, error) {
-	dir, err := os.UserConfigDir()
+	dir, err := DataDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "mycode", "preferences.json"), nil
+	return filepath.Join(dir, "preferences.json"), nil
 }
 
 // Load reads preferences from path, falling back to DefaultPreferences when

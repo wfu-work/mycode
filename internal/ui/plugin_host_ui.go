@@ -2,11 +2,14 @@ package mycodeui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
+	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
 	uisdui "mycode/internal/ui/sdui"
 
@@ -17,6 +20,12 @@ import (
 type pluginUIState struct {
 	bundle             *sdui.UIManifestBundle
 	patches            *uisdui.PatchEngine
+	installed          []plugin.InstalledPlugin
+	catalog            []plugin.CatalogEntry
+	safeMode           bool
+	snapshotLoaded     bool
+	refreshInFlight    bool
+	refreshQueued      bool
 	views              map[string]*uisdui.ViewState
 	loadedRev          map[string]int64
 	activeInspectorKey string // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
@@ -40,21 +49,63 @@ func (a *App) pluginBundle() *sdui.UIManifestBundle {
 	return nil
 }
 
-// RefreshPluginUI fetches the latest UIManifestBundle (pages, inspector panels,
-// settings tabs, slots, validated UI patches, and theme overrides) off the UI
-// thread when running live, or synchronously in headless unit tests.
+func (a *App) cachedInstalledPlugins() []plugin.InstalledPlugin {
+	if a == nil || a.Plugins == nil {
+		return nil
+	}
+	if !a.pluginUI.snapshotLoaded && a.Win == nil {
+		if list, err := a.Plugins.List(context.Background()); err == nil {
+			a.pluginUI.installed = list
+		}
+		if entries, err := a.Plugins.ListCatalog(context.Background()); err == nil {
+			a.pluginUI.catalog = entries
+		}
+		a.pluginUI.safeMode = a.Plugins.SafeMode()
+		a.pluginUI.snapshotLoaded = true
+	}
+	return a.pluginUI.installed
+}
+
+func (a *App) cachedCatalogPlugins() []plugin.CatalogEntry {
+	if a == nil || a.Plugins == nil {
+		return nil
+	}
+	if !a.pluginUI.snapshotLoaded && a.Win == nil {
+		_ = a.cachedInstalledPlugins()
+	}
+	return a.pluginUI.catalog
+}
+
+func (a *App) cachedPluginSafeMode() bool {
+	if a == nil || a.Plugins == nil {
+		return false
+	}
+	return a.Plugins.SafeMode()
+}
+
+// RefreshPluginUI fetches the latest UIManifestBundle, installed plugin list,
+// and verified .mcpkg catalog off the UI thread when running live (coalescing
+// concurrent triggers), or synchronously in headless unit tests.
 func (a *App) RefreshPluginUI() {
 	mgr := a.Plugins
 	if mgr == nil {
 		a.pluginUI.bundle = nil
 		a.pluginUI.patches = uisdui.NewPatchEngine(nil, true)
+		a.pluginUI.installed = nil
+		a.pluginUI.catalog = nil
+		a.pluginUI.safeMode = false
+		a.pluginUI.snapshotLoaded = false
 		a.pluginUI.loadedRev = nil
 		a.markPluginUIAll()
 		return
 	}
-	apply := func(bundle *sdui.UIManifestBundle, safe bool) {
+	apply := func(bundle *sdui.UIManifestBundle, installed []plugin.InstalledPlugin, catalog []plugin.CatalogEntry, safe bool) {
 		a.pluginUI.bundle = bundle
 		a.pluginUI.patches = uisdui.NewPatchEngine(bundle, safe)
+		a.pluginUI.installed = installed
+		a.pluginUI.catalog = catalog
+		a.pluginUI.safeMode = safe
+		a.pluginUI.snapshotLoaded = true
 		a.pluginUI.loadedRev = make(map[string]int64)
 		a.pluginUI.toolViews = nil
 		a.pluginUI.mentions = nil
@@ -79,16 +130,33 @@ func (a *App) RefreshPluginUI() {
 	}
 
 	if a.Win != nil {
+		if a.pluginUI.refreshInFlight {
+			a.pluginUI.refreshQueued = true
+			return
+		}
+		a.pluginUI.refreshInFlight = true
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			bundle, err := mgr.BuildUIManifest(ctx, true)
-			if err != nil {
-				return
-			}
+			installed, _ := mgr.List(ctx)
+			catalog, _ := mgr.ListCatalog(ctx)
 			safe := mgr.SafeMode()
 			a.runOnUI(func() {
-				apply(bundle, safe)
+				a.pluginUI.refreshInFlight = false
+				if err == nil {
+					apply(bundle, installed, catalog, safe)
+				} else {
+					a.pluginUI.installed = installed
+					a.pluginUI.catalog = catalog
+					a.pluginUI.safeMode = safe
+					a.pluginUI.snapshotLoaded = true
+					a.markPluginUIAll()
+				}
+				if a.pluginUI.refreshQueued {
+					a.pluginUI.refreshQueued = false
+					a.RefreshPluginUI()
+				}
 			})
 		}()
 		return
@@ -97,10 +165,12 @@ func (a *App) RefreshPluginUI() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	bundle, err := mgr.BuildUIManifest(ctx, true)
+	installed, _ := mgr.List(ctx)
+	catalog, _ := mgr.ListCatalog(ctx)
 	if err != nil {
 		return
 	}
-	apply(bundle, mgr.SafeMode())
+	apply(bundle, installed, catalog, mgr.SafeMode())
 }
 
 func (a *App) markPluginUIAll() {
@@ -180,6 +250,24 @@ func (a *App) reloadPluginView(scopeKey string) {
 	a.markSettings()
 }
 
+func (a *App) handlePluginUIDelta(pluginID string, delta sdui.NodeDelta) {
+	if strings.TrimSpace(pluginID) == "" || strings.TrimSpace(delta.TargetNodeID) == "" {
+		return
+	}
+	apply := func() {
+		for _, vs := range a.pluginUI.views {
+			if vs != nil && vs.PluginID == pluginID && vs.Root.Peek() != nil {
+				_ = vs.ApplyDelta(delta)
+			}
+		}
+	}
+	if a.Win != nil {
+		a.runOnUI(apply)
+		return
+	}
+	apply()
+}
+
 func (a *App) dispatchPluginUIEvent(vs *uisdui.ViewState, pluginID, viewID, actionID, contextID string, formValues map[string]any) {
 	mgr := a.Plugins
 	if mgr == nil || strings.TrimSpace(pluginID) == "" || strings.TrimSpace(actionID) == "" {
@@ -236,7 +324,8 @@ func (a *App) applyPluginUIHostActions(resp *sdui.UIResponse) {
 		a.toast(a.t("toast.copied"))
 	}
 	if txt := strings.TrimSpace(resp.InsertPrompt); txt != "" {
-		if tab := a.activeTab(); tab != nil && !tab.isPluginTab() {
+		if !a.ShowPluginCenter {
+			if tab := a.activeTab(); tab != nil && !tab.isPluginTab() {
 			if tab.ThreadID == "" {
 				if tab.NewPrompt != "" {
 					tab.NewPrompt += "\n"
@@ -251,15 +340,18 @@ func (a *App) applyPluginUIHostActions(resp *sdui.UIResponse) {
 			tab.syncSignals()
 			a.markChat()
 		}
+		}
 	}
 	if qf := strings.TrimSpace(resp.QuoteFile); qf != "" {
-		if tab := a.activeTab(); tab != nil && !tab.isPluginTab() {
-			a.addQuoteRefToTab(tab, qf)
-			a.markChat()
+		if !a.ShowPluginCenter {
+			if tab := a.activeTab(); tab != nil && !tab.isPluginTab() {
+				a.addQuoteRefToTab(tab, qf)
+				a.markChat()
+			}
 		}
 	}
 	if fp := resp.OpenFilePreview; fp != nil && strings.TrimSpace(fp.Path) != "" {
-		a.openMarkdownLink(fp.Path)
+		a.openPluginPreviewPath(fp.Path)
 	}
 	if pt := resp.OpenPluginTab; pt != nil && strings.TrimSpace(pt.PluginID) != "" && strings.TrimSpace(pt.Route) != "" {
 		a.OpenPluginTab(pt.PluginID, pt.Route)
@@ -278,6 +370,10 @@ func (a *App) applyPluginUIHostActions(resp *sdui.UIResponse) {
 }
 
 func (a *App) buildSDUIRenderOptions(pal components.Palette, scopeKey, pluginID, viewID, contextID string, vs *uisdui.ViewState) uisdui.RenderOptions {
+	var runOnUI func(func())
+	if a.Win != nil {
+		runOnUI = a.runOnUI
+	}
 	return uisdui.RenderOptions{
 		Palette:      pal,
 		Locale:       a.lang(),
@@ -289,11 +385,12 @@ func (a *App) buildSDUIRenderOptions(pal components.Palette, scopeKey, pluginID,
 		RetryLabel:   a.t("plugins.retry"),
 		DisableLabel: a.t("plugins.disable"),
 		CopyLabel:    a.t("diagram.copy"),
+		RunOnUI:      runOnUI,
 		OnAction: func(actionID string, vals map[string]any) {
 			a.dispatchPluginUIEvent(vs, pluginID, viewID, actionID, contextID, vals)
 		},
 		OnOpenFile: func(path string, _ int) {
-			a.openMarkdownLink(path)
+			a.openPluginPreviewPath(path)
 		},
 		OnCopyText: func(text string) {
 			a.writeClipboardText(text)
@@ -306,6 +403,29 @@ func (a *App) buildSDUIRenderOptions(pal components.Palette, scopeKey, pluginID,
 			a.setPluginEnabledFromUI(id, false)
 		},
 	}
+}
+
+func (a *App) openPluginPreviewPath(rawPath string) {
+	target := strings.TrimSpace(rawPath)
+	if target == "" {
+		return
+	}
+	root := a.activeWorkspaceRoot()
+	absPath := target
+	relPath := filepath.Base(target)
+	if !filepath.IsAbs(absPath) && root != "" {
+		absPath = filepath.Join(root, filepath.FromSlash(target))
+		relPath = filepath.ToSlash(filepath.Clean(target))
+	} else if root != "" {
+		if rel, err := filepath.Rel(root, absPath); err == nil && filepath.IsLocal(rel) {
+			relPath = filepath.ToSlash(rel)
+		}
+	}
+	if st, err := os.Stat(absPath); err == nil && st.Mode().IsRegular() && !isSupportedImageExt(absPath) {
+		a.OpenFileInPreviewPanel(absPath, relPath)
+		return
+	}
+	a.openMarkdownLink(rawPath)
 }
 
 func (a *App) setPluginEnabledFromUI(pluginID string, enabled bool) {

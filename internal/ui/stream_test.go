@@ -97,7 +97,7 @@ func TestClicksDuringAgentOutput(t *testing.T) {
 			t.Error("click did not select the other session")
 		}
 
-		clickDuringOutput(t, tester, "Tab "+th.Title, func() {
+		clickDuringOutput(t, tester, th.Title, func() {
 			emit(agent.Event{Kind: agent.EventLog, Text: "Sample log"})
 			emit(agent.Event{Kind: agent.EventText, Text: "Additional output"})
 		})
@@ -138,8 +138,8 @@ func TestClicksDuringAgentStateChanges(t *testing.T) {
 		clickDuringOutput(t, tester, other.Title, func() {
 			emit(agent.Event{Kind: agent.EventApproval, ApprovalHeadline: "Sample request"})
 			tester.Frame()
-			if !tester.HasText("Sample request") || !tester.HasText(app.t("sidebar.badgeWaiting")) {
-				t.Error("approval and sidebar waiting badge should appear together")
+			if !tester.HasText("Sample request") || th.Status != StatusWaiting {
+				t.Error("approval and waiting thread status should update together")
 			}
 		})
 		if app.activeThread() != other {
@@ -154,9 +154,8 @@ func TestClicksDuringAgentStateChanges(t *testing.T) {
 		if !app.ProjectsSectionCollapsed {
 			t.Error("a second approval interrupted a click in the waiting filter")
 		}
-		if err := tester.Click("Tab " + th.Title); err != nil {
-			t.Fatal(err)
-		}
+		app.openThreadInPane(app.focusedPane(), th.ID)
+		tester.Frame()
 		if err := tester.RightClick("Tab " + th.Title); err != nil {
 			t.Fatal(err)
 		}
@@ -207,11 +206,11 @@ func TestClicksDuringSessionMetadataUpdates(t *testing.T) {
 	app.Sync()
 	tester.Advance(300 * time.Millisecond)
 	other := app.threadByID(app.focusedPane().Tabs[1].ThreadID)
-	clickDuringOutput(t, tester, "Tab "+other.Title, func() {
+	clickDuringOutput(t, tester, other.Title, func() {
 		app.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventSessionInfo, SessionTitle: "Sample title"}, nil, false)
 		tester.Frame()
 		if _, ok := tester.Find("Tab Sample title"); !ok {
-			t.Error("tab did not display the new session title")
+			t.Error("header did not display the new session title")
 		}
 	})
 	if app.activeThread() != other {
@@ -323,7 +322,7 @@ func TestClicksDuringPostTurnDiffRefresh(t *testing.T) {
 	app.markSidebar()
 	tester.Advance(300 * time.Millisecond)
 	other := app.threadByID(app.focusedPane().Tabs[1].ThreadID)
-	clickDuringOutput(t, tester, "Tab "+other.Title, refresh)
+	clickDuringOutput(t, tester, other.Title, refresh)
 	if app.activeThread() != other {
 		t.Error("git refresh interrupted tab selection")
 	}
@@ -1954,9 +1953,9 @@ func TestClickingReadRowInCleanGitWorktreeShowsBranchDiffOrPreview(t *testing.T)
 		t.Fatalf("expected clean working-tree th.Files to stay empty, got %d", len(th.Files))
 	}
 
-	// 3. Closing the right panel clears PreviewFile.
-	if err := tester.Click("关闭 Diff 面板"); err != nil {
-		t.Fatalf("click close Diff panel: %v", err)
+	// 3. Closing the Diff tab in the right panel clears PreviewFile.
+	if err := tester.Click("关闭 变更"); err != nil {
+		t.Fatalf("click close Diff tab: %v", err)
 	}
 	if a.ShowDiff || a.activePreviewFile() != nil {
 		t.Fatalf("expected Diff panel closed and PreviewFile cleared, got show=%v pf=%v", a.ShowDiff, a.activePreviewFile())

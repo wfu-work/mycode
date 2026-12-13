@@ -253,6 +253,14 @@ func TestManagerWorkspaceFileConfinementAndHostRoles(t *testing.T) {
 	if _, err := cb.ReadWorkspaceFile(ctx, "reader", repoDir, "leak.txt", 1024); !errors.Is(err, plugin.ErrPermissionDenied) {
 		t.Fatalf("expected symlink escape denied, got %v", err)
 	}
+	// Directory listing inside registered repo succeeds and traversal outside repo is denied.
+	entries, err := cb.ListWorkspaceDir(ctx, "reader", repoDir, "")
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("expected ListWorkspaceDir entries, got (%+v, %v)", entries, err)
+	}
+	if _, err := cb.ListWorkspaceDir(ctx, "reader", repoDir, ".."); !errors.Is(err, plugin.ErrPermissionDenied) {
+		t.Fatalf("expected directory traversal denied, got %v", err)
+	}
 	// FailClosed hook error blocks instead of allowing.
 	dec, err := mgr.EvaluateHooks(ctx, plugin.HookRequest{Stage: plugin.HookPrePrompt, Prompt: "hi"})
 	if err != nil || dec.Allow || dec.BlockCode != "HOOK_FAIL_CLOSED" {
@@ -267,5 +275,55 @@ func TestManagerWorkspaceFileConfinementAndHostRoles(t *testing.T) {
 	}
 	if inst.State != plugin.StateSleeping {
 		t.Fatalf("expected StateSleeping under RoleBackgroundWorker, got %s", inst.State)
+	}
+}
+
+func TestInspectArchiveFileCachesByMtimeAndOverlaysInstalled(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("generate keypair: %v", err)
+	}
+	catDir := t.TempDir()
+	pkgPath := filepath.Join(catDir, "demo.mcpkg")
+	rawV1 := makeSignedSidecarArchive(t, "1.0.0", priv)
+	if err := os.WriteFile(pkgPath, rawV1, 0o600); err != nil {
+		t.Fatalf("write v1 archive: %v", err)
+	}
+
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir:     t.TempDir(),
+		Role:        plugin.RoleBackgroundWorker,
+		TrustedKeys: []ed25519.PublicKey{pub},
+		CatalogDirs: []string{catDir},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	// First scan populates archiveCache; second scan hits cache and reflects live install status.
+	first, err := mgr.ListCatalog(ctx)
+	if err != nil || len(first) != 1 || first[0].Manifest.Version != "1.0.0" || !first[0].Verified || first[0].Installed {
+		t.Fatalf("unexpected initial catalog: %+v (err=%v)", first, err)
+	}
+	if _, err := mgr.InstallFromFile(ctx, pkgPath, InstallOptions{Enable: true}); err != nil {
+		t.Fatalf("InstallFromFile: %v", err)
+	}
+	second, err := mgr.ListCatalog(ctx)
+	if err != nil || len(second) != 1 || !second[0].Installed || second[0].InstalledVer != "1.0.0" {
+		t.Fatalf("expected cached catalog entry to overlay Installed=true v1.0.0, got %+v (err=%v)", second, err)
+	}
+
+	// Updating archive on disk with a newer mtime invalidates the cache immediately.
+	rawV2 := makeSignedSidecarArchive(t, "2.0.0", priv)
+	if err := os.WriteFile(pkgPath, rawV2, 0o600); err != nil {
+		t.Fatalf("write v2 archive: %v", err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(pkgPath, future, future)
+	third, err := mgr.ListCatalog(ctx)
+	if err != nil || len(third) != 1 || third[0].Manifest.Version != "2.0.0" || third[0].InstalledVer != "1.0.0" {
+		t.Fatalf("expected cache invalidation on modified archive, got %+v (err=%v)", third, err)
 	}
 }

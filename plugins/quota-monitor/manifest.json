@@ -1,19 +1,26 @@
 {
   "id": "mycode-quota-monitor",
   "name": {
-    "en": "Agent Quota & Auth Monitor",
-    "zh-Hans": "Agent 配额与凭证监控"
+    "en": "Agent Quota, Auth & Token Cost Analytics",
+    "zh-Hans": "Agent 配额、凭证与 Token 成本看板"
   },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": {
-    "en": "Official Sidecar plugin monitoring local CLI installation, offline credential readiness, and subscription quota across Core and plugin coding agents.",
-    "zh-Hans": "官方配额与凭证监控插件：汇总展示主力与插件 Agent 的本地 CLI 状态、离线登录凭证与额度信息，支持底栏状态槽与独立配额标签页。"
+    "en": "Official Sidecar plugin monitoring local CLI installation, offline credentials, and incremental multi-agent Token usage & USD cost analytics across Claude, Codex, and Gemini.",
+    "zh-Hans": "官方配额与成本看板插件：汇总展示本地 CLI 状态与离线登录凭证，并通过 (mtime, size) 增量日志扫描统计 Claude / Codex / Gemini 的日/周 Token 消耗与美元成本分布。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-quota-monitor",
   "lazy_activation": true,
-  "permissions": ["ui.slot", "kv.storage"],
+  "permissions": ["ui.slot", "kv.storage", "task.cron"],
+  "cron_tasks": [
+    {
+      "name": "scan_usage",
+      "schedule": "@every 10m",
+      "timeout_seconds": 30
+    }
+  ],
   "pages": [
     {
       "id": "quota",

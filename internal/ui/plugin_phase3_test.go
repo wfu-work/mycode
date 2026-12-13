@@ -69,10 +69,35 @@ func TestPhase3PluginCenterInstallPermissionReviewAndSafeMode(t *testing.T) {
 
 	app, tester := newHeadlessApp(false, "en")
 	app.AttachPluginManager(mgr)
-	app.ShowSettings = true
-	app.SettingsSection = settingsSecPlugins
 	app.Sync()
 	tester.Frame()
+
+	// Verify Settings no longer shows a top-level Plugins nav item.
+	app.OpenSettings()
+	app.Sync()
+	tester.Frame()
+	if _, found := tester.Find(app.t("settings.nav.plugins")); found {
+		t.Fatalf("expected Plugins nav item removed from Settings sidebar")
+	}
+	app.closeSettings()
+	app.Sync()
+	tester.Frame()
+
+	// Open the dedicated Plugin Center directly from the main sidebar below New Chat.
+	tabCountBefore := len(app.Panes[0].Tabs)
+	if err := tester.Click(app.t("plugins.centerTitle")); err != nil {
+		t.Fatalf("click Plugin Center in sidebar: %v", err)
+	}
+	tester.Frame()
+	if !app.isPluginCenterActive() {
+		t.Fatalf("expected Plugin Center page to be active after sidebar click")
+	}
+	if len(app.Panes[0].Tabs) != tabCountBefore {
+		t.Fatalf("expected Plugin Center to open as standalone page without adding chat tabs, got %d vs %d", len(app.Panes[0].Tabs), tabCountBefore)
+	}
+	if _, found := tester.Find("Tab " + app.t("tab.newChat")); found {
+		t.Fatalf("expected top chat tab bar hidden on standalone Plugin Center page")
+	}
 
 	// 1. Open immutable security:plugin_permission_review modal via local .mcpkg picker hook.
 	app.pickPluginArchiveFunc = func() (string, error) { return archivePath, nil }
@@ -114,9 +139,55 @@ func TestPhase3PluginCenterInstallPermissionReviewAndSafeMode(t *testing.T) {
 		t.Fatalf("expected ThemeOverride AppName=MyCode Studio, got %+v", th)
 	}
 
-	// Expand Configure drawer on the installed plugin card and snapshot Settings -> Plugins (Light & Dark).
+	// Switch to List View, open standalone Plugin Detail page via "Details", then return.
+	if err := tester.Click(app.t("plugins.viewList")); err != nil {
+		t.Fatalf("click List view toggle: %v", err)
+	}
+	tester.Frame()
+	if app.ensurePluginCenterState().viewModeSig.Peek() != 1 {
+		t.Fatalf("expected viewModeSig=1 (List view)")
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(200 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-plugins-list-light.png"), tester.Image())
+	}
+
+	if err := tester.Click(app.t("plugins.details") + " Workspace Branding & Layout"); err != nil {
+		t.Fatalf("click Details to enter standalone Plugin Detail page: %v", err)
+	}
+	tester.Frame()
+	if got := app.ensurePluginCenterState().detailModeSig.Peek(); got != "installed:mycode-ui-customize" {
+		t.Fatalf("expected detailModeSig=installed:mycode-ui-customize, got %q", got)
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(250 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-plugin-detail-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		tester.Advance(250 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-plugin-detail-dark.png"), tester.Image())
+		app.ThemeMode = 1
+		app.Sync()
+		tester.Frame()
+		tester.Advance(200 * time.Millisecond)
+	}
+
+	if err := tester.Click(app.t("plugins.backToCenter")); err != nil {
+		t.Fatalf("click Back to Plugin Center: %v", err)
+	}
+	tester.Frame()
+	if got := app.ensurePluginCenterState().detailModeSig.Peek(); got != "" {
+		t.Fatalf("expected detailModeSig cleared after Back click, got %q", got)
+	}
+	if err := tester.Click(app.t("plugins.viewCard")); err != nil {
+		t.Fatalf("switch back to Card view: %v", err)
+	}
+	tester.Frame()
+
+	// Expand Configure drawer on the installed plugin card and snapshot Plugin Center (Light & Dark + Security tab).
 	app.ensurePluginCenterState().expandedConfig["mycode-ui-customize"] = true
-	app.markSettings()
+	app.markChat()
 	tester.Frame()
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		tester.Advance(300 * time.Millisecond)
@@ -126,6 +197,11 @@ func TestPhase3PluginCenterInstallPermissionReviewAndSafeMode(t *testing.T) {
 		tester.Frame()
 		tester.Advance(300 * time.Millisecond)
 		savePNG(t, filepath.Join(dir, "phase3-plugins-center-dark.png"), tester.Image())
+		app.ensurePluginCenterState().viewTabSig.Set(2)
+		tester.Frame()
+		tester.Advance(200 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "phase3-plugins-security-dark.png"), tester.Image())
+		app.ensurePluginCenterState().viewTabSig.Set(0)
 		app.ThemeMode = 1
 		app.Sync()
 		tester.Frame()

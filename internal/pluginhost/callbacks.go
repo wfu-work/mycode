@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -205,6 +206,110 @@ func (h *hostCallbacks) ReadWorkspaceFile(ctx context.Context, pluginID, repoOrW
 	return io.ReadAll(io.LimitReader(f, limit))
 }
 
+const maxWorkspaceDirEntries = 400
+
+// ListWorkspaceDir lists immediate children of a directory strictly confined
+// within a registered workspace repo/worktree root, resolving symlinks to defeat traversal escapes.
+func (h *hostCallbacks) ListWorkspaceDir(ctx context.Context, pluginID, repoOrWorktreeRoot, relDir string) ([]plugin.WorkspaceDirEntry, error) {
+	pl, err := h.lookupPlugin(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPermission(pl, plugin.PermWorkspaceRead) {
+		return nil, fmt.Errorf("%w: plugin %q lacks %s", plugin.ErrPermissionDenied, pluginID, plugin.PermWorkspaceRead)
+	}
+	if strings.TrimSpace(repoOrWorktreeRoot) == "" {
+		return nil, fmt.Errorf("%w: root is required", plugin.ErrInvalidInput)
+	}
+	relDir = strings.TrimSpace(relDir)
+	if relDir == "." || relDir == "/" {
+		relDir = ""
+	}
+	if relDir != "" && filepath.IsAbs(relDir) {
+		return nil, fmt.Errorf("%w: relDir must be relative", plugin.ErrPermissionDenied)
+	}
+
+	allowedRoots, err := h.allowedWorkspaceRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resolvedRoot, err := resolveCanonicalDir(repoOrWorktreeRoot)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid workspace root", plugin.ErrPermissionDenied)
+	}
+	rootAllowed := false
+	for _, allowed := range allowedRoots {
+		if pathWithinDir(allowed, resolvedRoot) {
+			rootAllowed = true
+			break
+		}
+	}
+	if !rootAllowed {
+		return nil, fmt.Errorf("%w: root %q is not a registered workspace directory", plugin.ErrPermissionDenied, repoOrWorktreeRoot)
+	}
+
+	target := resolvedRoot
+	if relDir != "" {
+		target = filepath.Join(resolvedRoot, filepath.FromSlash(relDir))
+		if !pathWithinDir(resolvedRoot, target) {
+			return nil, fmt.Errorf("%w: path escapes workspace root", plugin.ErrPermissionDenied)
+		}
+	}
+	evalTarget, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, plugin.ErrNotFound
+		}
+		return nil, err
+	}
+	if !pathWithinDir(resolvedRoot, evalTarget) {
+		return nil, fmt.Errorf("%w: symlink escapes workspace root", plugin.ErrPermissionDenied)
+	}
+	entries, err := os.ReadDir(evalTarget)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		di, dj := entries[i].IsDir(), entries[j].IsDir()
+		if di != dj {
+			return di
+		}
+		return strings.ToLower(entries[i].Name()) < strings.ToLower(entries[j].Name())
+	})
+	out := make([]plugin.WorkspaceDirEntry, 0, min(len(entries), maxWorkspaceDirEntries))
+	cleanRelDir := filepath.ToSlash(filepath.Clean(relDir))
+	if cleanRelDir == "." {
+		cleanRelDir = ""
+	}
+	for _, de := range entries {
+		if len(out) >= maxWorkspaceDirEntries {
+			break
+		}
+		name := de.Name()
+		switch name {
+		case ".git", "node_modules", ".cache", ".DS_Store", "__pycache__":
+			continue
+		}
+		rel := name
+		if cleanRelDir != "" {
+			rel = cleanRelDir + "/" + name
+		}
+		var size int64
+		if !de.IsDir() {
+			if info, infoErr := de.Info(); infoErr == nil {
+				size = info.Size()
+			}
+		}
+		out = append(out, plugin.WorkspaceDirEntry{
+			Name:    name,
+			RelPath: rel,
+			IsDir:   de.IsDir(),
+			Size:    size,
+		})
+	}
+	return out, nil
+}
+
 func (h *hostCallbacks) allowedWorkspaceRoots(ctx context.Context) ([]string, error) {
 	if h.mgr.cfg.WorkspaceProvider == nil {
 		return nil, fmt.Errorf("%w: workspace provider not configured", plugin.ErrPermissionDenied)
@@ -213,10 +318,15 @@ func (h *hostCallbacks) allowedWorkspaceRoots(ctx context.Context) ([]string, er
 	if err != nil {
 		return nil, err
 	}
-	if snap == nil || len(snap.Repos) == 0 {
+	if snap == nil || (len(snap.Repos) == 0 && strings.TrimSpace(snap.ActiveWorktreePath) == "") {
 		return nil, fmt.Errorf("%w: no registered workspaces", plugin.ErrPermissionDenied)
 	}
-	roots := make([]string, 0, len(snap.Repos))
+	roots := make([]string, 0, len(snap.Repos)+1)
+	if wt := strings.TrimSpace(snap.ActiveWorktreePath); wt != "" {
+		if canonical, err := resolveCanonicalDir(wt); err == nil {
+			roots = append(roots, canonical)
+		}
+	}
 	for _, r := range snap.Repos {
 		if canonical, err := resolveCanonicalDir(r.Path); err == nil {
 			roots = append(roots, canonical)

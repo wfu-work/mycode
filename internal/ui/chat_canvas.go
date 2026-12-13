@@ -61,21 +61,20 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 					hasRepos, effectiveMode, repo, _ := resolveMode()
 
 					if !hasRepos {
-						ui.Column().Key("blank-empty-"+tab.ID).Style(style.MaxWidth(460), style.Gap(16), style.Padding(44, 0, 12, 0), style.Align(style.Center)).Children(func() {
+						ui.Column().Key("blank-empty-"+tab.ID).Style(style.MaxWidth(420), style.Gap(16), style.Padding(44, 0, 12, 0), style.Align(style.Center)).Children(func() {
 							ui.Box().
 								Style(style.Width(48), style.Height(48), style.Radius(14), style.Background(pal.SurfaceMuted), style.BorderWidth(1), style.BorderColor(pal.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).
 								Children(func() {
-									ui.Icon(icons.folder).Style(style.FontSize(20), style.TextColor(pal.TextMuted))
+									ui.Icon(icons.folder).Style(style.FontSize(20), style.TextColor(pal.IconMuted))
 								})
 							ui.Column().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
-								ui.Text(a.t("blank.noRepoTitle")).Style(style.FontSize(16), style.FontWeight(components.WeightMedium), style.LetterSpacing(components.TrackingHeading), style.TextColor(pal.Text))
+								ui.Text(a.t("blank.noRepoTitle")).Style(style.FontSize(16), style.FontWeight(components.WeightSemibold), style.LetterSpacing(components.TrackingHeading), style.TextColor(pal.Text))
 								ui.Text(a.t("blank.noRepoSubtitle")).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.TextAlign(style.Center))
 							})
 							components.SecondaryButton(pal, a.t("blank.addRepoCTA"), icons.plus).
 								Key("blank-add-repo-" + tab.ID).
 								OnClick(func() {
-									a.addLocalRepoDialog()
-									a.Sync()
+									a.openCreateProjectModal()
 								})
 						})
 						return
@@ -111,11 +110,11 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 						ui.Box().
 							Style(style.Width(42), style.Height(42), style.Radius(12), style.Background(pal.SurfaceMuted), style.BorderWidth(1), style.BorderColor(pal.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).
 							Children(func() {
-								ui.Icon(heroIcon).Style(style.FontSize(18), style.TextColor(pal.TextMuted))
+								ui.Icon(heroIcon).Style(style.FontSize(18), style.TextColor(pal.IconMuted))
 							})
 
 						ui.Column().Style(style.Align(style.Center), style.Gap(5)).Children(func() {
-							ui.Text(titleText).Style(style.FontSize(16), style.FontWeight(components.WeightMedium), style.LetterSpacing(components.TrackingHeading), style.TextColor(pal.Text))
+							ui.Text(titleText).Style(style.FontSize(16), style.FontWeight(components.WeightSemibold), style.LetterSpacing(components.TrackingHeading), style.TextColor(pal.Text))
 							ui.Text(subtitleText).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.TextAlign(style.Center))
 						})
 
@@ -320,6 +319,7 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 					_ = a.sig.chatRev.Get()
 					_ = a.sig.panesRev.Get()
 					_ = a.sig.showDiff.Get()
+					_ = a.sig.rightPanelVisible.Get()
 					_ = a.sig.overlayRev.Get()
 					_ = a.sig.sidebarRev.Get()
 					_ = a.sig.locale.Get()
@@ -329,7 +329,7 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 					if model.Provider == "" {
 						a.renderAgentUnavailable(pal, "")
 					}
-					compact := len(a.Panes) > 1 || a.shouldShowDiffPanel()
+					compact := len(a.Panes) > 1 || a.isRightPanelVisible()
 					repoLabel := repo.Name
 					selectedModelID := tab.NewModelID
 					if selectedModelID == "" {

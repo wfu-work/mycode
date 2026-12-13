@@ -102,12 +102,20 @@ func TestInitialMultiTabRenderLightAndDark(t *testing.T) {
 func TestLiveLanguageToggle(t *testing.T) {
 	app, tester := newHeadlessApp(false, "en")
 
-	// Starts in English: clicking "Switch language" opens the 8-language popover.
-	if err := tester.Click("Switch language"); err != nil {
-		t.Fatalf("click Switch language: %v", err)
+	// Top-right bar no longer hosts language/theme quick controls; switching
+	// language lives in Settings -> General -> Language.
+	if err := tester.Click("Settings"); err != nil {
+		t.Fatalf("open Settings: %v", err)
+	}
+	if !app.ShowSettings {
+		t.Fatalf("expected ShowSettings true after clicking Settings")
+	}
+
+	if err := tester.Click("Language System (English)"); err != nil {
+		t.Fatalf("click Language System (English): %v", err)
 	}
 	if !app.LangPicker.Open {
-		t.Fatalf("expected LangPicker.Open true after clicking Switch language")
+		t.Fatalf("expected LangPicker.Open true after clicking Language dropdown")
 	}
 	tester.Advance(260 * time.Millisecond)
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
@@ -122,8 +130,8 @@ func TestLiveLanguageToggle(t *testing.T) {
 	}
 
 	// Now labels are in Chinese: open popover again and switch to Japanese.
-	if err := tester.Click("切换语言"); err != nil {
-		t.Fatalf("click 切换语言: %v", err)
+	if err := tester.Click(app.t("settings.general.language") + " 简体中文"); err != nil {
+		t.Fatalf("click Chinese language trigger: %v", err)
 	}
 	if err := tester.Click("日本語"); err != nil {
 		t.Fatalf("pick 日本語 from language popover: %v", err)
@@ -133,8 +141,8 @@ func TestLiveLanguageToggle(t *testing.T) {
 	}
 
 	// Now labels are in Japanese: switch back to English.
-	if err := tester.Click("言語を切り替え"); err != nil {
-		t.Fatalf("click 言語を切り替え: %v", err)
+	if err := tester.Click(app.t("settings.general.language") + " 日本語"); err != nil {
+		t.Fatalf("click Japanese language trigger: %v", err)
 	}
 	if err := tester.Click("English"); err != nil {
 		t.Fatalf("pick English from language popover: %v", err)
@@ -147,23 +155,44 @@ func TestLiveLanguageToggle(t *testing.T) {
 func TestMultiTabOpenSwitchAndClose(t *testing.T) {
 	app, tester := newHeadlessApp(false, "en")
 
-	if err := tester.Click("Tab Fix concurrent JWT refresh race condition"); err != nil {
-		t.Fatalf("click second tab: %v", err)
+	// Single-session top header hides inactive tabs and the legacy top-bar "+" button.
+	if _, found := tester.Find("Tab Fix concurrent JWT refresh race condition"); found {
+		t.Fatal("expected inactive tab to be omitted from the single-session top header")
+	}
+	if _, found := tester.Find("New tab"); found {
+		t.Fatal("expected legacy top-bar New tab (+) button to be removed")
+	}
+	if _, found := tester.Find("Tab Add rate limiting to the public API"); !found {
+		t.Fatal("expected active session title in top header")
+	}
+
+	// Switch session from the sidebar -> top header updates to the newly selected thread.
+	if err := tester.Click("Fix concurrent JWT refresh race condition"); err != nil {
+		t.Fatalf("click second session in sidebar: %v", err)
 	}
 	if app.Panes[0].ActiveTab != 1 || app.ActiveThreadID != "th-2" {
 		t.Fatalf("expected active tab 1 (th-2), got tab=%d thread=%q", app.Panes[0].ActiveTab, app.ActiveThreadID)
 	}
+	if _, found := tester.Find("Tab Fix concurrent JWT refresh race condition"); !found {
+		t.Fatal("expected top header to display newly selected session")
+	}
 
-	if err := tester.Click("New tab"); err != nil {
-		t.Fatalf("click New tab: %v", err)
+	// Clicking sidebar New Chat opens a blank session, and repeated clicks reuse it instead of piling up duplicates.
+	if err := tester.Click("New Chat"); err != nil {
+		t.Fatalf("click sidebar New Chat: %v", err)
 	}
 	if len(app.Panes[0].Tabs) != 3 || app.activeTab().ThreadID != "" {
 		t.Fatalf("expected 3 tabs with active blank tab, got %d tabs (thread=%q)", len(app.Panes[0].Tabs), app.activeTab().ThreadID)
 	}
-
-	if err := tester.Click("Close New Chat"); err != nil {
-		t.Fatalf("click Close New Chat: %v", err)
+	if err := tester.Click("New Chat"); err != nil {
+		t.Fatalf("second click sidebar New Chat: %v", err)
 	}
+	if len(app.Panes[0].Tabs) != 3 {
+		t.Fatalf("expected repeated New Chat clicks to reuse untouched blank tab, got %d tabs", len(app.Panes[0].Tabs))
+	}
+
+	app.closeTab(app.Panes[0], app.Panes[0].ActiveTab)
+	tester.Frame()
 	if len(app.Panes[0].Tabs) != 2 {
 		t.Fatalf("expected 2 tabs after closing blank tab, got %d", len(app.Panes[0].Tabs))
 	}
@@ -175,9 +204,13 @@ func TestSwitchToLongChat(t *testing.T) {
 	app.ThemeMode = 1
 	pane := app.focusedPane()
 	pane.Tabs[0].CustomTitle = "Short chat"
+	if shortThread := app.threadByID(pane.Tabs[0].ThreadID); shortThread != nil {
+		shortThread.Title = "Short chat"
+	}
 	longTab := pane.Tabs[1]
 	longTab.CustomTitle = "Long chat"
 	thread := app.threadByID(longTab.ThreadID)
+	thread.Title = "Long chat"
 	thread.Messages = nil
 	for i := range 60 {
 		thread.Messages = append(thread.Messages, &Message{
@@ -190,7 +223,7 @@ func TestSwitchToLongChat(t *testing.T) {
 	tester := ui.NewTester(app.View, 1320, 840)
 
 	before := tester.Stats().Made
-	if err := tester.Click("Tab Long chat"); err != nil {
+	if err := tester.Click("Long chat"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := tester.Find("Message 59"); !ok {
@@ -208,10 +241,10 @@ func TestSwitchToLongChat(t *testing.T) {
 
 	scroll.ScrollTo(0, 0)
 	tester.Frame()
-	if err := tester.Click("Tab Short chat"); err != nil {
+	if err := tester.Click("Short chat"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tester.Click("Tab Long chat"); err != nil {
+	if err := tester.Click("Long chat"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := tester.Find("Message 0"); !ok || scroll.Y() > 1 {
@@ -244,8 +277,8 @@ func TestSplitChatSideBySide(t *testing.T) {
 				t.Fatalf("expected 2 split panes, got %d", len(app.Panes))
 			}
 
-			if err := tester.Click("Close New Chat"); err != nil {
-				t.Fatalf("close right pane tab: %v", err)
+			if err := tester.Click("Close split"); err != nil {
+				t.Fatalf("close split pane: %v", err)
 			}
 			if len(app.Panes) != 1 {
 				t.Fatalf("expected split pane to collapse to 1 pane, got %d", len(app.Panes))
@@ -302,8 +335,8 @@ func TestInlineBlocksAndTerminalTray(t *testing.T) {
 func TestNewWorktreeInTabAndSend(t *testing.T) {
 	app, tester := newHeadlessApp(false, "zh-Hans")
 
-	if err := tester.Click("新建"); err != nil {
-		t.Fatalf("click sidebar 新建 button: %v", err)
+	if err := tester.Click("新对话"); err != nil {
+		t.Fatalf("click sidebar 新对话 button: %v", err)
 	}
 	if app.activeTab().ThreadID != "" {
 		t.Fatalf("expected blank tab active")
@@ -405,6 +438,8 @@ func TestTabContextMenuPinColorCopyRenameCloseOthers(t *testing.T) {
 		t.Fatalf("expected ColorIdx 1 (blue), got %d", app.Panes[0].Tabs[0].ColorIdx)
 	}
 
+	app.openThreadInPane(app.Panes[0], "th-2")
+	tester.Frame()
 	if err := tester.RightClick("Tab Fix concurrent JWT refresh race condition"); err != nil {
 		t.Fatalf("right-click second tab for pin: %v", err)
 	}
@@ -422,6 +457,8 @@ func TestTabContextMenuPinColorCopyRenameCloseOthers(t *testing.T) {
 		t.Fatalf("click copy id: %v", err)
 	}
 
+	app.openThreadInPane(app.Panes[0], "th-1")
+	tester.Frame()
 	if err := tester.RightClick("Tab Add rate limiting to the public API"); err != nil {
 		t.Fatalf("right-click for rename: %v", err)
 	}
@@ -441,6 +478,7 @@ func TestTabContextMenuPinColorCopyRenameCloseOthers(t *testing.T) {
 	}
 
 	app.openBlankTab(app.Panes[0])
+	app.openThreadInPane(app.Panes[0], "th-1")
 	tester.Frame()
 	if err := tester.RightClick("Tab 限流改造"); err != nil {
 		t.Fatalf("right-click renamed tab: %v", err)
@@ -1206,7 +1244,7 @@ func TestEmptyWorkspaceSubtitleCentersWrappedText(t *testing.T) {
 					c := ui.Current()
 					c.SetTheme(components.UITheme(pal))
 					c.SetZoom(zoom)
-					ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.Background), style.Font(components.UIFont), style.FontWeight(components.WeightRegular), style.LetterSpacing(components.TrackingBody)).Children(func() {
+					ui.Box().Lang(components.UILangTag(tc.locale)).Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.Background), style.Font(components.UIFont), style.FontWeight(components.WeightRegular), style.LetterSpacing(components.TrackingBody)).Children(func() {
 						// Find returns window DIPs. Style lengths use content DIPs.
 						ui.Text(subtitle).Style(style.Position(style.Absolute), style.Left(bounds.X/zoom), style.Top(bounds.Y/zoom), style.Width(bounds.W/zoom), style.FontSize(12), style.TextColor(pal.TextMuted), style.TextAlign(align))
 					})
@@ -1287,8 +1325,8 @@ func TestModelPickerPopoverAndPropagation(t *testing.T) {
 
 	// 3. In a fresh blank tab (English), switch to Antigravity -> Gemini 4 Neon -> High (concrete agy model ID).
 	app2, tester2 := newHeadlessApp(false, "en")
-	if err := tester2.Click("New"); err != nil {
-		t.Fatalf("click New: %v", err)
+	if err := tester2.Click("New Chat"); err != nil {
+		t.Fatalf("click New Chat: %v", err)
 	}
 	if err := tester2.Click("Claude ▾"); err != nil {
 		t.Fatalf("click blank tab model pill: %v", err)
@@ -1431,9 +1469,8 @@ func TestCloseFirstOfMultipleTabsDoesNotPanic(t *testing.T) {
 
 	// Closing tab 0 while tab 1 follows in pane.Tabs previously panicked when
 	// slices.Delete zeroed the tail slot mid-range.
-	if err := tester.Click("Close Add rate limiting to the public API"); err != nil {
-		t.Fatalf("click close on first tab: %v", err)
-	}
+	tester.Key(ui.Cmd, ui.KeyW)
+	tester.Frame()
 	if len(pane.Tabs) != 1 {
 		t.Fatalf("expected 1 tab remaining after close, got %d", len(pane.Tabs))
 	}
@@ -1598,8 +1635,8 @@ func TestRepoAndBranchDropdownPickersAndLocalizedTools(t *testing.T) {
 	}
 
 	// Open blank tab and select repo + branch via floating dropdown pickers.
-	if err := tester.Click("新建"); err != nil {
-		t.Fatalf("click 新建: %v", err)
+	if err := tester.Click("新对话"); err != nil {
+		t.Fatalf("click 新对话: %v", err)
 	}
 	if err := tester.Click("acme/api-server ▾"); err != nil {
 		t.Fatalf("open repo dropdown: %v", err)
@@ -2051,8 +2088,8 @@ func TestRepoNewWorktreeModalAndNavHistory(t *testing.T) {
 
 func TestComposerPopoversAnchorTightlyAboveTrigger(t *testing.T) {
 	app, tester := newHeadlessApp(true, "zh-Hans")
-	if err := tester.Click("新建"); err != nil {
-		t.Fatalf("click 新建: %v", err)
+	if err := tester.Click("新对话"); err != nil {
+		t.Fatalf("click 新对话: %v", err)
 	}
 
 	// 1–2. The two-column picker has a fixed height even with a short model list.
@@ -2096,9 +2133,9 @@ func TestComposerPopoversAnchorTightlyAboveTrigger(t *testing.T) {
 	}
 	tester.Key(0, ui.KeyEscape)
 
-	// 4. Switch to an active chat tab and verify the permission mode picker anchors tightly above "自动审批 ▾".
-	if err := tester.Click("Tab Add rate limiting to the public API"); err != nil {
-		t.Fatalf("switch to active chat tab: %v", err)
+	// 4. Switch to an active chat session via sidebar and verify the permission mode picker anchors tightly above "自动审批 ▾".
+	if err := tester.Click("Add rate limiting to the public API"); err != nil {
+		t.Fatalf("switch to active chat session: %v", err)
 	}
 	modeTrig, ok := tester.Find("自动审批 ▾")
 	if !ok {
@@ -4170,8 +4207,8 @@ func TestOpenCodeModelPickerModeAndHandoff(t *testing.T) {
 	registerOfficialTestAgentPlugins(t, app, ProviderOpenCode)
 	app.Sync()
 	tester.Frame()
-	if err := tester.Click("New"); err != nil {
-		t.Fatalf("click New: %v", err)
+	if err := tester.Click("New Chat"); err != nil {
+		t.Fatalf("click New Chat: %v", err)
 	}
 	if err := tester.Click("Claude ▾"); err != nil {
 		t.Fatalf("open blank model picker: %v", err)
@@ -4249,8 +4286,8 @@ func TestHermesModelPickerModeAndHandoff(t *testing.T) {
 	registerOfficialTestAgentPlugins(t, app, ProviderHermes)
 	app.Sync()
 	tester.Frame()
-	if err := tester.Click("New"); err != nil {
-		t.Fatalf("click New: %v", err)
+	if err := tester.Click("New Chat"); err != nil {
+		t.Fatalf("click New Chat: %v", err)
 	}
 	if err := tester.Click("Claude ▾"); err != nil {
 		t.Fatalf("open blank model picker: %v", err)
@@ -4328,8 +4365,8 @@ func TestZCodeModelPickerModeAndHandoff(t *testing.T) {
 	registerOfficialTestAgentPlugins(t, app, ProviderZCode)
 	app.Sync()
 	tester.Frame()
-	if err := tester.Click("New"); err != nil {
-		t.Fatalf("click New: %v", err)
+	if err := tester.Click("New Chat"); err != nil {
+		t.Fatalf("click New Chat: %v", err)
 	}
 	if err := tester.Click("Claude ▾"); err != nil {
 		t.Fatalf("open blank model picker: %v", err)
@@ -5267,7 +5304,6 @@ func TestThreadUnreadLifecycleAndSidebarUX(t *testing.T) {
 
 			// Manual unread survives a background/foreground round-trip.
 			const tab1Label = "Tab Add rate limiting to the public API"
-			const tab2Label = "Tab Fix concurrent JWT refresh race condition"
 			if err := tester.RightClick(tab1Label); err != nil {
 				t.Fatal(err)
 			}
@@ -5332,21 +5368,21 @@ func TestThreadUnreadLifecycleAndSidebarUX(t *testing.T) {
 				t.Fatal("closing Settings should clear auto-unread on visible tab")
 			}
 
-			// 4. Right-clicking an inactive tab keeps the active tab intact and marks the inactive tab unread.
+			// 4. Right-clicking an inactive session in the sidebar keeps the active session intact and marks it unread.
 			if app.Panes[0].ActiveTab != 0 {
 				t.Fatalf("expected ActiveTab 0, got %d", app.Panes[0].ActiveTab)
 			}
-			if err := tester.RightClick(tab2Label); err != nil {
+			if err := tester.RightClick("Fix concurrent JWT refresh race condition"); err != nil {
 				t.Fatal(err)
 			}
 			if app.Panes[0].ActiveTab != 0 {
-				t.Fatalf("right-clicking inactive tab switched ActiveTab to %d", app.Panes[0].ActiveTab)
+				t.Fatalf("right-clicking inactive sidebar session switched ActiveTab to %d", app.Panes[0].ActiveTab)
 			}
 			if err := tester.Click("Mark as unread"); err != nil {
 				t.Fatal(err)
 			}
 			if !th2.Unread || app.Panes[0].ActiveTab != 0 {
-				t.Fatalf("after marking inactive tab unread: th2.Unread=%v ActiveTab=%d", th2.Unread, app.Panes[0].ActiveTab)
+				t.Fatalf("after marking inactive session unread: th2.Unread=%v ActiveTab=%d", th2.Unread, app.Panes[0].ActiveTab)
 			}
 
 			// 5. Sidebar session right-click marks read/unread without switching tabs.

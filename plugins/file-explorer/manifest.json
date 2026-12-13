@@ -1,0 +1,39 @@
+{
+  "id": "mycode-file-explorer",
+  "name": {
+    "en": "File Explorer",
+    "zh-Hans": "文件浏览器",
+    "zh-Hant": "檔案瀏覽器",
+    "ja": "ファイルエクスプローラー",
+    "ko": "파일 탐색기",
+    "es": "Explorador de archivos",
+    "fr": "Explorateur de fichiers",
+    "de": "Datei-Explorer"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official sandboxed workspace file tree for MyCode's right sidebar, featuring lazy directory browsing, path filtering, Git status markers, one-click @file quoting, and preview integration.",
+    "zh-Hans": "MyCode 官方受控只读工作区文件浏览器插件，提供右侧边栏目录树展开、路径过滤、Git 变更标记、一键 @ 引用与独立预览标签联动。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-file-explorer",
+  "lazy_activation": true,
+  "permissions": ["ui.slot", "workspace.read"],
+  "inspector_panels": [
+    {
+      "id": "files",
+      "title": {
+        "en": "Files",
+        "zh-Hans": "文件",
+        "zh-Hant": "檔案",
+        "ja": "ファイル",
+        "ko": "파일",
+        "es": "Archivos",
+        "fr": "Fichiers",
+        "de": "Dateien"
+      },
+      "priority": 10
+    }
+  ]
+}

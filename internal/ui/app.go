@@ -17,6 +17,7 @@ import (
 	"mycode/internal/core"
 	"mycode/internal/pluginhost"
 	"mycode/internal/remote"
+	"mycode/internal/sshremote"
 	"mycode/internal/updater"
 
 	"github.com/egoist/mygo"
@@ -25,7 +26,25 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-const defaultSidebarWidth = 260
+const (
+	defaultSidebarWidth = 260
+	minSidebarWidth     = 240
+	maxSidebarWidth     = 420
+	minMainAreaWidth    = 420
+)
+
+var sidebarSplitLimits = ui.SplitLimits{
+	FirstMin:  minSidebarWidth,
+	FirstMax:  maxSidebarWidth,
+	SecondMin: minMainAreaWidth,
+}
+
+func clampSidebarWidth(w float32) float32 {
+	if w <= 0 {
+		return defaultSidebarWidth
+	}
+	return min(max(w, minSidebarWidth), maxSidebarWidth)
+}
 
 // App holds the full UI state of MyCode's pure-Go native workspace.
 type App struct {
@@ -49,6 +68,7 @@ type App struct {
 	ConfirmDelete  ConfirmDeleteState
 	CommitModal    CommitModalState
 	NewWorktree    NewWorktreeModalState
+	CreateProject  CreateProjectModalState
 	FolderImport   FolderImportModalState
 	ModelPicker    ModelPickerState
 	SimplePicker   SimplePickerState
@@ -67,6 +87,7 @@ type App struct {
 	openURLFunc           func(string)
 	attachmentDir         string
 	pickFilesFunc         func() ([]string, error)
+	pickFolderFunc        func() (string, error)
 	pickPluginArchiveFunc func() (string, error)
 
 	// OnLocaleChanged notifies the desktop host (e.g. main.go menu bar) when
@@ -91,13 +112,16 @@ type App struct {
 	navigatingHistory bool
 
 	// Layout state for nested ui.Split dividers.
-	SidebarWidth  float32
-	SidebarHidden bool
-	DiffWidth     float32
-	prs           prState
-	overlaps      overlapState
-	ShowDiff      bool
-	DiffLayout    int // 0 Unified, 1 Split
+	SidebarWidth      float32
+	SidebarHidden     bool
+	DiffWidth         float32
+	RightPanel        RightPanelState
+	TaskOverview      taskOverviewState
+	detectDevicesFunc func() []detectedDevice
+	prs               prState
+	overlaps          overlapState
+	ShowDiff          bool
+	DiffLayout        int // 0 Unified, 1 Split
 
 	// Theme override: 0 follow system, 1 light, 2 dark.
 	ThemeMode int
@@ -123,8 +147,9 @@ type App struct {
 	EnabledAgents  map[Provider]bool
 	PrefsPath      string
 
-	// Settings page state & user preferences.
+	// Settings & Plugin Center page state & user preferences.
 	ShowSettings          bool
+	ShowPluginCenter      bool
 	SettingsSection       int
 	SettingsSearch        string
 	WorkspaceName         string
@@ -154,15 +179,26 @@ type App struct {
 	RelayOAuthPending         bool
 	relayOAuthMu              sync.Mutex
 	relayOAuthCancel          context.CancelFunc
+	SSHServers                []config.SavedSSHServer
+	sshTunnels                *sshremote.TunnelManager
+	sshProbeStatus            map[string]string
+	sshAddHostInput           string
+	sshAddHostSig             *ui.Signal[string]
+	sshConfigPath             string
+	sshProbeFunc              func(context.Context, sshremote.Server) sshremote.RemoteProbe
 	PluginMigrationDismissed  bool
 	legacyMigrationCandidates []LegacyAgentCandidate
 
 	// Sidebar filters & per-section / per-repo / per-worktree collapse state.
+	SidebarSearchOpen        bool
 	SearchQuery              string
 	StatusFilter             int // 0 All, 1 Waiting, 2 Running
 	PinnedSectionCollapsed   bool
 	ProjectsSectionCollapsed bool
 	ChatsSectionCollapsed    bool
+	ProjectSort              string // "", "name", "recent"
+	ProjectDisplay           string // "", "flat"
+	ProjectFilterID          string // "", or specific Repo.ID
 	RepoCollapsed            map[string]bool
 	WorktreeCardCollapsed    map[string]bool // Collapses a worktree node and its nested agent sessions
 
@@ -184,6 +220,7 @@ type App struct {
 	LightboxZoom          float32 // 0 = fit to viewport; >0 = explicit scale factor (0.25..4.0)
 	imageCache            imageCache
 	remoteImageCache      imageCache
+	repoLogoCache         map[string]*repoLogoCacheEntry
 	lightboxImage         *cachedImage
 	remoteImageClient     *http.Client
 	renderingPane         *ChatPane
@@ -326,6 +363,9 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.PinnedSectionCollapsed = p.Sidebar.PinnedCollapsed
 	a.ProjectsSectionCollapsed = p.Sidebar.ProjectsCollapsed
 	a.ChatsSectionCollapsed = p.Sidebar.ChatsCollapsed
+	a.ProjectSort = normalizeProjectSort(p.Sidebar.ProjectSort)
+	a.ProjectDisplay = normalizeProjectDisplay(p.Sidebar.ProjectDisplay)
+	a.ProjectFilterID = strings.TrimSpace(p.Sidebar.ProjectFilterID)
 	// Bulk actions can update these maps before any worktree row has rendered.
 	a.RepoCollapsed = make(map[string]bool, len(p.Sidebar.CollapsedRepos))
 	maps.Copy(a.RepoCollapsed, p.Sidebar.CollapsedRepos)
@@ -357,6 +397,7 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.RelayEnabled = p.RelayEnabled
 	a.RelayURL = strings.TrimSpace(p.RelayURL)
 	a.RelayHostID = strings.TrimSpace(p.RelayHostID)
+	a.SSHServers = slices.Clone(p.SSHServers)
 	a.PluginMigrationDismissed = p.PluginMigrationDismissed
 	if secPath := a.relaySecretPath(); secPath != "" {
 		if sec, err := remote.LoadRelaySecret(secPath); err == nil {
@@ -652,6 +693,9 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 				HandoffGoal:     st.HandoffGoal,
 				ContextWindowID: st.ContextWindowID,
 			}
+			if st.LastActiveUnix > 0 {
+				th.LastActiveAt = time.Unix(st.LastActiveUnix, 0)
+			}
 			if len(restoredMsgs) > 0 {
 				if config.HasThreadMessagesFile(path, thID) {
 					th.savedMsgFP = threadMessagesFingerprint(th)
@@ -785,6 +829,11 @@ func (a *App) AttachPluginManager(mgr *pluginhost.Manager) {
 		a.unsubRegistry = nil
 	}
 	a.Plugins = mgr
+	if mgr != nil {
+		mgr.SetOnUIDelta(func(pluginID string, delta sdui.NodeDelta) {
+			a.handlePluginUIDelta(pluginID, delta)
+		})
+	}
 	reg := a.providerRegistry()
 	eng := a.ensureEngine()
 	if eng != nil {

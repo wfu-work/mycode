@@ -258,7 +258,8 @@ type RunRequest struct {
 	HookURL      string
 	ThreadID     string
 	MCPServers   []map[string]any
-	AuthMode     string // Optional host auth mode override (e.g. ZCODE_APP_SERVER_AUTH_MODE="host")
+	SessionMCP   *SessionMCPConfig `json:"session_mcp,omitempty"`
+	AuthMode     string            // Optional host auth mode override (e.g. ZCODE_APP_SERVER_AUTH_MODE="host")
 
 	Environment []string `json:"-"` // Optional inherited environment supplied by the desktop over its private socket.
 

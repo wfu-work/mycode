@@ -1,0 +1,113 @@
+{
+  "id": "mycode-im-channels",
+  "name": {
+    "en": "IM Channels Bridge (WeChat / Telegram / Feishu)",
+    "zh-Hans": "双向 IM 渠道桥接（微信 / Telegram / 飞书）"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Bidirectional IM bridge connecting WeChat SSE bridge, Telegram Bot API, and Feishu/Lark to local MyCode threads with typing heartbeats, smart bubble splitting, and ACTIVE_ROUTES desktop-session isolation.",
+    "zh-Hans": "将微信长连接桥、Telegram Bot 与飞书双向接入本机 MyCode 会话：支持入站 SSE 路由、执行中 typing 心跳、长回复智能分气泡与图片回传，并通过 ACTIVE_ROUTES 隔离桌面端会话防止外部群聊刷屏。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-im-channels",
+  "lazy_activation": true,
+  "permissions": [
+    "workspace.hook",
+    "net.http_outbound",
+    "kv.storage",
+    "ui.slot",
+    "command.palette"
+  ],
+  "allowed_hosts": [
+    "api.telegram.org",
+    "open.feishu.cn",
+    "open.larksuite.com",
+    "127.0.0.1",
+    "localhost"
+  ],
+  "hooks": [
+    "on_turn_completed",
+    "pre_tool_use"
+  ],
+  "config_schema": [
+    {
+      "key": "mycode_server_url",
+      "label": { "en": "MyCode Local Server URL", "zh-Hans": "本机 MyCode 服务地址" },
+      "type": "string",
+      "default_val": "http://127.0.0.1:9420"
+    },
+    {
+      "key": "mycode_token",
+      "label": { "en": "MyCode API Token", "zh-Hans": "MyCode 接口令牌" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "default_agent",
+      "label": { "en": "Default Coding Agent", "zh-Hans": "默认编码 Agent" },
+      "type": "select",
+      "options": ["claude", "codex", "antigravity", "gemini"],
+      "default_val": "claude"
+    },
+    {
+      "key": "telegram_bot_token",
+      "label": { "en": "Telegram Bot Token", "zh-Hans": "Telegram 机器人 Token" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "feishu_webhook_or_api",
+      "label": { "en": "Feishu Reply Endpoint / Webhook", "zh-Hans": "飞书回复接口 / Webhook" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "wechat_bridge_url",
+      "label": { "en": "WeChat Bridge Base URL", "zh-Hans": "微信桥接服务地址" },
+      "type": "string"
+    },
+    {
+      "key": "wechat_bridge_token",
+      "label": { "en": "WeChat Bridge Secret", "zh-Hans": "微信桥接密钥" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "max_bubble_chars",
+      "label": { "en": "Max Characters per Reply Bubble", "zh-Hans": "单条气泡最大字数" },
+      "type": "int",
+      "default_val": 3800
+    },
+    {
+      "key": "forward_approvals",
+      "label": { "en": "Forward Tool Approval Prompts to Bound IM Chat", "zh-Hans": "将绑定会话的工具审批转发到 IM" },
+      "type": "bool",
+      "default_val": true
+    }
+  ],
+  "pages": [
+    {
+      "id": "im-channels",
+      "route": "im-channels",
+      "title": { "en": "IM Channels", "zh-Hans": "IM 桥接" },
+      "priority": 35
+    }
+  ],
+  "settings_tabs": [
+    {
+      "id": "channels",
+      "title": { "en": "IM Bridge", "zh-Hans": "IM 双向桥接" },
+      "keywords": "wechat telegram feishu lark im bridge mobile chat",
+      "priority": 42
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "sidebar.footer.widgets",
+      "title": { "en": "IM Bridge Status", "zh-Hans": "IM 桥接状态" },
+      "priority": 42
+    }
+  ]
+}

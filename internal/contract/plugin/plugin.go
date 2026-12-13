@@ -58,6 +58,7 @@ const (
 	PermHTTPOutbound Permission = "net.http_outbound"
 	PermCronTask     Permission = "task.cron"
 	PermNotifySend   Permission = "notify.send"
+	PermDeviceBridge Permission = "device.bridge"
 
 	// Native Arc SDUI extensions
 	PermUISlot  Permission = "ui.slot"
@@ -77,6 +78,7 @@ var validPermissions = map[Permission]bool{
 	PermHTTPOutbound:   true,
 	PermCronTask:       true,
 	PermNotifySend:     true,
+	PermDeviceBridge:   true,
 	PermUISlot:         true,
 	PermUIPatch:        true,
 	PermUITheme:        true,
@@ -87,6 +89,7 @@ var highRiskPermissions = map[Permission]bool{
 	PermWorkspaceHook:  true,
 	PermWorkspaceWrite: true,
 	PermHTTPOutbound:   true,
+	PermDeviceBridge:   true,
 }
 
 // ValidPermission reports whether p is a recognized MyCode plugin permission.
@@ -379,8 +382,18 @@ type HookDecision struct {
 
 // WorkspaceSnapshot gives permission-gated plugins read-only context about registered repos/threads.
 type WorkspaceSnapshot struct {
-	ActiveThreadID string        `json:"active_thread_id,omitempty"`
-	Repos          []RepoSummary `json:"repos,omitempty"`
+	ActiveThreadID     string            `json:"active_thread_id,omitempty"`
+	ActiveWorktreePath string            `json:"active_worktree_path,omitempty"`
+	ActiveChangedFiles map[string]string `json:"active_changed_files,omitempty"`
+	Repos              []RepoSummary     `json:"repos,omitempty"`
+}
+
+// WorkspaceDirEntry represents a single child inside a registered workspace directory.
+type WorkspaceDirEntry struct {
+	Name    string `json:"name"`
+	RelPath string `json:"rel_path"`
+	IsDir   bool   `json:"is_dir"`
+	Size    int64  `json:"size,omitempty"`
 }
 
 // RepoSummary is a minimal sanitized view of a registered workspace repository.
@@ -400,4 +413,5 @@ type HostCallbacks interface {
 	Notify(ctx context.Context, pluginID, title, body string, tone sdui.Tone) error
 	WorkspaceInfo(ctx context.Context, pluginID string) (*WorkspaceSnapshot, error)
 	ReadWorkspaceFile(ctx context.Context, pluginID, repoOrWorktreeRoot, relPath string, maxBytes int64) ([]byte, error)
+	ListWorkspaceDir(ctx context.Context, pluginID, repoOrWorktreeRoot, relDir string) ([]WorkspaceDirEntry, error)
 }

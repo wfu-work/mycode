@@ -89,7 +89,9 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	th.AgentTermErr = ""
 
 	th.Status = StatusRunning
-	th.StartedAt = time.Now()
+	now := time.Now()
+	th.StartedAt = now
+	th.LastActiveAt = now
 	th.resumeOnQuota = false
 	th.pendingGoal = th.goalControlKey(prompt)
 	th.Elapsed = "0m 00s"

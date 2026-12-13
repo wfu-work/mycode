@@ -365,3 +365,39 @@ func TestMenuItemPreservesShortcutWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestDesignSystemTypographyAndPaletteTokens(t *testing.T) {
+	if UIFont != "system-ui" {
+		t.Fatalf("UIFont = %q, want %q", UIFont, "system-ui")
+	}
+	if WeightRegular != s.Regular || WeightMedium != s.Medium || WeightSemibold != s.Semibold {
+		t.Fatalf("unexpected weight triad: regular=%v medium=%v semibold=%v", WeightRegular, WeightMedium, WeightSemibold)
+	}
+	if TrackingBody != 0 || TrackingHeading != -0.15 {
+		t.Fatalf("unexpected tracking tokens: body=%v heading=%v", TrackingBody, TrackingHeading)
+	}
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"zh-Hans", "zh-Hans"},
+		{"zh-Hant", "zh-Hant"},
+		{"zh-TW", "zh-Hant"},
+		{"ja", "ja"},
+		{"ko", "ko"},
+		{"de", "de"},
+		{"es", "es"},
+		{"fr", "fr"},
+		{"en", "en"},
+		{"", "en"},
+	} {
+		if got := UILangTag(tc.in); got != tc.want {
+			t.Fatalf("UILangTag(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	for _, dark := range []bool{false, true} {
+		pal := NewPalette(dark)
+		if !pal.IconMuted.IsSet() {
+			t.Fatalf("NewPalette(dark=%v).IconMuted must be set", dark)
+		}
+	}
+}

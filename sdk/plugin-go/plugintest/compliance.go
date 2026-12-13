@@ -56,7 +56,7 @@ var validRuntimes = map[string]bool{
 var validPermissions = map[string]bool{
 	"agent.provider": true, "workspace.hook": true, "composer.ext": true, "command.palette": true,
 	"workspace.read": true, "workspace.write": true, "session.read": true,
-	"kv.storage": true, "net.http_outbound": true, "task.cron": true, "notify.send": true,
+	"kv.storage": true, "net.http_outbound": true, "task.cron": true, "notify.send": true, "device.bridge": true,
 	"ui.slot": true, "ui.patch": true, "ui.theme": true,
 }
 

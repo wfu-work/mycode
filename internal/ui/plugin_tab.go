@@ -62,6 +62,7 @@ func (a *App) OpenPluginTab(pluginID, route string) *ChatTab {
 		return nil
 	}
 	a.ShowSettings = false
+	a.ShowPluginCenter = false
 	for pi, pane := range a.Panes {
 		for ti, tab := range pane.Tabs {
 			if tab.PluginID == pluginID && tab.PluginRoute == route {

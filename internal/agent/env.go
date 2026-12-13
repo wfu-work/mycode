@@ -116,6 +116,10 @@ func commonCLIDirs(home string) []string {
 			filepath.Join(home, ".mimocode", "bin"),
 			filepath.Join(home, ".zcode", "bin"),
 			filepath.Join(home, ".antigravity", "antigravity", "bin"),
+			filepath.Join(home, ".antigravity", "bin"),
+			filepath.Join(home, ".gemini", "antigravity", "bin"),
+			filepath.Join(home, ".gemini", "antigravity-cli", "bin"),
+			filepath.Join(home, ".cursor", "bin"),
 			filepath.Join(home, ".codex", "packages", "standalone", "current", "bin"),
 			filepath.Join(home, "bin"),
 			filepath.Join(home, ".volta", "bin"),
@@ -134,6 +138,7 @@ func commonCLIDirs(home string) []string {
 			filepath.Join(home, "go", "bin"),
 			filepath.Join(home, ".asdf", "shims"),
 			filepath.Join(home, ".mise", "shims"),
+			filepath.Join(home, ".local", "share", "mise", "shims"),
 		)
 		dirs = append(dirs, nvmNodeBinDirs(home)...)
 	}
@@ -148,12 +153,20 @@ func commonCLIDirs(home string) []string {
 		"/nix/var/nix/profiles/default/bin",
 	)
 	if runtime.GOOS == "darwin" {
+		if home != "" {
+			dirs = append(dirs,
+				filepath.Join(home, "Applications", "Antigravity.app", "Contents", "Resources", "app", "bin"),
+				filepath.Join(home, "Applications", "Cursor.app", "Contents", "Resources", "app", "bin"),
+			)
+		}
 		dirs = append(dirs,
 			"/Applications/Antigravity.app/Contents/Resources/app/bin",
+			"/Applications/Cursor.app/Contents/Resources/app/bin",
 			"/Applications/ZCode.app/Contents/Resources/glm",
 		)
 	} else if runtime.GOOS == "linux" {
 		dirs = append(dirs,
+			"/opt/antigravity/bin",
 			"/opt/antigravity/resources/app/bin",
 			"/opt/ZCode/resources/glm",
 		)
@@ -211,6 +224,10 @@ func commonWindowsCLIDirs(home string, getenv func(string) string) []string {
 		addJoin(home, ".mimocode", "bin")
 		addJoin(home, ".zcode", "bin")
 		addJoin(home, ".antigravity", "antigravity", "bin")
+		addJoin(home, ".antigravity", "bin")
+		addJoin(home, ".gemini", "antigravity", "bin")
+		addJoin(home, ".gemini", "antigravity-cli", "bin")
+		addJoin(home, ".cursor", "bin")
 		addJoin(home, ".codex", windowsCodexStandaloneBin)
 		addJoin(home, "bin")
 		addJoin(home, ".bun", "bin")
@@ -242,6 +259,9 @@ func commonWindowsCLIDirs(home string, getenv func(string) string) []string {
 			addJoin(localAppData, "Volta", "bin")
 			addJoin(localAppData, "Programs", "Antigravity", "bin")
 			addJoin(localAppData, "Programs", "Antigravity", "resources", "app", "bin")
+			addJoin(localAppData, "Antigravity", "bin")
+			addJoin(localAppData, "Programs", "Cursor", "resources", "app", "bin")
+			addJoin(localAppData, "Programs", "cursor", "resources", "app", "bin")
 			addJoin(localAppData, "agy", "bin")
 			addJoin(localAppData, "Programs", "OpenAI", "Codex", "bin")
 			addJoin(localAppData, "Programs", "claude")

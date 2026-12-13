@@ -1250,14 +1250,16 @@ func acpHasModel(res acpSessionResult, modelID string) bool {
 	return false
 }
 
-func acpMCPServers(explicit []map[string]any) []any {
-	if len(explicit) == 0 {
-		return []any{}
-	}
-	out := make([]any, 0, len(explicit))
+func acpMCPServers(explicit []map[string]any, session *SessionMCPConfig) []any {
+	out := make([]any, 0, len(explicit)+1)
 	for _, s := range explicit {
 		if len(s) > 0 {
 			out = append(out, s)
+		}
+	}
+	if session != nil && session.Enabled {
+		if spec := BuildACPMCPServer(*session); len(spec) > 0 {
+			out = append(out, spec)
 		}
 	}
 	return out
@@ -1314,7 +1316,7 @@ func cleanUniqueDirs(dirs []string) []string {
 func startACPSession(ctx context.Context, callRPC func(context.Context, string, any) (acpMessage, error), label, cwd string, sendAddDirs bool, req RunRequest, suppressUpdates *atomic.Bool) (acpSessionResult, error) {
 	var session acpSessionResult
 	sid := strings.TrimSpace(req.SessionID)
-	params := map[string]any{"cwd": cwd, "mcpServers": acpMCPServers(req.MCPServers)}
+	params := map[string]any{"cwd": cwd, "mcpServers": acpMCPServers(req.MCPServers, req.SessionMCP)}
 	if sendAddDirs {
 		if extra := cleanUniqueDirs(req.AddDirs); len(extra) > 0 {
 			params["additionalDirectories"] = extra
