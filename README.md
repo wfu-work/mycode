@@ -1,52 +1,158 @@
+<div align="center">
+
 # MyCode
 
-纯 Go 原生 GPU 渲染的多 AI Coding Agent 桌面工作台（配套原生 iOS / Android 移动端），支持按 Git Worktree 并行隔离开发、Diff 审查、内嵌终端以及局域网 / Tailscale / 自托管中继远程同步。
+**纯 Go 零 CGO 原生 GPU 渲染的多 AI Coding Agent 桌面工作台与无头守护服务**
 
-- **应用包名 / Bundle ID**：`com.xiaoxi.mycode`
-- **Go 模块名**：`mycode`
-- **URL Scheme**：`mycode://`
+[![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
+[![CGO](https://img.shields.io/badge/CGO__ENABLED-0-2EA44F?style=flat-square)](#-核心架构与工程约束)
+[![UI](https://img.shields.io/badge/UI-MyGo_Native_GPU-111111?style=flat-square)](https://github.com/egoist/mygo)
+[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
-## 本地开发与构建
+[快速开始](#-快速开始) · [核心特性](#-核心特性) · [架构全景](#-架构全景) · [插件生态](#-插件平台与官方插件) · [关联仓库](#-mycode-全家桶)
 
-### 桌面端（Pure Go, `CGO_ENABLED=0`）
+</div>
 
-```sh
-# 直接运行
-CGO_ENABLED=0 go run .
+---
 
-# 编译桌面端二进制
-CGO_ENABLED=0 go build -o mycode .
+**MyCode** 让你在本地电脑上以 **Git Worktree 隔离工作区** 的方式并行驱动、审查与审批多个 AI Coding Agent（Claude Code、Codex、Antigravity 等 19 个引擎）。代码、凭证与分支全程留在宿主机本地，并通过局域网、Tailscale 或自托管中继实时同步到移动端与网页控制台。
 
-# 编译无头服务端 / 中继二进制
-CGO_ENABLED=0 go build -o mycode-serve ./cmd/mycode-serve
+## ✨ 核心特性
 
-# 运行全量单元测试
-CGO_ENABLED=0 go test ./...
+- **极速纯 Go 原生桌面（零 WebView · 零 CGO）**：基于 [MyGo](https://github.com/egoist/mygo) 原生 GPU 渲染与 `purego` 驱动的 `libghostty-vt` 内嵌终端，遵循 [DESIGN.md](DESIGN.md) 的 Calm Monochrome OKLCH 设计系统，支持浅色 / 深色 / 跟随系统及 8 种语言（`en`、`zh-Hans`、`zh-Hant`、`ja`、`ko`、`es`、`fr`、`de`）。
+- **多 Agent 并行编排（3 核心内置 + 16 迁移插件）**：
+  - 永久内置 3 大核心引擎：`claude`（双向 `stream-json` + 交互式 `control_request`）、`codex`（`codex app-server` JSON-RPC 2.0）、`antigravity`（池化 `agy acp`）。
+  - 覆盖 14 个声明式 `acp_spec` 引擎（Cursor、Copilot、Cline、Qwen、Kiro、OpenCode、Hermes、Grok、Kimi、DSH、Droid、OhMyPi、CodeBuddy、MiMoCode）与 2 个 Sidecar 引擎（Pi、ZCode）。
+- **Git Worktree 隔离与跨 Worktree 冲突预警**：每个会话独立工作树与分支，内置 `Unified / Split` Diff 审查、GitHub PR & CI GraphQL 状态追踪，以及零上下文 Hunk 级跨 Worktree 修改重叠预警。
+- **纯 Go 原生图表与公式渲染**：内置 `internal/diagram`，零浏览器依赖直接将 8 种 Mermaid 图表、Graphviz DOT、LaTeX 数学公式与 ASCII 盒线图渲染为原生矢量 SVG。
+- **macOS 后台保活 Worker**：关闭、重启或应用内热更新桌面端时，正在执行的 Agent 会话通过 LaunchAgent 后台 Worker（Unix Socket + JSONL 事件日志）无损续接。
+- **安全加固的远程同步与插件平台**：
+  - 支持 `mycode` 桌面内嵌同步、无头 `mycode-serve`、`mycode relay` 中继出站隧道（`WSS + yamux`）与直接 APNs 推送。
+  - 完整 Ed25519 签名（覆盖规范化 Manifest 与归档全部文件 `files_sha256`）、`wazero` 32 MiB Wasm 沙箱 + SSRF 防护、Sidecar 进程组隔离、AES-256-GCM 静态插件密钥加密、30 秒升级探活失败自动回滚，以及能力令牌鉴权的回环 Hook 服务。
+
+## 🗺️ 架构全景
+
+```mermaid
+flowchart LR
+    subgraph Local["宿主机 MyCode"]
+        UI["MyCode Desktop (MyGo GPU + 四向分屏 + libghostty-vt)"]
+        BG["macOS Background Worker (mycode.sock)"]
+        SRV["无头 mycode-serve (:8420 REST + SSE)"]
+        AG["Agent Registry (3 核心 + ACP 池 + Sidecar 桥)"]
+        PH["PluginHost (L0 / Wasm / Sidecar / acp_spec / ui_patch)"]
+        HK["Loopback Hook Server (能力令牌鉴权)"]
+        WT["Git Worktree + 冲突重叠检测"]
+    end
+
+    MOBILE["MyCode App (iOS / Android)"] -- "LAN / Tailscale REST + SSE" --> SRV
+    SRV <-- "出站 WSS + yamux" --> RELAY["mycode-server 中继控制面"]
+    MOBILE -- "HTTPS /h/hostID/api/v1/*" --> RELAY
+    UI <--> BG
+    UI --- AG
+    SRV --- AG
+    AG --- HK
+    UI --- PH
+    SRV --- PH
+    UI --- WT
+    SRV --- WT
 ```
 
-### 打包脚本
+## 🚀 快速开始
 
-- macOS：`./scripts/package-macos.sh <tag> dist`
-- Windows：`./scripts/package-windows.ps1`
-- 移动端（iOS / Android）已拆分为独立仓库 `mycode-app`（见 `../mycode-app/scripts/`）
+### 环境要求
 
-## 目录结构
+- Go `1.27+`（全程 `CGO_ENABLED=0`，无需 C 编译器）
+- 系统已安装 `git`（PR 集成需安装并登录 `gh`）
+- 至少安装一个本地 CLI Coding Agent（如 `claude`、`codex`、`agy`）
+
+### 编译与运行
+
+```bash
+# 直接启动桌面工作台
+CGO_ENABLED=0 go run .
+
+# 编译桌面端与无头服务端二进制
+make build
+make build-serve
+
+# 启动无头远程服务（接入自建中继见 docs/zh-CN/relay-setup.md）
+./bin/mycode-serve --addr 127.0.0.1:8420 --repo ~/code/your-project
+
+# 打包 macOS MyCode.app（自动缓存校验 libghostty-vt 与官方插件目录）
+make app-mac
+
+# 运行全量架构门禁、静态检查、单元/无头 UI 测试与插件测试
+CGO_ENABLED=0 go test -count=1 ./tools/archcheck/...
+make vet
+make test
+make test-plugins
+```
+
+> [!TIP]
+> 远程连接与中继/Tailscale 配置详见 [自建中转指南](docs/zh-CN/relay-setup.md) 与 [Tailscale 接入指南](docs/zh-CN/tailscale-setup.md)（英文版见 [docs/en/](docs/en/)）。
+
+## 🧩 插件平台与官方插件
+
+`plugins/` 内置 **24 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **29 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
+
+| 分类 | 插件 | 运行时 | 能力说明 |
+| :--- | :--- | :---: | :--- |
+| **安全守卫** | `tool-guard-wasm` | `wasm` (`fail_closed`) | 在 `pre_tool_use` / `pre_prompt` 拦截高危 Shell/Git/SQL 与密钥泄露 |
+| **工作流扩展** | `mcp-hub`, `prompt-library`, `quota-monitor`, `workspace-insights`, `notify-bots`, `linear-tracker` | `sidecar` | MCP 配置扫描、提示词库、配额检查、仓库技术栈洞察、IM Webhook 告警、`@issue:` 扩展与工具输出渲染 |
+| **界面定制** | `ui-customize` | `ui_patch` | 零代码侧栏项定制与主题覆写示例 |
+| **Agent 生态** | 14 个 `agent-*` (`cursor`, `copilot`, `cline`, `opencode`, `hermes`, `grok`, `kimi`, `qwen`, `kiro`, `droid`, `dsh`, `ohmypi`, `codebuddy`, `mimocode`) + `agent-pi`, `agent-zcode` | `acp_spec` / `sidecar` | 按需安装长尾 AI Coding Agent |
+
+```bash
+# 生成 Ed25519 插件签名密钥并打包签名官方 .mcpkg 目录
+make plugin-keygen
+make plugins
+```
+
+## 📁 目录结构
 
 ```text
 mycode/
-├── main.go                 # 桌面端入口与窗口菜单
-├── cmd/mycode-serve/       # 无头服务端与自托管中继 CLI
+├── main.go                 # 桌面工作台入口、子命令路由与窗口生命周期
+├── tray.go                 # 300px 原生菜单栏毛玻璃浮窗
+├── terminal.go             # libghostty-vt 离线缓存与 Windows 内嵌 DLL 释放
+├── cmd/mycode-serve/       # 零 GUI 依赖无头守护 / 中继 / 插件管理 CLI
 ├── internal/
-│   ├── agent/              # 本地 CLI Agent 适配、ACP、Hook 与会话管理
-│   ├── components/         # 纯 Go 原生设计系统组件库
-│   ├── config/             # 本地配置与偏好持久化
-│   ├── core/               # 核心引擎与事件总线
-│   ├── diagram/            # 纯 Go Mermaid / DOT / LaTeX 图表公式渲染
-│   ├── git/                # Worktree、Diff、冲突重叠检测与 PR 集成
-│   ├── i18n/               # 多语言词典
-│   ├── remote/             # REST + SSE 远程协议、Relay 隧道与 APNs 推送
-│   ├── ui/                 # 桌面端主界面与交互视图
-│   └── updater/            # 应用更新检查与校验
-├── docs/                   # Relay 与 Tailscale 配置指南
-└── scripts/                # 桌面与插件打包脚本
+│   ├── agent/              # 19 个本地 CLI Agent 适配、ACP 会话池与鉴权 Hook 服务
+│   ├── components/         # 领域无关纯 Go Arc UI 组件库与内嵌 Inter 字体
+│   ├── config/             # 原子 JSON 偏好与分线程会话持久化
+│   ├── contract/           # 零三方依赖插件与 Arc SDUI 协议契约
+│   ├── core/               # 无头核心引擎、5000 条环形 EventBus、时间线与 LCS Diff
+│   ├── diagram/            # 纯 Go Mermaid / DOT / LaTeX / ASCII 矢量渲染器
+│   ├── git/                # Worktree 生命周期、跨工作树冲突检测与 PR GraphQL
+│   ├── i18n/               # 8 语种嵌入式 ARB/ICU 词典
+│   ├── pluginhost/         # 多运行时插件宿主、Ed25519 载荷校验与 AES-256-GCM 密钥箱
+│   ├── remote/             # REST + SSE 协议、Relay 隧道、APNs 与 macOS 后台 Worker
+│   ├── ui/                 # 信号驱动原生界面、四向分屏与 Arc SDUI 渲染器
+│   └── updater/            # GitHub Releases SemVer + SHA-256 原子自更新
+├── plugins/                # 24 个第一方官方插件源码
+├── sdk/plugin-go/          # 零依赖 Go 插件开发 SDK 与合规测试套件
+├── tools/                  # AST 架构边界检查 (archcheck) 与 .mcpkg 打包签名器 (pluginpack)
+├── docs/                   # 中英文 Relay / Tailscale 配置文档
+└── scripts/                # macOS / Windows / 插件打包脚本
 ```
+
+## 🛡️ 核心架构与工程约束
+
+由 `tools/archcheck` 在编译/测试期通过 Go AST 静态强制执行：
+
+1. **全仓 `CGO_ENABLED=0`**：严禁 `import "C"` 及 CGO 依赖。
+2. **契约层纯标准库**：`internal/contract/**` 零外部依赖。
+3. **单向依赖边界**：`internal/components` 严禁引用业务领域；`internal/core`、`internal/agent`、`internal/pluginhost` 严禁依赖 GUI 层。
+4. **插件与远程安全**：远程 `/api/v1/plugins/install` 强制 Ed25519 载荷签名校验、禁用任意 `local_path` 且默认零权限授予；`/api/v1/pair` 内置每 IP 限流；`?token=` 仅限 SSE 端点。
+
+## 🌐 MyCode 全家桶
+
+| 仓库 | 定位 |
+| :--- | :--- |
+| **[wfu-work/mycode](https://github.com/wfu-work/mycode)**（本仓库） | 桌面端 GPU 工作台、无头 `mycode-serve` 与客户端插件平台 |
+| **[wfu-work/mycode-server](https://github.com/wfu-work/mycode-server)** | 自托管中继控制面、内嵌 WebGL 2 WASM 网页控制台与原生 macOS Server App |
+| **[wfu-work/mycode-app](https://github.com/wfu-work/mycode-app)** | 原生 iOS（SwiftUI + Live Activity）与 Android（Jetpack Compose）移动端 |
+
+## 📄 开源协议
+
+基于 [MIT License](LICENSE) 开源。

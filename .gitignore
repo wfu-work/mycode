@@ -1,26 +1,39 @@
 # OS & editor junk
 .DS_Store
+Thumbs.db
 *.swp
 *.swo
 *~
+.idea/
+.vscode/
 
-# Build & test artifacts
+# Build, cache & release artifacts
 /mycode
+/mycode-serve
 /bin/
 /build/
 /dist/
 /.cache/
-mobile/ios/build/
 DerivedData/
 *.xcarchive
+*.mcpkg
+*.dmg
+*.msi
 *.exe
 *.syso
+*.dylib
+*.dll
 *.test
 *.out
 coverage.txt
 
-# Local git worktrees & environment
+# Local git worktrees, runtime state & secrets
 .worktree/
 .worktrees/
 .env
 .env.local
+*.db
+*.db-wal
+*.db-shm
+secrets.key
+relay-secret
