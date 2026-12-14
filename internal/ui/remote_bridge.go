@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"mycode/internal/agent"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/core"
 	"mycode/internal/remote"
@@ -158,6 +159,39 @@ func (a *App) StopLocalCoreBridge() {
 		_ = srv.Shutdown(ctx)
 	} else if ln != nil {
 		_ = ln.Close()
+	}
+}
+
+// buildSessionMCPConfig returns an auto-injected scoped `mycode mcp` config
+// whenever the Mobile Use plugin (`mycode-device-mirror`) is active on this host.
+// In live desktop mode (`a.Win != nil`), it lazily starts the private loopback
+// core bridge (`127.0.0.1:0`) off the UI thread; in headless tests it reuses an
+// already-started local bridge without opening unexpected listening sockets.
+func (a *App) buildSessionMCPConfig(ctx context.Context, isDemo bool, threadID string, provider agent.Provider) *agent.SessionMCPConfig {
+	if a == nil || isDemo || a.Plugins == nil || a.Plugins.SafeMode() || !a.Plugins.HasActivePlugin(deviceMirrorPluginID) {
+		return nil
+	}
+	a.remote.mu.RLock()
+	baseURL := a.remote.localBridgeURL
+	token := a.remote.localBridgeToken
+	a.remote.mu.RUnlock()
+
+	if baseURL == "" && a.Win != nil {
+		if ep, err := a.EnsureLocalCoreBridge(ctx); err == nil && ep != nil {
+			baseURL = ep.BaseURL
+			token = ep.Token
+		}
+	}
+	if baseURL == "" {
+		return nil
+	}
+	return &agent.SessionMCPConfig{
+		Enabled:    true,
+		WithMobile: true,
+		ThreadID:   threadID,
+		FromAgent:  string(provider),
+		ServerURL:  baseURL,
+		Token:      token,
 	}
 }
 
@@ -1108,12 +1142,14 @@ func (a *App) runOnUISync(ctx context.Context, mutate bool, fn func()) error {
 				a.Sync()
 			}
 		})
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
 		select {
 		case <-done:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
 			return context.DeadlineExceeded
 		}
 	}

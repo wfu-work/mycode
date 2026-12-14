@@ -1,13 +1,19 @@
 {
   "id": "mycode-browser-use",
   "name": {
-    "en": "Browser Use Automation (Extension + Headless CDP)",
-    "zh-Hans": "Browser Use 统一浏览器自动化"
+    "en": "Browser Use",
+    "zh-Hans": "浏览器操作",
+    "zh-Hant": "瀏覽器操作",
+    "ja": "ブラウザ操作",
+    "ko": "브라우저 제어",
+    "de": "Browsersteuerung",
+    "es": "Control del navegador",
+    "fr": "Contrôle du navigateur"
   },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": {
-    "en": "Unified browser automation plugin with auto/user/headless modes, pure-Go Chromium CDP WebSocket control, numbered interactive element snapshots [n], and per-origin domain approval policies.",
-    "zh-Hans": "统一浏览器自动化插件：支持 auto / user（真实浏览器扩展复用登录态）/ headless（纯 Go Chromium CDP 降级）三模式，提供编号元素快照 [n]、点击/输入/滚动/截图及 per-origin 域名审批白/黑名单。"
+    "en": "Unified Browser Use plugin with bundled Chrome MV3 extension + Native Messaging Host (com.mycode.browser), auto-managed headless Chromium CDP, numbered element snapshots [n], per-origin approval policies, and live action audit.",
+    "zh-Hans": "统一浏览器操作插件：内置可一键加载的 Chrome MV3 扩展与 com.mycode.browser 原生主机注册（支持 Chrome / Edge / Brave / Arc / Chromium），支持无头 Chromium 自动探测托管、站点级白/黑名单与自动放行，以及实时操作审计。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
@@ -26,65 +32,70 @@
   ],
   "composer_commands": [
     {
+      "name": "browser",
+      "description": {
+        "en": "Open Browser Use control workbench, manage Chrome extension & origin rules",
+        "zh-Hans": "打开浏览器操作工作台、管理 Chrome 扩展/原生主机与站点访问控制"
+      },
+      "input_hint": "tabs | open https://example.com"
+    },
+    {
       "name": "browser-use",
       "description": {
-        "en": "Inspect browser automation tabs, open a URL, or manage per-origin approval rules",
-        "zh-Hans": "打开浏览器自动化面板、查看标签页或管理域名审批白名单"
+        "en": "Alias for /browser — open Browser Use control workbench",
+        "zh-Hans": "打开浏览器操作工作台（/browser 别名）"
       },
       "input_hint": "tabs | open https://example.com"
     }
   ],
-  "config_schema": [
+  "settings_tabs": [
     {
-      "key": "mode",
-      "label": { "en": "Browser Backend Mode", "zh-Hans": "浏览器连接模式" },
-      "type": "select",
-      "options": ["auto", "user", "headless"],
-      "default_val": "auto"
-    },
-    {
-      "key": "extension_bridge_url",
-      "label": { "en": "User Browser Extension Bridge URL", "zh-Hans": "用户浏览器扩展桥接地址" },
-      "type": "string",
-      "default_val": "http://127.0.0.1:9333"
-    },
-    {
-      "key": "cdp_endpoint",
-      "label": { "en": "Headless Chromium CDP Endpoint", "zh-Hans": "无头 Chromium CDP 地址" },
-      "type": "string",
-      "default_val": "http://127.0.0.1:9222"
-    },
-    {
-      "key": "default_origin_policy",
-      "label": { "en": "Unknown Origin Policy", "zh-Hans": "未知域名默认策略" },
-      "type": "select",
-      "options": ["ask", "deny", "allow"],
-      "default_val": "ask"
-    },
-    {
-      "key": "allowed_origins",
-      "label": { "en": "Allowed Origins (comma-separated)", "zh-Hans": "允许域名白名单（逗号分隔）" },
-      "type": "string",
-      "default_val": "http://127.0.0.1,http://localhost"
-    },
-    {
-      "key": "denied_origins",
-      "label": { "en": "Denied Origins (comma-separated)", "zh-Hans": "禁止域名黑名单（逗号分隔）" },
-      "type": "string"
+      "id": "browser_settings",
+      "title": {
+        "en": "Browser Use",
+        "zh-Hans": "浏览器操作",
+        "zh-Hant": "瀏覽器操作",
+        "ja": "ブラウザ操作",
+        "ko": "브라우저 제어",
+        "de": "Browsersteuerung",
+        "es": "Control del navegador",
+        "fr": "Contrôle du navigateur"
+      },
+      "icon": "globe",
+      "keywords": "browser chrome extension native host headless chromium cdp origin 浏览器 浏览器操作 浏览器自动化 扩展 插件 原生主机 无头",
+      "priority": 32
     }
   ],
   "pages": [
     {
       "id": "browser",
       "route": "browser",
-      "title": { "en": "Browser Use", "zh-Hans": "浏览器自动化" },
+      "title": {
+        "en": "Browser Use",
+        "zh-Hans": "浏览器操作",
+        "zh-Hant": "瀏覽器操作",
+        "ja": "ブラウザ操作",
+        "ko": "브라우저 제어",
+        "de": "Browsersteuerung",
+        "es": "Control del navegador",
+        "fr": "Contrôle du navigateur"
+      },
       "priority": 32
     }
   ],
   "inspector_panels": [
     {
       "id": "browser_panel",
-      "title": { "en": "Browser", "zh-Hans": "浏览器" },
+      "title": {
+        "en": "Browser",
+        "zh-Hans": "浏览器",
+        "zh-Hant": "瀏覽器",
+        "ja": "ブラウザ",
+        "ko": "브라우저",
+        "de": "Browser",
+        "es": "Navegador",
+        "fr": "Navigateur"
+      },
       "priority": 32
     }
   ]

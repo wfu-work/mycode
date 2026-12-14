@@ -28,27 +28,38 @@ type pluginPopoverState struct {
 }
 
 type pluginUIState struct {
-	bundle             *sdui.UIManifestBundle
-	patches            *uisdui.PatchEngine
-	installed          []plugin.InstalledPlugin
-	catalog            []plugin.CatalogEntry
-	safeMode           bool
-	snapshotLoaded     bool
-	refreshInFlight    bool
-	refreshQueued      bool
-	views              map[string]*uisdui.ViewState
-	loadedRev          map[string]int64
-	slotCtxKey         map[string]string
-	slotInFlight       map[string]bool
-	slotQueued         map[string]bool
-	slotEpoch          int64
-	popover            pluginPopoverState
-	popoverOpenSig     *ui.Signal[bool]
-	activeInspectorKey string // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
-	activeSettingsKey  string // "" = built-in Settings section, else "plugin:<pluginID>:<tabID>"
-	center             *pluginCenterState
-	mentions           map[string]*mentionTabState
-	toolViews          map[string]*toolRenderEntry
+	bundle                 *sdui.UIManifestBundle
+	patches                *uisdui.PatchEngine
+	installed              []plugin.InstalledPlugin
+	catalog                []plugin.CatalogEntry
+	safeMode               bool
+	snapshotLoaded         bool
+	refreshInFlight        bool
+	refreshQueued          bool
+	views                  map[string]*uisdui.ViewState
+	loadedRev              map[string]int64
+	slotCtxKey             map[string]string
+	slotInFlight           map[string]bool
+	slotQueued             map[string]bool
+	slotEpoch              int64
+	topBarRefreshTimer     *time.Timer
+	popoverTickerStop      chan struct{}
+	popoverHoverCloseTimer *time.Timer
+	popoverHoverTriggerID  string
+	popoverHoverCard       bool
+	popoverSuppressHoverID string
+	popover                pluginPopoverState
+	popoverOpenSig         *ui.Signal[bool]
+	popoverMetaSig         *ui.Signal[pluginPopoverState]
+	popoverPinnedPluginSig *ui.Signal[string]
+	popoverInFlight        bool
+	popoverQueued          bool
+	activeInspectorKey     string // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
+	activeSettingsKey      string // "" = built-in Settings section, else "plugin:<pluginID>:<tabID>" or "plugin-cfg:<pluginID>"
+	settingsGroupCollapsed bool   // Collapsible state for the Settings "Plugin Settings" nav group
+	center                 *pluginCenterState
+	mentions               map[string]*mentionTabState
+	toolViews              map[string]*toolRenderEntry
 }
 
 func (a *App) pluginPatchEngine() *uisdui.PatchEngine {
@@ -142,7 +153,7 @@ func (a *App) RefreshPluginUI() {
 		if a.pluginUI.activeInspectorKey != "" && a.findInspectorPanelByKey(a.pluginUI.activeInspectorKey) == nil {
 			a.pluginUI.activeInspectorKey = ""
 		}
-		if a.pluginUI.activeSettingsKey != "" && a.findSettingsTabByKey(a.pluginUI.activeSettingsKey) == nil {
+		if a.pluginUI.activeSettingsKey != "" && a.findPluginSettingsEntryByKey(a.pluginUI.activeSettingsKey) == nil {
 			a.pluginUI.activeSettingsKey = ""
 		}
 		if len(a.legacyMigrationCandidates) > 0 {
@@ -239,7 +250,9 @@ func (a *App) ensurePluginViewLoaded(scopeKey, pluginID, viewID string, fetch fu
 	a.pluginUI.loadedRev[scopeKey] = curRev
 
 	applyResp := func(resp *sdui.UIResponse, err error) {
-		vs.Loading.Set(false)
+		if vs.Loading.Peek() {
+			vs.Loading.Set(false)
+		}
 		if err != nil {
 			vs.LastErr.Set(err.Error())
 			return
@@ -251,7 +264,9 @@ func (a *App) ensurePluginViewLoaded(scopeKey, pluginID, viewID string, fetch fu
 	}
 
 	if a.Win != nil {
-		vs.Loading.Set(true)
+		if vs.Root.Peek() == nil {
+			vs.Loading.Set(true)
+		}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
@@ -298,6 +313,10 @@ func (a *App) handlePluginUIDelta(pluginID string, delta sdui.NodeDelta) {
 }
 
 func (a *App) dispatchPluginUIEvent(vs *uisdui.ViewState, pluginID, viewID, actionID, contextID string, formValues map[string]any) {
+	a.dispatchPluginUIEventInternal(vs, pluginID, viewID, actionID, contextID, formValues, false)
+}
+
+func (a *App) dispatchPluginUIEventInternal(vs *uisdui.ViewState, pluginID, viewID, actionID, contextID string, formValues map[string]any, hoverMode bool) {
 	mgr := a.Plugins
 	if mgr == nil || strings.TrimSpace(pluginID) == "" || strings.TrimSpace(actionID) == "" {
 		return
@@ -311,16 +330,21 @@ func (a *App) dispatchPluginUIEvent(vs *uisdui.ViewState, pluginID, viewID, acti
 	}
 	handleResult := func(resp *sdui.UIResponse, err error) {
 		if err != nil {
-			a.toast(err.Error())
+			if !hoverMode {
+				a.toast(err.Error())
+			}
 			return
 		}
 		if resp == nil {
 			return
 		}
-		if vs != nil {
+		if vs != nil && !hoverMode {
 			_ = vs.ApplyResponse(resp)
 		}
-		a.applyPluginUIHostActions(pluginID, viewID, contextID, resp)
+		if !hoverMode && strings.HasPrefix(viewID, "popover:") && !resp.ClosePopover && a.pluginUI.popover.Open && !a.isPluginPopoverPinned() {
+			a.ensurePluginPopoverPinnedSig().Set(a.pluginUI.popover.PluginID)
+		}
+		a.applyPluginUIHostActionsWithMode(pluginID, viewID, contextID, resp, hoverMode)
 	}
 
 	if a.Win != nil {
@@ -342,11 +366,17 @@ func (a *App) dispatchPluginUIEvent(vs *uisdui.ViewState, pluginID, viewID, acti
 }
 
 func (a *App) applyPluginUIHostActions(sourcePluginID, sourceViewID, contextID string, resp *sdui.UIResponse) {
+	a.applyPluginUIHostActionsWithMode(sourcePluginID, sourceViewID, contextID, resp, false)
+}
+
+func (a *App) applyPluginUIHostActionsWithMode(sourcePluginID, sourceViewID, contextID string, resp *sdui.UIResponse, hoverMode bool) {
 	if resp == nil {
 		return
 	}
-	if resp.Toast != nil && strings.TrimSpace(resp.Toast.Text) != "" {
-		a.toast(strings.TrimSpace(resp.Toast.Text))
+	if resp.Toast != nil {
+		if msg := strings.TrimSpace(resp.Toast.TextI18n.Resolve(a.lang(), resp.Toast.Text)); msg != "" {
+			a.toast(msg)
+		}
 	}
 	if resp.CopyText != "" {
 		a.writeClipboardText(resp.CopyText)
@@ -385,6 +415,26 @@ func (a *App) applyPluginUIHostActions(sourcePluginID, sourceViewID, contextID s
 	if pt := resp.OpenPluginTab; pt != nil && strings.TrimSpace(pt.PluginID) != "" && strings.TrimSpace(pt.Route) != "" {
 		a.OpenPluginTab(pt.PluginID, pt.Route)
 	}
+	if tid := strings.TrimSpace(resp.OpenThreadID); tid != "" {
+		a.ShowSettings = false
+		a.ShowPluginCenter = false
+		a.selectThread(tid)
+		a.markScreen()
+		a.markSidebar()
+		a.markTabs()
+		a.markChat()
+	}
+	if tid := strings.TrimSpace(resp.StopThreadID); tid != "" {
+		if th := a.threadByID(tid); th != nil {
+			_, liveMsg := threadActiveRun(th)
+			a.stopThreadRun(th, liveMsg)
+			a.scheduleTopBarPluginRefresh()
+			a.markSidebar()
+			a.markTabs()
+			a.markChat()
+			a.markOverlays()
+		}
+	}
 	if insp := resp.OpenInspector; insp != nil && strings.TrimSpace(insp.PanelID) != "" {
 		a.OpenPluginInspector(insp.PluginID, insp.PanelID)
 	}
@@ -397,9 +447,23 @@ func (a *App) applyPluginUIHostActions(sourcePluginID, sourceViewID, contextID s
 			pid = strings.TrimSpace(sourcePluginID)
 		}
 		if pid != "" {
-			toggle := strings.HasPrefix(sourceViewID, "slot:")
-			a.openOrTogglePluginPopover(pid, strings.TrimSpace(pop.ViewID), strings.TrimSpace(pop.Title), pop.Width, contextID, toggle)
+			if hoverMode {
+				// Ignore stale hover completions after pointer left or another popover was pinned.
+				if a.pluginUI.popoverHoverTriggerID != pid || a.isPluginPopoverPinned() {
+					return
+				}
+				a.openPluginPopover(pid, strings.TrimSpace(pop.ViewID), strings.TrimSpace(pop.Title), pop.Width, contextID, false)
+			} else {
+				toggle := strings.HasPrefix(sourceViewID, "slot:")
+				a.openOrTogglePluginPopover(pid, strings.TrimSpace(pop.ViewID), strings.TrimSpace(pop.Title), pop.Width, contextID, toggle)
+			}
 		}
+	}
+	if modal := strings.TrimSpace(resp.OpenModal); modal == "usage_quota" {
+		a.ShowSettings = false
+		a.ShowPluginCenter = false
+		a.OpenUsageModal()
+		a.markScreen()
 	}
 	if rawURL := strings.TrimSpace(resp.OpenExternalURL); strings.HasPrefix(rawURL, "http://") || strings.HasPrefix(rawURL, "https://") {
 		if a.openURLFunc != nil {
@@ -418,25 +482,211 @@ func (a *App) ensurePluginPopoverOpenSig() *ui.Signal[bool] {
 	return a.pluginUI.popoverOpenSig
 }
 
+func (a *App) ensurePluginPopoverMetaSig() *ui.Signal[pluginPopoverState] {
+	if a.pluginUI.popoverMetaSig == nil {
+		a.pluginUI.popoverMetaSig = ui.NewSignal(a.pluginUI.popover)
+	}
+	return a.pluginUI.popoverMetaSig
+}
+
+func (a *App) ensurePluginPopoverPinnedSig() *ui.Signal[string] {
+	if a.pluginUI.popoverPinnedPluginSig == nil {
+		a.pluginUI.popoverPinnedPluginSig = ui.NewSignal("")
+	}
+	return a.pluginUI.popoverPinnedPluginSig
+}
+
+func (a *App) isPluginPopoverPinned() bool {
+	return a.pluginUI.popover.Open && a.ensurePluginPopoverPinnedSig().Peek() != ""
+}
+
+func (a *App) stopPluginPopoverHoverTimer() {
+	if a.pluginUI.popoverHoverCloseTimer != nil {
+		a.pluginUI.popoverHoverCloseTimer.Stop()
+		a.pluginUI.popoverHoverCloseTimer = nil
+	}
+}
+
 // ClosePluginPopover dismisses any active floating top-right plugin popover.
 func (a *App) ClosePluginPopover() {
+	a.stopPluginPopoverHoverTimer()
+	a.stopPluginPopoverTicker()
+	a.pluginUI.popoverQueued = false
+	a.pluginUI.popoverHoverCard = false
+	if a.pluginUI.popoverPinnedPluginSig != nil && a.pluginUI.popoverPinnedPluginSig.Peek() != "" {
+		a.pluginUI.popoverPinnedPluginSig.Set("")
+	}
 	if !a.pluginUI.popover.Open {
 		return
 	}
 	a.pluginUI.popover.Open = false
+	a.ensurePluginPopoverMetaSig().Set(a.pluginUI.popover)
 	a.ensurePluginPopoverOpenSig().Set(false)
 	a.markOverlays()
+}
+
+func (a *App) stopPluginPopoverTicker() {
+	if a.pluginUI.popoverTickerStop != nil {
+		close(a.pluginUI.popoverTickerStop)
+		a.pluginUI.popoverTickerStop = nil
+	}
+}
+
+func (a *App) startPluginPopoverTicker() {
+	a.stopPluginPopoverTicker()
+	if a.Win == nil {
+		return
+	}
+	stop := make(chan struct{})
+	a.pluginUI.popoverTickerStop = stop
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				a.runOnUI(func() {
+					if !a.pluginUI.popover.Open {
+						a.stopPluginPopoverTicker()
+						return
+					}
+					anyLive := false
+					for _, th := range a.Threads {
+						if th != nil && (th.Status == StatusRunning || th.Status == StatusWaiting) {
+							anyLive = true
+							break
+						}
+					}
+					if anyLive {
+						a.scheduleTopBarPluginRefresh()
+					}
+				})
+			}
+		}
+	}()
+}
+
+func (a *App) stopPluginTimers() {
+	a.stopPluginPopoverHoverTimer()
+	a.stopPluginPopoverTicker()
+	if a.pluginUI.topBarRefreshTimer != nil {
+		a.pluginUI.topBarRefreshTimer.Stop()
+		a.pluginUI.topBarRefreshTimer = nil
+	}
+}
+
+func (a *App) schedulePluginPopoverHoverClose() {
+	a.stopPluginPopoverHoverTimer()
+	shouldClose := func() bool {
+		return a.pluginUI.popover.Open && !a.isPluginPopoverPinned() && a.pluginUI.popoverHoverTriggerID == "" && !a.pluginUI.popoverHoverCard
+	}
+	if a.Win == nil {
+		if a.uiCtx != nil {
+			a.uiCtx.Post(func() {
+				if shouldClose() {
+					a.ClosePluginPopover()
+				}
+			})
+			return
+		}
+		if shouldClose() {
+			a.ClosePluginPopover()
+		}
+		return
+	}
+	a.pluginUI.popoverHoverCloseTimer = time.AfterFunc(180*time.Millisecond, func() {
+		a.runOnUI(func() {
+			a.pluginUI.popoverHoverCloseTimer = nil
+			if shouldClose() {
+				a.ClosePluginPopover()
+			}
+		})
+	})
+}
+
+func (a *App) handleTopBarCapsuleHover(vs *uisdui.ViewState, pluginID, viewID, actionID, contextID string, hovered bool) {
+	if hovered {
+		a.stopPluginPopoverHoverTimer()
+		a.pluginUI.popoverHoverTriggerID = pluginID
+		if a.pluginUI.popoverSuppressHoverID == pluginID {
+			return
+		}
+		if a.isPluginPopoverPinned() {
+			return
+		}
+		if a.pluginUI.popover.Open && a.pluginUI.popover.PluginID == pluginID {
+			return
+		}
+		a.dispatchPluginUIEventInternal(vs, pluginID, viewID, actionID, contextID, nil, true)
+		return
+	}
+	if a.pluginUI.popoverSuppressHoverID == pluginID {
+		a.pluginUI.popoverSuppressHoverID = ""
+	}
+	if a.pluginUI.popoverHoverTriggerID == pluginID {
+		a.pluginUI.popoverHoverTriggerID = ""
+	}
+	if a.pluginUI.popover.Open && !a.isPluginPopoverPinned() {
+		a.schedulePluginPopoverHoverClose()
+	}
+}
+
+func (a *App) handleTopBarCapsuleClick(vs *uisdui.ViewState, pluginID, viewID, actionID, contextID string, vals map[string]any) {
+	a.stopPluginPopoverHoverTimer()
+	a.pluginUI.popoverSuppressHoverID = ""
+	// Clicking an already-pinned capsule dismisses its popover and suppresses
+	// hover re-open until the pointer leaves the capsule.
+	if a.pluginUI.popover.Open && a.isPluginPopoverPinned() && a.pluginUI.popover.PluginID == pluginID {
+		if a.pluginUI.popoverHoverTriggerID == pluginID {
+			a.pluginUI.popoverSuppressHoverID = pluginID
+		}
+		a.ClosePluginPopover()
+		return
+	}
+	// Clicking a currently hover-previewed capsule promotes it immediately to pinned
+	// without remounting the popover card.
+	if a.pluginUI.popover.Open && !a.isPluginPopoverPinned() && a.pluginUI.popover.PluginID == pluginID {
+		a.ensurePluginPopoverPinnedSig().Set(pluginID)
+		return
+	}
+	a.dispatchPluginUIEventInternal(vs, pluginID, viewID, actionID, contextID, vals, false)
+}
+
+func (a *App) handlePluginPopoverCardHover(hovered bool) {
+	a.pluginUI.popoverHoverCard = hovered
+	if hovered {
+		a.stopPluginPopoverHoverTimer()
+		return
+	}
+	if a.pluginUI.popover.Open && !a.isPluginPopoverPinned() {
+		a.schedulePluginPopoverHoverClose()
+	}
 }
 
 func (a *App) openOrTogglePluginPopover(pluginID, viewID, title string, width int, contextID string, toggle bool) {
 	if a.ShowOnboarding || a.ShowSettings || sdui.IsProtectedSurface(viewID) {
 		return
 	}
-	if toggle && a.pluginUI.popover.Open && a.pluginUI.popover.PluginID == pluginID && a.pluginUI.popover.ViewID == viewID {
+	if toggle && a.pluginUI.popover.Open && a.isPluginPopoverPinned() && a.pluginUI.popover.PluginID == pluginID && a.pluginUI.popover.ViewID == viewID {
+		if a.pluginUI.popoverHoverTriggerID == pluginID {
+			a.pluginUI.popoverSuppressHoverID = pluginID
+		}
 		a.ClosePluginPopover()
 		return
 	}
+	a.openPluginPopover(pluginID, viewID, title, width, contextID, true)
+}
+
+func (a *App) openPluginPopover(pluginID, viewID, title string, width int, contextID string, pinned bool) {
+	if a.ShowOnboarding || a.ShowSettings || sdui.IsProtectedSurface(viewID) {
+		return
+	}
+	a.stopPluginPopoverHoverTimer()
 	a.CloseTaskOverview()
+	a.closeQuotaPopover()
+	a.closeTopBarMenu()
 	a.closeTabContextMenu()
 	a.closeRightPanelMenus()
 	a.closeRepoMenu()
@@ -446,10 +696,10 @@ func (a *App) openOrTogglePluginPopover(pluginID, viewID, title string, width in
 	a.LangPicker.Open = false
 
 	if width <= 0 {
-		width = 460
+		width = 380
 	}
-	if width < 320 {
-		width = 320
+	if width < 280 {
+		width = 280
 	}
 	if width > 680 {
 		width = 680
@@ -466,59 +716,156 @@ func (a *App) openOrTogglePluginPopover(pluginID, viewID, title string, width in
 		Width:     width,
 		ContextID: ctxID,
 	}
-	scope := "popover:" + pluginID + ":" + viewID
-	if a.pluginUI.loadedRev != nil {
-		delete(a.pluginUI.loadedRev, scope)
+	if pinned {
+		a.ensurePluginPopoverPinnedSig().Set(pluginID)
+	} else {
+		a.ensurePluginPopoverPinnedSig().Set("")
 	}
+	a.ensurePluginPopoverMetaSig().Set(a.pluginUI.popover)
 	a.ensurePluginPopoverOpenSig().Set(true)
-	a.markOverlays()
+	a.refreshOpenPopover()
+	a.startPluginPopoverTicker()
+}
+
+// refreshOpenPopover silently re-fetches the active floating popover's SDUI
+// tree in the background (coalescing concurrent calls) without remounting the
+// popover card or replaying its open transition.
+func (a *App) refreshOpenPopover() {
+	mgr := a.Plugins
+	if mgr == nil || !a.pluginUI.popover.Open {
+		return
+	}
+	pop := a.pluginUI.popover
+	ctxID := a.ActiveThreadID
+	if ctxID == "" {
+		ctxID = pop.ContextID
+	}
+	scope := "popover:" + pop.PluginID + ":" + pop.ViewID
+	vs := a.pluginViewState(scope, pop.PluginID, pop.ViewID)
+
+	applyResp := func(resp *sdui.UIResponse, err error) {
+		if vs.Loading.Peek() {
+			vs.Loading.Set(false)
+		}
+		if err != nil {
+			if vs.Root.Peek() == nil {
+				vs.LastErr.Set(err.Error())
+			}
+			return
+		}
+		if resp != nil {
+			_ = vs.ApplyResponse(resp)
+			a.applyPluginUIHostActions(pop.PluginID, pop.ViewID, ctxID, resp)
+		}
+	}
+
+	if a.Win == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		resp, err := mgr.RenderPopover(ctx, pop.PluginID, pop.ViewID, ctxID)
+		applyResp(resp, err)
+		return
+	}
+
+	if a.pluginUI.popoverInFlight {
+		a.pluginUI.popoverQueued = true
+		return
+	}
+	a.pluginUI.popoverInFlight = true
+	if vs.Root.Peek() == nil {
+		vs.Loading.Set(true)
+	}
+	expectedPlugin, expectedView := pop.PluginID, pop.ViewID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		resp, err := mgr.RenderPopover(ctx, expectedPlugin, expectedView, ctxID)
+		a.runOnUI(func() {
+			a.pluginUI.popoverInFlight = false
+			if a.pluginUI.popover.Open && a.pluginUI.popover.PluginID == expectedPlugin && a.pluginUI.popover.ViewID == expectedView {
+				applyResp(resp, err)
+			}
+			if a.pluginUI.popoverQueued {
+				a.pluginUI.popoverQueued = false
+				if a.pluginUI.popover.Open {
+					a.refreshOpenPopover()
+				}
+			}
+		})
+	}()
 }
 
 // renderPluginPopover mounts the floating top-right plugin popover card overlay.
 func (a *App) renderPluginPopover(pal components.Palette) {
 	openSig := a.ensurePluginPopoverOpenSig()
+	metaSig := a.ensurePluginPopoverMetaSig()
+	pinnedSig := a.ensurePluginPopoverPinnedSig()
 	ui.Show(openSig, func() {
-		components.MenuBackdrop("plugin-popover-backdrop", 59, func() {
-			a.ClosePluginPopover()
+		// Only mount the click-away backdrop when pinned, and start it below the
+		// top bar so the top-bar plugin capsules stay directly clickable/hoverable.
+		ui.Show(func() bool { return pinnedSig.Get() != "" }, func() {
+			ui.ButtonBase().Key("plugin-popover-backdrop").Label("Dismiss menu").Style(
+				s.Position(s.Absolute),
+				s.Left(0),
+				s.Right(0),
+				s.Top(42),
+				s.Bottom(0),
+				s.ZIndex(59),
+			).OnClick(func() {
+				a.ClosePluginPopover()
+			}).OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind == ui.PointerPress && ev.Button == 1 {
+					a.ClosePluginPopover()
+				}
+			})
 		})
 
 		ui.Dynamic(func() {
-			_ = a.sig.overlayRev.Get()
+			pop := metaSig.Get()
 			_ = a.sig.locale.Get()
-			if !a.pluginUI.popover.Open || a.Plugins == nil {
+			_ = a.sig.rightPanelVisible.Get()
+			if !pop.Open || a.Plugins == nil {
 				return
 			}
-			pop := a.pluginUI.popover
 			ctxID := a.ActiveThreadID
 			if ctxID == "" {
 				ctxID = pop.ContextID
 			}
 			scope := "popover:" + pop.PluginID + ":" + pop.ViewID
-			vs := a.ensurePluginViewLoaded(scope, pop.PluginID, pop.ViewID, func(ctx context.Context) (*sdui.UIResponse, error) {
-				return a.Plugins.RenderPopover(ctx, pop.PluginID, pop.ViewID, ctxID)
-			})
+			vs := a.pluginViewState(scope, pop.PluginID, pop.ViewID)
 			maxH := float32(620)
 			if wb := a.currentWinBounds(); wb.H > 180 {
 				maxH = min(float32(640), wb.H-64)
 			}
 			popW := float32(pop.Width)
-			if wb := a.currentWinBounds(); wb.W > 120 && popW > wb.W-24 {
-				popW = max(320, wb.W-24)
+			rightOffset := float32(12)
+			if wb := a.currentWinBounds(); wb.W > 120 {
+				if popW > wb.W-24 {
+					popW = max(280, wb.W-24)
+				}
+				if a.isRightPanelVisible() && !a.RightPanel.Expanded && a.chatAreaBounds.W > 0 {
+					chatRight := a.chatAreaBounds.X + a.chatAreaBounds.W
+					if gap := wb.W - chatRight + 12; gap > 12 && wb.W-gap >= popW+12 {
+						rightOffset = gap
+					}
+				}
 			}
 
 			ui.Column().Key("plugin-popover-"+pop.PluginID+"-"+pop.ViewID).Style(
 				components.MenuSurface(pal),
 				components.PopoverDownTransition,
 				s.Position(s.Absolute),
-				s.Top(44),
-				s.Right(12),
+				s.Top(38),
+				s.Right(rightOffset),
 				s.Width(popW),
 				s.MaxHeight(maxH),
 				s.ZIndex(60),
 				s.Radius(12),
 				s.Padding(0),
 				s.Overflow(s.Clip),
-			).Children(func() {
+			).OnHover(func(in bool) {
+				a.handlePluginPopoverCardHover(in)
+			}).Children(func() {
 				if pop.Title != "" {
 					ui.Row().Style(
 						s.Width(s.Fill),
@@ -526,7 +873,7 @@ func (a *App) renderPluginPopover(pal components.Palette) {
 						s.Align(s.Center),
 						s.Justify(s.SpaceBetween),
 						s.Gap(8),
-						s.BorderWidth(0, 0, 1, 0),
+						s.BorderWidth(0, 0, 0.5, 0),
 						s.BorderColor(pal.BorderSubtle),
 						s.NoShrink(true),
 					).Children(func() {
@@ -555,7 +902,7 @@ func (a *App) renderPluginPopover(pal components.Palette) {
 					})
 				}
 
-				ui.ScrollView().Key("plugin-popover-scroll").Style(
+				ui.ScrollView().Key("plugin-popover-scroll").Scrollbars(false).Style(
 					s.Width(s.Fill),
 					s.Grow(1),
 					s.MinHeight(0),
@@ -563,24 +910,44 @@ func (a *App) renderPluginPopover(pal components.Palette) {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(8)).Children(func() {
 						ui.Dynamic(func() {
 							root := vs.Root.Get()
-							loading := vs.Loading.Get()
-							errText := vs.LastErr.Get()
-							if loading && root == nil {
-								ui.Text("Loading…").Style(s.FontSize(12), s.TextColor(pal.TextMuted))
-								return
-							}
-							if errText != "" && root == nil {
-								ui.Text(errText).Style(s.FontSize(12), s.TextColor(pal.Danger))
-								return
-							}
 							if root != nil {
 								opts := a.buildSDUIRenderOptions(pal, scope, pop.PluginID, pop.ViewID, ctxID, vs)
 								uisdui.RenderNode(opts, root)
+								return
+							}
+							if vs.Loading.Get() {
+								ui.Text("Loading…").Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+								return
+							}
+							if errText := vs.LastErr.Get(); errText != "" {
+								ui.Text(errText).Style(s.FontSize(12), s.TextColor(pal.Danger))
 							}
 						})
 					})
 				})
 			})
+		})
+	})
+}
+
+// scheduleTopBarPluginRefreshDebounced coalesces rapid agent/tool/subagent
+// lifecycle events before refreshing top-bar capsules and open popovers.
+func (a *App) scheduleTopBarPluginRefreshDebounced() {
+	if a == nil || a.Plugins == nil || a.Plugins.SafeMode() {
+		return
+	}
+	if a.Win == nil {
+		a.scheduleTopBarPluginRefresh()
+		return
+	}
+	if a.pluginUI.topBarRefreshTimer != nil {
+		a.pluginUI.topBarRefreshTimer.Reset(400 * time.Millisecond)
+		return
+	}
+	a.pluginUI.topBarRefreshTimer = time.AfterFunc(400*time.Millisecond, func() {
+		a.runOnUI(func() {
+			a.pluginUI.topBarRefreshTimer = nil
+			a.scheduleTopBarPluginRefresh()
 		})
 	})
 }
@@ -603,12 +970,7 @@ func (a *App) scheduleTopBarPluginRefresh() {
 		}
 	}
 	if a.pluginUI.popover.Open {
-		pop := a.pluginUI.popover
-		scope := "popover:" + pop.PluginID + ":" + pop.ViewID
-		if a.pluginUI.loadedRev != nil {
-			delete(a.pluginUI.loadedRev, scope)
-		}
-		a.markOverlays()
+		a.refreshOpenPopover()
 	}
 }
 
@@ -630,7 +992,7 @@ func (a *App) refreshDynamicSlot(scope, pluginID string, slotID sdui.SlotID, con
 		defer cancel()
 		if contrib, err := mgr.RenderSlot(ctx, pluginID, slotID, contextID); err == nil && contrib != nil && contrib.Enabled {
 			root := contrib.Root
-			vs.Root.Set(&root)
+			vs.SetRootIfChanged(&root)
 		}
 		return
 	}
@@ -654,7 +1016,7 @@ func (a *App) refreshDynamicSlot(scope, pluginID string, slotID sdui.SlotID, con
 			a.pluginUI.slotInFlight[scope] = false
 			if err == nil && contrib != nil && contrib.Enabled {
 				root := contrib.Root
-				vs.Root.Set(&root)
+				vs.SetRootIfChanged(&root)
 			}
 			if a.pluginUI.slotQueued[scope] {
 				a.pluginUI.slotQueued[scope] = false
@@ -686,6 +1048,9 @@ func (a *App) buildSDUIRenderOptions(pal components.Palette, scopeKey, pluginID,
 		},
 		OnOpenFile: func(path string, _ int) {
 			a.openPluginPreviewPath(path)
+		},
+		OnPickFolder: func(title string, onPicked func(path string)) {
+			a.pickFolderForSDUI(title, onPicked)
 		},
 		OnCopyText: func(text string) {
 			a.writeClipboardText(text)
@@ -799,22 +1164,28 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 	if bundle == nil || len(bundle.Slots) == 0 {
 		return
 	}
+	var matching []sdui.SlotContribution
 	for _, contrib := range bundle.Slots {
-		if !contrib.Enabled || contrib.SlotID != slotID {
-			continue
+		if contrib.Enabled && contrib.SlotID == slotID {
+			matching = append(matching, contrib)
 		}
-		c := contrib
+	}
+	if len(matching) == 0 {
+		return
+	}
+
+	renderItem := func(c sdui.SlotContribution) {
 		scope := scopePrefix + ":" + c.PluginID + ":" + string(slotID)
 		vs := a.pluginViewState(scope, c.PluginID, "slot:"+string(slotID))
 		if vs.Root.Peek() == nil {
 			root := c.Root
-			vs.Root.Set(&root)
+			vs.SetRootIfChanged(&root)
 		}
 		if slotID == sdui.SlotTopBarRightActions {
 			a.refreshDynamicSlot(scope, c.PluginID, slotID, contextID, vs)
 		}
 		opts := a.buildSDUIRenderOptions(pal, scope, c.PluginID, "slot:"+string(slotID), contextID, vs)
-		ui.Row().Key("slot-inline-"+scope).Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
+		ui.Row().Key("slot-inline-"+scope).Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
 			ui.Dynamic(func() {
 				root := vs.Root.Get()
 				if root == nil {
@@ -824,5 +1195,76 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 				uisdui.RenderNode(opts, root)
 			})
 		})
+	}
+
+	// Render top-bar status telemetry plugins as borderless inline metrics with
+	// subtle vertical hairlines directly on the top bar (no outer box/border).
+	if slotID == sdui.SlotTopBarRightActions {
+		isSlotHidden := func(root *sdui.UINode) bool {
+			if root == nil || root.Props == nil {
+				return false
+			}
+			v, _ := root.Props["hidden"].(bool)
+			return v
+		}
+		ui.Row().Key("topbar-plugin-strip-"+scopePrefix).Style(
+			s.Height(26),
+			s.Align(s.Center),
+			s.Gap(2),
+			s.NoShrink(true),
+		).Children(func() {
+			visibleIdx := 0
+			for _, c := range matching {
+				contrib := c
+				scope := scopePrefix + ":" + contrib.PluginID + ":" + string(slotID)
+				vs := a.pluginViewState(scope, contrib.PluginID, "slot:"+string(slotID))
+				if vs.Root.Peek() == nil {
+					root := contrib.Root
+					vs.SetRootIfChanged(&root)
+				}
+				a.refreshDynamicSlot(scope, contrib.PluginID, slotID, contextID, vs)
+				pinnedSig := a.ensurePluginPopoverPinnedSig()
+				pluginIDCopy := contrib.PluginID
+				viewIDCopy := "slot:" + string(slotID)
+				opts := a.buildSDUIRenderOptions(pal, scope, pluginIDCopy, viewIDCopy, contextID, vs)
+				opts.IsCapsuleActive = func() bool {
+					return pinnedSig.Get() == pluginIDCopy
+				}
+				opts.OnCapsuleHover = func(actionID string, hovered bool) {
+					a.handleTopBarCapsuleHover(vs, pluginIDCopy, viewIDCopy, actionID, contextID, hovered)
+				}
+				opts.OnAction = func(actionID string, vals map[string]any) {
+					a.handleTopBarCapsuleClick(vs, pluginIDCopy, viewIDCopy, actionID, contextID, vals)
+				}
+				idx := visibleIdx
+				visibleIdx++
+				ui.Dynamic(func() {
+					root := vs.Root.Get()
+					if root == nil {
+						fallback := contrib.Root
+						root = &fallback
+					}
+					if isSlotHidden(root) {
+						return
+					}
+					ui.Row().Key("slot-inline-"+scope).Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
+						if idx > 0 {
+							ui.Box().Key("topbar-plugin-sep-"+contrib.PluginID).Style(
+								s.Width(1),
+								s.Height(11),
+								s.Background(pal.Border),
+								s.NoShrink(true),
+							)
+						}
+						uisdui.RenderNode(opts, root)
+					})
+				})
+			}
+		})
+		return
+	}
+
+	for _, c := range matching {
+		renderItem(c)
 	}
 }

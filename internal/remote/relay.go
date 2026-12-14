@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"mycode/internal/config"
@@ -39,6 +40,30 @@ const (
 
 	defaultRelayKeepAlive = 20 * time.Second
 )
+
+var (
+	relayHTTPMu     sync.RWMutex
+	relayHTTPClient = &http.Client{Timeout: 10 * time.Second}
+)
+
+// SetRelayHTTPClient configures the HTTP client used for outbound relay pairing
+// and metadata calls (e.g. to apply MyCode's custom proxy settings).
+func SetRelayHTTPClient(client *http.Client) {
+	relayHTTPMu.Lock()
+	if client == nil {
+		relayHTTPClient = &http.Client{Timeout: 10 * time.Second}
+	} else {
+		relayHTTPClient = client
+	}
+	relayHTTPMu.Unlock()
+}
+
+func currentRelayHTTPClient() *http.Client {
+	relayHTTPMu.RLock()
+	c := relayHTTPClient
+	relayHTTPMu.RUnlock()
+	return c
+}
 
 // RelayState describes the lifecycle state of a host's outbound relay tunnel.
 type RelayState string
@@ -294,7 +319,7 @@ func exchangeRelayOnboardingCode(ctx context.Context, relayBaseURL, endpointPath
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := currentRelayHTTPClient().Do(req)
 	if err != nil {
 		return nil, err
 	}

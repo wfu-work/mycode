@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -38,6 +39,7 @@ func (s *Server) registerPluginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/plugins/{id}/rollback", s.requireAuth(s.handleRollbackPlugin))
 	mux.HandleFunc("DELETE /api/v1/plugins/{id}", s.requireAuth(s.handleUninstallPlugin))
 	mux.HandleFunc("GET /api/v1/plugins/{id}/logs", s.requireAuth(s.handlePluginLogs))
+	mux.HandleFunc("POST /api/v1/plugins/{id}/rpc", s.requireAuth(s.handlePluginRPC))
 }
 
 func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
@@ -338,6 +340,44 @@ func (s *Server) handleSetSafeMode(w http.ResponseWriter, r *http.Request, _ Pai
 	writeJSON(w, http.StatusOK, map[string]any{"safe_mode": pm.SafeMode()})
 }
 
+func (s *Server) handlePluginRPC(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	var body struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params,omitempty"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	method := strings.TrimSpace(body.Method)
+	if method == "" {
+		writeJSONError(w, http.StatusBadRequest, "method is required")
+		return
+	}
+	var params any
+	if len(body.Params) > 0 && string(bytes.TrimSpace(body.Params)) != "null" {
+		if err := json.Unmarshal(body.Params, &params); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid params json")
+			return
+		}
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	raw, err := pm.CallPluginRPC(r.Context(), id, method, params)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		raw = json.RawMessage(`{}`)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": raw})
+}
+
 func (s *Server) publishPluginsChanged() {
 	if s.engine != nil && s.engine.Bus() != nil {
 		s.engine.Bus().Publish("plugins.changed", map[string]any{"ok": true})
@@ -354,6 +394,8 @@ func writePluginError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, plugin.ErrConflict), errors.Is(err, pluginhost.ErrPluginAlreadyExist):
 		writeJSONError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, pluginhost.ErrPluginNotRunning):
+		writeJSONError(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 	}

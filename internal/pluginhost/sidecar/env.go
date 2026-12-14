@@ -31,13 +31,17 @@ var defaultSidecarEnvAllowlist = map[string]struct{}{
 	"SSL_CERT_DIR":    {},
 	"XDG_CACHE_HOME":  {},
 	"XDG_RUNTIME_DIR": {},
+	"MYCODE_HOME":     {},
+	"MYCODE_DEV":      {},
 
 	// Proxy settings needed for outbound HTTP when permitted
 	"HTTP_PROXY":  {},
 	"HTTPS_PROXY": {},
+	"ALL_PROXY":   {},
 	"NO_PROXY":    {},
 	"http_proxy":  {},
 	"https_proxy": {},
+	"all_proxy":   {},
 	"no_proxy":    {},
 
 	// Windows runtime essentials

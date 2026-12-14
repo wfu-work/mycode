@@ -2,6 +2,7 @@ package components
 
 import (
 	"math"
+	"sync"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -76,6 +77,7 @@ var (
 	)
 
 	// PopoverDownTransition animates menus and dropdowns opening downward from a trigger.
+	// Flip automatically mirrors the pose when MyGo flips the overlay above its anchor.
 	PopoverDownTransition = s.Of(
 		s.Enter(s.Y(-6), s.Scale(0.97), s.Opacity(0)),
 		s.Exit(s.Y(-4), s.Scale(0.98), s.Opacity(0)),
@@ -85,6 +87,7 @@ var (
 			ExitEase:     ui.EaseIn,
 			Pose:         true,
 			Opacity:      true,
+			Flip:         true,
 		}),
 	)
 
@@ -98,13 +101,14 @@ var (
 			ExitEase:     ui.EaseIn,
 			Pose:         true,
 			Opacity:      true,
+			Flip:         true,
 		}),
 	)
 
-	// ToastTransition drops floating toast banners smoothly from the top edge.
+	// ToastTransition slides floating toast notifications smoothly from the right edge.
 	ToastTransition = s.Of(
-		s.Enter(s.Y(-10), s.Scale(0.96), s.Opacity(0)),
-		s.Exit(s.Y(-8), s.Scale(0.96), s.Opacity(0)),
+		s.Enter(s.X(24), s.Scale(0.97), s.Opacity(0)),
+		s.Exit(s.X(18), s.Scale(0.97), s.Opacity(0)),
 		ui.Animate(&ui.Transition{
 			Animation:    AnimPanel,
 			ExitDuration: 130 * time.Millisecond,
@@ -200,12 +204,208 @@ var (
 		Colors:    true,
 		Shadow:    true,
 	})
+
+	// ExpandPanelTransition smoothly glides collapsible trees, voice strips,
+	// and expandable inline sections in and out while animating height changes
+	// with zero idle CPU once settled.
+	ExpandPanelTransition = s.Of(
+		s.Enter(s.Y(-4), s.Opacity(0)),
+		s.Exit(s.Y(-4), s.Opacity(0)),
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Smooth,
+			Height:       true,
+			Opacity:      true,
+			Pose:         true,
+			ExitDuration: 150 * time.Millisecond,
+			ExitEase:     ui.EaseIn,
+		}),
+	)
+
+	// PageEnterTransition gives view/section switches (Settings panes, Plugin Detail,
+	// Onboarding steps) a calm horizontal glide without stacking delayed exits.
+	PageEnterTransition = s.Of(
+		s.Enter(s.X(8), s.Opacity(0)),
+		ui.Animate(&ui.Transition{
+			Animation: ui.Snappy,
+			Opacity:   true,
+			Pose:      true,
+		}),
+	)
+
+	// ContentEnterTransition gently lifts newly mounted content (chat messages,
+	// empty states, detail blocks) into place with finite ease-out timing.
+	ContentEnterTransition = s.Of(
+		s.Enter(s.Y(6), s.Opacity(0)),
+		ui.Animate(&ui.Transition{
+			Animation: AnimFast,
+			Opacity:   true,
+			Pose:      true,
+		}),
+	)
+
+	// TooltipTransition fades and subtly scales floating tooltips so they never pop abruptly.
+	TooltipTransition = s.Of(
+		s.Enter(s.Y(-3), s.Scale(0.96), s.Opacity(0)),
+		s.Exit(s.Opacity(0)),
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut},
+			ExitDuration: 90 * time.Millisecond,
+			ExitEase:     ui.EaseIn,
+			Opacity:      true,
+			Pose:         true,
+		}),
+	)
+
+	// SwitchTransition drives the Arc press-stretch switch thumb elongation and
+	// critically damped travel across the track (zero idle CPU).
+	SwitchTransition = ui.Animate(&ui.Transition{
+		Animation: ui.Smooth,
+		Width:     true,
+		Colors:    true,
+		Pose:      true,
+	})
+
+	// ProgressTransition smoothly damps progress bar and quota meter width changes.
+	ProgressTransition = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut},
+		Width:     true,
+		Colors:    true,
+		Opacity:   true,
+	})
+
+	// SpinOnceTransition animates bounded 360° refresh-icon rotations that settle cleanly.
+	SpinOnceTransition = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 520 * time.Millisecond, Ease: ui.EaseInOut},
+		Pose:      true,
+	})
+
+	// WaveformBarTransition smoothly interpolates live microphone equalizer bar heights.
+	WaveformBarTransition = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 95 * time.Millisecond, Ease: ui.EaseOut},
+		Height:    true,
+	})
+
+	// IconHoverTransition drives smooth, spring-settled icon micro-motions
+	// (rotate/scale/nudge) when hovering a parent .Group() action button (0% idle CPU).
+	IconHoverTransition = ui.Animate(&ui.Transition{
+		Animation: AnimSpring,
+		Pose:      true,
+		Colors:    true,
+	})
 )
+
+var (
+	iconHoverMu       sync.RWMutex
+	iconHoverRegistry = map[*ui.SVG]s.Attr{}
+)
+
+// IconHoverScale subtly pops an icon inside a .Group() button on hover.
+func IconHoverScale(scale float32) s.Attr {
+	return s.Of(
+		s.GroupHover(s.Scale(scale)),
+		IconHoverTransition,
+	)
+}
+
+// IconHoverRotate smoothly rotates and scales an icon inside a .Group() button
+// on hover (e.g. 45° for settings gear, 90° for +/×, -8° for compose pen).
+func IconHoverRotate(deg, scale float32) s.Attr {
+	if scale <= 0 {
+		scale = 1
+	}
+	return s.Of(
+		s.GroupHover(s.Rotate(deg), s.Scale(scale)),
+		IconHoverTransition,
+	)
+}
+
+// IconHoverNudge smoothly shifts an icon along (dx, dy) inside a .Group()
+// button on hover (e.g. (-2, 0) for Back, (0, -1.5) for Send ↑).
+func IconHoverNudge(dx, dy, scale float32) s.Attr {
+	if scale <= 0 {
+		scale = 1
+	}
+	return s.Of(
+		s.GroupHover(s.X(dx), s.Y(dy), s.Scale(scale)),
+		IconHoverTransition,
+	)
+}
+
+// RegisterIconHoverMotion binds a semantic GroupHover micro-motion to an SVG
+// icon once at startup so every button rendering that icon automatically
+// animates on hover with zero per-frame allocations and zero idle CPU.
+func RegisterIconHoverMotion(svg *ui.SVG, attr s.Attr) {
+	if svg == nil {
+		return
+	}
+	iconHoverMu.Lock()
+	iconHoverRegistry[svg] = attr
+	iconHoverMu.Unlock()
+}
+
+// SettingsPaneEnterTransition glides a newly selected Settings content pane
+// smoothly in the direction of left-rail navigation (dir > 0 lifts gently from
+// +12px when moving down the menu; dir < 0 glides from -12px when moving up).
+// Starting at 0.22 opacity avoids a blank white flash on frame 0 while pairing
+// with the left-rail ui.Snappy Magic Move pill and using zero idle CPU once settled.
+func SettingsPaneEnterTransition(dir int) s.Attr {
+	offsetY := float32(12)
+	if dir < 0 {
+		offsetY = -12
+	} else if dir == 0 {
+		offsetY = 6
+	}
+	return s.Of(
+		s.Enter(s.Y(offsetY), s.Opacity(0.22)),
+		ui.Animate(&ui.Transition{
+			Animation: ui.Snappy,
+			Opacity:   true,
+			Pose:      true,
+		}),
+	)
+}
+
+// IconHoverAttr returns the registered hover micro-motion for svg, falling back
+// to a gentle scale pop for any unregistered interactive icon.
+func IconHoverAttr(svg *ui.SVG) s.Attr {
+	if svg == nil {
+		return s.Attr{}
+	}
+	iconHoverMu.RLock()
+	attr, ok := iconHoverRegistry[svg]
+	iconHoverMu.RUnlock()
+	if ok {
+		return attr
+	}
+	return IconHoverScale(1.08)
+}
 
 // PressScale returns a pressed-state scale attribute. Pair with HoverTransition
 // (which already animates Pose) or another Pose transition.
 func PressScale(pressedScale float32) s.Attr {
 	return s.Pressed(s.Scale(pressedScale))
+}
+
+// TactilePress returns a pressed-state scale + 0.5dp micro depression matching
+// tactile desktop button physics. Pair with HoverTransition.
+func TactilePress(pressedScale float32) s.Attr {
+	return s.Pressed(s.Scale(pressedScale), s.Y(0.5))
+}
+
+// MatchPillTransition returns a shared-element Magic Move transition for sliding
+// active pills/tabs across sibling elements using a unique matchKey type.
+// Uses ui.Snappy (matching MyMail's trSegThumb / trNavPill / trSettingsNavPill:
+// lively 0.15-bounce spring glide that settles cleanly to 0% idle CPU).
+func MatchPillTransition(matchKey any) s.Attr {
+	return ui.Animate(&ui.Transition{
+		Animation: ui.Snappy,
+		Position:  true,
+		Size:      true,
+		Radius:    true,
+		Colors:    true,
+		Shadow:    true,
+		Match:     matchKey,
+	})
 }
 
 // LivePulseOpacity creates a gentle breathing opacity (0.48..1.0) binding for
@@ -325,6 +525,47 @@ func AnimatedChevron[B ui.BoolValue](chevronRight *ui.SVG, expanded B, size floa
 		})
 	}
 	return ui.Icon(chevronRight).Style(
+		s.FontSize(size),
+		s.TextColor(color),
+		rotAttr,
+		ui.Animate(&ui.Transition{Animation: AnimSpring, Pose: true}),
+	)
+}
+
+// AnimatedDropdownChevron renders a downward-pointing chevron SVG that smoothly
+// flips 0° (closed) <-> 180° (open) on dropdown triggers.
+func AnimatedDropdownChevron[B ui.BoolValue](chevronDown *ui.SVG, open B, size float32, color s.Color) ui.Element {
+	var rotAttr s.Attr
+	switch v := any(open).(type) {
+	case bool:
+		deg := float32(0)
+		if v {
+			deg = 180
+		}
+		rotAttr = s.Rotate(deg)
+	case func() bool:
+		rotAttr = s.Rotate(func() float32 {
+			if v() {
+				return 180
+			}
+			return 0
+		})
+	case *ui.Signal[bool]:
+		rotAttr = s.Rotate(func() float32 {
+			if v.Get() {
+				return 180
+			}
+			return 0
+		})
+	case *ui.Memo[bool]:
+		rotAttr = s.Rotate(func() float32 {
+			if v.Get() {
+				return 180
+			}
+			return 0
+		})
+	}
+	return ui.Icon(chevronDown).Style(
 		s.FontSize(size),
 		s.TextColor(color),
 		rotAttr,

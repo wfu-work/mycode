@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -82,14 +83,10 @@ func (c *DesktopClient) Start(ctx context.Context, id string, req DesktopRunRequ
 	if err := c.ensure(ctx); err != nil {
 		return err
 	}
-	// Inherit this desktop's CLI configuration without storing credentials
-	// in the LaunchAgent plist or the replay journal.
-	req.Environment = os.Environ()
-	if req.SessionCacheGeneration != "" {
-		// Earlier helpers already include the incoming environment in their ACP
-		// cache signature, so a helper surviving an update sees the switch too.
-		req.Environment = append(req.Environment, "MYCODE_SESSION_CACHE_GENERATION="+req.SessionCacheGeneration)
-	}
+	// Inherit this desktop's CLI configuration (preserving custom proxy or
+	// caller-supplied env overrides) without storing credentials in the
+	// LaunchAgent plist or the replay journal.
+	req.Environment = resolveDesktopRunEnv(req)
 	response, err := c.request(ctx, http.MethodPut, "/runs/"+id, req)
 	if err != nil {
 		// Resending is safe even if the service received the first request.
@@ -99,6 +96,24 @@ func (c *DesktopClient) Start(ctx context.Context, id string, req DesktopRunRequ
 		}
 	}
 	return checkDesktopResponse(response, err)
+}
+
+func resolveDesktopRunEnv(req DesktopRunRequest) []string {
+	var env []string
+	switch {
+	case len(req.Environment) > 0:
+		env = slices.Clone(req.Environment)
+	case len(req.RunRequest.Environment) > 0:
+		env = slices.Clone(req.RunRequest.Environment)
+	default:
+		env = os.Environ()
+	}
+	if req.SessionCacheGeneration != "" {
+		// Earlier helpers already include the incoming environment in their ACP
+		// cache signature, so a helper surviving an update sees the switch too.
+		env = append(env, "MYCODE_SESSION_CACHE_GENERATION="+req.SessionCacheGeneration)
+	}
+	return env
 }
 
 // Watch resumes the same stream at the next event after a broken connection.
@@ -130,10 +145,12 @@ func (c *DesktopClient) Watch(ctx context.Context, id string, emit func(DesktopE
 				return ErrDesktopRunMissing
 			}
 		}
+		timer := time.NewTimer(time.Second)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return ctx.Err()
-		case <-time.After(time.Second):
+		case <-timer.C:
 		}
 	}
 	return ctx.Err()
@@ -219,6 +236,8 @@ func (c *DesktopClient) ensure(ctx context.Context) error {
 	if err := c.launch(ctx); err != nil {
 		return err
 	}
+	waitTimer := time.NewTimer(100 * time.Millisecond)
+	defer waitTimer.Stop()
 	for {
 		if c.ping(ctx) == nil {
 			return nil
@@ -226,7 +245,8 @@ func (c *DesktopClient) ensure(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("waiting for MyCode background service: %w", ctx.Err())
-		case <-time.After(100 * time.Millisecond):
+		case <-waitTimer.C:
+			waitTimer.Reset(100 * time.Millisecond)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"mycode/internal/core"
@@ -247,7 +248,7 @@ type DesktopStreamClient struct {
 	BaseURL string
 	Token   string
 	HTTP    *http.Client
-	rpcSeq  uint64
+	rpcSeq  atomic.Uint64
 }
 
 // NewDesktopStreamClient creates a client targeting baseURL with Bearer auth.
@@ -255,14 +256,37 @@ func NewDesktopStreamClient(baseURL, token string) *DesktopStreamClient {
 	return &DesktopStreamClient{
 		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		Token:   strings.TrimSpace(token),
-		HTTP:    &http.Client{},
 	}
+}
+
+var (
+	defaultDesktopRPCHTTPClient    = &http.Client{Timeout: 20 * time.Second}
+	defaultDesktopStreamHTTPClient = &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ResponseHeaderTimeout: 15 * time.Second,
+		},
+	}
+)
+
+func (c *DesktopStreamClient) rpcHTTPClient() *http.Client {
+	if c != nil && c.HTTP != nil {
+		return c.HTTP
+	}
+	return defaultDesktopRPCHTTPClient
+}
+
+func (c *DesktopStreamClient) streamHTTPClient() *http.Client {
+	if c != nil && c.HTTP != nil {
+		return c.HTTP
+	}
+	return defaultDesktopStreamHTTPClient
 }
 
 // Call invokes one method over POST /api/v1/desktop/rpc and unmarshals result into out.
 func (c *DesktopStreamClient) Call(ctx context.Context, method string, params any, out any) error {
-	c.rpcSeq++
-	idRaw, _ := json.Marshal(c.rpcSeq)
+	seq := c.rpcSeq.Add(1)
+	idRaw, _ := json.Marshal(seq)
 	var paramsRaw json.RawMessage
 	if params != nil {
 		b, err := json.Marshal(params)
@@ -288,11 +312,7 @@ func (c *DesktopStreamClient) Call(ctx context.Context, method string, params an
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
-	client := c.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := c.rpcHTTPClient().Do(req)
 	if err != nil {
 		return err
 	}
@@ -340,11 +360,7 @@ func (c *DesktopStreamClient) Subscribe(
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
-	client := c.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := c.streamHTTPClient().Do(req)
 	if err != nil {
 		return err
 	}

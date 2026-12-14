@@ -7,61 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type settingsMetricCard struct {
-	key   string
-	icon  *ui.SVG
-	bg    s.Color
-	fg    s.Color
-	label string
-	value string
-	sub   string
-}
-
-func renderSettingsKPIStrip(pal components.Palette, key string, items []settingsMetricCard) {
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Stretch)).Children(func() {
-		for _, it := range items {
-			card := it
-			ui.Row().Key(card.key).Style(
-				s.Grow(1),
-				s.MinWidth(0),
-				s.Padding(10, 12),
-				s.Radius(13),
-				s.Background(components.SettingsGroupBg(pal)),
-				s.Align(s.Center),
-				s.Gap(10),
-			).Children(func() {
-				components.AppIconTile(card.icon, card.bg, card.fg, 30)
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6), s.MinWidth(0)).Children(func() {
-						ui.Text(card.label).Style(
-							s.FontSize(11),
-							s.FontWeight(components.WeightMedium),
-							s.TextColor(pal.TextMuted),
-							s.SingleLine(true),
-							s.MinWidth(0),
-						)
-						if card.sub != "" {
-							ui.Text(card.sub).Style(
-								s.FontSize(10.5),
-								s.TextColor(pal.TextMuted),
-								s.SingleLine(true),
-								s.NoShrink(true),
-							)
-						}
-					})
-					ui.Text(card.value).Style(
-						s.FontSize(13.5),
-						s.FontWeight(components.WeightSemibold),
-						s.TextColor(pal.Text),
-						s.SingleLine(true),
-						s.MinWidth(0),
-					)
-				})
-			})
-		}
-	})
-}
-
 func renderImmersiveDropdownTrigger(pal components.Palette, key, accessibilityLabel, curText, fontFamily string, minW, maxW float32, open bool, onClick func(bounds ui.Rect)) {
 	bg := components.MesoSettingsTokens().ControlBg
 	if open {
@@ -77,6 +22,7 @@ func renderImmersiveDropdownTrigger(pal components.Palette, key, accessibilityLa
 		s.Gap(10),
 		s.Cursor(s.CursorPointer),
 		s.Hover(s.Background(pal.SurfaceActive)),
+		components.PressScale(0.985),
 		components.HoverTransition,
 	}
 	if maxW > 0 {
@@ -99,7 +45,7 @@ func renderImmersiveDropdownTrigger(pal components.Palette, key, accessibilityLa
 			txtAttrs = append(txtAttrs, s.Font(fontFamily))
 		}
 		ui.Text(curText).Style(txtAttrs...)
-		ui.Icon(icons.chevronD).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.NoShrink(true))
+		components.AnimatedDropdownChevron(icons.chevronD, open, 12, pal.TextMuted).Style(s.NoShrink(true))
 	})
 }
 
@@ -197,7 +143,7 @@ func (a *App) renderAppearanceThemeCards(pal components.Palette) {
 				}
 
 				card := ui.ButtonBase().
-					Key("set-theme-card-"+opt.titleKey).
+					Key("set-theme-card-" + opt.titleKey).
 					Label(title).
 					Style(cardAttrs...).
 					OnClick(func() {

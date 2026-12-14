@@ -75,20 +75,43 @@ func collectInsights(ctx context.Context, rd workspaceReader) ([]repoInsight, st
 }
 
 func buildRepoTable(items []repoInsight) sdui.UINode {
-	rows := make([][]string, 0, len(items))
+	rows := make([][]any, 0, len(items))
 	for _, it := range items {
-		kind := "Git"
+		kindCell := map[string]any{"text": sdui.Bi("Git 仓库", "Git"), "badge": true, "tone": string(sdui.ToneSuccess)}
 		if it.NonGit {
-			kind = "Folder"
+			kindCell = map[string]any{"text": sdui.Bi("普通目录", "Folder"), "badge": true, "tone": string(sdui.ToneNeutral)}
 		}
-		rows = append(rows, []string{
-			it.Name,
-			kind,
-			it.BaseBranch,
-			strings.Join(it.Stacks, ", "),
+		branch := strings.TrimSpace(it.BaseBranch)
+		if branch == "" {
+			branch = "—"
+		}
+		stacks := strings.Join(it.Stacks, " · ")
+		if stacks == "" {
+			stacks = "—"
+		}
+		rows = append(rows, []any{
+			map[string]any{"text": it.Name, "weight": "medium"},
+			kindCell,
+			map[string]any{"text": branch, "mono": true, "muted": true},
+			map[string]any{"text": stacks, "muted": true},
 		})
 	}
-	return sdui.DataTable("insights-repo-table", []string{"Project", "Type", "Base Branch", "Detected Stack"}, rows)
+	return sdui.DataTableL(
+		"insights-repo-table",
+		[]any{
+			sdui.Bi("项目名称", "Project"),
+			sdui.Bi("类型", "Type"),
+			sdui.Bi("主分支", "Base Branch"),
+			sdui.Bi("检测到的技术栈", "Detected Stack"),
+		},
+		rows,
+		map[string]any{
+			"column_weights": []float64{1.4, 0.8, 0.9, 1.8},
+			"column_aligns":  []string{"left", "center", "left", "left"},
+			"empty_title":    sdui.Bi("暂未添加任何项目目录", "No projects registered yet"),
+			"empty_subtitle": sdui.Bi("在 MyCode 左侧栏打开任意文件夹或 Git 仓库后，这里将自动汇总其分支与技术栈信息", "Open a folder or Git repository in MyCode to inspect project metadata here."),
+		},
+	)
 }
 
 func renderInsightsView(req sdui.ViewRequest, items []repoInsight, activeThread string) *sdui.UIResponse {
@@ -106,43 +129,41 @@ func renderInsightsView(req sdui.ViewRequest, items []repoInsight, activeThread 
 		if len(items) > 0 {
 			tone = sdui.ToneAccent
 		}
-		root := sdui.StatusPill("insights-footer-pill", fmt.Sprintf("%d Repos", len(items)), tone)
+		root := sdui.StatusPillL("insights-footer-pill", sdui.Bi(fmt.Sprintf("%d 个项目", len(items)), fmt.Sprintf("%d Repos", len(items))), tone)
 		return &sdui.UIResponse{Root: &root}
 	}
 
 	if req.Kind == "inspector" {
 		kvs := make([]sdui.UINode, 0, len(items)+1)
 		if activeThread != "" {
-			kvs = append(kvs, sdui.KeyValueRow("ins-active-thread", "Active Thread", activeThread, true, sdui.ToneAccent))
+			kvs = append(kvs, sdui.KeyValueL("ins-active-thread", sdui.Bi("当前会话", "Active Thread"), activeThread, true, sdui.ToneAccent, len(items) > 0))
 		}
 		for i, it := range items {
-			kvs = append(kvs, sdui.KeyValueRow(fmt.Sprintf("ins-r-%d", i), it.Name, strings.Join(it.Stacks, " · "), false, sdui.ToneNeutral))
+			kvs = append(kvs, sdui.KeyValueL(fmt.Sprintf("ins-r-%d", i), it.Name, strings.Join(it.Stacks, " · "), false, sdui.ToneNeutral, i < len(items)-1))
 		}
 		if len(kvs) == 0 {
-			kvs = append(kvs, sdui.Text("ins-empty", "No repositories registered yet.", 12, true))
+			kvs = append(kvs, sdui.EmptyState("ins-empty", sdui.Bi("暂无已注册仓库", "No repositories registered yet"), nil))
 		}
-		root := sdui.Column("insights-inspector-root", 10,
-			sdui.KpiMetric("ins-kpi-total", "Registered Projects", fmt.Sprintf("%d", len(items)), fmt.Sprintf("%d Git · %d Folder", gitCount, folderCount), sdui.ToneAccent),
-			sdui.Card("ins-insp-card", "Workspace Inventory", "Detected tech stacks", kvs...),
+		root := sdui.Column("insights-inspector-root", 12,
+			sdui.KpiL("ins-kpi-total", sdui.Bi("已注册项目", "Registered Projects"), fmt.Sprintf("%d", len(items)), sdui.Bi(fmt.Sprintf("%d Git · %d 目录", gitCount, folderCount), fmt.Sprintf("%d Git · %d Folder", gitCount, folderCount)), sdui.ToneAccent),
+			sdui.CardL("ins-insp-card", sdui.Bi("工作区清点", "Workspace Inventory"), sdui.Bi("自动检测到的项目技术栈", "Detected tech stacks"), fmt.Sprintf("%d", len(items)), sdui.ToneNeutral, kvs...),
 		)
 		return &sdui.UIResponse{Root: &root}
 	}
 
-	bodyNode := buildRepoTable(items)
-	if len(items) == 0 {
-		bodyNode = sdui.Text("insights-empty-text", "Open a folder or Git repository in MyCode to inspect project metadata here.", 12, true)
-	}
-	root := sdui.Column("insights-page-root", 14,
-		sdui.Row("insights-hdr", 8, "between", "center",
-			sdui.Text("insights-title", "Workspace Insights", 15, false),
-			sdui.Button("insights-refresh-btn", "Refresh", "secondary", "refresh_insights"),
+	root := sdui.Column("insights-page-root", 16,
+		sdui.PageHeader(
+			"insights-hdr",
+			sdui.Bi("工作区洞察", "Workspace Insights"),
+			sdui.Bi("只读扫描当前工作区已添加的项目目录，自动识别 Git 分支与语言/框架技术栈", "Read-only overview of all registered workspaces, Git branches, and detected tech stacks"),
+			sdui.ButtonL("insights-refresh-btn", sdui.Bi("刷新清点", "Refresh"), "secondary", "refresh_insights"),
 		),
-		sdui.Grid("insights-kpis", 3, 10,
-			sdui.KpiMetric("ins-kpi-repos", "Total Projects", fmt.Sprintf("%d", len(items)), "Registered in MyCode", sdui.ToneAccent),
-			sdui.KpiMetric("ins-kpi-git", "Git Repositories", fmt.Sprintf("%d", gitCount), "Worktree isolated", sdui.ToneSuccess),
-			sdui.KpiMetric("ins-kpi-folders", "Plain Folders", fmt.Sprintf("%d", folderCount), "Non-Git workspaces", sdui.ToneNeutral),
+		sdui.Grid("insights-kpis", 3, 12,
+			sdui.KpiL("ins-kpi-repos", sdui.Bi("项目总数", "Total Projects"), fmt.Sprintf("%d", len(items)), sdui.Bi("已在 MyCode 中注册", "Registered in MyCode"), sdui.ToneAccent),
+			sdui.KpiL("ins-kpi-git", sdui.Bi("Git 仓库", "Git Repositories"), fmt.Sprintf("%d", gitCount), sdui.Bi("直连项目分支与 Diff", "Direct branch & diff"), sdui.ToneSuccess),
+			sdui.KpiL("ins-kpi-folders", sdui.Bi("普通文件夹", "Plain Folders"), fmt.Sprintf("%d", folderCount), sdui.Bi("非 Git 目录工作区", "Non-Git workspaces"), sdui.ToneNeutral),
 		),
-		sdui.Card("insights-table-card", "Project Inventory & Stack Detection", "Read-only host workspace scan", bodyNode),
+		sdui.CardL("insights-table-card", sdui.Bi("项目清单与技术栈识别", "Project Inventory & Stack Detection"), sdui.Bi("只读扫描本地目录特征文件，不会修改任何代码", "Read-only host workspace scan"), fmt.Sprintf("%d", len(items)), sdui.ToneAccent, buildRepoTable(items)),
 	)
 	return &sdui.UIResponse{Root: &root}
 }
@@ -167,10 +188,11 @@ func buildServer(in io.Reader, out io.Writer, readerOverride workspaceReader) *s
 					Deltas: []sdui.NodeDelta{
 						{TargetNodeID: "insights-repo-table", Op: "replace", Node: &table},
 					},
-					Toast: &sdui.ToastMessage{
-						Text: fmt.Sprintf("Workspace inventory refreshed (%d projects, %s)", len(items), time.Now().Format("15:04:05")),
-						Tone: sdui.ToneSuccess,
-					},
+					Toast: sdui.ToastBi(
+						fmt.Sprintf("已刷新工作区清点（共 %d 个项目，%s）", len(items), time.Now().Format("15:04:05")),
+						fmt.Sprintf("Workspace inventory refreshed (%d projects, %s)", len(items), time.Now().Format("15:04:05")),
+						sdui.ToneSuccess,
+					),
 				}, nil
 			}
 			return &sdui.UIResponse{}, nil

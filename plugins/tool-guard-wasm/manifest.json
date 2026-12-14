@@ -1,16 +1,16 @@
 {
   "id": "mycode-tool-guard",
   "name": {
-    "en": "Tool Guard (Wasm)",
-    "zh-Hans": "工具安全守卫 (Wasm)",
-    "zh-Hant": "工具安全守衛 (Wasm)",
-    "ja": "ツールガード (Wasm)",
-    "ko": "도구 가드 (Wasm)",
-    "es": "Tool Guard (Wasm)",
-    "fr": "Tool Guard (Wasm)",
-    "de": "Tool Guard (Wasm)"
+    "en": "Tool Guard",
+    "zh-Hans": "工具安全守卫",
+    "zh-Hant": "工具安全守衛",
+    "ja": "ツールガード",
+    "ko": "도구 가드",
+    "es": "Tool Guard",
+    "fr": "Tool Guard",
+    "de": "Tool Guard"
   },
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": {
     "en": "Pure-Go Wasm (32 MiB sandbox, fail-closed) policy guard that blocks destructive commands and secret leaks while annotating elevated-risk tool calls.",
     "zh-Hans": "纯 Go Wasm（32 MiB 沙箱，Fail-Closed）安全守卫：拦截破坏性命令与密钥泄露，并为高风险工具调用附加人工审批提示。",
@@ -99,7 +99,8 @@
         "ja": "ツールガードルール",
         "ko": "도구 가드 규칙"
       },
-      "keywords": "security guard hook wasm policy rules",
+      "icon": "shield",
+      "keywords": "security guard hook wasm policy rules 安全 守卫 规则 策略",
       "priority": 20
     }
   ],

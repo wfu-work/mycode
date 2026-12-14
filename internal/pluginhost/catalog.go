@@ -38,11 +38,18 @@ type CatalogIndex struct {
 	Plugins       []plugin.CatalogEntry `json:"plugins"`
 }
 
+var defaultCatalogHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 func (m *Manager) catalogHTTPClient() *http.Client {
-	if m != nil && m.cfg.HTTPClient != nil {
-		return m.cfg.HTTPClient
+	if m != nil {
+		if c := m.httpClient.Load(); c != nil {
+			return c
+		}
+		if m.cfg.HTTPClient != nil {
+			return m.cfg.HTTPClient
+		}
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return defaultCatalogHTTPClient
 }
 
 // DefaultCatalogDirs returns existing local directories scanned for bundled

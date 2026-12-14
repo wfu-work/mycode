@@ -1,10 +1,10 @@
 {
   "id": "mycode-agent-bots",
   "name": {
-    "en": "Agent Personas & Multi-Bot Rooms",
-    "zh-Hans": "自定义人设 Bot 与多 Bot 群聊协作"
+    "en": "Agent Bots",
+    "zh-Hans": "角色 Bot"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": {
     "en": "Persistent custom persona bots with @bot composer mentions, automatic 1-on-1 topic rotation with searchable archive transcripts, and 2-6 member group rooms featuring @mention routing, MAX_BOT_HOPS loop guards, and PASS silent tokens.",
     "zh-Hans": "支持创建带独立系统指令、默认模型与工作目录的持久角色 Bot；支持 1v1 长对话上下文膨胀/变冷自动轮换新 Topic 并保留可检索历史；支持 2-6 成员多 Bot 群聊（@mention 路由 + MAX_BOT_HOPS 防环 + PASS 静默令牌）与 @bot 快捷引用。"

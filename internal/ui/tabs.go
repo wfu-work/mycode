@@ -2,7 +2,7 @@ package mycodeui
 
 import (
 	"slices"
-	"time"
+	"strings"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
@@ -62,10 +62,8 @@ func tabColorAt(idx int) s.Color {
 type NewSessionMode int
 
 const (
-	NewSessionWorktree         NewSessionMode = iota // Create a new isolated Git worktree
-	NewSessionExistingWorktree                       // Reuse an existing linked Git worktree
-	NewSessionMainRepo                               // Run directly in the repository's main directory
-	NewSessionQuick                                  // Lightweight conversation with no repo or worktree
+	NewSessionMainRepo NewSessionMode = iota // Run directly in the selected project directory
+	NewSessionQuick                          // Lightweight conversation with no project directory
 )
 
 // ChatTab represents a single open tab inside a ChatPane. When ThreadID is
@@ -89,6 +87,7 @@ type ChatTab struct {
 	ComposerLastLen   int
 	QuotedRefs        []string
 	Attachments       []Attachment
+	slashMenuForced   bool
 	ShowTray          bool
 	TrayInput         string
 	ViewMode          int // 0 = Chat, 1 = Interactive TUI
@@ -124,11 +123,13 @@ type ChatTab struct {
 
 	// Retained 1.0 signals synced with tab draft/tray fields so inputs stay
 	// mounted without losing focus, selection, or IME composition.
+	pageScroll       *ui.ScrollState
 	composerSig      *ui.Signal[string]
 	trayInputSig     *ui.Signal[string]
 	newPromptSig     *ui.Signal[string]
 	showTraySig      *ui.Signal[bool]
 	viewModeSig      *ui.Signal[int]
+	editorPickerOpen *ui.Signal[bool]
 	sessionLinkOpen  *ui.Signal[bool]
 	sessionLinkDraft *ui.Signal[string]
 }
@@ -142,6 +143,13 @@ func (t *ChatTab) chatScroll() *ui.ScrollState {
 		t.ChatScroll = ui.NewScrollState()
 	}
 	return t.ChatScroll
+}
+
+func (t *ChatTab) ensurePageScroll() *ui.ScrollState {
+	if t.pageScroll == nil {
+		t.pageScroll = ui.NewScrollState()
+	}
+	return t.pageScroll
 }
 
 func (t *ChatTab) trayScroll() *ui.ScrollState {
@@ -194,6 +202,13 @@ func (t *ChatTab) ensureViewModeSig() *ui.Signal[int] {
 		t.viewModeSig = ui.NewSignal(t.ViewMode)
 	}
 	return t.viewModeSig
+}
+
+func (t *ChatTab) ensureEditorPickerOpenSig() *ui.Signal[bool] {
+	if t.editorPickerOpen == nil {
+		t.editorPickerOpen = ui.NewSignal(false)
+	}
+	return t.editorPickerOpen
 }
 
 func (t *ChatTab) syncSignals() {
@@ -270,12 +285,24 @@ type TabContextMenuState struct {
 	ShowSplitSubmenu bool
 }
 
-// RenameTabState holds the open rename modal state triggered by "更改标题" / ⌘R.
+// RenameTabState holds the open rename modal state triggered by "更改标题" / ⌘R
+// or the sidebar session context menu.
 type RenameTabState struct {
-	Open   bool
-	PaneID string
-	TabID  string
-	Draft  string
+	Open     bool
+	PaneID   string
+	TabID    string
+	ThreadID string
+	Draft    string
+}
+
+// InlineTitleEditState holds active top-bar click-to-edit state for a tab/thread title.
+type InlineTitleEditState struct {
+	Active   bool
+	PaneID   string
+	TabID    string
+	ThreadID string
+	Draft    string
+	Original string
 }
 
 // CommitModalState holds the editable Commit / Commit & Push confirmation modal.
@@ -288,35 +315,15 @@ type CommitModalState struct {
 	Push      bool
 }
 
-// NewWorktreeModalState holds the modal for creating a standalone Git worktree
-// or opening a direct main-repository session from a repository's "+" button.
-type NewWorktreeModalState struct {
-	Open           bool
-	RepoID         string
-	RepoName       string
-	TargetMode     int // 0 = New Worktree, 1 = Main Directory
-	BranchName     string
-	BaseBranch     string
-	BranchDropOpen bool
-	BranchSearch   string
-	BranchAnchor   ui.Rect
-	AgentDropOpen  bool
-	AgentAnchor    ui.Rect
-	Provider       Provider
-	ModelID        string
-	Effort         string
-	ServiceTier    string
-	ModelSearch    string
-}
-
-// CreateProjectModalState holds the "Create Project" dialog state where the
-// user optionally names a project and picks a local source folder.
+// CreateProjectModalState holds the "Create Project" / "Edit Project" dialog
+// state where the user names a project and picks a local source folder.
 type CreateProjectModalState struct {
-	Open     bool
-	Name     string
-	Folder   string
-	Info     *git.RepoInfo
-	ErrorMsg string
+	Open       bool
+	EditRepoID string
+	Name       string
+	Folder     string
+	Info       *git.RepoInfo
+	ErrorMsg   string
 }
 
 // FolderImportModalState holds the dialog shown when the user picks a non-Git
@@ -433,13 +440,15 @@ func (p *ChatPane) threadTabIndex(threadID string) int {
 // openThreadInPane focuses an existing tab for threadID in pane, or replaces
 // an untouched blank tab, or appends a new tab.
 func (a *App) openThreadInPane(p *ChatPane, threadID string) {
+	if a.InlineTitleEdit.Active && a.InlineTitleEdit.ThreadID != threadID {
+		a.commitInlineRenameTopBar()
+	}
 	a.ShowPluginCenter = false
 	a.FocusedPane = a.paneIndex(p)
 	a.ActiveThreadID = threadID
 	a.ActiveFileIdx = 0
 	a.recordNav(threadID)
 	if th := a.threadByID(threadID); th != nil {
-		th.LastActiveAt = time.Now()
 		a.setThreadUnread(th, false)
 	}
 
@@ -449,7 +458,15 @@ func (a *App) openThreadInPane(p *ChatPane, threadID string) {
 		return
 	}
 	if cur := p.currentTab(); cur != nil && cur.ThreadID == "" && cur.NewPrompt == "" && cur.CustomTitle == "" {
+		oldBlankScope := ""
+		if !cur.isPluginTab() && cur.ID != "" {
+			oldBlankScope = "tab:" + cur.ID
+		}
 		cur.ThreadID = threadID
+		a.syncRightPanelSessionScope()
+		if oldBlankScope != "" {
+			a.disposeRightPanelScope(oldBlankScope)
+		}
 		a.Sync()
 		return
 	}
@@ -463,24 +480,24 @@ func (a *App) openThreadInPane(p *ChatPane, threadID string) {
 
 func (a *App) newBlankTab() *ChatTab {
 	prov := a.preferredAgent(a.selectableAgents()).Provider
-	mode := NewSessionWorktree
+	mode := NewSessionMainRepo
+	repoIdx := 0
 	if len(a.Repos) == 0 {
 		mode = NewSessionQuick
-	} else if a.Repos[0].NonGit {
-		mode = NewSessionMainRepo
+	} else if th := a.activeThread(); th != nil && th.RepoID != "" {
+		if idx := a.repoIndexByID(th.RepoID); idx >= 0 {
+			repoIdx = idx
+		}
 	}
-	tab := &ChatTab{
+	return &ChatTab{
 		ID:             a.nextID("tab"),
 		NewSessionMode: mode,
+		NewRepoIdx:     repoIdx,
 		NewProvider:    prov,
 		NewModelID:     a.defaultModelIDFor(prov),
 		NewEffort:      a.defaultEffortFor(prov),
 		NewMode:        a.defaultModeFor(prov),
 	}
-	if len(a.Repos) > 0 && !a.Repos[0].NonGit {
-		tab.NewBranchIdx = a.preferredBranchIndex(a.Repos[0])
-	}
-	return tab
 }
 
 func (tab *ChatTab) clearWorktreeTarget() {
@@ -497,11 +514,22 @@ func (tab *ChatTab) clearWorktreeTarget() {
 func (a *App) openBlankTabInMode(p *ChatPane, mode NewSessionMode) *ChatTab {
 	tab := a.openBlankTab(p)
 	tab.NewSessionMode = mode
+	tab.clearWorktreeTarget()
+	return tab
+}
+
+func (a *App) openOrReuseBlankTabInMode(p *ChatPane, mode NewSessionMode) *ChatTab {
+	tab := a.openOrReuseBlankTab(p)
+	tab.NewSessionMode = mode
+	tab.clearWorktreeTarget()
 	return tab
 }
 
 // openBlankTab appends and activates a fresh "New Chat" tab inside pane.
 func (a *App) openBlankTab(p *ChatPane) *ChatTab {
+	if a.InlineTitleEdit.Active {
+		a.commitInlineRenameTopBar()
+	}
 	a.ShowPluginCenter = false
 	a.FocusedPane = a.paneIndex(p)
 	tab := a.newBlankTab()
@@ -519,6 +547,10 @@ func (a *App) openBlankTab(p *ChatPane) *ChatTab {
 func (a *App) openOrReuseBlankTab(p *ChatPane) *ChatTab {
 	a.ShowPluginCenter = false
 	a.FocusedPane = a.paneIndex(p)
+	activeRepoIdx := -1
+	if th := a.activeThread(); th != nil && th.RepoID != "" {
+		activeRepoIdx = a.repoIndexByID(th.RepoID)
+	}
 	if cur := p.currentTab(); cur != nil && cur.ThreadID == "" && !cur.isPluginTab() && cur.NewPrompt == "" && cur.CustomTitle == "" {
 		a.markScreen()
 		a.markSidebar()
@@ -527,6 +559,12 @@ func (a *App) openOrReuseBlankTab(p *ChatPane) *ChatTab {
 	}
 	for i, t := range p.Tabs {
 		if t != nil && t.ThreadID == "" && !t.isPluginTab() && t.NewPrompt == "" && t.CustomTitle == "" {
+			if activeRepoIdx >= 0 {
+				t.NewRepoIdx = activeRepoIdx
+				t.NewSessionMode = NewSessionMainRepo
+			} else if len(a.Repos) == 0 {
+				t.NewSessionMode = NewSessionQuick
+			}
 			p.ActiveTab = i
 			a.markScreen()
 			a.markSidebar()
@@ -544,6 +582,10 @@ func (a *App) closeTab(p *ChatPane, tabIdx int) {
 	if tabIdx < 0 || tabIdx >= len(p.Tabs) {
 		return
 	}
+	if a.InlineTitleEdit.Active && a.InlineTitleEdit.PaneID == p.ID && a.InlineTitleEdit.TabID == p.Tabs[tabIdx].ID {
+		a.cancelInlineRenameTopBar()
+	}
+	closedTab := p.Tabs[tabIdx]
 	prevThreadID := a.ActiveThreadID
 	p.removeTab(tabIdx)
 	if len(p.Tabs) == 0 {
@@ -555,6 +597,10 @@ func (a *App) closeTab(p *ChatPane, tabIdx int) {
 	}
 	if a.paneIndex(p) == a.FocusedPane {
 		a.syncActiveThreadFromFocus()
+	}
+	a.syncRightPanelSessionScope()
+	if closedTab != nil && closedTab.ThreadID == "" && !closedTab.isPluginTab() && closedTab.ID != "" {
+		a.disposeRightPanelScope("tab:" + closedTab.ID)
 	}
 	if a.ActiveThreadID != "" && a.ActiveThreadID != prevThreadID {
 		a.setThreadUnread(a.threadByID(a.ActiveThreadID), false)
@@ -569,6 +615,7 @@ func (a *App) closeOtherTabs(p *ChatPane, keepIdx int) {
 	}
 	keep := p.Tabs[keepIdx]
 	var remaining []*ChatTab
+	var closedBlankScopes []string
 	newActive := 0
 	for i, tab := range p.Tabs {
 		if i == keepIdx || tab.Pinned {
@@ -576,11 +623,16 @@ func (a *App) closeOtherTabs(p *ChatPane, keepIdx int) {
 				newActive = len(remaining)
 			}
 			remaining = append(remaining, tab)
+		} else if tab != nil && tab.ThreadID == "" && !tab.isPluginTab() && tab.ID != "" {
+			closedBlankScopes = append(closedBlankScopes, "tab:"+tab.ID)
 		}
 	}
 	p.Tabs = remaining
 	p.ActiveTab = newActive
 	a.focusPane(p)
+	for _, scope := range closedBlankScopes {
+		a.disposeRightPanelScope(scope)
+	}
 }
 
 // togglePinTab pins or unpins tabIdx and keeps pinned tabs grouped at the left
@@ -647,6 +699,7 @@ func (a *App) splitTabBeside(src *ChatPane, tabIdx int, dst *ChatPane, dir Split
 }
 
 func (a *App) openTabContextMenu(p *ChatPane, tab *ChatTab, anchor ui.Rect) {
+	a.closeTopBarMenu()
 	a.closeRepoMenu()
 	a.closeSessionMenu()
 	a.TabMenu = TabContextMenuState{
@@ -666,16 +719,49 @@ func (a *App) closeTabContextMenu() {
 	a.markOverlays()
 }
 
+func (a *App) applyCustomTitle(th *Thread, tab *ChatTab, title string) {
+	trimmed := strings.TrimSpace(title)
+	if th != nil {
+		th.CustomTitle = trimmed
+		bumpSig(th.sessionRev)
+		a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
+		a.markSidebar()
+	} else if tab != nil {
+		tab.CustomTitle = trimmed
+	}
+	a.savePreferences()
+	a.markTabs()
+}
+
+func (a *App) startRenameThread(th *Thread) {
+	if th == nil {
+		return
+	}
+	a.cancelInlineRenameTopBar()
+	a.closeSessionMenu()
+	a.closeTabContextMenu()
+	a.closeTopBarMenu()
+	a.RenameTab = RenameTabState{
+		Open:     true,
+		ThreadID: th.ID,
+		Draft:    th.displayTitle(),
+	}
+	a.markOverlays()
+}
+
 func (a *App) startRenameTab(locale string, p *ChatPane, tab *ChatTab) {
 	if p == nil || tab == nil {
 		return
 	}
+	a.cancelInlineRenameTopBar()
 	a.closeTabContextMenu()
+	a.closeSessionMenu()
 	a.RenameTab = RenameTabState{
-		Open:   true,
-		PaneID: p.ID,
-		TabID:  tab.ID,
-		Draft:  a.tabTitle(locale, tab),
+		Open:     true,
+		PaneID:   p.ID,
+		TabID:    tab.ID,
+		ThreadID: tab.ThreadID,
+		Draft:    a.tabTitle(locale, tab),
 	}
 	a.markOverlays()
 }
@@ -684,19 +770,107 @@ func (a *App) commitRenameTab() {
 	if !a.RenameTab.Open {
 		return
 	}
-	_, _, tab := a.findPaneAndTab(a.RenameTab.PaneID, a.RenameTab.TabID)
-	if tab != nil {
-		if th := a.threadByID(tab.ThreadID); th != nil {
-			th.CustomTitle = a.RenameTab.Draft
-			a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
-		} else {
-			tab.CustomTitle = a.RenameTab.Draft
-		}
-		a.savePreferences()
+	var (
+		tab *ChatTab
+		th  *Thread
+	)
+	if a.RenameTab.PaneID != "" && a.RenameTab.TabID != "" {
+		_, _, tab = a.findPaneAndTab(a.RenameTab.PaneID, a.RenameTab.TabID)
+	}
+	if a.RenameTab.ThreadID != "" {
+		th = a.threadByID(a.RenameTab.ThreadID)
+	}
+	if th == nil && tab != nil && tab.ThreadID != "" {
+		th = a.threadByID(tab.ThreadID)
+	}
+	if th != nil || tab != nil {
+		a.applyCustomTitle(th, tab, a.RenameTab.Draft)
 	}
 	a.RenameTab.Open = false
 	a.markTabs()
 	a.markOverlays()
+}
+
+func (a *App) isInlineEditingTopBar(p *ChatPane, tab *ChatTab) bool {
+	return a.InlineTitleEdit.Active && p != nil && tab != nil &&
+		a.InlineTitleEdit.PaneID == p.ID && a.InlineTitleEdit.TabID == tab.ID
+}
+
+func (a *App) startInlineRenameTopBar(p *ChatPane, tab *ChatTab) {
+	if p == nil || tab == nil || tab.isPluginTab() {
+		return
+	}
+	a.closeTabContextMenu()
+	a.closeSessionMenu()
+	a.closeTopBarMenu()
+
+	cur := a.tabTitle(a.lang(), tab)
+	draft := cur
+	if tab.ThreadID == "" && tab.CustomTitle == "" {
+		draft = ""
+	}
+	a.InlineTitleEdit = InlineTitleEditState{
+		Active:   true,
+		PaneID:   p.ID,
+		TabID:    tab.ID,
+		ThreadID: tab.ThreadID,
+		Draft:    draft,
+		Original: cur,
+	}
+	if a.sig.inlineTitleDraft != nil {
+		a.sig.inlineTitleDraft.Set(draft)
+	}
+	if a.sig.inlineTitleActive != nil {
+		a.sig.inlineTitleActive.Set(true)
+	}
+	a.markTabs()
+}
+
+func (a *App) commitInlineRenameTopBar() {
+	if !a.InlineTitleEdit.Active {
+		return
+	}
+	st := a.InlineTitleEdit
+	raw := st.Draft
+	if a.sig.inlineTitleDraft != nil {
+		raw = a.sig.inlineTitleDraft.Peek()
+	}
+	a.InlineTitleEdit = InlineTitleEditState{}
+	if a.sig.inlineTitleActive != nil {
+		a.sig.inlineTitleActive.Set(false)
+	}
+
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" && trimmed != st.Original {
+		var (
+			tab *ChatTab
+			th  *Thread
+		)
+		if st.PaneID != "" && st.TabID != "" {
+			_, _, tab = a.findPaneAndTab(st.PaneID, st.TabID)
+		}
+		if st.ThreadID != "" {
+			th = a.threadByID(st.ThreadID)
+		}
+		if th == nil && tab != nil && tab.ThreadID != "" {
+			th = a.threadByID(tab.ThreadID)
+		}
+		if th != nil || tab != nil {
+			a.applyCustomTitle(th, tab, trimmed)
+		}
+	}
+	a.markTabs()
+}
+
+func (a *App) cancelInlineRenameTopBar() {
+	if !a.InlineTitleEdit.Active {
+		return
+	}
+	a.InlineTitleEdit = InlineTitleEditState{}
+	if a.sig.inlineTitleActive != nil {
+		a.sig.inlineTitleActive.Set(false)
+	}
+	a.markTabs()
 }
 
 func (a *App) syncActiveThreadFromFocus() {
@@ -724,6 +898,7 @@ func (a *App) setThreadUnread(th *Thread, unread bool) {
 	// Bump only the thread's turn signal so fine-grained unread watchers update
 	// without rebuilding the sidebar or tab strip mid-click.
 	bumpSig(th.turnRev)
+	a.syncDockBadge()
 	if !th.IsDemo {
 		a.savePreferences()
 	}
@@ -742,6 +917,7 @@ func (a *App) markThreadUnreadAuto(th *Thread, persist, publish bool) {
 	th.Unread = true
 	th.manualUnread = false
 	bumpSig(th.turnRev)
+	a.syncDockBadge()
 	if persist && !th.IsDemo {
 		a.savePreferences()
 	}
@@ -985,5 +1161,8 @@ func (a *App) removeThreadFromTabs(threadID string) {
 				}
 			}
 		}
+	}
+	if threadID != "" {
+		a.disposeRightPanelScope("thread:" + threadID)
 	}
 }

@@ -234,7 +234,7 @@ func (a *App) renderRightBrowserPanel(pal components.Palette, tab *RightPanelTab
 		b.InputURL = v
 	})
 
-	ui.Column().Key("rp-browser-" + tab.ID).Style(
+	ui.Column().Key("rp-browser-"+tab.ID).Style(
 		s.Grow(1),
 		s.Width(s.Fill),
 		s.MinHeight(0),
@@ -295,15 +295,13 @@ func (a *App) renderRightBrowserPanel(pal components.Palette, tab *RightPanelTab
 				}
 			}
 
-			ui.Row().Style(
+			ui.Row().Group().Style(
 				s.Grow(1),
 				s.MinWidth(0),
 				s.Height(26),
 				s.Padding(0, 8),
 				s.Radius(7),
-				s.Background(pal.SurfaceMuted),
-				s.BorderWidth(1),
-				s.BorderColor(pal.BorderSubtle),
+				components.SearchFieldSurface(pal),
 				s.Align(s.Center),
 				s.Gap(6),
 			).Children(func() {
@@ -315,7 +313,7 @@ func (a *App) renderRightBrowserPanel(pal components.Palette, tab *RightPanelTab
 					OnSubmit(func() {
 						a.navigateBrowserTab(tab, urlSig.Peek())
 					}).
-					Key("rp-br-url-" + tab.ID).
+					Key("rp-br-url-"+tab.ID).
 					Style(
 						s.Grow(1),
 						s.MinWidth(0),
@@ -357,7 +355,7 @@ func (a *App) renderRightBrowserPanel(pal components.Palette, tab *RightPanelTab
 			})
 		}
 		if b.webview != nil && !b.webview.IsDestroyed() {
-			ui.WebView(b.webview).Key("rp-br-wv-" + tab.ID).Style(
+			ui.WebView(b.webview).Key("rp-br-wv-"+tab.ID).Style(
 				s.Grow(1),
 				s.Width(s.Fill),
 				s.MinHeight(0),
@@ -366,7 +364,7 @@ func (a *App) renderRightBrowserPanel(pal components.Palette, tab *RightPanelTab
 		}
 
 		// Headless fallback view (used when App.Win == nil in tests).
-		ui.Column().Key("rp-br-headless-" + tab.ID).Style(
+		ui.Column().Key("rp-br-headless-"+tab.ID).Style(
 			s.Grow(1),
 			s.Width(s.Fill),
 			s.Padding(20),
@@ -399,7 +397,7 @@ func (a *App) renderRightBrowserQuickStart(pal components.Palette, tab *RightPan
 		{"localhost:8080", "http://localhost:8080"},
 	}
 
-	ui.Column().Key("rp-br-start-" + tab.ID).Style(
+	ui.Column().Key("rp-br-start-"+tab.ID).Style(
 		s.Grow(1),
 		s.Width(s.Fill),
 		s.Padding(24, 20),
@@ -421,7 +419,7 @@ func (a *App) renderRightBrowserQuickStart(pal components.Palette, tab *RightPan
 			for _, sc := range shortcuts {
 				target := sc.url
 				lbl := sc.label
-				btn := ui.ButtonBase().Key("rp-br-quick-" + lbl).Label(lbl).Style(
+				btn := ui.ButtonBase().Key("rp-br-quick-"+lbl).Label(lbl).Style(
 					s.Padding(5, 10),
 					s.Radius(7),
 					s.Background(pal.SurfaceMuted),

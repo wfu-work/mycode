@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>MyCode Browser Bridge</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; width: 260px; margin: 0; padding: 14px; color: #1d1d1f; background: #fff; }
+    .hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .title { font-size: 13.5px; font-weight: 600; }
+    .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 500; }
+    .ok { background: #dcfce7; color: #15803d; }
+    .off { background: #f3f4f6; color: #6b7280; }
+    .meta { font-size: 11px; color: #6e6e73; line-height: 1.45; margin-bottom: 12px; word-break: break-all; }
+    button { width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid #d1d1d6; background: #f5f5f7; font-size: 12px; font-weight: 500; cursor: pointer; }
+    button:hover { background: #e8e8ed; }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <span class="title">MyCode 浏览器桥接</span>
+    <span id="status" class="pill off">检测中</span>
+  </div>
+  <div id="meta" class="meta">正在连接原生主机 com.mycode.browser…</div>
+  <button id="reconnect">重新连接 MyCode</button>
+  <script src="popup.js"></script>
+</body>
+</html>

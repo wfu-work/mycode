@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/core"
 	"mycode/internal/git"
@@ -89,6 +90,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	th.AgentTermErr = ""
 
 	th.Status = StatusRunning
+	a.syncSleepInhibitor()
 	now := time.Now()
 	th.StartedAt = now
 	th.LastActiveAt = now
@@ -138,6 +140,9 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	if a.HookServer != nil {
 		req.HookURL = a.HookServer.ThreadURL(th.ID)
 	}
+	if a.ProxyMode != config.ProxyModeSystem {
+		req.Environment = config.ApplyProxyEnv(os.Environ(), a.ProxyMode, a.ProxyURL, a.NoProxy)
+	}
 
 	th.TerminalLogs = append(th.TerminalLogs, fmt.Sprintf("$ %s %q", a.providerRegistry().BinaryName(req.Provider), prompt))
 
@@ -148,7 +153,11 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 		} else {
 			msg.startedAt = time.Now()
 		}
+		if msg.stepStartedAt.IsZero() {
+			msg.stepStartedAt = msg.startedAt
+		}
 	}
+	a.checkpointTurnStart(th, msg, prompt, images, filePaths, startedAt)
 	captureBaseline := func(ctx context.Context) turnDiffBaseline {
 		if isDemo || !hasGitDiffs || wtPath == "" {
 			return turnDiffBaseline{StartedAt: startedAt}
@@ -158,6 +167,9 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	if useBackground {
 		a.launchBackgroundRun(th, msg, req, terminalDone, captureBaseline)
 		return
+	}
+	if !th.IsDemo && a.PrefsPath != "" {
+		a.savePreferences()
 	}
 
 	// Snapshot the worktree's pre-turn diff strictly before spawning the agent CLI
@@ -221,6 +233,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	})
 	th.RunHandle = wrapperHandle
 	th.runningMessage = msg
+	a.scheduleTopBarPluginRefreshDebounced()
 
 	go func() {
 		// The TUI may still be writing its transcript while the PTY shuts down.
@@ -275,6 +288,10 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 			req.Prompt = mutated
 		}
 
+		if req.SessionMCP == nil {
+			req.SessionMCP = a.buildSessionMCPConfig(turnCtx, isDemo, req.ThreadID, req.Provider)
+		}
+
 		handle, err := runner.Start(turnCtx, req, func(ev agent.Event) {
 			a.postOnUI(func() {
 				targetMsg := th.runningMessage
@@ -311,7 +328,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 				a.markThreadUnreadAuto(th, true, true)
 				th.TerminalLogs = append(th.TerminalLogs, "✕ "+msg.lastError)
 				a.pendingToast = i18n.Tf(a.currentLocaleTag(), "toast.agentError", map[string]any{"err": msg.lastError})
-				if a.NotifyComplete {
+				if a.NotifyError {
 					a.notifyThreadFailed(th, msg, msg.lastError)
 				}
 				a.syncThreadTurn(th)
@@ -414,8 +431,14 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		}
 
 	case agent.EventThinking:
-		if msg.firstTokenAt.IsZero() && strings.TrimSpace(ev.Text) != "" {
-			msg.firstTokenAt = time.Now()
+		if strings.TrimSpace(ev.Text) != "" {
+			now := time.Now()
+			if msg.firstTokenAt.IsZero() {
+				msg.firstTokenAt = now
+			}
+			if msg.stepFirstTokenAt.IsZero() {
+				msg.stepFirstTokenAt = now
+			}
 		}
 		if ev.BlockID != "" {
 			a.applyThinkingBlock(th, msg, ev)
@@ -465,8 +488,14 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		}
 
 	case agent.EventText:
-		if msg.firstTokenAt.IsZero() && ev.Text != "" {
-			msg.firstTokenAt = time.Now()
+		if ev.Text != "" {
+			now := time.Now()
+			if msg.firstTokenAt.IsZero() {
+				msg.firstTokenAt = now
+			}
+			if msg.stepFirstTokenAt.IsZero() {
+				msg.stepFirstTokenAt = now
+			}
 		}
 		if ev.BlockID != "" {
 			msg.applyTextBlock(ev)
@@ -556,11 +585,16 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				target.Detail = agent.WorkerPreview(target.workerText + "\n\n" + ev.ToolDetail)
 			}
 		}
+		if ev.Kind == agent.EventToolStart || target.Kind == "subagent" {
+			a.scheduleTopBarPluginRefreshDebounced()
+		}
 		if ev.Kind == agent.EventToolUpdate && ev.ToolMeta != "" && target.Running {
 			target.Meta = ev.ToolMeta
 		}
 		if ev.Kind == agent.EventToolEnd {
 			target.Running = false
+			msg.stepStartedAt = time.Now()
+			msg.stepFirstTokenAt = time.Time{}
 			target.Failed = ev.ToolError || (ev.ToolExitCode != nil && *ev.ToolExitCode != 0)
 			target.Meta = ev.ToolMeta
 			if target.Meta == "" {
@@ -570,6 +604,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				code := *ev.ToolExitCode
 				target.ExitCode = &code
 			}
+			a.scheduleTopBarPluginRefreshDebounced()
 			a.firePluginHookAsync(plugin.HookRequest{
 				Stage:        plugin.HookPostToolUse,
 				RepoID:       th.RepoID,
@@ -656,33 +691,64 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		}
 		// Set the state before syncAgentEvent publishes the sidebar signal.
 		th.refreshRequestStatus()
+		a.scheduleTopBarPluginRefreshDebounced()
 
 	case agent.EventUsage:
 		if ev.Usage != nil {
+			now := time.Now()
+			if ev.Usage.Step != nil {
+				recordMessageUsageStep(msg, th, ev.Usage.Step, now)
+			}
 			ctxUsed := ev.Usage.ContextUsed
 			ctxWin := ev.Usage.ContextWindow
+			if ctxUsed == 0 && ev.Usage.Step != nil {
+				ctxUsed = ev.Usage.Step.ContextUsed
+			}
+			if ctxWin == 0 && ev.Usage.Step != nil {
+				ctxWin = ev.Usage.Step.ContextWindow
+			}
 			if ctxWin == 0 && th.Provider == ProviderCodeBuddy && th.ContextOptions != nil {
 				ctxWin = th.ContextWindow
 			}
-			if msg.Usage != nil {
-				if ctxUsed == 0 {
-					ctxUsed = msg.Usage.ContextUsed
+			if !ev.Usage.StepOnly {
+				inTok := ev.Usage.InputTokens
+				outTok := ev.Usage.OutputTokens
+				cachedTok := ev.Usage.CachedTokens
+				thinkTok := ev.Usage.ThinkingTokens
+				totalTok := ev.Usage.TotalTokens
+				costUSD := ev.Usage.CostUSD
+				if msg.Usage != nil {
+					if ctxUsed == 0 {
+						ctxUsed = msg.Usage.ContextUsed
+					}
+					if ctxWin == 0 {
+						ctxWin = msg.Usage.ContextWindow
+					}
+					if inTok == 0 && outTok == 0 && cachedTok == 0 && thinkTok == 0 {
+						inTok = msg.Usage.InputTokens
+						outTok = msg.Usage.OutputTokens
+						cachedTok = msg.Usage.CachedTokens
+						thinkTok = msg.Usage.ThinkingTokens
+					}
+					if totalTok == 0 {
+						totalTok = msg.Usage.TotalTokens
+					}
+					if costUSD == 0 {
+						costUSD = msg.Usage.CostUSD
+					}
 				}
-				if ctxWin == 0 {
-					ctxWin = msg.Usage.ContextWindow
+				msg.Usage = &MessageUsage{
+					InputTokens:    inTok,
+					OutputTokens:   outTok,
+					CachedTokens:   cachedTok,
+					ThinkingTokens: thinkTok,
+					TotalTokens:    totalTok,
+					ContextUsed:    ctxUsed,
+					ContextWindow:  ctxWin,
+					CostUSD:        costUSD,
 				}
+				populateUsageTiming(msg, th, now)
 			}
-			msg.Usage = &MessageUsage{
-				InputTokens:    ev.Usage.InputTokens,
-				OutputTokens:   ev.Usage.OutputTokens,
-				CachedTokens:   ev.Usage.CachedTokens,
-				ThinkingTokens: ev.Usage.ThinkingTokens,
-				TotalTokens:    ev.Usage.TotalTokens,
-				ContextUsed:    ctxUsed,
-				ContextWindow:  ctxWin,
-				CostUSD:        ev.Usage.CostUSD,
-			}
-			populateUsageTiming(msg, th, time.Now())
 			if ctxUsed > 0 {
 				th.ContextUsed = ctxUsed
 			}
@@ -809,8 +875,24 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		if msg.outcome != agent.TurnFailed {
 			msg.handoff = nil
 		}
+		if a.closing.Load() {
+			a.checkpointInterruptedOnClose(th, msg)
+		} else if msg.outcome == agent.TurnInterrupted && ev.Text == "" && !th.IsDemo {
+			if msg.recovery != nil {
+				msg.recovery.Pending = false
+				msg.recovery.InterruptedAt = time.Now()
+				if msg.recovery.Reason == "" {
+					msg.recovery.Reason = "interrupted"
+				}
+				if strings.TrimSpace(msg.recovery.SessionID) == "" {
+					msg.recovery.SessionID = strings.TrimSpace(th.SessionID)
+				}
+			}
+		} else {
+			msg.recovery = nil
+		}
 		msg.finishStream()
-		now := time.Now()
+		now := a.sidebarNow()
 		msg.finishedAt = now
 		if msg.Usage != nil {
 			populateUsageTiming(msg, th, now)
@@ -828,16 +910,12 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			}
 		}
 		if !th.StartedAt.IsZero() && msg.WorkDuration == "" {
-			sec := max(1, int(time.Since(th.StartedAt).Seconds()))
-			if sec >= 60 {
-				msg.WorkDuration = fmt.Sprintf("%dm %ds", sec/60, sec%60)
-			} else {
-				msg.WorkDuration = fmt.Sprintf("%ds", sec)
-			}
+			msg.WorkDuration = formatElapsedSince(th.StartedAt)
 		}
 		th.finishGoalTurn()
 		th.RunHandle = nil
 		th.runningMessage = nil
+		th.LastActiveAt = time.Now()
 		th.Status = StatusReady
 		if th.pendingApproval() != nil {
 			th.Status = StatusWaiting
@@ -882,6 +960,13 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				a.refreshThreadDiffsWithBaselineAsync(th, msg, baseline, false)
 			}
 		}
+		replyText := ""
+		if msg != nil {
+			replyText = strings.TrimSpace(msg.Text)
+			if replyText == "" {
+				replyText = strings.TrimSpace(msg.lastError)
+			}
+		}
 		a.firePluginHookAsync(plugin.HookRequest{
 			Stage:        plugin.HookOnTurnCompleted,
 			RepoID:       th.RepoID,
@@ -891,6 +976,11 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			Branch:       th.Branch,
 			Provider:     string(th.Provider),
 			Outcome:      string(msg.outcome),
+			Meta: map[string]any{
+				"reply": replyText,
+				"title": th.displayTitle(),
+				"model": th.ModelLabel,
+			},
 		})
 		if len(th.Queue) > 0 && msg.outcome == "" && th.pendingApproval() == nil {
 			next := th.Queue[0]
@@ -907,14 +997,20 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				a.notifyThreadQuestion(th, msg, question)
 			}
 		}
-		if a.NotifyComplete && (question == nil || !a.NotifyApproval) {
+		if question == nil || !a.NotifyApproval {
 			switch msg.outcome {
 			case "":
-				a.notifyThreadCompleted(th, msg)
+				if a.NotifyComplete {
+					a.notifyThreadCompleted(th, msg)
+				}
 			case agent.TurnFailed:
-				a.notifyThreadFailed(th, msg, msg.lastError)
+				if a.NotifyError {
+					a.notifyThreadFailed(th, msg, msg.lastError)
+				}
 			case agent.TurnInterrupted:
-				a.notifyThreadInterrupted(th, msg, interruptedReason)
+				if a.NotifyError {
+					a.notifyThreadInterrupted(th, msg, interruptedReason)
+				}
 			}
 		}
 	}
@@ -1071,6 +1167,9 @@ func (th *Thread) cancelTurn() {
 	if msg := th.runningMessage; msg != nil {
 		msg.outcome = agent.TurnCancelled
 		msg.finishStream()
+		if msg.finishedAt.IsZero() {
+			msg.finishedAt = time.Now()
+		}
 		th.runningMessage = nil
 	}
 	th.Status = StatusReady
@@ -1088,10 +1187,14 @@ func (a *App) stopThreadRun(th *Thread, m *Message) {
 	if m != nil {
 		m.outcome = agent.TurnCancelled
 		m.finishStream()
+		if m.finishedAt.IsZero() {
+			m.finishedAt = a.sidebarNow()
+		}
 		a.appendAgentStatus(m, a.t("reply.agentStopped"))
 	}
 	th.Status = StatusReady
 	th.TerminalLogs = append(th.TerminalLogs, "■ "+a.t("reply.agentStopped"))
+	a.scheduleTopBarPluginRefreshDebounced()
 	if !th.IsDemo {
 		a.savePreferences()
 	}

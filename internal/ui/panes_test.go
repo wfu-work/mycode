@@ -31,7 +31,9 @@ func TestSidebarReusesSessionTabsAcrossPanes(t *testing.T) {
 			leftTab := left.Tabs[1]
 			leftThread := app.threadByID(leftTab.ThreadID)
 			rightThread := app.Threads[2]
-			click(app.t("tab.splitChatLabel"))
+			click(app.t("topbar.moreActions"))
+			click(app.t("topbar.split"))
+			click(app.t("topbar.splitRight"))
 			right := app.focusedPane()
 			rightTab := right.currentTab()
 			click(rightThread.Title)
@@ -93,8 +95,11 @@ func TestNestedChatPanes(t *testing.T) {
 			tester.Frame()
 
 			for want := 2; want <= 3; want++ {
-				if err := tester.Click(app.t("tab.splitChatLabel")); err != nil {
-					t.Fatal(err)
+				for _, lbl := range []string{app.t("topbar.moreActions"), app.t("topbar.split"), app.t("topbar.splitRight")} {
+					if err := tester.Click(lbl); err != nil {
+						t.Fatalf("click %q: %v", lbl, err)
+					}
+					tester.Frame()
 				}
 				if len(app.Panes) != want {
 					t.Fatalf("after clicking split, got %d panes, want %d", len(app.Panes), want)

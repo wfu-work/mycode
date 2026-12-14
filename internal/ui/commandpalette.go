@@ -40,6 +40,7 @@ type paletteItem struct {
 
 // OpenCommandPalette opens the global Cmd+K / Search panel with fresh selection.
 func (a *App) OpenCommandPalette() {
+	a.closeTopBarMenu()
 	a.closeTabContextMenu()
 	a.closeRepoMenu()
 	a.closeSessionMenu()
@@ -78,25 +79,21 @@ func (a *App) closeCommandPalette() {
 
 func (a *App) openBlankTabForRepo(repo Repo) {
 	a.ShowSettings = false
+	a.ShowPluginCenter = false
 	idx := a.repoIndexByID(repo.ID)
 	if idx < 0 {
-		a.openBlankTab(a.focusedPane())
+		a.openOrReuseBlankTab(a.focusedPane())
 		a.Sync()
 		return
 	}
 	if a.RepoCollapsed != nil {
 		a.RepoCollapsed[repo.ID] = false
 	}
-	tab := a.openBlankTab(a.focusedPane())
+	tab := a.openOrReuseBlankTab(a.focusedPane())
 	tab.NewRepoIdx = idx
-	if repo.NonGit {
-		tab.NewSessionMode = NewSessionMainRepo
-		tab.NewBranchIdx = 0
-		tab.clearWorktreeTarget()
-	} else {
-		tab.NewSessionMode = NewSessionWorktree
-		tab.NewBranchIdx = a.preferredBranchIndex(repo)
-	}
+	tab.NewSessionMode = NewSessionMainRepo
+	tab.NewBranchIdx = 0
+	tab.clearWorktreeTarget()
 	a.Sync()
 }
 
@@ -336,7 +333,7 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 				id:       "act-new-session-primary",
 				label:    a.tf("cmdPalette.newSessionInProject", map[string]any{"name": repo.Name}),
 				shortcut: newKey,
-				icon:     icons.edit,
+				icon:     icons.squarePen,
 				run: func() {
 					a.openBlankTabForRepo(repo)
 				},
@@ -344,7 +341,7 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 			addAct(paletteItem{
 				id:       "act-new-session-other-project",
 				label:    a.t("cmdPalette.newSessionOtherProject"),
-				icon:     icons.edit,
+				icon:     icons.squarePen,
 				chevron:  true,
 				keepOpen: true,
 				run: func() {
@@ -373,7 +370,7 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 			icon:     icons.chatIcon,
 			run: func() {
 				a.ShowSettings = false
-				a.openBlankTabInMode(a.focusedPane(), NewSessionQuick)
+				a.openOrReuseBlankTabInMode(a.focusedPane(), NewSessionQuick)
 				a.Sync()
 			},
 		}, a.t("cmdPalette.newChat"))
@@ -435,42 +432,42 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 			{
 				id:       "act-toggle-sidebar",
 				labelKey: "cmdPalette.toggleSidebar",
-				shortcut: "⌘B",
+				shortcut: a.shortcutHint(shortcutToggleSidebar),
 				icon:     icons.panelLeft,
 				run:      a.ToggleSidebar,
 			},
 			{
 				id:       "act-toggle-right-panel",
 				labelKey: "cmdPalette.toggleRightPanel",
-				shortcut: "⌘⇧B",
+				shortcut: a.shortcutHint(shortcutToggleRightPanel),
 				icon:     icons.panelRight,
 				run:      a.ToggleRightPanel,
 			},
 			{
 				id:       "act-toggle-task-overview",
 				labelKey: "cmdPalette.toggleTaskOverview",
-				shortcut: "⌘⇧O",
+				shortcut: a.shortcutHint(shortcutTaskOverview),
 				icon:     icons.overview,
 				run:      a.ToggleTaskOverview,
 			},
 			{
 				id:       "act-open-panel-launcher",
 				labelKey: "cmdPalette.openPanelLauncher",
-				shortcut: "⌥⌘T",
+				shortcut: a.shortcutHint(shortcutRightPanelLauncher),
 				icon:     icons.plus,
 				run:      a.ShowRightPanelLauncher,
 			},
 			{
 				id:       "act-toggle-diff",
 				labelKey: "cmdPalette.toggleDiff",
-				shortcut: "⌘D",
+				shortcut: a.shortcutHint(shortcutToggleDiff),
 				icon:     icons.file,
 				run:      a.ToggleDiffPanel,
 			},
 			{
 				id:       "act-toggle-split",
 				labelKey: "cmdPalette.toggleSplit",
-				shortcut: "⌘\\",
+				shortcut: a.shortcutHint(shortcutToggleSplit),
 				icon:     icons.split,
 				run: func() {
 					a.ShowSettings = false
@@ -481,7 +478,7 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 			{
 				id:       "act-toggle-term",
 				labelKey: "cmdPalette.toggleTerminal",
-				shortcut: "⌃`",
+				shortcut: a.shortcutHint(shortcutToggleTerminal),
 				icon:     icons.terminal,
 				run: func() {
 					a.ShowSettings = false
@@ -509,7 +506,7 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 			{
 				id:       "act-font-size-inc",
 				labelKey: "cmdPalette.fontSizeIncrease",
-				shortcut: "⌘+",
+				shortcut: a.shortcutHint(shortcutZoomIn),
 				icon:     icons.plus,
 				run: func() {
 					a.AdjustFontSize(1)
@@ -518,7 +515,7 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 			{
 				id:       "act-font-size-dec",
 				labelKey: "cmdPalette.fontSizeDecrease",
-				shortcut: "⌘-",
+				shortcut: a.shortcutHint(shortcutZoomOut),
 				icon:     icons.minus,
 				run: func() {
 					a.AdjustFontSize(-1)
@@ -527,7 +524,7 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 			{
 				id:       "act-font-size-reset",
 				labelKey: "cmdPalette.fontSizeReset",
-				shortcut: "⌘0",
+				shortcut: a.shortcutHint(shortcutZoomReset),
 				icon:     icons.refresh,
 				run: func() {
 					a.ResetFontSize()
@@ -557,6 +554,15 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 				icon:     icons.arrowDown,
 				run: func() {
 					a.OpenAgentSettingsAndCheckUpdates()
+				},
+			},
+			{
+				id:       "act-open-shortcuts",
+				labelKey: "cmdPalette.keyboardShortcuts",
+				icon:     icons.keyboard,
+				run: func() {
+					a.OpenSettingsSection(settingsSecShortcuts)
+					a.Sync()
 				},
 			},
 			{
@@ -624,10 +630,12 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 		}{
 			{settingsSecGeneral, "general", "settings.nav.general", icons.settings},
 			{settingsSecAppearance, "appearance", "settings.nav.appearance", icons.paletteIcon},
-			{settingsSecAgents, "agents", "settings.nav.agents", icons.wrench},
-			{settingsSecWorktrees, "worktrees", "settings.nav.worktrees", icons.branch},
+			{settingsSecShortcuts, "shortcuts", "settings.nav.shortcuts", icons.keyboard},
+			{settingsSecMsgNotify, "message-notifications", "settings.nav.messageNotifications", icons.bell},
+			{settingsSecAgents, "agents", "settings.nav.agents", icons.bot},
 			{settingsSecChat, "chat", "settings.nav.chat", icons.chatIcon},
-			{settingsSecNotifications, "notifications", "settings.nav.notifications", icons.bell},
+			{settingsSecAbout, "about", "settings.nav.about", icons.info},
+			{settingsSecLicenses, "licenses", "settings.nav.licenses", icons.scale},
 		}
 		for _, sec := range sections {
 			lbl := a.t(sec.labelKey)
@@ -643,6 +651,28 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 				run: func() {
 					a.SettingsSection = secIdx
 					a.OpenSettings()
+					a.Sync()
+				},
+			})
+		}
+
+		// Also expose enabled plugin settings tabs (such as Model Preview) directly
+		// in Command Palette so users can jump straight to them via ⌘K.
+		grpPluginSettings := a.t("settings.group.pluginSettings")
+		for _, entry := range a.allPluginSettingsEntries() {
+			e := entry
+			if !match(e.Title, e.PluginID, e.Keywords, e.Subtitle, grpSettings, grpPluginSettings) {
+				continue
+			}
+			out = append(out, paletteItem{
+				id:    "set-plugin-" + e.Key,
+				group: grpSettings,
+				label: grpPluginSettings + " · " + e.Title,
+				meta:  e.PluginID,
+				icon:  resolvePluginSettingsIcon(e),
+				run: func() {
+					a.OpenSettings()
+					a.selectPluginSettingsEntry(e.Key)
 					a.Sync()
 				},
 			})
@@ -741,7 +771,7 @@ func (a *App) renderCommandPalette(pal components.Palette) {
 			s.Top(0),
 			s.Width(s.Fill),
 			s.Height(s.Fill),
-			s.Background(s.RGBA(0, 0, 0, 0.28)),
+			s.Background(s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(0, 0, 0, 0.42))),
 			s.ZIndex(220),
 			components.ModalBackdropTransition,
 		).OnClick(func() {

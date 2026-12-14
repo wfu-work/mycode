@@ -138,6 +138,9 @@ func (f *fakeCallbacks) WorkspaceInfo(context.Context, string) (*plugin.Workspac
 func (f *fakeCallbacks) SessionInfo(context.Context, string, string) (*plugin.SessionSnapshot, error) {
 	return &plugin.SessionSnapshot{}, nil
 }
+func (f *fakeCallbacks) ListLiveSessions(context.Context, string) (*plugin.LiveSessionsSnapshot, error) {
+	return &plugin.LiveSessionsSnapshot{}, nil
+}
 func (f *fakeCallbacks) ReadWorkspaceFile(context.Context, string, string, string, int64) ([]byte, error) {
 	return nil, plugin.ErrNotFound
 }
@@ -146,6 +149,9 @@ func (f *fakeCallbacks) ListWorkspaceDir(context.Context, string, string, string
 }
 func (f *fakeCallbacks) RemoteBridgeEndpoint(context.Context, string) (*plugin.RemoteBridgeEndpoint, error) {
 	return &plugin.RemoteBridgeEndpoint{BaseURL: "http://127.0.0.1:19999", Token: "test-internal"}, nil
+}
+func (f *fakeCallbacks) TaskDispatch(_ context.Context, _ string, _ plugin.TaskDispatchRequest) (*plugin.TaskDispatchResult, error) {
+	return &plugin.TaskDispatchResult{ThreadID: "th-dispatched-1"}, nil
 }
 
 func helperSpec(id string, mode string, perms []plugin.Permission) ProcessSpec {
@@ -266,4 +272,31 @@ func TestSupervisorCrashloopCircuitBreaker(t *testing.T) {
 		t.Fatalf("expected ErrCrashloopTripped, got %v", err)
 	}
 	_ = fmt.Sprint
+}
+
+func TestProcessMetricsSamplesLiveRSS(t *testing.T) {
+	if selfRSS := sampleProcessRSS(os.Getpid()); selfRSS <= 0 {
+		t.Fatalf("expected positive RSS for current process, got %d", selfRSS)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	sup := NewSupervisor(Config{})
+	defer sup.StopAll(ctx)
+
+	proc, err := sup.Start(ctx, helperSpec("rss-check", "ok", nil))
+	if err != nil {
+		t.Fatalf("start sidecar: %v", err)
+	}
+	m := proc.Metrics()
+	if m.PID <= 0 || m.RSSBytes <= 0 {
+		t.Fatalf("expected running sidecar PID and RSSBytes > 0, got %+v", m)
+	}
+	if err := proc.Stop(ctx); err != nil {
+		t.Fatalf("stop sidecar: %v", err)
+	}
+	if after := proc.Metrics(); after.RSSBytes != 0 || after.PID != 0 {
+		t.Fatalf("expected cleared PID/RSSBytes after stop, got %+v", after)
+	}
 }

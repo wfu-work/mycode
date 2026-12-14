@@ -9,6 +9,8 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestBlankModelPickerColumns(t *testing.T) {
@@ -509,11 +511,11 @@ func TestHermesSpeedStaysWithLiveSession(t *testing.T) {
 	}
 }
 
-func TestWorktreeSpeed(t *testing.T) {
+func TestDirectProjectSessionSpeed(t *testing.T) {
 	app, tester := newHeadlessApp(false, "zh-Hans")
 	defer app.Close()
-	app.ProviderModels[ProviderClaude][1].ServiceTiers = []agent.ServiceTier{{ID: "default"}, {ID: "fast"}}
-	for _, label := range []string{"在 acme/web-console 新建 Worktree", "Agent Claude", "Claude Opus", "快速"} {
+	app.ProviderModels[ProviderClaude][0].ServiceTiers = []agent.ServiceTier{{ID: "default"}, {ID: "fast"}}
+	for _, label := range []string{"在 acme/web-console 中新建会话", "Claude ▾", "快速"} {
 		if err := tester.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -522,16 +524,14 @@ func TestWorktreeSpeed(t *testing.T) {
 		tester.Advance(300 * time.Millisecond)
 		savePNG(t, filepath.Join(dir, "mycode-speed-worktree.png"), tester.Image())
 	}
-	if rect, ok := tester.Find("XHigh"); !ok || rect.Y+rect.H > 828 {
-		t.Fatalf("effort off screen: %+v", rect)
+	tester.Key(0, ui.KeyEscape)
+	tab := app.activeTab()
+	tab.NewPrompt = "核对速度档位传递"
+	if err := tester.Click("开始对话"); err != nil {
+		t.Fatal(err)
 	}
-	for _, label := range []string{"Dismiss picker", "以对话方式打开"} {
-		if err := tester.Click(label); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if app.activeThread().ServiceTier != "fast" {
-		t.Fatal("worktree speed lost")
+	if app.activeThread().ServiceTier != "fast" || !app.activeThread().isMainRepo() {
+		t.Fatalf("project session speed lost: %+v", app.activeThread())
 	}
 }
 
@@ -581,7 +581,7 @@ func TestModelPickersShowDetectedAgents(t *testing.T) {
 		name, open, trigger string
 		dark                bool
 	}{
-		{name: "new worktree", open: "在 acme/web-console 新建 Worktree", trigger: "Agent Codex"},
+		{name: "project new session", open: "在 acme/web-console 中新建会话", trigger: "Codex ▾"},
 		{name: "blank chat", open: "新对话", trigger: "Codex ▾", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -620,17 +620,17 @@ func TestModelPickersShowDetectedAgents(t *testing.T) {
 	}
 }
 
-func TestNewWorktreeOffersSettingsWhenNoAgentIsAvailable(t *testing.T) {
+func TestDirectNewSessionOffersSettingsWhenNoAgentIsAvailable(t *testing.T) {
 	mockCLIPath(t)
 	app, tester := newHeadlessApp(false, "zh-Hans")
 	app.RefreshCLIStatus()
-	if err := tester.Click("在 acme/web-console 新建 Worktree"); err != nil {
-		t.Fatalf("open new worktree: %v", err)
+	if err := tester.Click("在 acme/web-console 中新建会话"); err != nil {
+		t.Fatalf("open project new session: %v", err)
 	}
 	if !tester.HasText("没有可用的 Agent") {
 		t.Fatal("expected an explanation when no CLI is available")
 	}
-	if err := tester.Click("打开 Agent 设置"); err != nil {
+	if err := tester.Click("打开智能体设置"); err != nil {
 		t.Fatalf("open Agent settings: %v", err)
 	}
 	if !app.ShowSettings || app.SettingsSection != settingsSecAgents {
@@ -653,5 +653,100 @@ func TestUnavailableSessionKeepsDraft(t *testing.T) {
 	}
 	if !tester.HasText("未检测到 Claude CLI") {
 		t.Fatal("expected the composer to name the missing CLI")
+	}
+}
+
+func TestModelPickerQuotaUsageFlyout(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+
+	app.EnabledAgents = map[Provider]bool{
+		ProviderClaude:      true,
+		ProviderAntigravity: true,
+	}
+	app.CLIStatus = map[agent.Provider]agent.CLIStatus{
+		agent.ProviderClaude:      {Provider: agent.ProviderClaude, Installed: true, Path: "/usr/bin/claude"},
+		agent.ProviderAntigravity: {Provider: agent.ProviderAntigravity, Installed: true, Path: "/usr/bin/agy"},
+	}
+	app.quota.tracked = map[Provider]bool{
+		ProviderAntigravity: true,
+	}
+	now := time.Now()
+	app.quota.entries = map[Provider]*quotaEntry{
+		ProviderAntigravity: {
+			cliPath:   "/usr/bin/agy",
+			checkedAt: now,
+			reading: agent.Quota{
+				Windows: []agent.QuotaWindow{
+					{Name: "Gemini Models", Minutes: 10080, UsedPercent: 31, ResetsAt: now.Add(5*24*time.Hour + 14*time.Hour + 30*time.Minute)},
+					{Name: "Gemini Models", Minutes: 300, UsedPercent: 20, ResetsAt: now.Add(1*time.Hour + 23*time.Minute + 30*time.Second)},
+					{Name: "Claude and GPT models", Minutes: 10080, UsedPercent: 7, ResetsAt: now.Add(4*24*time.Hour + 23*time.Hour + 30*time.Minute)},
+					{Name: "Claude and GPT models", Minutes: 300, UsedPercent: 0},
+				},
+			},
+		},
+	}
+	app.Sync()
+	tester.Frame()
+
+	// 1. Open Model Picker on Claude (quota tracking OFF) -> "查看用量" must NOT appear.
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatalf("open model picker: %v", err)
+	}
+	tester.Advance(500 * time.Millisecond)
+	if tester.HasText("查看用量") {
+		t.Fatalf("did not expect 查看用量 for untracked agent Claude; texts=%v", tester.Texts())
+	}
+
+	// 2. Switch to Antigravity (quota tracking ON) -> "查看用量" appears without shifting the picker.
+	titleBefore, _ := tester.Find(app.t("handoff.switch"))
+	if err := tester.Click("Antigravity ›"); err != nil {
+		t.Fatalf("switch to Antigravity: %v", err)
+	}
+	tester.Frame()
+	if titleAfter, ok := tester.Find(app.t("handoff.switch")); !ok || titleAfter != titleBefore {
+		t.Fatalf("switcher moved when showing quota entry: before=%+v after=%+v", titleBefore, titleAfter)
+	}
+	if !tester.HasText("查看用量") {
+		t.Fatalf("expected 查看用量 entry for tracked Antigravity; texts=%v", tester.Texts())
+	}
+
+	// 3. Hover "查看用量" -> side Usage flyout opens with grouped models, remaining %, and reset countdowns.
+	if err := tester.Hover("查看用量"); err != nil {
+		t.Fatalf("hover 查看用量: %v", err)
+	}
+	tester.Frame()
+	if !app.ModelPicker.UsageOpen {
+		t.Fatal("expected ModelPicker.UsageOpen true after hovering 查看用量")
+	}
+	for _, want := range []string{"用量", "Gemini 模型", "每周限额", "剩余 69%", "将在 5d 14h 后重置", "5h 上限", "剩余 80%", "将在 1h 23m 后重置", "Claude 和 GPT 模型", "剩余 93%", "剩余 100%"} {
+		if !tester.HasText(want) {
+			t.Fatalf("missing expected usage flyout text %q; got %v", want, tester.Texts())
+		}
+	}
+
+	// 4. Hovering a model row closes the Usage flyout cleanly.
+	if err := tester.Hover(app.t("model.default")); err != nil {
+		t.Fatalf("hover default model row: %v", err)
+	}
+	tester.Frame()
+	if app.ModelPicker.UsageOpen {
+		t.Fatal("expected hovering a model row to close UsageOpen")
+	}
+
+	// 5. Clicking "查看用量" also opens and toggles the Usage flyout, and switching back to Claude hides it.
+	if err := tester.Click("查看用量"); err != nil {
+		t.Fatalf("click 查看用量: %v", err)
+	}
+	tester.Frame()
+	if !app.ModelPicker.UsageOpen {
+		t.Fatal("expected clicking 查看用量 to open UsageOpen")
+	}
+	if err := tester.Click("Claude ›"); err != nil {
+		t.Fatalf("switch back to Claude: %v", err)
+	}
+	tester.Frame()
+	if app.ModelPicker.UsageOpen || tester.HasText("查看用量") {
+		t.Fatalf("expected switching back to untracked Claude to close usage flyout and hide entry; usageOpen=%v", app.ModelPicker.UsageOpen)
 	}
 }

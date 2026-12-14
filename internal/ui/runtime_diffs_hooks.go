@@ -243,9 +243,7 @@ func (a *App) openThreadInIDE(th *Thread) {
 	if th == nil || th.IsDemo || !th.hasWorkspaceDir() {
 		return
 	}
-	if err := git.OpenInEditor(a.ExternalEditor, th.WorktreePath); err != nil {
-		a.toast(a.tf("toast.editorError", map[string]any{"err": err.Error()}))
-	}
+	a.openThreadInInstalledEditor(th, a.activeSelectedEditor())
 }
 
 func (a *App) setThreadSession(th *Thread, sessionID string) {
@@ -259,6 +257,10 @@ func (a *App) setThreadSession(th *Thread, sessionID string) {
 			th.pendingGoal = ""
 		}
 		th.SessionID = sessionID
+		if th.runningMessage != nil && th.runningMessage.recovery != nil {
+			th.runningMessage.recovery.SessionID = sessionID
+			th.savedMsgFP = ""
+		}
 		th.goal, th.goalUnsupported, th.resumeOnQuota = nil, false, false
 		th.goalFallback = ""
 		th.SessionMode = ""

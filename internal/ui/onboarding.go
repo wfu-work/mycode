@@ -102,9 +102,13 @@ func (a *App) renderOnboarding(pal components.Palette) {
 				})
 
 				if a.OnboardingStep == 0 {
-					a.renderOnboardingLanguageStep(pal)
+					ui.Column().Key("ob-step-body-0").Style(s.Width(s.Fill), s.Gap(14), components.PageEnterTransition).Children(func() {
+						a.renderOnboardingLanguageStep(pal)
+					})
 				} else {
-					a.renderOnboardingAgentsStep(pal)
+					ui.Column().Key("ob-step-body-1").Style(s.Width(s.Fill), s.Gap(14), components.PageEnterTransition).Children(func() {
+						a.renderOnboardingAgentsStep(pal)
+					})
 				}
 			})
 		})

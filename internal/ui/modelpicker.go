@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
@@ -25,6 +26,8 @@ type ModelPickerState struct {
 	Anchor      ui.Rect
 	SubmenuIdx  int     // Index in choices whose Thinking-effort side card is open (-1 = none)
 	SubmenuTopY float32 // Vertical alignment anchor for the floating Thinking-effort card
+	UsageOpen   bool    // True while the cascading Quota Usage side card is open
+	UsageTopY   float32 // Vertical alignment anchor for the floating Quota Usage card
 	CustomDraft string
 	workDir     string
 	customSig   *ui.Signal[string]
@@ -247,13 +250,14 @@ func (a *App) composerModelLabel(p Provider, modelID, effort string, compact boo
 }
 
 // SimplePickerState tracks the lightweight floating dropdown for selecting a
-// repository, branch, permission mode, or goal action on the composer bar.
+// repository, branch, permission mode, goal action, or composer context item.
 type SimplePickerState struct {
-	Open   bool
-	Kind   string // "repo", "branch", "worktree", "goal", or "mode"
-	PaneID string
-	TabID  string
-	Anchor ui.Rect
+	Open       bool
+	Kind       string // "repo", "branch", "worktree", "goal", "mode", or "context"
+	PaneID     string
+	TabID      string
+	Anchor     ui.Rect
+	TargetArea *ui.TextAreaElement
 }
 
 // anchoredPopoverCard places a floating popover directly above anchor by
@@ -303,6 +307,10 @@ func (a *App) renderSimplePickerPopover(pal components.Palette) {
 				return
 			}
 			winBounds := a.currentWinBounds()
+			if a.SimplePicker.Kind == "context" {
+				a.renderComposerContextMenu(pal, pane, tab, winBounds)
+				return
+			}
 			if a.SimplePicker.Kind == "goal" {
 				a.renderGoalMenu(pal, pane, tab, winBounds)
 				return
@@ -341,7 +349,7 @@ func (a *App) renderSimplePickerPopover(pal components.Palette) {
 							for i, r := range a.Repos {
 								idx := i
 								repo := r
-								selected := idx == curIdx
+								selected := tab.NewSessionMode != NewSessionQuick && idx == curIdx
 								rowAttrs := []s.Attr{
 									s.Width(s.Fill),
 									s.Padding(7, 9),
@@ -358,20 +366,9 @@ func (a *App) renderSimplePickerPopover(pal components.Palette) {
 								}
 								row := ui.ButtonBase().Key("pick-repo-" + repo.ID).Label(repo.Name).Style(rowAttrs...).OnClick(func() {
 									tab.NewRepoIdx = idx
-									pickedRepo := a.Repos[idx]
-									if pickedRepo.NonGit {
-										tab.NewBranchIdx = 0
-										if tab.NewSessionMode != NewSessionQuick {
-											tab.NewSessionMode = NewSessionMainRepo
-										}
-										tab.clearWorktreeTarget()
-									} else {
-										tab.NewBranchIdx = a.preferredBranchIndex(pickedRepo)
-										if tab.NewSessionMode == NewSessionExistingWorktree {
-											tab.clearWorktreeTarget()
-											a.syncExistingWorktreeTarget(tab, pickedRepo)
-										}
-									}
+									tab.NewSessionMode = NewSessionMainRepo
+									tab.NewBranchIdx = 0
+									tab.clearWorktreeTarget()
 									a.SimplePicker.Open = false
 									a.markChat()
 									a.markOverlays()
@@ -391,58 +388,59 @@ func (a *App) renderSimplePickerPopover(pal components.Palette) {
 									}
 								})
 							}
+							components.MenuDivider(pal)
+							quickSelected := tab.NewSessionMode == NewSessionQuick
+							quickAttrs := []s.Attr{
+								s.Width(s.Fill),
+								s.Padding(7, 9),
+								s.Radius(8),
+								s.Justify(s.SpaceBetween),
+								s.Align(s.Center),
+								s.Gap(8),
+								s.Cursor(s.CursorPointer),
+							}
+							if quickSelected {
+								quickAttrs = append(quickAttrs, s.Background(pal.SurfaceMuted))
+							} else {
+								quickAttrs = append(quickAttrs, s.Hover(s.Background(pal.SurfaceHover)))
+							}
+							quickRow := ui.ButtonBase().Key("pick-repo-quick").Label(a.t("blank.modeQuickChat")).Style(quickAttrs...).OnClick(func() {
+								tab.NewSessionMode = NewSessionQuick
+								tab.clearWorktreeTarget()
+								a.SimplePicker.Open = false
+								a.markChat()
+								a.markOverlays()
+							})
+							quickRow.Children(func() {
+								ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
+									ui.Icon(icons.chatIcon).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+									ui.Text(a.t("blank.modeQuickChat")).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+								})
+								if quickSelected {
+									ui.Icon(icons.check).Style(s.FontSize(12), s.TextColor(pal.Success))
+								}
+							})
+							addRow := ui.ButtonBase().Key("pick-repo-add").Label(a.t("blank.addRepoCTA")).Style(
+								s.Width(s.Fill),
+								s.Padding(7, 9),
+								s.Radius(8),
+								s.Justify(s.Start),
+								s.Align(s.Center),
+								s.Gap(7),
+								s.Cursor(s.CursorPointer),
+								s.Hover(s.Background(pal.SurfaceHover)),
+							).OnClick(func() {
+								a.SimplePicker.Open = false
+								a.openCreateProjectModal()
+							})
+							addRow.Children(func() {
+								ui.Icon(icons.folderPlus).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+								ui.Text(a.t("blank.addRepoCTA")).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.SingleLine(true))
+							})
 							return
 						}
 
 						repo := a.Repos[tab.NewRepoIdx%len(a.Repos)]
-						if a.SimplePicker.Kind == "worktree" {
-							opts := a.existingWorktreesForRepo(repo.ID)
-							if len(opts) == 0 {
-								ui.Text(a.t("blank.noExistingWorktrees")).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.Padding(8, 8))
-								return
-							}
-							curKey := normalizeWorktreeKey(repo.ID, tab.TargetWorktreePath, tab.TargetBranch)
-							for _, opt := range opts {
-								o := opt
-								key := normalizeWorktreeKey(o.RepoID, o.WorktreePath, o.Branch)
-								selected := tab.TargetWorktreePath != "" && key == curKey
-								rowAttrs := []s.Attr{
-									s.Width(s.Fill),
-									s.Padding(7, 9),
-									s.Radius(8),
-									s.Justify(s.SpaceBetween),
-									s.Align(s.Center),
-									s.Gap(8),
-									s.Cursor(s.CursorPointer),
-								}
-								if selected {
-									rowAttrs = append(rowAttrs, s.Background(pal.SurfaceMuted))
-								} else {
-									rowAttrs = append(rowAttrs, s.Hover(s.Background(pal.SurfaceHover)))
-								}
-								row := ui.ButtonBase().Key("pick-wt-" + key).Label(o.ShortBranch).Style(rowAttrs...).OnClick(func() {
-									tab.NewSessionMode = NewSessionExistingWorktree
-									tab.TargetRepoID = o.RepoID
-									tab.TargetBranch = o.Branch
-									tab.TargetBaseBranch = o.BaseBranch
-									tab.TargetWorktreePath = o.WorktreePath
-									tab.TargetIsDemo = o.IsDemo
-									a.SimplePicker.Open = false
-									a.markChat()
-									a.markOverlays()
-								})
-								row.Children(func() {
-									ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-										ui.Icon(icons.branch).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
-										ui.Text(o.ShortBranch).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(12), s.TextColor(pal.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-									})
-									if selected {
-										ui.Icon(icons.check).Style(s.FontSize(12), s.TextColor(pal.Success))
-									}
-								})
-							}
-							return
-						}
 
 						branches := a.repoBranches(repo)
 						curIdx := tab.NewBranchIdx % len(branches)
@@ -619,6 +617,7 @@ func (a *App) closeModelPicker() {
 	a.ModelPicker.Open = false
 	a.ModelPicker.ForSettings = false
 	a.ModelPicker.SubmenuIdx = -1
+	a.ModelPicker.UsageOpen = false
 	a.markOverlays()
 }
 
@@ -801,6 +800,7 @@ func (a *App) handoffWorktreeToAgent(pane *ChatPane, src *Thread, targetProv Pro
 		ModelLabel:   displayLabel,
 		Mode:         a.providerRegistry().NormalizePermissionMode(agent.Provider(targetProv), agent.ModeAsk),
 		Status:       StatusReady,
+		LastActiveAt: time.Now(),
 		IsDemo:       src.IsDemo,
 		Files:        cloneHandoffFiles(src),
 	}
@@ -891,6 +891,7 @@ func (a *App) forkThreadToNewTab(pane *ChatPane, src *Thread) *Thread {
 		ContextWindow:     src.ContextWindow,
 		ContextWindowID:   src.ContextWindowID,
 		Status:            StatusReady,
+		LastActiveAt:      time.Now(),
 		IsDemo:            src.IsDemo,
 		Files:             src.Files,
 		Messages:          clonedMsgs,
@@ -1072,6 +1073,9 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 					if installed && boundThread != nil && viewingProv == ProviderCodeBuddy && boundThread.Provider == ProviderCodeBuddy {
 						a.renderContextWindowChoices(pal, boundThread)
 					}
+					if installed && a.hasModelPickerQuotaUsage(viewingProv) {
+						a.renderModelPickerUsageTrigger(pal, "mdl-usage-"+string(viewingProv), viewingProv, py)
+					}
 				}
 				if !showAgents {
 					renderModels()
@@ -1092,6 +1096,7 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 									a.brandGhostButton(pal, o.Name+" ›", o.Provider, o.Provider == viewingProv).Key("switch-"+tab.ID+"-"+string(o.Provider)).Style(s.Width(s.Fill), s.Justify(s.Start)).OnClick(func() {
 										a.ModelPicker.Provider = o.Provider
 										a.ModelPicker.SubmenuIdx = -1
+										a.ModelPicker.UsageOpen = false
 										a.refreshWorkspaceModelsAsync(o.Provider, a.ModelPicker.workDir)
 										a.markOverlays()
 									})
@@ -1105,6 +1110,7 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 					components.MenuDivider(pal)
 					components.MenuItem(pal, "new-agent-chat-"+tab.ID, icons.plus, a.t("model.newAgentChat"), "›", nil).OnClick(func() {
 						a.ModelPicker.SubmenuIdx = -1
+						a.ModelPicker.UsageOpen = false
 						a.ModelPicker.handoffSearch = ui.NewSignal("")
 						a.markOverlays()
 					})
@@ -1112,11 +1118,16 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 			}
 			card.Children(func() { ui.Dynamic(renderContent) })
 
-			// Floating Thinking-effort cascading side submenu card (isolated reactive region
-			// so hovering model rows never remounts the primary list buttons mid-click).
+			// Floating Thinking-effort or Quota Usage cascading side card (isolated
+			// reactive region so hovering rows never remounts primary buttons mid-click).
 			ui.Dynamic(func() {
 				_ = a.ModelPicker.ensureSubmenuRev().Get()
-				viewingProv, _, choices := currentModels()
+				viewingProv, installed, choices := currentModels()
+				if a.ModelPicker.UsageOpen && installed && a.hasModelPickerQuotaUsage(viewingProv) {
+					_ = a.sig.settingsRev.Get()
+					a.renderModelUsageSubmenu(pal, "usage-", viewingProv, px, py, cardW, 82, winBounds)
+					return
+				}
 				a.renderThinkingEffortSubmenu(pal, "eff-", viewingProv, choices, activeProv, activeModelID, activeEffort, px, py, cardW, 82, winBounds, func(modelID, effort string) {
 					a.applyPickedModel(viewingProv, modelID, effort)
 				})
@@ -1315,8 +1326,9 @@ func (a *App) renderModelChoiceList(
 							return
 						}
 						if hasEfforts {
-							if a.ModelPicker.SubmenuIdx != idx {
+							if a.ModelPicker.SubmenuIdx != idx || a.ModelPicker.UsageOpen {
 								a.ModelPicker.SubmenuIdx = idx
+								a.ModelPicker.UsageOpen = false
 								if rb := row.Bounds(); rb.H > 0 {
 									a.ModelPicker.SubmenuTopY = rb.Y
 								} else {
@@ -1326,14 +1338,16 @@ func (a *App) renderModelChoiceList(
 								// remounts the row button between mouse-move and mouse-down.
 								a.ModelPicker.bumpSubmenu()
 							}
-						} else if a.ModelPicker.SubmenuIdx != -1 {
+						} else if a.ModelPicker.SubmenuIdx != -1 || a.ModelPicker.UsageOpen {
 							a.ModelPicker.SubmenuIdx = -1
+							a.ModelPicker.UsageOpen = false
 							a.ModelPicker.bumpSubmenu()
 						}
 					}).
 					OnClick(func() {
 						if hasEfforts && choice.DefaultEffort != "" {
 							a.ModelPicker.SubmenuIdx = idx
+							a.ModelPicker.UsageOpen = false
 							if rb := row.Bounds(); rb.H > 0 {
 								a.ModelPicker.SubmenuTopY = rb.Y
 							} else {

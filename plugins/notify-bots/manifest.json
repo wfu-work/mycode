@@ -1,18 +1,24 @@
 {
   "id": "mycode-notify-bots",
   "name": {
-    "en": "Team Notify Bots (Feishu / DingTalk / Slack / Discord)",
-    "zh-Hans": "团队通知机器人（飞书 / 钉钉 / Slack / Discord）"
+    "en": "Notify Bots",
+    "zh-Hans": "通知机器人",
+    "zh-Hant": "通知機器人",
+    "ja": "通知ボット",
+    "ko": "알림 봇",
+    "de": "Benachrichtigungs-Bots",
+    "es": "Bots de notificación",
+    "fr": "Bots de notification"
   },
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": {
-    "en": "Dispatches formatted workspace alerts on turn completion and pull-request creation to Feishu, DingTalk, Slack, and Discord webhooks.",
-    "zh-Hans": "在 Agent 回合完成或创建 PR 时，自动向飞书、钉钉、Slack 与 Discord Webhook 推送结构化卡片通知。"
+    "en": "Webhook notification center for Feishu, DingTalk, WeCom, Slack, and Discord: rich interactive cards on agent turn completion and PR creation, HMAC signature verification, trigger filters, and delivery history.",
+    "zh-Hans": "统一 Webhook 通知推送中心：支持飞书、钉钉、企业微信、Slack 与 Discord 富文本卡片通知，支持加签校验、触发规则过滤、单渠道测试与推送记录审计。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-notify-bots",
-  "lazy_activation": true,
+  "lazy_activation": false,
   "permissions": [
     "workspace.hook",
     "net.http_outbound",
@@ -21,7 +27,9 @@
   ],
   "allowed_hosts": [
     "open.feishu.cn",
+    "open.larksuite.com",
     "oapi.dingtalk.com",
+    "qyapi.weixin.qq.com",
     "hooks.slack.com",
     "discord.com",
     "discordapp.com"
@@ -30,49 +38,21 @@
     "on_turn_completed",
     "pre_create_pr"
   ],
-  "config_schema": [
-    {
-      "key": "feishu_webhook",
-      "label": { "en": "Feishu Webhook URL", "zh-Hans": "飞书机器人 Webhook 地址" },
-      "type": "string",
-      "secret": true
-    },
-    {
-      "key": "dingtalk_webhook",
-      "label": { "en": "DingTalk Webhook URL", "zh-Hans": "钉钉机器人 Webhook 地址" },
-      "type": "string",
-      "secret": true
-    },
-    {
-      "key": "slack_webhook",
-      "label": { "en": "Slack Incoming Webhook URL", "zh-Hans": "Slack Webhook 地址" },
-      "type": "string",
-      "secret": true
-    },
-    {
-      "key": "discord_webhook",
-      "label": { "en": "Discord Webhook URL", "zh-Hans": "Discord Webhook 地址" },
-      "type": "string",
-      "secret": true
-    },
-    {
-      "key": "notify_on_turn_completed",
-      "label": { "en": "Notify when agent turns complete", "zh-Hans": "回合完成时发送通知" },
-      "type": "bool",
-      "default_val": true
-    },
-    {
-      "key": "notify_on_pr",
-      "label": { "en": "Notify before creating Pull Requests", "zh-Hans": "创建 PR 前发送提醒" },
-      "type": "bool",
-      "default_val": true
-    }
-  ],
   "settings_tabs": [
     {
       "id": "channels",
-      "title": { "en": "Notify Bots", "zh-Hans": "通知机器人" },
-      "keywords": "feishu lark dingtalk slack discord webhook bot",
+      "title": {
+        "en": "Notify Bots",
+        "zh-Hans": "通知机器人",
+        "zh-Hant": "通知機器人",
+        "ja": "通知ボット",
+        "ko": "알림 봇",
+        "de": "Benachrichtigungs-Bots",
+        "es": "Bots de notificación",
+        "fr": "Bots de notification"
+      },
+      "icon": "bell",
+      "keywords": "feishu lark dingtalk wecom wework slack discord webhook bot alert notify 飞书 钉钉 企业微信 通知 机器人 告警 推送",
       "priority": 40
     }
   ]

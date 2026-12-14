@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,7 +29,30 @@ var (
 	errQuotaRead = errors.New("could not read account usage")
 	errQuotaSize = errors.New("account usage response too large")
 	errQuotaAuth = fmt.Errorf("%w: sign-in required", ErrQuotaUnavailable)
+
+	quotaHTTPMu     sync.RWMutex
+	quotaHTTPClient = &http.Client{Timeout: quotaHTTPTimeout}
 )
+
+// SetQuotaHTTPClient configures the HTTP client used by built-in account quota
+// probes (for example, to route requests through MyCode's custom proxy settings).
+// Passing nil resets to the default timeout-bounded client.
+func SetQuotaHTTPClient(client *http.Client) {
+	quotaHTTPMu.Lock()
+	if client == nil {
+		quotaHTTPClient = &http.Client{Timeout: quotaHTTPTimeout}
+	} else {
+		quotaHTTPClient = client
+	}
+	quotaHTTPMu.Unlock()
+}
+
+func currentQuotaHTTPClient() *http.Client {
+	quotaHTTPMu.RLock()
+	c := quotaHTTPClient
+	quotaHTTPMu.RUnlock()
+	return c
+}
 
 // QuotaRateLimit reports when a provider allows another usage request.
 type QuotaRateLimit struct{ RetryAt time.Time }
@@ -59,7 +83,7 @@ func builtinReadQuota(ctx context.Context, cli CLIStatus) (Quota, error) {
 		return Quota{}, ErrQuotaUnavailable
 	}
 	home, _ := os.UserHomeDir()
-	source := quotaSource{home: home, getenv: os.Getenv, run: runQuotaCommand, http: http.DefaultClient}
+	source := quotaSource{home: home, getenv: os.Getenv, run: runQuotaCommand, http: currentQuotaHTTPClient()}
 	return source.read(ctx, cli)
 }
 

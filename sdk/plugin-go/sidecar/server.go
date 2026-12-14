@@ -690,8 +690,11 @@ func (c *HostClient) WorkspaceInfo(ctx context.Context) (*WorkspaceSnapshot, err
 // SessionUsageStep mirrors MyCode's plugin.SessionUsageStep JSON ABI.
 type SessionUsageStep struct {
 	Index          int     `json:"index"`
+	StepID         string  `json:"step_id,omitempty"`
 	MessageID      string  `json:"message_id,omitempty"`
 	Role           string  `json:"role"`
+	AgentRole      string  `json:"agent_role,omitempty"`
+	IsSubStep      bool    `json:"is_sub_step,omitempty"`
 	Model          string  `json:"model,omitempty"`
 	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
 	DurationMs     int64   `json:"duration_ms,omitempty"`
@@ -756,6 +759,57 @@ func (c *HostClient) SessionInfo(ctx context.Context, threadID string) (*Session
 	return &out, nil
 }
 
+// LiveSubagentSummary mirrors MyCode's plugin.LiveSubagentSummary JSON ABI.
+type LiveSubagentSummary struct {
+	ID         string `json:"id"`
+	Index      int    `json:"index"`
+	Label      string `json:"label"`
+	Role       string `json:"role,omitempty"`
+	Status     string `json:"status"` // "running" | "done" | "error"
+	Detail     string `json:"detail,omitempty"`
+	Meta       string `json:"meta,omitempty"`
+	ElapsedSec int64  `json:"elapsed_sec,omitempty"`
+}
+
+// LiveSessionSummary mirrors MyCode's plugin.LiveSessionSummary JSON ABI.
+type LiveSessionSummary struct {
+	ThreadID         string                `json:"thread_id"`
+	RepoName         string                `json:"repo_name,omitempty"`
+	Title            string                `json:"title"`
+	IsActive         bool                  `json:"is_active,omitempty"`
+	Provider         string                `json:"provider,omitempty"`
+	ModelLabel       string                `json:"model_label,omitempty"`
+	Status           string                `json:"status"` // "running" | "waiting" | "ready"
+	PendingApprovals int                   `json:"pending_approvals,omitempty"`
+	StartedAtUnix    int64                 `json:"started_at_unix,omitempty"`
+	UpdatedAtUnix    int64                 `json:"updated_at_unix,omitempty"`
+	ElapsedSec       int64                 `json:"elapsed_sec,omitempty"`
+	ActivityKind     string                `json:"activity_kind,omitempty"`
+	ActivitySummary  string                `json:"activity_summary,omitempty"`
+	TokensPerSec     float64               `json:"tokens_per_sec,omitempty"`
+	ContextPct       int                   `json:"context_pct,omitempty"`
+	Subagents        []LiveSubagentSummary `json:"subagents,omitempty"`
+}
+
+// LiveSessionsSnapshot mirrors MyCode's plugin.LiveSessionsSnapshot JSON ABI.
+type LiveSessionsSnapshot struct {
+	ActiveThreadID   string               `json:"active_thread_id,omitempty"`
+	RunningThreads   int                  `json:"running_threads"`
+	WaitingThreads   int                  `json:"waiting_threads"`
+	RunningSubagents int                  `json:"running_subagents"`
+	TotalSubagents   int                  `json:"total_subagents"`
+	Sessions         []LiveSessionSummary `json:"sessions,omitempty"`
+}
+
+// ListLiveSessions queries the sanitized live status of all workspace sessions (requires session.read).
+func (c *HostClient) ListLiveSessions(ctx context.Context) (*LiveSessionsSnapshot, error) {
+	var out LiveSessionsSnapshot
+	if err := c.Call(ctx, "host.sessions.list", map[string]any{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // ListWorkspaceDir lists immediate entries inside a registered repo/worktree dir (requires workspace.read).
 func (c *HostClient) ListWorkspaceDir(ctx context.Context, root, relDir string) ([]WorkspaceDirEntry, error) {
 	var resp struct {
@@ -785,6 +839,29 @@ type RemoteBridgeEndpoint struct {
 func (c *HostClient) RemoteBridgeEndpoint(ctx context.Context) (*RemoteBridgeEndpoint, error) {
 	var out RemoteBridgeEndpoint
 	if err := c.Call(ctx, "host.remote.endpoint", map[string]any{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// TaskDispatchRequest mirrors MyCode's plugin.TaskDispatchRequest JSON ABI.
+type TaskDispatchRequest struct {
+	Project  string `json:"project,omitempty"`
+	ThreadID string `json:"thread_id,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Prompt   string `json:"prompt"`
+}
+
+// TaskDispatchResult mirrors MyCode's plugin.TaskDispatchResult JSON ABI.
+type TaskDispatchResult struct {
+	ThreadID string `json:"thread_id"`
+}
+
+// TaskDispatch dispatches a scheduled prompt directly to MyCode's desktop workspace
+// (requires the task.cron permission).
+func (c *HostClient) TaskDispatch(ctx context.Context, req TaskDispatchRequest) (*TaskDispatchResult, error) {
+	var out TaskDispatchResult
+	if err := c.Call(ctx, "host.task.dispatch", req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

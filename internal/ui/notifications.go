@@ -3,7 +3,9 @@ package mycodeui
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"mycode/internal/i18n"
 
@@ -70,14 +72,361 @@ func (a *App) HandleNotificationClick(id string) {
 }
 
 func (a *App) notifyDesktop(opts mygo.NotificationOptions) {
+	a.notifyDesktopWithPriority(opts, false, false)
+}
+
+func (a *App) notifyDesktopWithPriority(opts mygo.NotificationOptions, critical, isTest bool) {
+	if !isTest {
+		if a.NotifyOnlyBackground && a.isWindowCurrentlyActive() {
+			return
+		}
+		if a.NotifyQuietEnabled && isInQuietHours(a.currentNotifyTime(), a.NotifyQuietStart, a.NotifyQuietEnd) {
+			return
+		}
+	}
+	if !a.NotifySound {
+		opts.Silent = true
+	}
+	if normalizeNotifyLevel(a.NotifyLevel) == 1 {
+		opts.Level = mygo.NotificationPassive
+	}
+	if a.NotifyHidePreview && !isTest {
+		opts.Body = i18n.T(a.currentLocaleTag(), "notify.hiddenPreviewBody")
+	}
 	if a.notifyFunc != nil {
 		a.notifyFunc(opts)
+	} else if a.Win != nil && mygo.NotificationsSupported() {
+		mygo.NewNotification(opts).Show()
+	}
+	if a.DockBounce && (isTest || !a.isWindowCurrentlyActive()) {
+		a.triggerDockBounce(critical)
+	}
+}
+
+func normalizeDockBadgeScope(v int) int {
+	if v == 1 || v == 2 {
+		return v
+	}
+	return 0
+}
+
+func normalizeNotifyLevel(v int) int {
+	if v == 1 {
+		return 1
+	}
+	return 0
+}
+
+func normalizeQuietClock(raw, fallback string) string {
+	s := strings.TrimSpace(raw)
+	if mins, ok := parseQuietClock(s); ok {
+		return fmt.Sprintf("%02d:%02d", mins/60, mins%60)
+	}
+	return fallback
+}
+
+func parseQuietClock(raw string) (int, bool) {
+	hStr, mStr, ok := strings.Cut(strings.TrimSpace(raw), ":")
+	if !ok {
+		return 0, false
+	}
+	h, herr := strconv.Atoi(strings.TrimSpace(hStr))
+	m, merr := strconv.Atoi(strings.TrimSpace(mStr))
+	if herr != nil || merr != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+func isInQuietHours(now time.Time, startStr, endStr string) bool {
+	startM, ok1 := parseQuietClock(startStr)
+	endM, ok2 := parseQuietClock(endStr)
+	if !ok1 || !ok2 || startM == endM {
+		return false
+	}
+	cur := now.Hour()*60 + now.Minute()
+	if startM < endM {
+		return cur >= startM && cur < endM
+	}
+	// Overnight window (e.g. 22:00 -> 08:00).
+	return cur >= startM || cur < endM
+}
+
+func (a *App) currentNotifyTime() time.Time {
+	if a.notifyNowFunc != nil {
+		return a.notifyNowFunc()
+	}
+	return time.Now()
+}
+
+func (a *App) isWindowCurrentlyActive() bool {
+	if a.windowActiveOverride != nil {
+		return *a.windowActiveOverride
+	}
+	if a.windowActive != nil {
+		return a.windowActive.Peek()
+	}
+	return false
+}
+
+func (a *App) dockBadgeCounts() (unread, waiting, combined int) {
+	for _, th := range a.Threads {
+		if th == nil || th.IsDemo {
+			continue
+		}
+		isUnread := th.Unread
+		isWaiting := th.Status == StatusWaiting
+		if isUnread {
+			unread++
+		}
+		if isWaiting {
+			waiting++
+		}
+		if isUnread || isWaiting {
+			combined++
+		}
+	}
+	return unread, waiting, combined
+}
+
+func (a *App) effectiveDockBadgeText() string {
+	if !a.DockBadgeEnabled {
+		return ""
+	}
+	unread, waiting, combined := a.dockBadgeCounts()
+	var n int
+	switch normalizeDockBadgeScope(a.DockBadgeScope) {
+	case 1:
+		n = waiting
+	case 2:
+		n = combined
+	default:
+		n = unread
+	}
+	if n <= 0 {
+		return ""
+	}
+	if n > 99 {
+		return "99+"
+	}
+	return strconv.Itoa(n)
+}
+
+func (a *App) syncDockBadge() {
+	badge := a.effectiveDockBadgeText()
+	if a.dockBadgeSynced && badge == a.lastDockBadge {
 		return
 	}
-	if a.Win == nil || !mygo.NotificationsSupported() {
+	a.lastDockBadge = badge
+	a.dockBadgeSynced = true
+	if a.setDockBadgeFunc != nil {
+		a.setDockBadgeFunc(badge)
 		return
 	}
-	mygo.NewNotification(opts).Show()
+	if a.Win != nil {
+		mygo.App.Dock.SetBadge(badge)
+	}
+}
+
+func (a *App) clearDockBadgeOnClose() {
+	a.lastDockBadge = ""
+	a.dockBadgeSynced = false
+	if a.setDockBadgeFunc != nil {
+		a.setDockBadgeFunc("")
+		return
+	}
+	if a.Win != nil {
+		mygo.App.Dock.SetBadge("")
+	}
+}
+
+func (a *App) triggerDockBounce(critical bool) {
+	if a.dockBounceFunc != nil {
+		a.dockBounceFunc(critical)
+		return
+	}
+	if a.Win != nil {
+		mygo.App.Dock.Bounce(critical)
+	}
+}
+
+// SendTestNotification delivers a sample local notification reflecting the
+// user's current sound, delivery style, and Dock bounce preferences.
+func (a *App) SendTestNotification() {
+	locale := a.currentLocaleTag()
+	body := i18n.T(locale, "notify.testBody")
+	if a.NotifyHidePreview {
+		body = i18n.T(locale, "notify.hiddenPreviewBody")
+	}
+	a.notifyDesktopWithPriority(mygo.NotificationOptions{
+		ID:       "mycode:test",
+		Title:    i18n.T(locale, "notify.testTitle"),
+		Subtitle: a.WorkspaceName,
+		Body:     body,
+	}, false, true)
+	a.toast(a.t("toast.testNotificationSent"))
+}
+
+// MarkAllThreadsRead clears the unread flag on all threads and updates the Dock badge.
+func (a *App) MarkAllThreadsRead() {
+	changed := false
+	for _, th := range a.Threads {
+		if th != nil && th.Unread {
+			th.Unread = false
+			th.manualUnread = false
+			bumpSig(th.turnRev)
+			changed = true
+		}
+	}
+	a.syncDockBadge()
+	if changed {
+		a.savePreferences()
+		a.markSidebar()
+		a.markTabs()
+	}
+	a.markSettings()
+	a.toast(a.t("toast.allMarkedRead"))
+}
+
+func (a *App) SetDockBadgeEnabled(on bool) {
+	if a.DockBadgeEnabled == on {
+		return
+	}
+	a.DockBadgeEnabled = on
+	a.syncDockBadge()
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetDockBadgeScope(scope int) {
+	norm := normalizeDockBadgeScope(scope)
+	if a.DockBadgeScope == norm {
+		return
+	}
+	a.DockBadgeScope = norm
+	a.syncDockBadge()
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetDockBounce(on bool) {
+	if a.DockBounce == on {
+		return
+	}
+	a.DockBounce = on
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifyComplete(on bool) {
+	if a.NotifyComplete == on {
+		return
+	}
+	a.NotifyComplete = on
+	if a.sig.notifyComplete != nil {
+		a.sig.notifyComplete.Set(on)
+	}
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifyApproval(on bool) {
+	if a.NotifyApproval == on {
+		return
+	}
+	a.NotifyApproval = on
+	if a.sig.notifyApproval != nil {
+		a.sig.notifyApproval.Set(on)
+	}
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifyError(on bool) {
+	if a.NotifyError == on {
+		return
+	}
+	a.NotifyError = on
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifyOnlyBackground(on bool) {
+	if a.NotifyOnlyBackground == on {
+		return
+	}
+	a.NotifyOnlyBackground = on
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifySound(on bool) {
+	if a.NotifySound == on {
+		return
+	}
+	a.NotifySound = on
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifyLevel(level int) {
+	norm := normalizeNotifyLevel(level)
+	if a.NotifyLevel == norm {
+		return
+	}
+	a.NotifyLevel = norm
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifyHidePreview(on bool) {
+	if a.NotifyHidePreview == on {
+		return
+	}
+	a.NotifyHidePreview = on
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifyQuietEnabled(on bool) {
+	if a.NotifyQuietEnabled == on {
+		return
+	}
+	a.NotifyQuietEnabled = on
+	if a.NotifyQuietStart == "" {
+		a.NotifyQuietStart = "22:00"
+	}
+	if a.NotifyQuietEnd == "" {
+		a.NotifyQuietEnd = "08:00"
+	}
+	a.savePreferences()
+	a.markSettings()
+}
+
+func (a *App) SetNotifyQuietWindow(startStr, endStr string) error {
+	startM, ok1 := parseQuietClock(startStr)
+	endM, ok2 := parseQuietClock(endStr)
+	if !ok1 || !ok2 {
+		a.toast(a.t("toast.quietHoursInvalid"))
+		return fmt.Errorf("invalid quiet hours format")
+	}
+	normStart := fmt.Sprintf("%02d:%02d", startM/60, startM%60)
+	normEnd := fmt.Sprintf("%02d:%02d", endM/60, endM%60)
+	if a.NotifyQuietStart == normStart && a.NotifyQuietEnd == normEnd {
+		return nil
+	}
+	a.NotifyQuietStart = normStart
+	a.NotifyQuietEnd = normEnd
+	if a.sig.notifyQuietStart != nil {
+		a.sig.notifyQuietStart.Set(normStart)
+	}
+	if a.sig.notifyQuietEnd != nil {
+		a.sig.notifyQuietEnd.Set(normEnd)
+	}
+	a.savePreferences()
+	a.markSettings()
+	a.toast(a.t("toast.quietHoursSaved"))
+	return nil
 }
 
 func (a *App) notifyThreadCompleted(th *Thread, msg *Message) {
@@ -118,13 +467,13 @@ func (a *App) notifyThreadFailed(th *Thread, msg *Message, errText string) {
 	if body == "" {
 		body = i18n.T(locale, "reply.turnFailed")
 	}
-	a.notifyDesktop(a.buildThreadNotification(
+	a.notifyDesktopWithPriority(a.buildThreadNotification(
 		th,
 		"status",
 		i18n.T(locale, "notify.failedTitle"),
 		duration,
 		body,
-	))
+	), true, false)
 }
 
 func (a *App) notifyThreadInterrupted(th *Thread, msg *Message, reason string) {
@@ -189,13 +538,13 @@ func (a *App) notifyThreadApproval(th *Thread, approvalID, headline, note string
 	if approvalID = strings.TrimSpace(approvalID); approvalID != "" {
 		kind = "approval:" + approvalID
 	}
-	a.notifyDesktop(a.buildThreadNotification(
+	a.notifyDesktopWithPriority(a.buildThreadNotification(
 		th,
 		kind,
 		i18n.T(locale, "notify.approvalTitle"),
 		"",
 		body,
-	))
+	), true, false)
 }
 
 func (a *App) buildThreadNotification(th *Thread, kind, statusTitle, duration, body string) mygo.NotificationOptions {

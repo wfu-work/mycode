@@ -4,12 +4,28 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"mycode/internal/agent"
 )
 
 func TestTaskOverviewFloatingPopoverAndActions(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	overviewProviderExtCache.mu.Lock()
+	overviewProviderExtCache.entries = make(map[string]cachedProviderExtEntry)
+	overviewProviderExtCache.mu.Unlock()
+
+	// Seed isolated Antigravity plugin, skill, and MCP server fixtures under temp HOME.
+	agyPlugDir := filepath.Join(homeDir, ".gemini", "config", "plugins", "agy-fast")
+	_ = os.MkdirAll(agyPlugDir, 0o755)
+	_ = os.WriteFile(filepath.Join(agyPlugDir, "plugin.json"), []byte(`{"name":"agy-fast","displayName":"agy-fast","version":"0.3.4"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(agyPlugDir, "mcp_config.json"), []byte(`{"mcpServers":{"agy-fast-mcp":{"command":"node"}}}`), 0o600)
+
+	skillDir := filepath.Join(homeDir, ".agents", "skills", "hyperframes")
+	_ = os.MkdirAll(skillDir, 0o755)
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	_ = os.WriteFile(skillPath, []byte("# HyperFrames Skill\n"), 0o600)
+
 	wtDir := t.TempDir()
 	planPath := filepath.Join(wtDir, "mycode_right_sidebar_plan.md")
 	logoPath := filepath.Join(wtDir, "mycode_logo_concepts.md")
@@ -30,6 +46,9 @@ func TestTaskOverviewFloatingPopoverAndActions(t *testing.T) {
 		Workspace:    WorkspaceMainRepo,
 		Provider:     ProviderAntigravity,
 		Status:       StatusRunning,
+		AvailableCommands: []agent.SlashCommand{
+			{Name: "review-pr", Description: "Review current pull request"},
+		},
 		Files: []*DiffFile{
 			{Path: "mycode_right_sidebar_plan.md", Name: "mycode_right_sidebar_plan.md", Added: 84},
 			{Path: "mycode_logo_concepts.md", Name: "mycode_logo_concepts.md", Added: 42},
@@ -56,12 +75,15 @@ func TestTaskOverviewFloatingPopoverAndActions(t *testing.T) {
 				},
 				Tools: &ToolCallGroup{
 					ID:    "tg-1",
-					Label: "已运行 4 项工具",
+					Label: "已运行 6 项工具",
 					Items: []*ToolCallItem{
 						{ID: "sub-1", Kind: "subagent", Summary: "MyCode Core & Desktop Analyst", Meta: "done"},
 						{ID: "sub-2", Kind: "subagent", Summary: "Settings Visual QA Auditor", Meta: "done"},
 						{ID: "cmd-1", Kind: "command", Summary: "Run full make gate", Running: false},
 						{ID: "cmd-2", Kind: "command", Summary: "Build MyCode.app", Running: false},
+						{ID: "mcp-1", Kind: "mcp", Action: agent.ToolActionMCP, Target: "mcp_context7_context7_query-docs"},
+						{ID: "mcp-2", Kind: "mcp", Action: agent.ToolActionMCP, Target: "mcp_context7_context7_query-docs"},
+						{ID: "sk-1", Kind: "file", Action: agent.ToolActionRead, Target: skillPath},
 					},
 				},
 			},
@@ -91,35 +113,49 @@ func TestTaskOverviewFloatingPopoverAndActions(t *testing.T) {
 	if !tester.HasText("Mycode Right Sidebar Plan") {
 		t.Fatal("expected Markdown artifact visible in floating Overview popover")
 	}
-	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
-		tester.Advance(240 * time.Millisecond)
-		savePNG(t, filepath.Join(dir, "task-overview-dark-zh.png"), tester.Image())
-	}
 
-	// 2. Expand Plugins submenu inline & verify "Open Plugin Center" link appears.
+	// 2. Expand session AI Skills & Plugins submenu -> shows invoked MCP/Skills + provider AI plugins/skills/MCP,
+	//    and must NOT show system Plugin Center entries ("打开插件中心").
 	if err := tester.Click(app.t("overview.plugins")); err != nil {
-		t.Fatalf("click Plugins row inside Overview: %v", err)
+		t.Fatalf("click Skills & Plugins row inside Overview: %v", err)
 	}
 	tester.Frame()
-	if !app.TaskOverview.PluginsExpanded || !tester.HasText(app.t("overview.openPluginCenter")) {
-		t.Fatal("expected Plugins inline submenu to expand with Open Plugin Center action")
+	if !app.TaskOverview.PluginsExpanded {
+		t.Fatal("expected Skills & Plugins inline submenu to expand")
+	}
+	if tester.HasText(app.t("overview.openPluginCenter")) {
+		t.Fatal("Task Overview must NOT display system Plugin Center entry")
+	}
+	for _, want := range []string{"context7 · query-docs", "hyperframes", "agy-fast", "review-pr", "agy-fast-mcp"} {
+		if !tester.HasText(want) {
+			t.Fatalf("expected AI session extension %q visible in Overview submenu, got texts: %v", want, tester.Texts())
+		}
 	}
 
-	// Capture Light English screenshot with Plugins expanded too.
-	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
-		app.ThemeMode = 1
-		app.LocaleOverride = "en"
-		app.Sync()
-		tester.Frame()
-		tester.Advance(240 * time.Millisecond)
-		savePNG(t, filepath.Join(dir, "task-overview-light-en.png"), tester.Image())
-		app.ThemeMode = 2
-		app.LocaleOverride = "zh-Hans"
-		app.Sync()
-		tester.Frame()
+	// 3. Clicking a session slash-command skill inserts it into the composer and closes Overview.
+	if err := tester.Click("review-pr"); err != nil {
+		t.Fatalf("click session skill review-pr: %v", err)
+	}
+	tester.Frame()
+	if app.TaskOverview.Open {
+		t.Fatal("expected Overview closed after clicking session skill")
+	}
+	if got := app.activeTab().ComposerInput; got != "/review-pr " {
+		t.Fatalf("expected composer filled with '/review-pr ', got %q", got)
 	}
 
-	// 3. Click a Markdown artifact -> opens right-panel preview tab and closes floating popover.
+	// 4. Reopen Overview, collapse Skills & Plugins, then click a Markdown artifact -> opens right-panel preview.
+	if err := tester.Click(app.t("overview.title")); err != nil {
+		t.Fatalf("re-open Overview: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(app.t("overview.plugins")); err != nil {
+		t.Fatalf("collapse Skills & Plugins submenu: %v", err)
+	}
+	tester.Frame()
+	if app.TaskOverview.PluginsExpanded {
+		t.Fatal("expected Skills & Plugins submenu collapsed")
+	}
 	if err := tester.Click("Mycode Right Sidebar Plan"); err != nil {
 		t.Fatalf("click artifact row: %v", err)
 	}
@@ -135,7 +171,7 @@ func TestTaskOverviewFloatingPopoverAndActions(t *testing.T) {
 		t.Fatalf("expected active RightPanelPreview for %s, got %+v", planPath, activeTab)
 	}
 
-	// 4. Trigger button stays accessible in the right panel header when right panel is open!
+	// 5. Trigger button stays accessible in the right panel header when right panel is open!
 	if err := tester.Click(app.t("overview.title")); err != nil {
 		t.Fatalf("re-open Overview from right-panel header trigger: %v", err)
 	}
@@ -143,13 +179,39 @@ func TestTaskOverviewFloatingPopoverAndActions(t *testing.T) {
 	if !app.TaskOverview.Open {
 		t.Fatal("expected TaskOverview.Open true from right-panel header trigger")
 	}
+}
 
-	// 5. Clicking Open Plugin Center switches cleanly to standalone Plugin Center page.
-	if err := tester.Click(app.t("overview.openPluginCenter")); err != nil {
-		t.Fatalf("click Open Plugin Center: %v", err)
+func TestDiscoverProviderAIExtensionsClaudeAndCodex(t *testing.T) {
+	home := t.TempDir()
+	wt := t.TempDir()
+
+	// Claude plugins (one enabled, one disabled), MCP server, and project .mcp.json.
+	claudePlugDir := filepath.Join(home, ".claude", "plugins")
+	_ = os.MkdirAll(claudePlugDir, 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(`{"enabledPlugins":{"disabled-plug@official":false}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(claudePlugDir, "installed_plugins.json"), []byte(`{"version":2,"plugins":{"rust-analyzer@official":[{"version":"1.0.0"}],"disabled-plug@official":[{"version":"0.1.0"}]}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"claude-mem":{"command":"npx"}}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(wt, ".mcp.json"), []byte(`{"mcpServers":{"proj-db":{"command":"uvx"}}}`), 0o600)
+
+	cPlugs, _, cMCPs := discoverProviderAIExtensions(home, ProviderClaude, wt)
+	if len(cPlugs) != 1 || cPlugs[0].Name != "rust-analyzer" {
+		t.Fatalf("expected only enabled Claude plugin rust-analyzer, got %+v", cPlugs)
 	}
-	tester.Frame()
-	if app.TaskOverview.Open || !app.isPluginCenterActive() {
-		t.Fatalf("expected Plugin Center active and Overview closed, open=%v pc=%v", app.TaskOverview.Open, app.isPluginCenterActive())
+	if len(cMCPs) != 2 {
+		t.Fatalf("expected 2 Claude+project MCP servers, got %+v", cMCPs)
+	}
+
+	// Codex skills + config.toml [mcp_servers.*] (skipping sub-tables like .env).
+	codexSkillDir := filepath.Join(home, ".codex", "skills", "playwright")
+	_ = os.MkdirAll(codexSkillDir, 0o755)
+	_ = os.WriteFile(filepath.Join(codexSkillDir, "SKILL.md"), []byte("# Playwright"), 0o600)
+	_ = os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("[mcp_servers.aosplab]\ncommand = \"aosplab\"\n[mcp_servers.aosplab.env]\nFOO = \"bar\"\n[mcp_servers.termax]\ncommand = \"termax\"\n"), 0o600)
+
+	_, xSkills, xMCPs := discoverProviderAIExtensions(home, ProviderCodex, wt)
+	if len(xSkills) != 1 || xSkills[0].Name != "playwright" {
+		t.Fatalf("expected Codex skill playwright, got %+v", xSkills)
+	}
+	if len(xMCPs) != 3 { // aosplab + termax + proj-db
+		t.Fatalf("expected 3 Codex+project MCP servers (excluding .env sub-table), got %+v", xMCPs)
 	}
 }

@@ -105,7 +105,7 @@ func TestComposerPasteImageFilesDragDropAndSend(t *testing.T) {
 	}
 
 	tab := app.activeTab()
-	placeholder := "向当前 Worktree 的 Agent 发送消息，或描述下一步修改…"
+	placeholder := "向当前项目中的 Agent 发送消息，或描述下一步修改…"
 
 	// 1. Focus composer textarea and paste a PNG screenshot via Cmd+V.
 	if err := tester.Click(placeholder); err != nil {
@@ -141,15 +141,18 @@ func TestComposerPasteImageFilesDragDropAndSend(t *testing.T) {
 		t.Fatalf("expected plain text paste to work normally, got %q", tab.ComposerInput)
 	}
 
-	// 4. Attach a file via the paperclip button.
+	// 4. Attach a file via the "+" context menu -> Files.
 	app.pickFilesFunc = func() ([]string, error) {
 		return []string{pickPath}, nil
 	}
-	if err := tester.Click("添加文件或图片"); err != nil {
-		t.Fatalf("click attach paperclip button: %v", err)
+	if err := tester.Click("添加上下文"); err != nil {
+		t.Fatalf("click + add context button: %v", err)
+	}
+	if err := tester.Click("文件"); err != nil {
+		t.Fatalf("click Files in context menu: %v", err)
 	}
 	if len(tab.Attachments) != 3 || tab.Attachments[2].Name != "mockup.png" {
-		t.Fatalf("expected mockup.png attached via paperclip picker, got %+v", tab.Attachments)
+		t.Fatalf("expected mockup.png attached via context menu file picker, got %+v", tab.Attachments)
 	}
 
 	// 5. Drag & drop a file onto the composer surface.

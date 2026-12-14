@@ -1,74 +1,47 @@
 {
   "id": "mycode-ui-customize",
   "name": {
-    "en": "Workspace Branding & Layout",
-    "zh-Hans": "工作区品牌与布局定制",
-    "zh-Hant": "工作區品牌與版面定制",
-    "ja": "ワークスペース外観カスタマイズ",
-    "ko": "워크스페이스 브랜딩 및 레이아웃",
-    "es": "Personalización de Espacio de Trabajo",
-    "fr": "Personnalisation de l'Espace de Travail",
-    "de": "Workspace-Branding & Layout"
+    "en": "UI Customize",
+    "zh-Hans": "界面定制",
+    "zh-Hant": "介面定制",
+    "ja": "UI カスタマイズ",
+    "ko": "UI 커스터마이즈",
+    "es": "Personalizar UI",
+    "fr": "Personnaliser UI",
+    "de": "UI-Anpassung"
   },
-  "version": "0.1.0",
+  "version": "2.0.0",
   "description": {
-    "en": "Zero-binary declarative ui_patch plugin demonstrating sidebar section rename/hide and Arc-compliant brand theme overrides. Safe Mode restores defaults instantly.",
-    "zh-Hans": "零二进制声明式 ui_patch 参考插件：演示侧栏分区重命名/隐藏与符合 Arc 规范的品牌主题覆写，开启安全模式即可一键恢复。",
-    "zh-Hant": "零二進位宣告式 ui_patch 參考外掛：示範側欄分區重新命名/隱藏與符合 Arc 規範的品牌主題覆寫，開啟安全模式即可一鍵還原。",
-    "ja": "バイナリ不要の宣言型 ui_patch プラグイン。サイドバーの名称変更・非表示とブランドテーマの上書きを安全に提供します。",
-    "ko": "바이너리 없는 선언형 ui_patch 플러그인으로 사이드바 섹션 이름 변경/숨김 및 브랜드 테마 재정의를 지원합니다.",
-    "es": "Plugin declarativo ui_patch sin binarios para renombrar/ocultar secciones de la barra lateral y personalizar el tema.",
-    "fr": "Plugin déclaratif ui_patch sans binaire pour renommer/masquer des sections latérales et personnaliser le thème.",
-    "de": "Deklaratives ui_patch-Plugin ohne Binärdatei zum Umbenennen/Ausblenden von Seitenleisten-Abschnitten und Anpassen des Themes."
+    "en": "Interactive visual customization studio for MyCode: live accent color themes, brand identity & sidebar footer label, sidebar section visibility & renames, and customizable welcome screen prompts with instant hot-apply and Safe Mode rollback.",
+    "zh-Hans": "可视化界面定制中心：支持一键切换全局主题强调色与自定义 HEX、定制品牌名称与底部状态文案、控制侧边栏分区显隐与重命名、定制新建对话欢迎语与快捷提示卡片，实时热生效并支持一键恢复默认。"
   },
   "author": "MyCode Official",
-  "runtime": "ui_patch",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-ui-customize",
+  "lazy_activation": false,
   "permissions": [
+    "ui.slot",
     "ui.patch",
-    "ui.theme"
+    "ui.theme",
+    "kv.storage",
+    "command.palette"
   ],
-  "patches": [
+  "settings_tabs": [
     {
-      "id": "rename-projects",
-      "target": "v1:sidebar:sections",
-      "op": "rename_item",
-      "priority": 10,
-      "enabled": true,
-      "description": "Rename Projects section to Workspaces",
-      "item_id": "projects",
-      "label": {
-        "en": "Workspaces",
-        "zh-Hans": "工作空间",
-        "zh-Hant": "工作空間",
-        "ja": "ワークスペース",
-        "ko": "워크스페이스",
-        "es": "Espacios de trabajo",
-        "fr": "Espaces de travail",
-        "de": "Arbeitsbereiche"
-      }
-    },
-    {
-      "id": "hide-chats",
-      "target": "v1:sidebar:sections",
-      "op": "hide_item",
-      "priority": 20,
-      "enabled": true,
-      "description": "Hide standalone Chats section in sidebar",
-      "item_id": "chats"
-    },
-    {
-      "id": "brand-theme",
-      "target": "v1:theme:brand",
-      "op": "override_theme",
-      "priority": 30,
-      "enabled": true,
-      "description": "Apply MyCode Studio brand header, footer, and link accent",
-      "theme": {
-        "app_name": "MyCode Studio",
-        "accent_light": "#0066CC",
-        "accent_dark": "#58A6FF",
-        "footer_text": "MyCode Studio · Customized"
-      }
+      "id": "customize",
+      "title": {
+        "en": "UI Customize",
+        "zh-Hans": "界面定制",
+        "zh-Hant": "介面定制",
+        "ja": "UI カスタマイズ",
+        "ko": "UI 커스터마이즈",
+        "es": "Personalizar UI",
+        "fr": "Personnaliser UI",
+        "de": "UI-Anpassung"
+      },
+      "icon": "palette",
+      "keywords": "ui customize theme accent color brand sidebar welcome prompt hide rename 界面 定制 主题 强调色 品牌 侧边栏 欢迎页 提示词",
+      "priority": 24
     }
   ]
 }

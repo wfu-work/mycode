@@ -138,24 +138,23 @@ func (tp *trackerPlugin) renderInspector() *sdui.UIResponse {
 		if rec.Status == "In Progress" || rec.Status == "Open" {
 			inProgress++
 		}
-		items = append(items, sdui.UINode{
-			ID:       "issue-row-" + rec.ID,
-			Kind:     sdui.NodeListItem,
-			ActionID: "insert_issue:" + rec.ID,
-			Props: map[string]any{
-				"title":    rec.ID + " · " + rec.Title,
-				"subtitle": rec.Status + " · " + rec.Priority + " · @" + rec.Assignee,
-				"meta":     "Insert →",
-			},
-		})
+		items = append(items, sdui.ListItemL(
+			"issue-row-"+rec.ID,
+			rec.ID+" · "+rec.Title,
+			rec.Status+" · "+rec.Priority+" · @"+rec.Assignee,
+			sdui.Bi("插入 →", "Insert →"),
+			sdui.ToneAccent,
+			"insert_issue:"+rec.ID,
+			nil,
+		))
 	}
 
-	root := sdui.Column("linear-inspector-root", 10,
-		sdui.Grid("linear-kpis", 2, 8,
-			sdui.KpiMetric("lin-kpi-total", "Tracked", fmt.Sprintf("%d", len(recs)), "Issues & MRs", sdui.ToneAccent),
-			sdui.KpiMetric("lin-kpi-active", "Active", fmt.Sprintf("%d", inProgress), "Click item to quote", sdui.ToneSuccess),
+	root := sdui.Column("linear-inspector-root", 12,
+		sdui.Grid("linear-kpis", 2, 10,
+			sdui.KpiL("lin-kpi-total", sdui.Bi("已追踪条目", "Tracked"), fmt.Sprintf("%d", len(recs)), sdui.Bi("Issue 与合并请求", "Issues & MRs"), sdui.ToneAccent),
+			sdui.KpiL("lin-kpi-active", sdui.Bi("进行中", "Active"), fmt.Sprintf("%d", inProgress), sdui.Bi("点击条目快速引用", "Click item to quote"), sdui.ToneSuccess),
 		),
-		sdui.Card("linear-list-card", "Workspace Issues & MRs", "Click any item to insert into the active composer", items...),
+		sdui.CardL("linear-list-card", sdui.Bi("工作区议题与合并请求", "Workspace Issues & MRs"), sdui.Bi("点击任意条目将其上下文插入当前对话输入框", "Click any item to insert into the active composer"), fmt.Sprintf("%d", len(recs)), sdui.ToneNeutral, items...),
 	)
 	return &sdui.UIResponse{Root: &root}
 }
@@ -168,10 +167,7 @@ func (tp *trackerPlugin) handleUIEvent(_ context.Context, ev sdui.UIEvent) (*sdu
 			if rec.ID == id {
 				return &sdui.UIResponse{
 					InsertPrompt: fmt.Sprintf("Work on @%s:%s (%s): %s", rec.Kind, rec.ID, rec.Title, rec.Description),
-					Toast: &sdui.ToastMessage{
-						Text: fmt.Sprintf("Inserted %s into composer", rec.ID),
-						Tone: sdui.ToneSuccess,
-					},
+					Toast:        sdui.ToastBi(fmt.Sprintf("已将 %s 插入输入框", rec.ID), fmt.Sprintf("Inserted %s into composer", rec.ID), sdui.ToneSuccess),
 				}, nil
 			}
 		}
@@ -232,13 +228,13 @@ func tryRenderGoTestReport(output string) *sidecar.ToolOutputRenderResponse {
 	if failed > 0 {
 		barTone = sdui.ToneDanger
 	}
-	root := sdui.Column("test-report-root", 8,
-		sdui.Grid("test-report-kpis", 3, 8,
-			sdui.KpiMetric("tr-pass", "Passed", fmt.Sprintf("%d", passed), "", sdui.ToneSuccess),
-			sdui.KpiMetric("tr-fail", "Failed", fmt.Sprintf("%d", failed), "", toneIfNonZero(failed, sdui.ToneDanger)),
-			sdui.KpiMetric("tr-skip", "Skipped", fmt.Sprintf("%d", skipped), "", sdui.ToneNeutral),
+	root := sdui.Column("test-report-root", 10,
+		sdui.Grid("test-report-kpis", 3, 10,
+			sdui.KpiL("tr-pass", sdui.Bi("通过", "Passed"), fmt.Sprintf("%d", passed), nil, sdui.ToneSuccess),
+			sdui.KpiL("tr-fail", sdui.Bi("失败", "Failed"), fmt.Sprintf("%d", failed), nil, toneIfNonZero(failed, sdui.ToneDanger)),
+			sdui.KpiL("tr-skip", sdui.Bi("跳过", "Skipped"), fmt.Sprintf("%d", skipped), nil, sdui.ToneNeutral),
 		),
-		sdui.Progress("tr-rate", fmt.Sprintf("Pass Rate (%d/%d)", passed, total), pct, barTone),
+		sdui.ProgressL("tr-rate", sdui.Bi(fmt.Sprintf("测试通过率 (%d/%d)", passed, total), fmt.Sprintf("Pass Rate (%d/%d)", passed, total)), fmt.Sprintf("%.0f%%", pct), pct, barTone),
 		sdui.DataTable("tr-table", []string{"Test", "Status", "Duration"}, rows),
 	)
 	return &sidecar.ToolOutputRenderResponse{

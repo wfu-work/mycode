@@ -1,0 +1,62 @@
+{
+  "id": "mycode-model-catalog",
+  "name": {
+    "en": "Model Preview",
+    "zh-Hans": "模型预览",
+    "zh-Hant": "模型預覽",
+    "ja": "モデルプレビュー",
+    "ko": "모델 미리보기",
+    "de": "Modellvorschau",
+    "es": "Vista de modelos",
+    "fr": "Aperçu des modèles"
+  },
+  "version": "1.0.2",
+  "description": {
+    "en": "Unified model pricing & context-window catalog: scheduled sync from models.dev & LiteLLM into a shared local cache, searchable model preview, and custom model price/window overrides.",
+    "zh-Hans": "统一模型价格与上下文容量预览中心：支持从 models.dev 与 LiteLLM 定时同步并缓存到本地共享给桌面端与各插件，支持多厂商筛选、搜索对比与自定义模型单价/上下文覆写。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-model-catalog",
+  "lazy_activation": false,
+  "permissions": [
+    "ui.slot",
+    "kv.storage",
+    "net.http_outbound",
+    "task.cron",
+    "command.palette"
+  ],
+  "allowed_hosts": [
+    "models.dev",
+    "raw.githubusercontent.com",
+    "cdn.jsdelivr.net",
+    "openrouter.ai",
+    "127.0.0.1",
+    "localhost"
+  ],
+  "cron_tasks": [
+    {
+      "name": "sync_catalog",
+      "schedule": "@every 30m",
+      "timeout_seconds": 90
+    }
+  ],
+  "settings_tabs": [
+    {
+      "id": "models",
+      "title": {
+        "en": "Model Preview",
+        "zh-Hans": "模型预览",
+        "zh-Hant": "模型預覽",
+        "ja": "モデルプレビュー",
+        "ko": "모델 미리보기",
+        "de": "Modellvorschau",
+        "es": "Vista de modelos",
+        "fr": "Aperçu des modèles"
+      },
+      "icon": "sparkles",
+      "keywords": "model catalog preview price pricing context window token litellm models.dev 模型 预览 目录 价格 上下文 容量 同步",
+      "priority": 26
+    }
+  ]
+}

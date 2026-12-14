@@ -3,6 +3,9 @@ package mycodeui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +13,8 @@ import (
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
 	"mycode/internal/pluginhost"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestTopBarRightSlotPopoverAndSessionReadCallback(t *testing.T) {
@@ -208,12 +213,24 @@ func TestTopBarRightSlotPopoverAndSessionReadCallback(t *testing.T) {
 	app.CloseTaskOverview()
 	tester.Frame()
 
-	// 4. Right panel open still renders the top-right capsule in the right panel header.
+	// 4. Right panel open keeps the top-bar plugin strip in the chat header (left of the "⋮" menu button),
+	// never moving it into the right panel header, and the standalone split button is gone.
 	app.ToggleRightPanel()
 	app.Sync()
 	tester.Frame()
-	if _, ok := tester.Find("◎ 30%"); !ok {
-		t.Fatalf("expected top-right capsule rendered when right panel is visible")
+	capBounds, ok := tester.Find("◎ 30%")
+	if !ok {
+		t.Fatalf("expected top-bar capsule still rendered in chat header when right panel is visible")
+	}
+	if _, hasSplit := tester.Find(app.t("tab.splitChatLabel")); hasSplit {
+		t.Fatalf("expected standalone split button removed from top bar")
+	}
+	moreBounds, hasMore := tester.Find(app.t("topbar.moreActions"))
+	if !hasMore {
+		t.Fatalf("expected top-bar more actions button (⋮) rendered in chat header")
+	}
+	if capBounds.X >= moreBounds.X {
+		t.Fatalf("expected top-bar plugin strip left of more menu button (capX=%.1f, moreX=%.1f)", capBounds.X, moreBounds.X)
 	}
 
 	// 5. Verify populateUsageTiming computes TTFT and TPS from streaming timestamps.
@@ -234,4 +251,428 @@ func TestTopBarRightSlotPopoverAndSessionReadCallback(t *testing.T) {
 		t.Fatalf("expected TokensPerSec ~60, got %.2f", liveMsg.Usage.TokensPerSec)
 	}
 	_ = agent.EventUsage
+}
+
+func TestPerStepUsageRecordingAndSnapshotExpansion(t *testing.T) {
+	app, _ := newHeadlessApp(false, "zh-Hans")
+	th := app.activeThread()
+	if th == nil {
+		t.Fatalf("expected active thread")
+	}
+	th.Provider = ProviderClaude
+	th.ModelID = "claude-sonnet-4"
+	th.ContextWindow = 200000
+
+	msg := &Message{
+		ID:        "a-multi",
+		IsUser:    false,
+		Text:      "Final answer text",
+		startedAt: time.Now().Add(-8 * time.Second),
+	}
+	th.Messages = append(th.Messages, &Message{ID: "u-multi", IsUser: true, Text: "Do work"}, msg)
+
+	// Record 2 distinct steps + 1 upsert on step-1 inside the same assistant message.
+	now := time.Now()
+	recordMessageUsageStep(msg, th, &agent.StepUsage{
+		StepID: "msg_1", Model: "claude-sonnet-4",
+		InputTokens: 2000, CachedTokens: 18000, OutputTokens: 150, ContextUsed: 20000,
+		TTFTMs: 1200, DurationMs: 4000, TokensPerSec: 53.5,
+	}, now.Add(-4*time.Second))
+	recordMessageUsageStep(msg, th, &agent.StepUsage{
+		StepID: "msg_1", Model: "claude-sonnet-4",
+		InputTokens: 2000, CachedTokens: 18000, OutputTokens: 180, ContextUsed: 20000,
+		CostUSD: 0.015,
+	}, now.Add(-3*time.Second))
+	recordMessageUsageStep(msg, th, &agent.StepUsage{
+		StepID: "msg_2", Model: "claude-sonnet-4",
+		InputTokens: 1200, CachedTokens: 24800, OutputTokens: 210, ContextUsed: 26000,
+		TTFTMs: 1850, DurationMs: 5200, TokensPerSec: 62.7, CostUSD: 0.019,
+	}, now)
+
+	if len(msg.UsageSteps) != 2 {
+		t.Fatalf("expected 2 deduplicated UsageSteps, got %d: %+v", len(msg.UsageSteps), msg.UsageSteps)
+	}
+	if msg.UsageSteps[0].TTFTMs != 1200 || msg.UsageSteps[0].OutputTokens != 180 || msg.UsageSteps[0].CostUSD != 0.015 {
+		t.Fatalf("expected step-1 upsert to preserve TTFT while updating tokens/cost, got %+v", msg.UsageSteps[0])
+	}
+
+	snap := app.buildSessionSnapshot(th.ID)
+	var assistantSteps []plugin.SessionUsageStep
+	for _, st := range snap.Steps {
+		if st.MessageID == "a-multi" {
+			assistantSteps = append(assistantSteps, st)
+		}
+	}
+	if len(assistantSteps) != 2 {
+		t.Fatalf("expected 2 expanded SessionUsageStep entries for a-multi, got %d: %+v", len(assistantSteps), assistantSteps)
+	}
+	if !assistantSteps[0].IsSubStep || assistantSteps[0].StepID != "msg_1" || assistantSteps[0].TextBytes != 0 {
+		t.Fatalf("expected first sub-step without duplicated TextBytes, got %+v", assistantSteps[0])
+	}
+	if !assistantSteps[1].IsSubStep || assistantSteps[1].StepID != "msg_2" || assistantSteps[1].TextBytes != len(msg.Text) {
+		t.Fatalf("expected final sub-step carrying message TextBytes, got %+v", assistantSteps[1])
+	}
+}
+
+func TestPluginTelemetryFooterStates(t *testing.T) {
+	app, _ := newHeadlessApp(false, "zh-Hans")
+
+	zeroTxt, zeroTip := app.pluginTelemetryFooter(plugin.InstalledPlugin{
+		Enabled:  true,
+		State:    plugin.StateRunning,
+		Manifest: plugin.Manifest{Runtime: plugin.RuntimeACPSpec},
+	})
+	if zeroTxt != "无常驻进程" || zeroTip != "" {
+		t.Fatalf("unexpected acp_spec footer: text=%q tip=%q", zeroTxt, zeroTip)
+	}
+
+	sleepTxt, _ := app.pluginTelemetryFooter(plugin.InstalledPlugin{
+		Enabled:  true,
+		State:    plugin.StateSleeping,
+		Manifest: plugin.Manifest{Runtime: plugin.RuntimeSidecar},
+	})
+	if sleepTxt != "按需休眠 · 0 B" {
+		t.Fatalf("unexpected sleeping footer: %q", sleepTxt)
+	}
+
+	liveTxt, liveTip := app.pluginTelemetryFooter(plugin.InstalledPlugin{
+		Enabled:  true,
+		State:    plugin.StateRunning,
+		Manifest: plugin.Manifest{Runtime: plugin.RuntimeSidecar},
+		Metrics:  plugin.PluginMetrics{RSSBytes: 14 * 1024 * 1024, AvgLatencyMs: 6.4},
+	})
+	if liveTxt != "RSS 14.0 MB · 6.4 ms" || liveTip == "" {
+		t.Fatalf("unexpected running footer: text=%q tip=%q", liveTxt, liveTip)
+	}
+}
+
+func TestPluginPopoverRefreshDoesNotRemountOrFlicker(t *testing.T) {
+	ctx := context.Background()
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir:           t.TempDir(),
+		Role:              plugin.RoleDesktop,
+		WorkspaceProvider: app.WorkspaceSnapshot,
+		SessionProvider:   app.SessionSnapshot,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	popText := "步骤 #1 · 198.9 tok/s"
+	manifest := plugin.Manifest{
+		ID:          "test-steady-popover",
+		Name:        sdui.LocalizedText{"en": "Steady Popover"},
+		Version:     "1.0.0",
+		Runtime:     plugin.RuntimeInProcess,
+		Permissions: []plugin.Permission{plugin.PermUISlot},
+		Slots:       []sdui.SlotDeclaration{{SlotID: sdui.SlotTopBarRightActions, Priority: 10}},
+	}
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 manifest.ID,
+		Enabled:            true,
+		Verified:           true,
+		Source:             "builtin",
+		Manifest:           manifest,
+		GrantedPermissions: manifest.Permissions,
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(_ context.Context, req pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			if req.Kind == "popover" {
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:   "steady-pop-root",
+						Kind: sdui.NodeColumn,
+						Children: []sdui.UINode{
+							{ID: "steady-pop-txt", Kind: sdui.NodeText, Props: map[string]any{"text": popText}},
+						},
+					},
+				}, nil
+			}
+			return &sdui.UIResponse{
+				Root: &sdui.UINode{
+					ID:       "steady-cap",
+					Kind:     sdui.NodeButton,
+					ActionID: "open_steady",
+					Props:    map[string]any{"label": "198.9 t/s", "variant": "capsule"},
+				},
+			}, nil
+		},
+		HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			if ev.ActionID == "open_steady" {
+				return &sdui.UIResponse{
+					OpenPopover: &sdui.PopoverTarget{
+						ViewID: "popover:steady",
+						Title:  "当前窗口",
+						Width:  460,
+					},
+				}, nil
+			}
+			return &sdui.UIResponse{}, nil
+		},
+	}); err != nil {
+		t.Fatalf("RegisterInProcessPlugin: %v", err)
+	}
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	app.AttachPluginManager(mgr)
+	app.Sync()
+	tester.Frame()
+
+	if err := tester.Click("198.9 t/s"); err != nil {
+		t.Fatalf("open steady popover: %v", err)
+	}
+	tester.Advance(900 * time.Millisecond)
+	if !tester.HasText("步骤 #1 · 198.9 tok/s") {
+		t.Fatalf("expected initial popover content rendered")
+	}
+	if tester.Animating() {
+		t.Fatalf("expected opening popover spring to settle before refresh assertions")
+	}
+
+	popVS := app.pluginViewState("popover:test-steady-popover:popover:steady", "test-steady-popover", "popover:steady")
+	slotVS := app.pluginViewState("topbar-right:test-steady-popover:topbar.right.actions", "test-steady-popover", "slot:topbar.right.actions")
+	initialPopRoot := popVS.Root.Peek()
+	initialSlotRoot := slotVS.Root.Peek()
+	beforeRemakes := len(tester.Remakes())
+
+	// Repeated background refreshes with identical payloads and unrelated overlay updates
+	// must NOT replace Root pointers, remount popover Dynamics, or replay PopoverDownTransition.
+	for i := 0; i < 4; i++ {
+		app.scheduleTopBarPluginRefresh()
+		app.markOverlays()
+		tester.Frame()
+	}
+	if popVS.Root.Peek() != initialPopRoot {
+		t.Fatalf("expected unchanged popover refresh to preserve Root pointer without triggering rebuild")
+	}
+	if slotVS.Root.Peek() != initialSlotRoot {
+		t.Fatalf("expected unchanged topbar slot refresh to preserve Root pointer")
+	}
+	if tester.Animating() {
+		t.Fatalf("expected no transition animation replayed on unchanged popover refresh")
+	}
+	for _, r := range tester.Remakes()[beforeRemakes:] {
+		if strings.Contains(r.At, "plugin_host_ui.go") {
+			t.Fatalf("unexpected plugin_host_ui Dynamic remake during unchanged refresh: %+v", r)
+		}
+	}
+
+	// When data actually changes, content updates in place while the outer popover shell still never remounts.
+	popText = "步骤 #2 · 210.4 tok/s"
+	app.scheduleTopBarPluginRefresh()
+	tester.Frame()
+	if !tester.HasText("步骤 #2 · 210.4 tok/s") {
+		t.Fatalf("expected updated popover content after data change")
+	}
+	if tester.Animating() {
+		t.Fatalf("expected outer popover card not to replay open transition on in-place content update")
+	}
+}
+
+func TestTopBarCapsulesHoverPreviewClickPinAndToggle(t *testing.T) {
+	ctx := context.Background()
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	app.ShowDiff = false
+	app.RightPanel.Visible = false
+
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	registerCapsulePlugin := func(id, capLabel, viewID, popTitle, popBody string, prio int) {
+		t.Helper()
+		mf := plugin.Manifest{
+			ID:          id,
+			Name:        sdui.LocalizedText{"en": id, "zh-Hans": popTitle},
+			Version:     "1.0.0",
+			Runtime:     plugin.RuntimeInProcess,
+			Permissions: []plugin.Permission{plugin.PermUISlot},
+			Slots: []sdui.SlotDeclaration{
+				{SlotID: sdui.SlotTopBarRightActions, Title: sdui.LocalizedText{"en": popTitle}, Priority: prio},
+			},
+		}
+		if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+			ID:                 id,
+			Enabled:            true,
+			Verified:           true,
+			Source:             "official",
+			Manifest:           mf,
+			GrantedPermissions: mf.Permissions,
+		}, &pluginhost.InProcessHandler{
+			RenderView: func(_ context.Context, req pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+				if req.Kind == "slot" {
+					return &sdui.UIResponse{
+						Root: &sdui.UINode{
+							ID:       id + "-cap",
+							Kind:     sdui.NodeButton,
+							ActionID: "open_" + id,
+							Props:    map[string]any{"label": capLabel, "variant": "capsule", "dot_tone": "warning"},
+						},
+					}, nil
+				}
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:    id + "-pop-body",
+						Kind:  sdui.NodeText,
+						Props: map[string]any{"text": popBody},
+					},
+				}, nil
+			},
+			HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+				if ev.ActionID == "open_"+id {
+					return &sdui.UIResponse{
+						OpenPopover: &sdui.PopoverTarget{
+							ViewID: viewID,
+							Title:  popTitle,
+							Width:  380,
+						},
+					}, nil
+				}
+				return &sdui.UIResponse{}, nil
+			},
+		}); err != nil {
+			t.Fatalf("RegisterInProcessPlugin(%s): %v", id, err)
+		}
+	}
+
+	registerCapsulePlugin("plug-live", "0 运行", "popover:live", "实时运行会话", "LIVE_POP_BODY", 10)
+	registerCapsulePlugin("plug-steps", "198.9 t/s", "popover:steps", "调用明细", "STEPS_POP_BODY", 15)
+	registerCapsulePlugin("plug-ctx", "1.7%", "popover:ctx", "上下文窗口", "CTX_POP_BODY", 20)
+
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	app.AttachPluginManager(mgr)
+	app.Sync()
+	tester.Frame()
+
+	capLive, ok := tester.Find("0 运行")
+	if !ok {
+		t.Fatalf("missing 0 运行 capsule")
+	}
+	capSteps, ok := tester.Find("198.9 t/s")
+	if !ok {
+		t.Fatalf("missing 198.9 t/s capsule")
+	}
+	outside := ui.Point{X: 400, Y: 400}
+
+	// 1. Hover onto 0 运行 -> hover-preview opens (unpinned).
+	tester.MoveTo(capLive.Center())
+	tester.Frame()
+	if !app.pluginUI.popover.Open || app.pluginUI.popover.PluginID != "plug-live" {
+		t.Fatalf("expected hover preview for plug-live, got %+v", app.pluginUI.popover)
+	}
+	if app.isPluginPopoverPinned() || app.ensurePluginPopoverPinnedSig().Peek() != "" {
+		t.Fatalf("expected hover preview unpinned, got pinned=%q", app.ensurePluginPopoverPinnedSig().Peek())
+	}
+	if !tester.HasText("LIVE_POP_BODY") {
+		t.Fatalf("expected LIVE_POP_BODY rendered during hover preview")
+	}
+
+	// 2. Glide hover from 0 运行 onto 198.9 t/s -> preview switches immediately.
+	tester.MoveTo(capSteps.Center())
+	tester.Frame()
+	if !app.pluginUI.popover.Open || app.pluginUI.popover.PluginID != "plug-steps" || app.isPluginPopoverPinned() {
+		t.Fatalf("expected unpinned preview switched to plug-steps, got %+v pinned=%v", app.pluginUI.popover, app.isPluginPopoverPinned())
+	}
+	if !tester.HasText("STEPS_POP_BODY") {
+		t.Fatalf("expected STEPS_POP_BODY rendered during hover switch")
+	}
+
+	// 3. Move pointer away -> hover preview closes cleanly.
+	tester.MoveTo(outside)
+	tester.Frame()
+	if app.pluginUI.popover.Open {
+		t.Fatalf("expected hover preview closed after moving pointer away, got %+v", app.pluginUI.popover)
+	}
+
+	// 4. Hover onto 0 运行 -> move pointer inside popover card -> stays open; move out -> closes.
+	tester.MoveTo(capLive.Center())
+	tester.Frame()
+	popBody, ok := tester.Find("LIVE_POP_BODY")
+	if !ok {
+		t.Fatalf("expected LIVE_POP_BODY bounds for card hover check")
+	}
+	tester.MoveTo(popBody.Center())
+	tester.Frame()
+	if !app.pluginUI.popover.Open || !app.pluginUI.popoverHoverCard {
+		t.Fatalf("expected popover kept open while hovering card, open=%v hoverCard=%v", app.pluginUI.popover.Open, app.pluginUI.popoverHoverCard)
+	}
+	tester.MoveTo(outside)
+	tester.Frame()
+	if app.pluginUI.popover.Open {
+		t.Fatalf("expected unpinned popover closed after leaving card")
+	}
+
+	// 5. Click 0 运行 -> pins popover open & activates selected capsule pill.
+	if err := tester.Click("0 运行"); err != nil {
+		t.Fatalf("click 0 运行 to pin: %v", err)
+	}
+	tester.Frame()
+	if !app.pluginUI.popover.Open || !app.isPluginPopoverPinned() || app.ensurePluginPopoverPinnedSig().Peek() != "plug-live" {
+		t.Fatalf("expected plug-live pinned after click, open=%v pinned=%q", app.pluginUI.popover.Open, app.ensurePluginPopoverPinnedSig().Peek())
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(240 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "topbar-pinned-capsule-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		tester.Advance(240 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "topbar-pinned-capsule-dark.png"), tester.Image())
+		app.ThemeMode = 1
+		app.Sync()
+		tester.Frame()
+		tester.Advance(240 * time.Millisecond)
+	}
+
+	// Moving mouse away keeps pinned popover open.
+	tester.MoveTo(outside)
+	tester.Frame()
+	if !app.pluginUI.popover.Open || !app.isPluginPopoverPinned() {
+		t.Fatalf("expected pinned popover to remain open after pointer leaves")
+	}
+
+	// Hovering sibling capsule does NOT hijack pinned popover.
+	tester.MoveTo(capSteps.Center())
+	tester.Frame()
+	if app.pluginUI.popover.PluginID != "plug-live" || !app.isPluginPopoverPinned() {
+		t.Fatalf("expected sibling hover not to hijack pinned plug-live, got %+v", app.pluginUI.popover)
+	}
+
+	// Clicking sibling capsule switches pin directly to plug-steps.
+	if err := tester.Click("198.9 t/s"); err != nil {
+		t.Fatalf("click 198.9 t/s to switch pin: %v", err)
+	}
+	tester.Frame()
+	if !app.pluginUI.popover.Open || app.pluginUI.popover.PluginID != "plug-steps" || app.ensurePluginPopoverPinnedSig().Peek() != "plug-steps" {
+		t.Fatalf("expected pin switched to plug-steps, got %+v pinned=%q", app.pluginUI.popover, app.ensurePluginPopoverPinnedSig().Peek())
+	}
+
+	// Clicking pinned capsule again dismisses popover & clears selected pill (without hover re-opening).
+	if err := tester.Click("198.9 t/s"); err != nil {
+		t.Fatalf("second click 198.9 t/s to dismiss: %v", err)
+	}
+	tester.Frame()
+	if app.pluginUI.popover.Open || app.ensurePluginPopoverPinnedSig().Peek() != "" {
+		t.Fatalf("expected second click to close pinned popover, open=%v pinned=%q", app.pluginUI.popover.Open, app.ensurePluginPopoverPinnedSig().Peek())
+	}
+
+	// Moving away and back onto 198.9 t/s re-enables hover preview cleanly.
+	tester.MoveTo(outside)
+	tester.Frame()
+	tester.MoveTo(capSteps.Center())
+	tester.Frame()
+	if !app.pluginUI.popover.Open || app.pluginUI.popover.PluginID != "plug-steps" || app.isPluginPopoverPinned() {
+		t.Fatalf("expected hover preview re-enabled after leaving & re-entering, got %+v", app.pluginUI.popover)
+	}
 }

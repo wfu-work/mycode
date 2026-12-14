@@ -178,8 +178,26 @@ type NodeDelta struct {
 }
 
 type ToastMessage struct {
-	Text string `json:"text"`
-	Tone Tone   `json:"tone,omitempty"`
+	Text     string        `json:"text"`
+	TextI18n LocalizedText `json:"text_i18n,omitempty"`
+	Tone     Tone          `json:"tone,omitempty"`
+}
+
+// Bi builds a bilingual LocalizedText resolved dynamically at paint time by MyCode's SDUI renderer.
+func Bi(zh, en string) LocalizedText {
+	return LocalizedText{
+		"zh-Hans": zh,
+		"en":      en,
+	}
+}
+
+// ToastBi builds a bilingual toast while keeping English Text for fallback/test assertions.
+func ToastBi(zh, en string, tone Tone) *ToastMessage {
+	return &ToastMessage{
+		Text:     en,
+		TextI18n: Bi(zh, en),
+		Tone:     tone,
+	}
 }
 
 type FilePreviewTarget struct {
@@ -213,9 +231,12 @@ type UIResponse struct {
 	QuoteFile       string             `json:"quote_file,omitempty"`
 	OpenFilePreview *FilePreviewTarget `json:"open_file_preview,omitempty"`
 	OpenPluginTab   *PluginTabTarget   `json:"open_plugin_tab,omitempty"`
+	OpenThreadID    string             `json:"open_thread_id,omitempty"`
+	StopThreadID    string             `json:"stop_thread_id,omitempty"`
 	OpenInspector   *InspectorTarget   `json:"open_inspector,omitempty"`
 	OpenPopover     *PopoverTarget     `json:"open_popover,omitempty"`
 	ClosePopover    bool               `json:"close_popover,omitempty"`
+	OpenModal       string             `json:"open_modal,omitempty"`
 	OpenExternalURL string             `json:"open_external_url,omitempty"`
 	RefreshHost     []string           `json:"refresh_host,omitempty"`
 }
@@ -563,6 +584,18 @@ func CapsuleButton(id, label, actionID, dotColor, tooltip string, tone Tone) UIN
 	return UINode{ID: id, Kind: NodeButton, ActionID: actionID, Tone: tone, Props: props}
 }
 
+// CapsuleButtonL builds a localized top-bar capsule button with a semantic dot tone.
+func CapsuleButtonL(id string, label any, actionID string, dotTone Tone, tooltip any, tone Tone) UINode {
+	props := map[string]any{"label": label, "variant": "capsule"}
+	if dotTone != "" {
+		props["dot_tone"] = string(dotTone)
+	}
+	if tooltip != nil {
+		props["tooltip"] = tooltip
+	}
+	return UINode{ID: id, Kind: NodeButton, ActionID: actionID, Tone: tone, Props: props}
+}
+
 // PillButton builds a compact selectable pill chip (e.g. agent/subagent switcher).
 func PillButton(id, label, actionID string, active bool, tone Tone) UINode {
 	props := map[string]any{"label": label, "variant": "pill", "active": active}
@@ -589,4 +622,167 @@ func KeyValueRowDetailed(id, label, value, dotColor, tooltip string, dotted, mon
 		props["bold_value"] = true
 	}
 	return UINode{ID: id, Kind: NodeKeyValueRow, Tone: tone, Props: props}
+}
+
+// Meso Bilingual UI Builders — accept either string or LocalizedText (e.g. sdui.Bi(zh, en)).
+
+// PageHeader renders a unified Meso plugin page hero header (18px semibold title,
+// muted subtitle, and right-aligned action strip).
+func PageHeader(id string, title, subtitle any, actions ...UINode) UINode {
+	titleChildren := []UINode{
+		{
+			ID:   id + "-title",
+			Kind: NodeText,
+			Props: map[string]any{
+				"text":   title,
+				"size":   18,
+				"weight": "semibold",
+			},
+		},
+	}
+	if subtitle != nil {
+		titleChildren = append(titleChildren, UINode{
+			ID:   id + "-sub",
+			Kind: NodeText,
+			Props: map[string]any{
+				"text":  subtitle,
+				"size":  12,
+				"muted": true,
+			},
+		})
+	}
+	rowChildren := []UINode{
+		{
+			ID:       id + "-titles",
+			Kind:     NodeColumn,
+			Props:    map[string]any{"grow": true, "gap": 3},
+			Children: titleChildren,
+		},
+	}
+	if len(actions) > 0 {
+		rowChildren = append(rowChildren, UINode{
+			ID:       id + "-actions",
+			Kind:     NodeRow,
+			Props:    map[string]any{"gap": 8, "align": "center", "fit_content": true, "wrap": true},
+			Children: actions,
+		})
+	}
+	return UINode{
+		ID:       id,
+		Kind:     NodeRow,
+		Props:    map[string]any{"justify": "between", "align": "center", "gap": 12, "wrap": true},
+		Children: rowChildren,
+	}
+}
+
+func CardL(id string, title, subtitle, badge any, badgeTone Tone, children ...UINode) UINode {
+	props := map[string]any{"gap": 8}
+	if title != nil {
+		props["title"] = title
+	}
+	if subtitle != nil {
+		props["subtitle"] = subtitle
+	}
+	if badge != nil {
+		props["badge"] = badge
+		if badgeTone != "" {
+			props["badge_tone"] = string(badgeTone)
+		}
+	}
+	return UINode{ID: id, Kind: NodeCard, Props: props, Children: children}
+}
+
+func KpiL(id string, label, value, caption any, tone Tone) UINode {
+	props := map[string]any{"label": label, "value": value}
+	if caption != nil {
+		props["caption"] = caption
+	}
+	return UINode{ID: id, Kind: NodeKpiMetric, Tone: tone, Props: props}
+}
+
+func TextL(id string, text any, size float64, weight string, muted bool, tone Tone) UINode {
+	props := map[string]any{"text": text}
+	if size > 0 {
+		props["size"] = size
+	}
+	if weight != "" {
+		props["weight"] = weight
+	}
+	if muted {
+		props["muted"] = true
+	}
+	return UINode{ID: id, Kind: NodeText, Tone: tone, Props: props}
+}
+
+func KeyValuePill(id string, label, value any, tone Tone, divider bool) UINode {
+	props := map[string]any{"label": label, "value": value, "pill": true}
+	if divider {
+		props["divider"] = true
+	}
+	return UINode{ID: id, Kind: NodeKeyValueRow, Tone: tone, Props: props}
+}
+
+func KeyValueL(id string, label, value any, mono bool, tone Tone, divider bool) UINode {
+	props := map[string]any{"label": label, "value": value, "mono": mono}
+	if divider {
+		props["divider"] = true
+	}
+	return UINode{ID: id, Kind: NodeKeyValueRow, Tone: tone, Props: props}
+}
+
+func DataTableL(id string, columns []any, rows [][]any, opts map[string]any) UINode {
+	props := map[string]any{"columns": columns, "rows": rows}
+	for k, v := range opts {
+		props[k] = v
+	}
+	return UINode{ID: id, Kind: NodeDataTable, Props: props}
+}
+
+func ButtonL(id string, label any, variant, actionID string) UINode {
+	if variant == "" {
+		variant = "secondary"
+	}
+	return UINode{ID: id, Kind: NodeButton, ActionID: actionID, Props: map[string]any{"label": label, "variant": variant}}
+}
+
+func StatusPillL(id string, label any, tone Tone) UINode {
+	return UINode{ID: id, Kind: NodeStatusPill, Tone: tone, Props: map[string]any{"label": label}}
+}
+
+func BadgeL(id string, label any, tone Tone) UINode {
+	return UINode{ID: id, Kind: NodeBadge, Tone: tone, Props: map[string]any{"label": label}}
+}
+
+func InputL(id, bindKey string, label, placeholder any, value string) UINode {
+	props := map[string]any{"label": label, "placeholder": placeholder}
+	if value != "" {
+		props["value"] = value
+	}
+	return UINode{ID: id, Kind: NodeInput, BindKey: bindKey, Props: props}
+}
+
+func SwitchL(id, bindKey string, label any, checked bool, actionID string) UINode {
+	return UINode{ID: id, Kind: NodeSwitch, BindKey: bindKey, ActionID: actionID, Props: map[string]any{"label": label, "checked": checked}}
+}
+
+func ProgressL(id string, label, valueLabel any, percent float64, tone Tone) UINode {
+	props := map[string]any{"label": label, "value": percent}
+	if valueLabel != nil {
+		props["value_label"] = valueLabel
+	}
+	return UINode{ID: id, Kind: NodeProgress, Tone: tone, Props: props}
+}
+
+func ListItemL(id string, title, subtitle, meta any, tone Tone, actionID string, extra map[string]any) UINode {
+	props := map[string]any{"title": title}
+	if subtitle != nil {
+		props["subtitle"] = subtitle
+	}
+	if meta != nil {
+		props["meta"] = meta
+	}
+	for k, v := range extra {
+		props[k] = v
+	}
+	return UINode{ID: id, Kind: NodeListItem, Tone: tone, ActionID: actionID, Props: props}
 }

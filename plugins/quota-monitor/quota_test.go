@@ -140,8 +140,30 @@ func TestQuotaMonitorManifestAndUICompliance(t *testing.T) {
 	// 6. Dynamic budget config update
 	var cfgResp map[string]any
 	if err := h.Call("plugin.config_updated", map[string]any{
-		"config": map[string]any{"daily_budget_usd": 50, "monthly_budget_usd": 500},
+		"config": map[string]any{"daily_budget_usd": 50, "monthly_budget_usd": 500, "alert_threshold_pct": 75, "scan_local_logs": true},
 	}, &cfgResp); err != nil {
 		t.Fatalf("plugin.config_updated: %v", err)
+	}
+
+	// 7. Settings tab SDUI view passes full compliance & renders KPI overview, budget guardrails, and open_usage_modal button.
+	setResp := plugintest.RunUICompliance(t, h, sdui.ViewRequest{
+		Kind:   "settings",
+		ViewID: "settings:quota_settings",
+	})
+	if setResp == nil || setResp.Root == nil || findNodeByID(setResp.Root, "quota-set-open-modal") == nil || findNodeByID(setResp.Root, "quota-set-budget-card") == nil {
+		t.Fatalf("expected quota settings hero & budget cards, got %+v", setResp)
+	}
+
+	// 8. open_usage_modal emits OpenModal="usage_quota" host action.
+	var modalResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID: "mycode-quota-monitor",
+		ViewID:   "settings:quota_settings",
+		ActionID: "open_usage_modal",
+	}, &modalResp); err != nil {
+		t.Fatalf("open_usage_modal: %v", err)
+	}
+	if modalResp.OpenModal != "usage_quota" {
+		t.Fatalf("expected OpenModal=usage_quota, got %q", modalResp.OpenModal)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"mycode/internal/components"
+	"mycode/internal/config"
 	"mycode/internal/process"
 	"mycode/internal/updater"
 
@@ -59,7 +60,11 @@ func (a *App) updaterClient() *updater.Client {
 	if a.Updater != nil {
 		return a.Updater
 	}
-	return updater.NewClient()
+	client := updater.NewClient()
+	if a.ProxyMode != config.ProxyModeSystem {
+		client.HTTPClient = config.NewProxyHTTPClient(20*time.Second, a.ProxyMode, a.ProxyURL, a.NoProxy)
+	}
+	return client
 }
 
 // StartAutoUpdateCheck runs a single quiet background update check shortly
@@ -425,7 +430,7 @@ func (a *App) renderUpdateModal(pal components.Palette) {
 						// Progress track + fill bar.
 						ui.Box().Style(s.Width(s.Fill), s.Height(6), s.Radius(components.RadiusPill), s.Background(pal.SurfaceMuted), s.Overflow(s.Clip)).Children(func() {
 							if pct > 0 {
-								ui.Box().Style(s.Height(6), s.Width(s.Percent(float32(pct))), s.MinWidth(6), s.Radius(components.RadiusPill), s.Background(pal.PrimaryBg))
+								ui.Box().Style(s.Height(6), s.Width(s.Percent(float32(pct))), s.MinWidth(6), s.Radius(components.RadiusPill), s.Background(pal.PrimaryBg), components.ProgressTransition)
 							}
 						})
 					})

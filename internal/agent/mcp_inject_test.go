@@ -75,6 +75,48 @@ func TestSessionMCPInjectionClaudeCodexAndACP(t *testing.T) {
 	}
 }
 
+func TestSessionMCPWithMobileInjectionAcrossAllEngines(t *testing.T) {
+	cfg := &SessionMCPConfig{
+		Enabled:    true,
+		BinaryPath: "/usr/local/bin/mycode-serve",
+		WithMobile: true,
+		ThreadID:   "th-mobile",
+		FromAgent:  "codex",
+		ServerURL:  "http://127.0.0.1:41234",
+		Token:      "tok-secret",
+	}
+
+	// 1. Claude CLI gets --with-mobile and MYCODE_WITH_MOBILE=1.
+	claudeArgs := buildClaudeStreamArgs(RunRequest{Provider: ProviderClaude, Prompt: "test", SessionMCP: cfg})
+	idx := slices.Index(claudeArgs, "--mcp-config")
+	if idx < 0 || !strings.Contains(claudeArgs[idx+1], `"--with-mobile"`) || !strings.Contains(claudeArgs[idx+1], `"MYCODE_WITH_MOBILE":"1"`) {
+		t.Fatalf("expected --with-mobile in claude --mcp-config: %v", claudeArgs)
+	}
+
+	// 2. Codex exec gets --with-mobile.
+	codexArgs := buildCodexArgs(RunRequest{Provider: ProviderCodex, Prompt: "test", SessionMCP: cfg})
+	if !strings.Contains(strings.Join(codexArgs, " "), `"--with-mobile"`) {
+		t.Fatalf("expected --with-mobile in codex exec args: %v", codexArgs)
+	}
+
+	// 3. Codex app-server gets -c mcp_servers.mycode... before app-server --stdio.
+	appSrvArgs := buildCodexAppServerArgs(RunRequest{Provider: ProviderCodex, SessionMCP: cfg})
+	appJoined := strings.Join(appSrvArgs, " ")
+	if !strings.Contains(appJoined, `mcp_servers.mycode.command="/usr/local/bin/mycode-serve"`) || !strings.Contains(appJoined, `"--with-mobile"`) {
+		t.Fatalf("expected --with-mobile in codex app-server args: %v", appSrvArgs)
+	}
+	if appSrvArgs[len(appSrvArgs)-2] != "app-server" || appSrvArgs[len(appSrvArgs)-1] != "--stdio" {
+		t.Fatalf("expected app-server --stdio at end of args: %v", appSrvArgs)
+	}
+
+	// 4. ACP (Antigravity + 14 acp_spec engines) gets --with-mobile + MYCODE_WITH_MOBILE=1.
+	acpSpec := BuildACPMCPServer(*cfg)
+	acpArgs, _ := acpSpec["args"].([]string)
+	if !slices.Contains(acpArgs, "--with-mobile") {
+		t.Fatalf("expected --with-mobile in ACP args: %+v", acpSpec)
+	}
+}
+
 func TestCommonCLIDirsIncludesExpandedAgentLocations(t *testing.T) {
 	home := "/Users/tester"
 	unixDirs := commonCLIDirs(home)

@@ -15,6 +15,7 @@ import (
 func (a *App) resolvePalette() components.Palette {
 	c := ui.Current()
 	a.applyWindowTheme(c, a.ThemeMode)
+	a.applyMotionPolicy(c, a.MotionMode)
 	// Scale the entire native UI crisply via MyGo's content zoom so typography,
 	// Markdown, DiffView, Ghostty terminals, icons, and fixed-height chrome stay
 	// proportionally balanced without text clipping at larger sizes.
@@ -22,8 +23,26 @@ func (a *App) resolvePalette() components.Palette {
 
 	pal := components.AdaptivePalette()
 	pal = a.pluginPatchEngine().ApplyPalette(pal, pal.Dark)
+	if a.Win != nil {
+		if th := a.pluginPatchEngine().ThemeOverride(); th != nil && strings.TrimSpace(th.AppName) != "" {
+			a.Win.SetTitle(strings.TrimSpace(th.AppName))
+		} else if name := strings.TrimSpace(a.WorkspaceName); name != "" {
+			a.Win.SetTitle(name)
+		} else {
+			a.Win.SetTitle("MyCode")
+		}
+	}
 	pal.UIFont = a.EffectiveUIFont()
 	pal.MonoFont = a.EffectiveMonoFont()
+	c.SetTooltipStyle(style.Of(
+		style.Radius(8),
+		style.Background(pal.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(pal.Border),
+		style.TextColor(pal.Text),
+		style.Shadow(style.BoxShadow{Y: 6, Blur: 18, Color: pal.ShadowSoft}),
+		components.TooltipTransition,
+	))
 	lightPal := components.NewPalette(false)
 	lightPal.UIFont = pal.UIFont
 	lightPal.MonoFont = pal.MonoFont
@@ -158,54 +177,24 @@ func (a *App) View() {
 		c.Toast(msg)
 	}
 
-	// Global desktop shortcuts live on the root retained view and check active
-	// screen state inside each handler so shortcuts never duplicate or leak.
-	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
-		if a.ShowOnboarding {
-			return
-		}
-		if a.CommandPalette.Open {
-			a.closeCommandPalette()
-		} else {
-			a.OpenCommandPalette()
-		}
-		a.markOverlays()
+	// Global desktop shortcuts live inside a keyed ui.Dynamic scope so users can
+	// customize bindings in Settings -> Shortcuts and have them take effect live.
+	ui.Dynamic(func() {
+		a.sig.shortcutsRev.Get()
+		a.registerGlobalShortcuts()
 	})
-	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
-		if a.ShowOnboarding {
-			return
-		}
-		if a.ShowSettings {
-			a.closeSettings()
-		} else {
-			a.OpenSettings()
-		}
-		a.markScreen()
-	})
-	// Global font-size shortcuts work across main workspace and Settings, except
-	// while the image lightbox owns zoom gestures.
-	zoomIn := func() {
-		if a.ShowOnboarding || a.LightboxImagePath != "" {
-			return
-		}
-		a.AdjustFontSize(1)
-	}
-	ui.Shortcut(ui.Cmd, ui.KeyEqual, zoomIn)
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEqual, zoomIn)
-	ui.Shortcut(ui.Cmd, ui.KeyMinus, func() {
-		if a.ShowOnboarding || a.LightboxImagePath != "" {
-			return
-		}
-		a.AdjustFontSize(-1)
-	})
-	ui.Shortcut(ui.Cmd, ui.Key0, func() {
-		if a.ShowOnboarding || a.LightboxImagePath != "" {
-			return
-		}
-		a.ResetFontSize()
-	})
+
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if a.ShowOnboarding {
+			return
+		}
+		if a.UsageModal.Open {
+			if a.UsageModal.ScopeMenuOpen {
+				a.UsageModal.ScopeMenuOpen = false
+				a.markUsageModal()
+			} else {
+				a.CloseUsageModal()
+			}
 			return
 		}
 		if a.TaskOverview.Open {
@@ -214,6 +203,10 @@ func (a *App) View() {
 		}
 		if a.pluginUI.popover.Open {
 			a.ClosePluginPopover()
+			return
+		}
+		if a.TopBarMenu.Open {
+			a.closeTopBarMenu()
 			return
 		}
 		if a.ShowPluginCenter {
@@ -231,6 +224,10 @@ func (a *App) View() {
 			return
 		}
 		if a.ShowSettings {
+			if a.shortcutRecordingID != "" || a.shortcutConflict != nil {
+				a.cancelRecordingShortcut()
+				return
+			}
 			if a.CommandPalette.Open || a.Update.ModalOpen || a.MobileQRModalOpen {
 				return
 			}
@@ -280,68 +277,18 @@ func (a *App) View() {
 			a.SidebarSearchOpen = false
 			a.SearchQuery = ""
 			a.Sync()
+		} else if a.isVoiceActive() {
+			a.cancelVoiceInput()
 		} else if tab := a.activeTab(); tab != nil && tab.edit != nil && !a.CommandPalette.Open {
 			a.finishMessageEdit(tab)
 		}
 	})
 
-	ui.Shortcut(ui.Cmd, ui.KeyB, a.ToggleSidebar)
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyB, a.ToggleRightPanel)
-	ui.Shortcut(ui.Alt|ui.Cmd, ui.KeyT, a.ShowRightPanelLauncher)
-	ui.Shortcut(ui.Cmd, ui.KeyD, a.ToggleDiffPanel)
-	openNewTab := func() {
-		if a.ShowOnboarding || a.ShowSettings {
-			return
-		}
-		a.openOrReuseBlankTab(a.focusedPane())
-		a.markTabs()
-	}
-	ui.Shortcut(ui.Cmd, ui.KeyT, openNewTab)
-	ui.Shortcut(ui.Cmd, ui.KeyN, openNewTab)
-	ui.Shortcut(ui.Cmd, ui.KeyW, func() {
-		if a.ShowOnboarding || a.ShowSettings {
-			return
-		}
-		p := a.focusedPane()
-		a.closeTab(p, p.ActiveTab)
-		a.markPanes()
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyR, func() {
-		if a.ShowOnboarding || a.ShowSettings {
-			return
-		}
-		p := a.focusedPane()
-		if tab := p.currentTab(); tab != nil {
-			a.startRenameTab(a.lang(), p, tab)
-			a.markOverlays()
-		}
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyBackslash, func() {
-		if a.ShowOnboarding || a.ShowSettings {
-			return
-		}
-		a.toggleSplitPane()
-		a.markPanes()
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, func() {
-		if a.ShowOnboarding || a.ShowSettings || !a.canNavBack() {
-			return
-		}
-		a.navBack()
-		a.markTabs()
-	})
-	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, func() {
-		if a.ShowOnboarding || a.ShowSettings || !a.canNavForward() {
-			return
-		}
-		a.navForward()
-		a.markTabs()
-	})
 	tabNumKeys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for i, key := range tabNumKeys {
 		idx := i
 		ui.Shortcut(ui.Cmd, key, func() {
-			if a.ShowOnboarding || a.ShowSettings {
+			if a.shortcutRecordingID != "" || a.ShowOnboarding || a.ShowSettings {
 				return
 			}
 			p := a.focusedPane()
@@ -357,19 +304,21 @@ func (a *App) View() {
 			}
 		})
 	}
-	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyO, func() {
-		if a.ShowOnboarding || a.ShowSettings {
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyBackslash, func() {
+		if a.shortcutRecordingID != "" || a.ShowOnboarding || a.ShowSettings {
 			return
 		}
-		a.ToggleTaskOverview()
+		a.splitFocusedPaneDir(SplitDown)
+		a.markPanes()
 	})
-	ui.Shortcut(ui.Ctrl, ui.KeyBackquote, func() {
-		if a.ShowOnboarding || a.ShowSettings {
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyU, func() {
+		if a.shortcutRecordingID != "" || a.ShowOnboarding {
 			return
 		}
-		if tab := a.activeTab(); tab != nil {
-			a.toggleTerminalTrayForTab(tab)
-			a.markChat()
+		if a.isQuotaMonitorPluginEnabled() {
+			a.ToggleUsageModal()
+		} else if !a.ShowSettings {
+			a.openQuotaView()
 		}
 	})
 
@@ -382,7 +331,7 @@ func (a *App) View() {
 	}).Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
-		style.Background(pal.Background),
+		style.Background(pal.Stage),
 		style.Dynamic(func() style.Attr { return style.Font(a.sig.uiFont.Get()) }),
 		style.FontWeight(components.WeightRegular),
 		style.LetterSpacing(components.TrackingBody),
@@ -406,7 +355,12 @@ func (a *App) View() {
 	}
 
 	fontKey := func() string {
-		return a.sig.uiFont.Get() + "\x00" + a.sig.monoFont.Get()
+		_ = a.sig.screenRev.Get()
+		themeKey := ""
+		if th := a.pluginPatchEngine().ThemeOverride(); th != nil {
+			themeKey = strings.TrimSpace(th.AccentLight) + "|" + strings.TrimSpace(th.AccentDark) + "|" + strings.TrimSpace(th.AppName)
+		}
+		return a.sig.uiFont.Get() + "\x00" + a.sig.monoFont.Get() + "\x00" + themeKey
 	}
 
 	root.Children(func() {
@@ -434,6 +388,7 @@ func (a *App) View() {
 			// Floating overlays, popovers, and modals stay outside the main workspace
 			// layout tree and mount/unmount independently via their own signals.
 			a.renderTabContextMenu(activePal)
+			a.renderTopBarMenu(activePal)
 			a.renderRightPanelAddMenu(activePal)
 			a.renderRightPanelTabMenu(activePal)
 			a.renderTaskOverviewPopover(activePal)
@@ -445,6 +400,7 @@ func (a *App) View() {
 			a.renderLangPickerPopover(activePal)
 			a.renderFontPickerPopover(activePal)
 			a.renderUpdateModal(activePal)
+			a.renderUsageModal(activePal)
 			a.renderPluginModals(activePal)
 			a.renderImageLightbox(activePal)
 			a.renderCommandPalette(activePal)
@@ -543,30 +499,111 @@ func (a *App) renderToastViewport(pal components.Palette) {
 	)
 }
 
+const (
+	floatingCardInset        float32 = 6
+	floatingCardSplitHalfGap float32 = 2
+	floatingCardRadius       float32 = 10
+)
+
 func (a *App) renderMainArea(pal components.Palette) {
-	ui.Show(func() bool { return a.sig.showPluginCenter.Get() },
+	tok := components.MesoSettingsTokens()
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Dynamic(func() style.Attr {
+			if a.sig.floatingCanvas.Get() {
+				return style.Of(
+					style.Background(pal.Stage),
+					style.Radius(0),
+					style.BorderWidth(0),
+				)
+			}
+			if a.sig.sidebarHidden.Get() {
+				return style.Of(
+					style.Background(pal.Background),
+					style.Radius(0),
+					style.BorderWidth(0),
+				)
+			}
+			return style.Of(
+				style.Background(pal.Background),
+				style.Radius(12, 0, 0, 12),
+				style.BorderWidth(0, 0, 0, 0.5),
+				style.BorderColor(tok.FrameRim),
+			)
+		}),
+		style.Overflow(style.Clip),
+	).Children(func() {
+		ui.Show(func() bool { return a.sig.showPluginCenter.Get() },
+			func() {
+				ui.Box().Style(
+					style.Width(style.Fill),
+					style.Height(style.Fill),
+					style.Dynamic(func() style.Attr {
+						if !a.sig.floatingCanvas.Get() {
+							return style.Padding(0)
+						}
+						padL := float32(0)
+						if a.sig.sidebarHidden.Get() {
+							padL = floatingCardInset
+						}
+						return style.Padding(floatingCardInset, floatingCardInset, floatingCardInset, padL)
+					}),
+				).Children(func() {
+					ui.Box().Style(
+						style.Width(style.Fill),
+						style.Height(style.Fill),
+						style.Dynamic(func() style.Attr {
+							if !a.sig.floatingCanvas.Get() {
+								return style.Of(style.Radius(0), style.BorderWidth(0))
+							}
+							return style.Of(
+								style.Background(pal.Background),
+								style.Radius(floatingCardRadius),
+								style.BorderWidth(0.5),
+								style.BorderColor(tok.FrameRim),
+								style.Overflow(style.Clip),
+							)
+						}),
+					).Children(func() {
+						a.renderPluginCenterPage(pal)
+					})
+				})
+			},
+			func() {
+				ui.Show(func() bool { return a.sig.rightPanelVisible.Get() },
+					func() {
+						ui.Show(func() bool { return a.sig.rightPanelExpanded.Get() },
+							func() {
+								a.renderRightPanel(pal)
+							},
+							func() {
+								ui.SplitPercent(a.sig.diffChatPct,
+									func() { a.renderWorkspaceChatColumn(pal) },
+									func() { a.renderRightPanel(pal) },
+								).Gap(0).Reset(62).DrawOver(nil).Style(style.Width(style.Fill), style.Height(style.Fill))
+							},
+						)
+					},
+					func() {
+						a.renderWorkspaceChatColumn(pal)
+					},
+				)
+			},
+		)
+	})
+}
+
+func (a *App) renderWorkspaceChatColumn(pal components.Palette) {
+	ui.Show(func() bool { return a.sig.bottomTermVisible.Get() },
 		func() {
-			a.renderPluginCenterPage(pal)
+			ui.SplitVerticalPercent(a.sig.bottomTermPct,
+				func() { a.renderChatPanes(pal) },
+				func() { a.renderBottomTerminalPanel(pal) },
+			).Gap(0).Limits(ui.SplitLimits{FirstMin: 220, SecondMin: 140}).Reset(defaultBottomTermSplitPct).DrawOver(nil).Style(style.Width(style.Fill), style.Height(style.Fill))
 		},
 		func() {
-			ui.Show(func() bool { return a.sig.rightPanelVisible.Get() },
-				func() {
-					ui.Show(func() bool { return a.sig.rightPanelExpanded.Get() },
-						func() {
-							a.renderRightPanel(pal)
-						},
-						func() {
-							ui.SplitPercent(a.sig.diffChatPct,
-								func() { a.renderChatPanes(pal) },
-								func() { a.renderRightPanel(pal) },
-							).Reset(62).Style(style.Width(style.Fill), style.Height(style.Fill))
-						},
-					)
-				},
-				func() {
-					a.renderChatPanes(pal)
-				},
-			)
+			a.renderChatPanes(pal)
 		},
 	)
 }
@@ -599,6 +636,7 @@ func (a *App) selectThread(id string) {
 		}
 	}
 	a.openThreadInPane(target, id)
+	a.scheduleTopBarPluginRefreshDebounced()
 }
 
 func (a *App) recordNav(threadID string) {
@@ -664,6 +702,11 @@ func (a *App) navForward() {
 
 func (a *App) toggleTerminalTrayForTab(tab *ChatTab) {
 	if tab == nil {
+		return
+	}
+	if a.isBottomTerminalMode() {
+		a.ToggleBottomTerminal()
+		a.syncActiveTabShowTray()
 		return
 	}
 	active := a.activeRightPanelTab()

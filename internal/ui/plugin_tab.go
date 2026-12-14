@@ -41,18 +41,139 @@ func (a *App) pluginTabTitle(locale string, tab *ChatTab) string {
 	return tab.PluginID
 }
 
-func (a *App) pluginTabIcon(tab *ChatTab) *ui.SVG {
-	if tab != nil {
-		if p := a.findPluginPage(tab.PluginID, tab.PluginRoute); p != nil && strings.TrimSpace(p.IconSVG) != "" {
+func (a *App) sidebarNavPluginPages() []sdui.PageDeclaration {
+	if a.Plugins == nil || a.cachedPluginSafeMode() {
+		return nil
+	}
+	bundle := a.pluginBundle()
+	if bundle == nil || len(bundle.Pages) == 0 {
+		return nil
+	}
+	var out []sdui.PageDeclaration
+	for _, p := range bundle.Pages {
+		if p.SidebarNav && strings.TrimSpace(p.PluginID) != "" && strings.TrimSpace(p.Route) != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func resolveNamedPluginIcon(name string) *ui.SVG {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "calendar-clock", "calendarclock", "schedule", "cron":
+		return icons.calendarClock
+	case "clock", "timer":
+		return icons.clock
+	case "list", "tasks":
+		return icons.listChecks
+	case "sync", "radio", "relay":
+		return icons.radioSync
+	case "monitor", "desktop", "computer":
+		return icons.monitor
+	case "server", "ssh", "host":
+		return icons.server
+	case "bot", "agent":
+		return icons.bot
+	case "users", "persona", "bots", "team":
+		return icons.users
+	case "smartphone", "mobile", "phone":
+		return icons.smartphone
+	case "globe", "browser", "web", "network":
+		return icons.globe
+	case "megaphone", "broadcast", "webhook":
+		return icons.megaphone
+	case "bell", "notify", "notification":
+		return icons.bell
+	case "activity", "pulse", "live":
+		return icons.activity
+	case "kanban", "board", "issue", "issues", "tracker":
+		return icons.kanban
+	case "layers", "context", "stack":
+		return icons.layers
+	case "plug", "mcp", "connector":
+		return icons.plug
+	case "chart", "chart-line", "metrics":
+		return icons.chartLine
+	case "gauge", "quota", "meter":
+		return icons.gauge
+	case "shield", "security", "guard":
+		return icons.shield
+	case "brain", "ai":
+		return icons.brain
+	case "terminal", "cli", "device":
+		return icons.terminal
+	case "send", "paper-plane", "paperplane", "im":
+		return icons.paperPlane
+	case "chat", "message":
+		return icons.chatIcon
+	case "folder", "files":
+		return icons.folderTree
+	case "sparkles", "prompt":
+		return icons.sparkles
+	case "plugin":
+		return icons.plugin
+	default:
+		return nil
+	}
+}
+
+func (a *App) pluginPageIcon(p *sdui.PageDeclaration) *ui.SVG {
+	if p != nil {
+		switch strings.ToLower(strings.TrimSpace(p.PluginID)) {
+		case "mycode-scheduled-tasks":
+			return icons.calendarClock
+		case "mycode-im-channels":
+			return icons.paperPlane
+		case "mycode-notify-bots":
+			return icons.megaphone
+		case "mycode-live-tasks":
+			return icons.activity
+		case "mycode-linear-tracker":
+			return icons.kanban
+		case "mycode-agent-bots":
+			return icons.users
+		}
+		if strings.TrimSpace(p.IconSVG) != "" {
 			if parsed := cachedDynamicBrandSVG(p.IconSVG); parsed != nil {
 				return parsed
 			}
+		}
+		if named := resolveNamedPluginIcon(p.Icon); named != nil {
+			return named
+		}
+		if icon, _, _ := pluginVisualStyle(p.PluginID, ""); icon != nil {
+			return icon
+		}
+	}
+	return icons.sparkles
+}
+
+func (a *App) pluginTabIcon(tab *ChatTab) *ui.SVG {
+	if tab != nil {
+		if p := a.findPluginPage(tab.PluginID, tab.PluginRoute); p != nil {
+			return a.pluginPageIcon(p)
 		}
 		if icon, _, _ := pluginVisualStyle(tab.PluginID, ""); icon != nil {
 			return icon
 		}
 	}
 	return icons.sparkles
+}
+
+func (a *App) isSidebarNavPluginTab(tab *ChatTab) bool {
+	if tab == nil || !tab.isPluginTab() {
+		return false
+	}
+	p := a.findPluginPage(tab.PluginID, tab.PluginRoute)
+	return p != nil && p.SidebarNav
+}
+
+func (a *App) isPluginPageActive(pluginID, route string) bool {
+	if a.ShowSettings || a.isPluginCenterActive() {
+		return false
+	}
+	tab := a.activeTab()
+	return tab != nil && tab.PluginID == pluginID && tab.PluginRoute == route
 }
 
 // OpenPluginTab focuses an existing ChatTab for (pluginID, route) if already open
@@ -111,11 +232,17 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 		return a.Plugins.RenderPage(ctx, tab.PluginID, tab.PluginRoute)
 	})
 
-	ui.ScrollView().Key("plugin-tab-scroll-"+pane.ID+"-"+tab.ID).Scrollbars(false).Style(
+	ui.ScrollView().Key("plugin-tab-scroll-"+pane.ID+"-"+tab.ID).TrackScroll(tab.ensurePageScroll()).Scrollbars(false).Style(
 		s.Grow(1),
 		s.Width(s.Fill),
 		s.Background(pal.Background),
-		s.Padding(20, 28, 36, 28),
+		s.Dynamic(func() s.Attr {
+			padTop := float32(20)
+			if !a.sig.floatingCanvas.Get() && a.isSidebarNavPluginTab(tab) && len(a.Panes) == 1 {
+				padTop = 4
+			}
+			return s.Padding(padTop, 28, 36, 28)
+		}),
 	).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040), s.Gap(14)).Children(func() {

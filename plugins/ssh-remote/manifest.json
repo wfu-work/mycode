@@ -1,0 +1,104 @@
+{
+  "id": "mycode-ssh-remote",
+  "name": {
+    "en": "SSH Remote Dev",
+    "zh-Hans": "SSH 远程开发",
+    "zh-Hant": "SSH 遠端開發",
+    "ja": "SSH リモート開発",
+    "ko": "SSH 원격 개발",
+    "de": "SSH-Remote-Entwicklung",
+    "es": "Desarrollo remoto SSH",
+    "fr": "Développement distant SSH"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official pure-Go SSH Remote Development plugin: manage Linux/macOS dev hosts, smart ~/.ssh/config import (with Include & ProxyJump), one-click remote toolchain health checkup, multi-port encrypted tunnels, headless mycode-serve deploy & lifecycle, native terminal launch, and /ssh + @ssh chat integration.",
+    "zh-Hans": "官方纯 Go SSH 远程开发插件：管理远程 Linux/macOS 开发机、智能导入 ~/.ssh/config（支持 Include 与 ProxyJump 跳板机）、一键探测远端资源与开发工具链、多端口加密转发隧道、mycode-serve 一键部署与托管、本机终端直连及 /ssh、@ssh 对话联动。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-ssh-remote",
+  "lazy_activation": true,
+  "permissions": [
+    "ui.slot",
+    "kv.storage",
+    "composer.ext",
+    "command.palette",
+    "ssh.remote"
+  ],
+  "composer_commands": [
+    {
+      "name": "ssh",
+      "description": {
+        "en": "Open SSH Remote Dev workbench, probe hosts, or manage encrypted port tunnels",
+        "zh-Hans": "打开 SSH 远程开发工作台、探测远端开发机或管理多端口转发隧道"
+      },
+      "input_hint": "[probe <host> | status]"
+    }
+  ],
+  "mention_providers": [
+    {
+      "prefix": "ssh",
+      "title": {
+        "en": "SSH Remote Hosts",
+        "zh-Hans": "SSH 远程开发机"
+      },
+      "description": {
+        "en": "Attach a remote SSH host's platform, toolchain, workdir, and active tunnels to chat context",
+        "zh-Hans": "将远程开发机的平台环境、开发工具链、工作目录与活跃端口转发注入对话上下文"
+      }
+    }
+  ],
+  "settings_tabs": [
+    {
+      "id": "ssh_settings",
+      "title": {
+        "en": "SSH Remote Dev",
+        "zh-Hans": "SSH 远程开发",
+        "zh-Hant": "SSH 遠端開發",
+        "ja": "SSH リモート開発",
+        "ko": "SSH 원격 개발",
+        "de": "SSH-Remote-Entwicklung",
+        "es": "Desarrollo remoto SSH",
+        "fr": "Développement distant SSH"
+      },
+      "icon": "server",
+      "keywords": "ssh remote dev server host tunnel forward port proxyjump config terminal deploy serve 远程 开发机 服务器 隧道 端口转发 跳板机 终端 部署",
+      "priority": 26
+    }
+  ],
+  "pages": [
+    {
+      "id": "ssh-remote",
+      "route": "ssh-remote",
+      "title": {
+        "en": "SSH Remote Dev",
+        "zh-Hans": "SSH 远程开发",
+        "zh-Hant": "SSH 遠端開發",
+        "ja": "SSH リモート開発",
+        "ko": "SSH 원격 개발",
+        "de": "SSH-Remote-Entwicklung",
+        "es": "Desarrollo remoto SSH",
+        "fr": "Développement distant SSH"
+      },
+      "icon": "server",
+      "priority": 26
+    }
+  ],
+  "inspector_panels": [
+    {
+      "id": "ssh_panel",
+      "title": {
+        "en": "SSH",
+        "zh-Hans": "SSH",
+        "zh-Hant": "SSH",
+        "ja": "SSH",
+        "ko": "SSH",
+        "de": "SSH",
+        "es": "SSH",
+        "fr": "SSH"
+      },
+      "priority": 28
+    }
+  ]
+}

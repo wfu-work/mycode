@@ -3,7 +3,6 @@ package mycodeui
 import (
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -725,7 +724,7 @@ func (a *App) linkIconSVG(dest string) *ui.SVG {
 		return icons.file
 	}
 	if localPath, _, _ := parseLocalFileRef(s, a.currentRenderWorktreePath()); localPath != "" {
-		if st, err := os.Stat(localPath); err == nil && !st.IsDir() {
+		if st := cachedLocalStat(localPath); st.exists && !st.isDir {
 			if isEditableCodeExt(localPath) {
 				return icons.fileCode
 			}
@@ -826,9 +825,9 @@ func (a *App) buildMarkdownLinkMenuFrom(m *ui.Menu, pane *ChatPane, th *Thread, 
 	canPreview := false
 	if localPath != "" {
 		isLocal = strings.HasPrefix(lower, "file://")
-		if st, err := os.Stat(localPath); err == nil && !st.IsDir() {
+		if st := cachedLocalStat(localPath); st.exists && !st.isDir {
 			isLocal = true
-			canPreview = th != nil && st.Mode().IsRegular() &&
+			canPreview = th != nil && st.isRegular &&
 				!isSupportedImageExt(localPath) && !isExternalDocumentExt(localPath)
 		}
 	}
@@ -907,7 +906,7 @@ func (a *App) buildMarkdownLinkPreview(rawURL string) func(tip ui.Element) {
 	if localPath != "" {
 		if strings.HasPrefix(lower, "file://") {
 			isLocal = true
-		} else if st, err := os.Stat(localPath); err == nil && !st.IsDir() {
+		} else if st := cachedLocalStat(localPath); st.exists && !st.isDir {
 			isLocal = true
 		}
 	}

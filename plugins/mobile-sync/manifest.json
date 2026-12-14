@@ -1,16 +1,16 @@
 {
   "id": "mycode-mobile-sync",
   "name": {
-    "en": "Mobile Sync & Remote Gateway",
-    "zh-Hans": "手机远程同步与穿透网关",
-    "zh-Hant": "手機遠端同步與穿透閘道",
-    "ja": "モバイル同期・リモートゲートウェイ",
-    "ko": "모바일 동기화 및 원격 게이트웨이",
-    "de": "Mobile-Sync & Remote-Gateway",
-    "es": "Sincronización móvil y pasarela remota",
-    "fr": "Synchronisation mobile et passerelle distante"
+    "en": "Mobile Sync",
+    "zh-Hans": "手机远程同步",
+    "zh-Hant": "手機遠端同步",
+    "ja": "モバイル同期",
+    "ko": "모바일 동기화",
+    "de": "Mobile-Sync",
+    "es": "Sincro. móvil",
+    "fr": "Sync mobile"
   },
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": {
     "en": "Official L2 Sidecar plugin exposing MyCode Mobile LAN sync (0.0.0.0:8420), QR code pairing, Tailscale detection, custom port forwarding, and self-hosted Relay reverse proxy over the host's private loopback workspace bridge.",
     "zh-Hans": "官方手机远程同步插件：提供局域网实时同步（0.0.0.0:8420）、二维码配对、已配对设备管理、Tailscale 检测、自定义转发地址与自建中转服务器接入；未安装或停用时主程序零对外端口监听。"
@@ -86,6 +86,7 @@
         "es": "Sincronización móvil",
         "fr": "Synchronisation mobile"
       },
+      "icon": "sync",
       "keywords": "mobile iphone android lan qr pair tailscale relay custom forward remote 手机 同步 局域网 配对 二维码 中转",
       "priority": 10
     }

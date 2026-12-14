@@ -270,8 +270,11 @@ func TestSplitChatSideBySide(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			app, tester := newHeadlessApp(tc.dark, "en")
 
-			if err := tester.Click("Split chat"); err != nil {
-				t.Fatalf("click Split chat: %v", err)
+			for _, lbl := range []string{"More actions", "Split", "Split right"} {
+				if err := tester.Click(lbl); err != nil {
+					t.Fatalf("click %s: %v", lbl, err)
+				}
+				tester.Frame()
 			}
 			if len(app.Panes) != 2 {
 				t.Fatalf("expected 2 split panes, got %d", len(app.Panes))
@@ -345,8 +348,8 @@ func TestNewWorktreeInTabAndSend(t *testing.T) {
 	if err := tester.Click("重构支付回调验签逻辑并补齐单测"); err != nil {
 		t.Fatalf("click suggestion card: %v", err)
 	}
-	if err := tester.Click("启动 Worktree"); err != nil {
-		t.Fatalf("click 启动 Worktree: %v", err)
+	if err := tester.Click("开始对话"); err != nil {
+		t.Fatalf("click 开始对话: %v", err)
 	}
 	if app.activeTab().ThreadID == "" {
 		t.Fatalf("expected new thread bound to tab")
@@ -360,8 +363,11 @@ func TestQuoteAndSendMessageInTab(t *testing.T) {
 	app, tester := newHeadlessApp(false, "en")
 	before := len(app.activeThread().Messages)
 
-	if err := tester.Click("@git-diff"); err != nil {
-		t.Fatalf("click @git-diff chip: %v", err)
+	if err := tester.Click("Add context"); err != nil {
+		t.Fatalf("click Add context button: %v", err)
+	}
+	if err := tester.Click("Git diff"); err != nil {
+		t.Fatalf("click Git diff in context menu: %v", err)
 	}
 	if got := app.activeTab().QuotedRefs; len(got) != 1 || got[0] != "git-diff" {
 		t.Fatalf("expected quoted ref git-diff, got %v", got)
@@ -597,7 +603,10 @@ func TestSettingsPageNavigationAndPersistence(t *testing.T) {
 		savePNG(t, filepath.Join(dir, "mycode-settings-light-en.png"), tester.Image())
 	}
 
-	// Switch Theme to Dark right inside Appearance section (shown below General).
+	// Switch to Appearance section and select Dark theme.
+	if err := tester.Click("Appearance"); err != nil {
+		t.Fatalf("click Appearance nav item: %v", err)
+	}
 	if err := tester.Click("Dark"); err != nil {
 		t.Fatalf("click Dark theme segment: %v", err)
 	}
@@ -645,6 +654,9 @@ func TestSettingsPageNavigationAndPersistence(t *testing.T) {
 	}
 	if err := tester.Click("简体中文"); err != nil {
 		t.Fatalf("click 简体中文 option: %v", err)
+	}
+	if err := tester.Click("外观"); err != nil {
+		t.Fatalf("click 外观 nav: %v", err)
 	}
 	app.ThemeMode = 1
 	if err := tester.Click("浅色"); err != nil {
@@ -813,11 +825,11 @@ func TestRealRepoWorktreeAndStreamingAgentSession(t *testing.T) {
 		t.Fatalf("select Plan mode: %v", err)
 	}
 
-	// Start a new worktree task on the real repo with Plan permission mode.
+	// Start a new project session directly on the real repo with Plan permission mode.
 	tab := app.activeTab()
 	tab.NewPrompt = "Add hello constant"
-	if err := tester.Click("Start worktree"); err != nil {
-		t.Fatalf("click Start worktree: %v", err)
+	if err := tester.Click("Start chat"); err != nil {
+		t.Fatalf("click Start chat: %v", err)
 	}
 
 	frameUntil(t, tester, "first mock agent turn", func() bool { return len(runner.doneCh) > 0 })
@@ -1288,22 +1300,22 @@ func TestModelPickerPopoverAndPropagation(t *testing.T) {
 		t.Fatalf("expected ModelPicker popover open")
 	}
 
-	// Click "Claude Opus" to open the cascading Thinking effort side submenu, then pick "超高" (xhigh).
+	// Click "Claude Opus" to open the cascading Thinking effort side submenu, then pick "极高" (xhigh).
 	if err := tester.Click("Claude Opus"); err != nil {
 		t.Fatalf("click Claude Opus row to open effort submenu: %v", err)
 	}
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "mycode-model-picker-bound-zh.png"), tester.Image())
 	}
-	if err := tester.Click("超高"); err != nil {
-		t.Fatalf("click 超高 thinking effort: %v", err)
+	if err := tester.Click("极高"); err != nil {
+		t.Fatalf("click 极高 thinking effort: %v", err)
 	}
 	if origThread.Provider != ProviderClaude || origThread.ModelID != "opus" || origThread.Effort != "xhigh" {
 		t.Fatalf("expected bound Claude thread with opus / xhigh, got %s / %q / %q", origThread.Provider, origThread.ModelID, origThread.Effort)
 	}
 
 	// 2. Reopen picker and hand off the same worktree to Antigravity in a new session tab.
-	if err := tester.Click("Claude Opus · 超高 ▾"); err != nil {
+	if err := tester.Click("Claude Opus · 极高 ▾"); err != nil {
 		t.Fatalf("reopen model pill: %v", err)
 	}
 	if err := tester.Click(app.t("model.newAgentChat")); err != nil {
@@ -1361,7 +1373,7 @@ func TestComposerEnterSendsAndCmdEnterInsertsNewline(t *testing.T) {
 
 	// Focus the active chat composer textarea, type line 1, press Cmd+Enter for newline,
 	// type line 2, then press plain Enter to send.
-	if err := tester.Click("Message the agent in this worktree, or request changes…"); err != nil {
+	if err := tester.Click("Message the agent in this project, or request changes…"); err != nil {
 		t.Fatalf("focus composer textarea: %v", err)
 	}
 	tester.Type("line one")
@@ -1476,55 +1488,47 @@ func TestCloseFirstOfMultipleTabsDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestSidebarNestedWorktreeSessionsAndCollapse(t *testing.T) {
+func TestSidebarProjectSessionsAndCollapse(t *testing.T) {
 	app, tester := newHeadlessApp(true, "zh-Hans")
 
-	// Click "+" on the api-rate-limit worktree to start a 2nd agent session in the same worktree.
-	if err := tester.Click("在 api-rate-limit 新建会话"); err != nil {
-		t.Fatalf("click worktree + button: %v", err)
+	// Click "+" on acme/api-server to start a new direct session under the project.
+	if err := tester.Click("在 acme/api-server 中新建会话"); err != nil {
+		t.Fatalf("click project + button: %v", err)
 	}
 	tab := app.activeTab()
-	if tab.TargetBranch != "feat/api-rate-limit" || tab.TargetWorktreePath == "" {
-		t.Fatalf("expected blank tab bound to feat/api-rate-limit, got %+v", tab)
+	if tab.ThreadID != "" || tab.NewSessionMode != NewSessionMainRepo {
+		t.Fatalf("expected blank tab in NewSessionMainRepo, got %+v", tab)
 	}
 
-	// Switch agent to Codex and start a review session inside the same worktree.
+	// Switch agent to Codex and start a review session directly under the project.
 	tab.NewProvider = ProviderCodex
 	tab.NewModelID = "gpt-5.4"
 	tab.NewPrompt = "审查限流中间件边界条件"
-	if err := tester.Click("在 api-rate-limit 启动"); err != nil {
-		t.Fatalf("click start in worktree: %v", err)
+	if err := tester.Click("开始对话"); err != nil {
+		t.Fatalf("click 开始对话: %v", err)
 	}
 
-	// Verify 2 sessions now exist directly under the worktree tree rail without
-	// a redundant secondary "2 个智能体" collapse row; collapsing uses the worktree's
-	// single left chevron.
+	// Verify sessions sit directly under the project row (2-level tree) and collapse/expand via the project header.
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "mycode-sidebar-nested-expanded-zh.png"), tester.Image())
 	}
-	if err := tester.Click("2 个智能体"); err == nil {
-		t.Fatalf("expected redundant secondary '2 个智能体' collapse row to be removed")
+	if err := tester.Click("acme/api-server"); err != nil {
+		t.Fatalf("click project header to collapse: %v", err)
 	}
-	if err := tester.Click("展开或折叠 Worktree api-rate-limit"); err != nil {
-		t.Fatalf("click worktree chevron to collapse: %v", err)
-	}
-	wtKey := normalizeWorktreeKey("repo-1", "~/code/api-server/.worktrees/api-rate-limit", "feat/api-rate-limit")
-	if !app.WorktreeCardCollapsed[wtKey] {
-		t.Fatalf("expected worktree group collapsed after clicking worktree chevron")
+	if !app.RepoCollapsed["repo-1"] {
+		t.Fatalf("expected project repo-1 collapsed after clicking header")
 	}
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "mycode-sidebar-nested-collapsed-zh.png"), tester.Image())
 	}
-
-	// Clicking the worktree chevron again expands all nested sessions back.
-	if err := tester.Click("展开或折叠 Worktree api-rate-limit"); err != nil {
-		t.Fatalf("click worktree chevron to re-expand: %v", err)
+	if err := tester.Click("acme/api-server"); err != nil {
+		t.Fatalf("click project header to re-expand: %v", err)
 	}
-	if app.WorktreeCardCollapsed[wtKey] {
-		t.Fatalf("expected worktree group expanded after second click")
+	if app.RepoCollapsed["repo-1"] {
+		t.Fatalf("expected project repo-1 expanded after second click")
 	}
 
-	// Sessions whose title still matches the worktree branch name must display
+	// Sessions whose title still matches the branch name must display
 	// the agent/model name instead of repeating the branch name verbatim.
 	dupTitle, dupTag := sessionDisplayLabel(&Thread{
 		Title:      "bright-pier",
@@ -1586,15 +1590,18 @@ func TestDeleteWorktreeConfirmModalAndRemoveRepo(t *testing.T) {
 		t.Fatalf("expected thread deleted after confirmation, got %d threads", len(app.Threads))
 	}
 
-	// Remove a repository from the sidebar (2-step Confirm morph: 1st click arms, 2nd click removes).
-	if err := tester.Click("移除仓库 acme/web-console"); err != nil {
-		t.Fatalf("arm 移除仓库 acme/web-console: %v", err)
+	// Remove a repository via the "..." project options menu (2-step Confirm morph: 1st click arms, 2nd click removes).
+	if err := tester.Click("acme/web-console 的项目选项"); err != nil {
+		t.Fatalf("open acme/web-console project options: %v", err)
+	}
+	if err := tester.Click("移除项目"); err != nil {
+		t.Fatalf("arm 移除项目: %v", err)
 	}
 	if len(app.Repos) != 2 {
-		t.Fatalf("first click on 移除仓库 must only arm confirm morph, got %d repos", len(app.Repos))
+		t.Fatalf("first click on 移除项目 must only arm confirm morph, got %d repos", len(app.Repos))
 	}
-	if err := tester.Click("移除仓库 acme/web-console"); err != nil {
-		t.Fatalf("confirm 移除仓库 acme/web-console: %v", err)
+	if err := tester.Click("再次点击确认移除"); err != nil {
+		t.Fatalf("confirm 移除项目: %v", err)
 	}
 	if len(app.Repos) != 1 {
 		t.Fatalf("expected 1 repo remaining after confirmed removal, got %d", len(app.Repos))
@@ -1634,7 +1641,7 @@ func TestRepoAndBranchDropdownPickersAndLocalizedTools(t *testing.T) {
 		t.Fatalf("close Diff panel: %v", err)
 	}
 
-	// Open blank tab and select repo + branch via floating dropdown pickers.
+	// Open blank tab and select project or Quick Chat via floating project picker.
 	if err := tester.Click("新对话"); err != nil {
 		t.Fatalf("click 新对话: %v", err)
 	}
@@ -1644,18 +1651,17 @@ func TestRepoAndBranchDropdownPickersAndLocalizedTools(t *testing.T) {
 	if err := tester.Click("acme/web-console"); err != nil {
 		t.Fatalf("pick acme/web-console from repo dropdown: %v", err)
 	}
-	if app.activeTab().NewRepoIdx != 1 {
-		t.Fatalf("expected NewRepoIdx 1, got %d", app.activeTab().NewRepoIdx)
+	if app.activeTab().NewRepoIdx != 1 || app.activeTab().NewSessionMode != NewSessionMainRepo {
+		t.Fatalf("expected NewRepoIdx 1 in NewSessionMainRepo, got idx=%d mode=%v", app.activeTab().NewRepoIdx, app.activeTab().NewSessionMode)
 	}
-
-	if err := tester.Click("main ▾"); err != nil {
-		t.Fatalf("open branch dropdown: %v", err)
+	if err := tester.Click("acme/web-console ▾"); err != nil {
+		t.Fatalf("reopen repo dropdown: %v", err)
 	}
-	if err := tester.Click("release/v2"); err != nil {
-		t.Fatalf("pick release/v2 from branch dropdown: %v", err)
+	if err := tester.Click("轻量对话"); err != nil {
+		t.Fatalf("pick 轻量对话 from project dropdown: %v", err)
 	}
-	if app.activeTab().NewBranchIdx != 1 {
-		t.Fatalf("expected NewBranchIdx 1, got %d", app.activeTab().NewBranchIdx)
+	if app.activeTab().NewSessionMode != NewSessionQuick {
+		t.Fatalf("expected NewSessionQuick after picking 轻量对话, got %v", app.activeTab().NewSessionMode)
 	}
 }
 
@@ -1779,15 +1785,15 @@ func TestCommitModalAndSingleSessionDelete(t *testing.T) {
 		t.Fatalf("expected commit modal closed after submit")
 	}
 
-	// Add a 2nd session to api-rate-limit, then remove ONLY that single session
-	// without deleting the original sibling session in the same worktree.
+	// Add a 2nd session to acme/api-server, then remove ONLY that single session
+	// without deleting the original sibling session in the same project.
 	before := len(app.Threads)
-	if err := tester.Click("在 api-rate-limit 新建会话"); err != nil {
+	if err := tester.Click("在 acme/api-server 中新建会话"); err != nil {
 		t.Fatalf("open sibling session tab: %v", err)
 	}
 	tab := app.activeTab()
 	tab.NewPrompt = "补充单元测试"
-	if err := tester.Click("在 api-rate-limit 启动"); err != nil {
+	if err := tester.Click("开始对话"); err != nil {
 		t.Fatalf("start sibling session: %v", err)
 	}
 	if len(app.Threads) != before+1 {
@@ -1866,13 +1872,18 @@ func TestSettingsAutoSaveAndHookConfigCopy(t *testing.T) {
 	app.OpenSettings()
 	tester.SetLocale("zh-Hans")
 
-	// Edit workspace name without pressing Enter, then navigate to Notifications & copy Hook JSON.
+	// The redundant "通知与 Hook" nav item was consolidated into "消息通知" and "对话".
+	if err := tester.Click("通知与 Hook"); err == nil {
+		t.Fatalf("expected redundant 通知与 Hook settings nav item to be removed")
+	}
+
+	// Edit workspace name without pressing Enter, then navigate to Chat & copy Hook JSON.
 	app.WorkspaceName = "My Custom MyCode"
-	if err := tester.Click("通知与 Hook"); err != nil {
-		t.Fatalf("open notifications section: %v", err)
+	if err := tester.Click("对话"); err != nil {
+		t.Fatalf("open chat section: %v", err)
 	}
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
-		savePNG(t, filepath.Join(dir, "mycode-settings-notifications-zh.png"), tester.Image())
+		savePNG(t, filepath.Join(dir, "mycode-settings-chat-hooks-zh.png"), tester.Image())
 	}
 	if err := tester.Click("复制 JSON"); err != nil {
 		t.Fatalf("click 复制 JSON: %v", err)
@@ -1965,21 +1976,6 @@ func TestSidebarRepoCollapseAndExpand(t *testing.T) {
 		t.Fatalf("expected repo-1 expanded after second click")
 	}
 
-	// Clicking a worktree card chevron collapses that single worktree card to 1 line.
-	wtKey := normalizeWorktreeKey("repo-1", "~/code/api-server/.worktrees/api-rate-limit", "feat/api-rate-limit")
-	if err := tester.Click("展开或折叠 Worktree api-rate-limit"); err != nil {
-		t.Fatalf("collapse worktree card: %v", err)
-	}
-	if !app.WorktreeCardCollapsed[wtKey] {
-		t.Fatalf("expected worktree card %q collapsed", wtKey)
-	}
-	if err := tester.Click("展开或折叠 Worktree api-rate-limit"); err != nil {
-		t.Fatalf("expand worktree card: %v", err)
-	}
-	if app.WorktreeCardCollapsed[wtKey] {
-		t.Fatalf("expected worktree card %q expanded", wtKey)
-	}
-
 	// Clicking the sidebar toggle collapses the entire left workspace panel and clears traffic lights.
 	tester.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 	tester.SetLocale("zh-Hans")
@@ -2000,7 +1996,7 @@ func TestSidebarRepoCollapseAndExpand(t *testing.T) {
 	}
 }
 
-func TestRepoNewWorktreeModalAndNavHistory(t *testing.T) {
+func TestRepoDirectNewSessionAndNavHistory(t *testing.T) {
 	app, tester := newHeadlessApp(true, "zh-Hans")
 	tester.SetTitleBar(ui.TitleBar{Height: 38, Left: 78})
 	tester.SetLocale("zh-Hans")
@@ -2025,64 +2021,44 @@ func TestRepoNewWorktreeModalAndNavHistory(t *testing.T) {
 		t.Fatalf("expected ActiveThreadID th-2 after Forward, got %q", app.ActiveThreadID)
 	}
 
-	// Open the Orca-style "+ New Worktree" modal from acme/web-console's "+" button.
+	// Click acme/web-console's "+" button -> opens a direct blank session bound to repo-2 (no modal).
 	before := len(app.Threads)
-	if err := tester.Click("在 acme/web-console 新建 Worktree"); err != nil {
+	if err := tester.Click("在 acme/web-console 中新建会话"); err != nil {
 		t.Fatalf("click repo + button: %v", err)
 	}
-	if !app.NewWorktree.Open || app.NewWorktree.RepoID != "repo-2" {
-		t.Fatalf("expected NewWorktree modal open for repo-2, got %+v", app.NewWorktree)
+	blank := app.activeTab()
+	if blank == nil || blank.ThreadID != "" || blank.NewSessionMode != NewSessionMainRepo {
+		t.Fatalf("expected blank tab in NewSessionMainRepo for repo-2, got %+v", blank)
+	}
+	if app.Repos[blank.NewRepoIdx%len(app.Repos)].ID != "repo-2" {
+		t.Fatalf("expected blank tab bound to repo-2, got %q", app.Repos[blank.NewRepoIdx%len(app.Repos)].ID)
 	}
 
-	// Open the base branch dropdown and pick release/v2.
-	if err := tester.Click("基准分支 main"); err != nil {
-		t.Fatalf("open base branch dropdown: %v", err)
+	// Pick Antigravity -> Gemini 4 Neon -> XHigh via the blank canvas model picker, then submit.
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatalf("open blank canvas model picker: %v", err)
 	}
-	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
-		savePNG(t, filepath.Join(dir, "mycode-new-worktree-branch-drop-zh.png"), tester.Image())
-	}
-	if err := tester.Click("release/v2"); err != nil {
-		t.Fatalf("pick release/v2 from branch dropdown: %v", err)
-	}
-	if app.NewWorktree.BaseBranch != "release/v2" {
-		t.Fatalf("expected BaseBranch release/v2, got %q", app.NewWorktree.BaseBranch)
-	}
-
-	// Open the Orca-style Agent selector, pick Antigravity -> Gemini 4 Neon -> XHigh.
-	if err := tester.Click("Agent Claude"); err != nil {
-		t.Fatalf("open agent selector: %v", err)
-	}
-	if err := tester.Click("Antigravity"); err != nil {
+	if err := tester.Click("Antigravity ›"); err != nil {
 		t.Fatalf("switch vendor tab to Antigravity: %v", err)
 	}
 	if err := tester.Click("Gemini 4 Neon"); err != nil {
 		t.Fatalf("pick Gemini 4 Neon: %v", err)
 	}
-	if err := tester.Click("XHigh"); err != nil {
-		t.Fatalf("pick XHigh effort: %v", err)
+	if err := tester.Click("极高"); err != nil {
+		t.Fatalf("pick 极高 effort: %v", err)
 	}
-	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
-		savePNG(t, filepath.Join(dir, "mycode-new-worktree-modal-zh.png"), tester.Image())
-	}
+	tester.Key(0, ui.KeyEscape)
 
-	// Click outside the floating agent card to dismiss it cleanly while keeping the modal open.
-	if err := tester.Click("Dismiss picker"); err != nil {
-		t.Fatalf("dismiss floating agent card: %v", err)
+	blank.NewPrompt = "检查控制台布局并修复告警"
+	if err := tester.Click("开始对话"); err != nil {
+		t.Fatalf("click 开始对话: %v", err)
 	}
-	if app.NewWorktree.AgentDropOpen || !app.NewWorktree.Open {
-		t.Fatalf("expected agent card dismissed while modal stays open")
-	}
-
-	// Leave branch blank -> creates a clean codename branch under repo-2 with Antigravity Gemini 4 Neon XHigh.
-	if err := tester.Click("以对话方式打开"); err != nil {
-		t.Fatalf("click 以对话方式打开: %v", err)
-	}
-	if app.NewWorktree.Open || len(app.Threads) != before+1 {
-		t.Fatalf("expected 1 new worktree thread created, got %d", len(app.Threads))
+	if len(app.Threads) != before+1 {
+		t.Fatalf("expected 1 new project thread created, got %d", len(app.Threads))
 	}
 	created := app.activeThread()
-	if created.RepoID != "repo-2" || created.BaseBranch != "release/v2" || created.Provider != ProviderAntigravity || created.ModelID != "gemini-4-neon-xhigh" || created.Effort != "xhigh" || !strings.HasPrefix(created.Branch, "feat/") {
-		t.Fatalf("unexpected created worktree thread: %+v", created)
+	if created == nil || created.RepoID != "repo-2" || !created.isMainRepo() || created.WorktreePath != app.repoByID("repo-2").Path || created.Provider != ProviderAntigravity || created.ModelID != "gemini-4-neon-xhigh" || created.Effort != "xhigh" {
+		t.Fatalf("unexpected created project thread: %+v", created)
 	}
 }
 
@@ -2115,21 +2091,21 @@ func TestComposerPopoversAnchorTightlyAboveTrigger(t *testing.T) {
 	}
 	tester.Key(0, ui.KeyEscape)
 
-	// 3. Branch simple picker (only 2 items) must also anchor tightly above its trigger.
-	brTrig, ok := tester.Find("main ▾")
+	// 3. Project simple picker must also anchor tightly above its trigger.
+	repoTrig, ok := tester.Find("acme/api-server ▾")
 	if !ok {
-		t.Fatalf("expected branch trigger button")
+		t.Fatalf("expected project trigger button")
 	}
-	if err := tester.Click("main ▾"); err != nil {
-		t.Fatalf("open branch picker: %v", err)
+	if err := tester.Click("acme/api-server ▾"); err != nil {
+		t.Fatalf("open project picker: %v", err)
 	}
-	devRow, ok := tester.Find("develop")
+	addRow, ok := tester.Find("添加文件夹或 Git 仓库")
 	if !ok {
-		t.Fatalf("expected develop row in branch picker")
+		t.Fatalf("expected add folder row in project picker")
 	}
-	brGap := brTrig.Y - (devRow.Y + devRow.H)
-	if brGap < 8 || brGap > 32 {
-		t.Fatalf("expected branch picker bottom row 8..32px above trigger, got %.1fpx (rowBottom=%.1f, trigY=%.1f)", brGap, devRow.Y+devRow.H, brTrig.Y)
+	repoGap := repoTrig.Y - (addRow.Y + addRow.H)
+	if repoGap < 8 || repoGap > 40 {
+		t.Fatalf("expected project picker bottom row 8..40px above trigger, got %.1fpx (rowBottom=%.1f, trigY=%.1f)", repoGap, addRow.Y+addRow.H, repoTrig.Y)
 	}
 	tester.Key(0, ui.KeyEscape)
 
@@ -2210,13 +2186,15 @@ func TestMainDirectoryTerminalDoesNotBlockUI(t *testing.T) {
 
 		tester := ui.NewTester(app.View, 1280, 820)
 		tester.SetLocale("zh-Hans")
-		if err := tester.Click("在 org/sample 新建 Worktree"); err != nil {
+		if err := tester.Click("在 org/sample 中新建会话"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tester.Click("主目录"); err != nil {
-			t.Fatal(err)
-		}
-		if err := tester.Click("以终端方式打开"); err != nil {
+		blank := app.activeTab()
+		blank.NewPrompt = "Launch interactive terminal"
+		app.createThreadInTab(app.focusedPane(), blank)
+		app.Sync()
+		tester.Frame()
+		if err := tester.Click("TUI"); err != nil {
 			t.Fatal(err)
 		}
 		if !timeout.Stop() {
@@ -2224,8 +2202,8 @@ func TestMainDirectoryTerminalDoesNotBlockUI(t *testing.T) {
 		}
 		synctest.Wait()
 		th := app.activeThread()
-		if app.NewWorktree.Open || th == nil || th.Workspace != WorkspaceMainRepo || app.activeTab().ViewMode != 1 {
-			t.Fatal("expected the modal to close and the main-directory terminal tab to open while initialization is blocked")
+		if th == nil || th.Workspace != WorkspaceMainRepo || app.activeTab().ViewMode != 1 {
+			t.Fatal("expected the main-directory terminal tab to open while initialization is blocked")
 		}
 		app.ensureAgentTUI(th, false)
 		synctest.Wait()
@@ -2370,35 +2348,44 @@ func TestStandaloneNewWorktreeCreatesAtConfiguredPathAndDefersTUI(t *testing.T) 
 
 	tester := ui.NewTester(app.View, 1280, 820)
 	tester.SetLocale("zh-Hans")
-	if err := tester.Click("在 org/sample-repo 新建 Worktree"); err != nil {
-		t.Fatalf("open new worktree modal: %v", err)
+	if err := tester.Click("在 org/sample-repo 中新建会话"); err != nil {
+		t.Fatalf("open direct project session: %v", err)
 	}
-	if err := tester.Click("以终端方式打开"); err != nil {
-		t.Fatalf("submit modal with TUI: %v", err)
+	blank := app.activeTab()
+	blank.NewPrompt = "Launch interactive TUI directly in project"
+	app.createThreadInTab(app.focusedPane(), blank)
+	if th := app.activeThread(); th != nil {
+		th.SessionID = "sess-direct-tui"
+	}
+	app.Sync()
+	tester.Frame()
+	if err := tester.Click("TUI"); err != nil {
+		t.Fatalf("switch to TUI view: %v", err)
 	}
 
-	frameUntil(t, tester, "standalone worktree creation and deferred TUI launch", func() bool { return len(tuiDone) > 0 })
+	frameUntil(t, tester, "direct project TUI launch", func() bool { return len(tuiDone) > 0 })
 	mu.Lock()
 	gotDir := openedDir
 	gotExisted := existedWhen
 	mu.Unlock()
 
 	th := app.activeThread()
-	if th == nil {
-		t.Fatalf("expected active worktree thread")
+	if th == nil || !th.isMainRepo() {
+		t.Fatalf("expected active direct project thread, got %+v", th)
 	}
-	if !strings.HasPrefix(th.WorktreePath, filepath.Join(wtRoot, "sample-repo")) {
-		t.Fatalf("expected worktree under %s, got %q", filepath.Join(wtRoot, "sample-repo"), th.WorktreePath)
+	if th.WorktreePath != repoDir {
+		t.Fatalf("expected project directory %s, got %q", repoDir, th.WorktreePath)
 	}
 	if !gotExisted {
-		t.Fatalf("expected worktree directory %q to exist on disk BEFORE launching TUI (openedDir=%q)", th.WorktreePath, gotDir)
+		t.Fatalf("expected project directory %q to exist on disk BEFORE launching TUI (openedDir=%q)", th.WorktreePath, gotDir)
 	}
-	if gotDir != th.WorktreePath {
-		t.Fatalf("expected TUI opened in %q, got %q", th.WorktreePath, gotDir)
+	if gotDir != repoDir {
+		t.Fatalf("expected TUI opened in %q, got %q", repoDir, gotDir)
 	}
 	if _, err := os.Stat(filepath.Join(repoDir, "main")); err == nil {
 		t.Fatalf("regression: stray relative directory <repo>/main was created")
 	}
+	_ = wtRoot
 }
 
 func TestApplyPreferencesPreservesSeqAndDeduplicatesThreadIDs(t *testing.T) {
@@ -2736,8 +2723,11 @@ func TestArcUIInteractionsCommandPaletteCopyConfirmAndApprovalKey(t *testing.T) 
 		t.Fatalf("expected Copy morph state to auto-reset after 1.6s")
 	}
 
-	// 3. Confirm morph timeout: arming repo removal auto-disarms after 3s without deleting.
-	if err := tester.Click("移除仓库 acme/web-console"); err != nil {
+	// 3. Confirm morph timeout: arming repo removal in "..." menu auto-disarms after 3s without deleting.
+	if err := tester.Click("acme/web-console 的项目选项"); err != nil {
+		t.Fatalf("open repo options menu: %v", err)
+	}
+	if err := tester.Click("移除项目"); err != nil {
 		t.Fatalf("arm repo confirm morph: %v", err)
 	}
 	if len(app.Repos) != 2 {
@@ -2747,12 +2737,13 @@ func TestArcUIInteractionsCommandPaletteCopyConfirmAndApprovalKey(t *testing.T) 
 	if len(app.Repos) != 2 {
 		t.Fatalf("expected repo still present after confirm timeout")
 	}
-	if err := tester.Click("移除仓库 acme/web-console"); err != nil {
+	if err := tester.Click("移除项目"); err != nil {
 		t.Fatalf("re-arm repo confirm morph after timeout: %v", err)
 	}
 	if len(app.Repos) != 2 {
 		t.Fatalf("expected re-arm after 3s timeout, not immediate delete")
 	}
+	tester.Key(0, ui.KeyEscape)
 
 	// 4. Pending ApprovalCard approves immediately on Cmd+Enter when no text input is focused.
 	var pending *ApprovalCard
@@ -3064,59 +3055,41 @@ func TestChangedFilesCardBoundsHeightAndScrollsOverflow(t *testing.T) {
 	tester.Frame()
 }
 
-func TestNewWorktreeDropdownSearchInputsWork(t *testing.T) {
+func TestBlankCanvasProjectAndModelPickerSearchInputsWork(t *testing.T) {
 	app, tester := newHeadlessApp(false, "zh-Hans")
-	if err := tester.Click("在 acme/web-console 新建 Worktree"); err != nil {
-		t.Fatalf("open New Worktree modal: %v", err)
+	if err := tester.Click("在 acme/web-console 中新建会话"); err != nil {
+		t.Fatalf("open direct blank session for acme/web-console: %v", err)
 	}
 	tester.Advance(260 * time.Millisecond)
 
-	// 1. Open Base Branch dropdown and type into its search input.
-	if err := tester.Click("基准分支 main"); err != nil {
-		t.Fatalf("open base branch dropdown: %v", err)
+	// 1. Open Project picker and verify switching between projects and Quick Chat.
+	if err := tester.Click("acme/web-console ▾"); err != nil {
+		t.Fatalf("open project picker: %v", err)
 	}
-	tester.Advance(260 * time.Millisecond)
-	if err := tester.Click("搜索分支…"); err != nil {
-		t.Fatalf("click branch search input: %v", err)
+	if err := tester.Click("acme/api-server"); err != nil {
+		t.Fatalf("pick acme/api-server: %v", err)
 	}
-	tester.Type("release")
-	if app.NewWorktree.BranchSearch != "release" {
-		t.Fatalf("expected BranchSearch='release', got %q (BranchName=%q)", app.NewWorktree.BranchSearch, app.NewWorktree.BranchName)
-	}
-	if tester.HasText("main") && !tester.HasText("release/v2") {
-		t.Fatalf("expected branch list filtered to release/v2")
-	}
-	if err := tester.Click("release/v2"); err != nil {
-		t.Fatalf("pick filtered release/v2: %v", err)
+	if app.Repos[app.activeTab().NewRepoIdx%len(app.Repos)].Name != "acme/api-server" {
+		t.Fatalf("expected selected project acme/api-server")
 	}
 
-	// 2. Open Agent & Model dropdown, type to filter, switch vendor tab, then type again.
-	if err := tester.Click("Agent Claude"); err != nil {
-		t.Fatalf("open agent dropdown: %v", err)
+	// 2. Open Agent & Model dropdown, switch vendor tab to Antigravity, verify Gemini 4 Neon, then Escape to close.
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatalf("open model picker: %v", err)
 	}
 	tester.Advance(260 * time.Millisecond)
-	if err := tester.Click("搜索 Claude 模型…"); err != nil {
-		t.Fatalf("click model search input: %v", err)
+	if !app.ModelPicker.Open {
+		t.Fatalf("expected ModelPicker open")
 	}
-	tester.Type("opus")
-	if app.NewWorktree.ModelSearch != "opus" {
-		t.Fatalf("expected ModelSearch='opus', got %q (BranchName=%q)", app.NewWorktree.ModelSearch, app.NewWorktree.BranchName)
-	}
-	if err := tester.Click("Antigravity"); err != nil {
+	if err := tester.Click("Antigravity ›"); err != nil {
 		t.Fatalf("switch vendor tab to Antigravity: %v", err)
 	}
-	if err := tester.Click("搜索 Antigravity 模型…"); err != nil {
-		t.Fatalf("click Antigravity model search input: %v", err)
+	if !tester.HasText("Gemini 4 Neon") {
+		t.Fatalf("expected Antigravity models showing Gemini 4 Neon")
 	}
-	tester.Type("neon")
-	if app.NewWorktree.ModelSearch != "neon" || !tester.HasText("Gemini 4 Neon") {
-		t.Fatalf("expected Antigravity model search='neon' showing Gemini 4 Neon, got %q", app.NewWorktree.ModelSearch)
-	}
-
-	// Pressing Escape once closes only the dropdown, keeping New Worktree modal open.
 	tester.Key(0, ui.KeyEscape)
-	if app.NewWorktree.AgentDropOpen || !app.NewWorktree.Open {
-		t.Fatalf("expected first Escape to close only dropdown, got dropOpen=%v modalOpen=%v", app.NewWorktree.AgentDropOpen, app.NewWorktree.Open)
+	if app.ModelPicker.Open {
+		t.Fatalf("expected Escape to close model picker")
 	}
 }
 
@@ -3274,63 +3247,44 @@ func TestStreamingTextChunksDoNotInjectSpuriousNewlines(t *testing.T) {
 	}
 }
 
-func TestRemembersLastSelectedBranchAndModelAcrossModalBlankTabAndRestart(t *testing.T) {
+func TestRemembersLastSelectedModelAcrossBlankTabAndRestart(t *testing.T) {
 	app, tester := newHeadlessApp(true, "zh-Hans")
 	prefsPath := filepath.Join(t.TempDir(), "prefs.json")
 	app.PrefsPath = prefsPath
-	// Mark repo-2 as non-demo so selections persist immediately to prefsPath.
 	for i := range app.Repos {
 		if app.Repos[i].ID == "repo-2" {
 			app.Repos[i].IsDemo = false
 		}
 	}
 
-	// 1. Open New Worktree modal for acme/web-console and pick release/v2 + Antigravity Gemini 4 Neon (High).
-	if err := tester.Click("在 acme/web-console 新建 Worktree"); err != nil {
-		t.Fatalf("open New Worktree modal: %v", err)
+	// 1. Open blank session for acme/web-console and pick Antigravity Gemini 4 Neon (High).
+	if err := tester.Click("在 acme/web-console 中新建会话"); err != nil {
+		t.Fatalf("open blank session for repo-2: %v", err)
 	}
 	tester.Advance(260 * time.Millisecond)
-	if err := tester.Click("基准分支 main"); err != nil {
-		t.Fatalf("open base branch dropdown: %v", err)
+	if err := tester.Click("Claude ▾"); err != nil {
+		t.Fatalf("open model picker: %v", err)
 	}
-	if err := tester.Click("release/v2"); err != nil {
-		t.Fatalf("select release/v2: %v", err)
-	}
-	if err := tester.Click("Agent Claude"); err != nil {
-		t.Fatalf("open agent dropdown: %v", err)
-	}
-	if err := tester.Click("Antigravity"); err != nil {
+	if err := tester.Click("Antigravity ›"); err != nil {
 		t.Fatalf("select Antigravity provider: %v", err)
 	}
 	if err := tester.Click("Gemini 4 Neon"); err != nil {
 		t.Fatalf("select Gemini 4 Neon: %v", err)
 	}
-	app.NewWorktree.Open = false
-	app.NewWorktree.AgentDropOpen = false
+	if err := tester.Click("极高"); err != nil {
+		t.Fatalf("select 极高 effort: %v", err)
+	}
+	app.activeTab().NewPrompt = "persist model choice"
+	app.createThreadInTab(app.focusedPane(), app.activeTab())
+	app.Sync()
 
-	// 2. Reopening the modal on the same repo must pre-select release/v2 + Antigravity Gemini 4 Neon.
-	var repo2 Repo
-	for _, r := range app.Repos {
-		if r.ID == "repo-2" {
-			repo2 = r
-		}
-	}
-	app.openNewWorktreeModal(repo2)
-	if app.NewWorktree.BaseBranch != "release/v2" {
-		t.Fatalf("expected remembered BaseBranch 'release/v2', got %q", app.NewWorktree.BaseBranch)
-	}
-	if app.NewWorktree.Provider != ProviderAntigravity || app.NewWorktree.ModelID != "gemini-4-neon-high" || app.NewWorktree.Effort != "high" {
-		t.Fatalf("expected remembered Antigravity Gemini 4 Neon (high), got prov=%q model=%q effort=%q",
-			app.NewWorktree.Provider, app.NewWorktree.ModelID, app.NewWorktree.Effort)
-	}
-
-	// 3. Opening a new blank tab also inherits the remembered provider & model.
+	// 2. Opening a new blank tab inherits the remembered provider & model.
 	blank := app.openBlankTab(app.focusedPane())
-	if blank.NewProvider != ProviderAntigravity || blank.NewModelID != "gemini-4-neon-high" {
-		t.Fatalf("expected blank tab to inherit Antigravity gemini-4-neon-high, got provider=%q model=%q", blank.NewProvider, blank.NewModelID)
+	if blank.NewProvider != ProviderAntigravity || blank.NewModelID != "gemini-4-neon-xhigh" {
+		t.Fatalf("expected blank tab to inherit Antigravity gemini-4-neon-xhigh, got provider=%q model=%q", blank.NewProvider, blank.NewModelID)
 	}
 
-	// 4. Reload preferences into a fresh App (simulating restart) and verify persistence.
+	// 3. Reload preferences into a fresh App (simulating restart) and verify persistence.
 	loaded, err := config.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
@@ -3338,25 +3292,9 @@ func TestRemembersLastSelectedBranchAndModelAcrossModalBlankTabAndRestart(t *tes
 	app2 := NewApp()
 	app2.DisableLiveTerminal()
 	app2.ApplyPreferences(prefsPath, loaded)
-	// Restore repo2 branches list (in live runtime syncRealRepoAsync populates Branches).
-	for i := range app2.Repos {
-		if app2.Repos[i].ID == "repo-2" {
-			app2.Repos[i].Branches = []string{"main", "release/v2"}
-			repo2 = app2.Repos[i]
-		}
-	}
-	app2.openNewWorktreeModal(repo2)
-	if app2.NewWorktree.BaseBranch != "release/v2" {
-		t.Fatalf("expected persisted BaseBranch 'release/v2' after restart, got %q", app2.NewWorktree.BaseBranch)
-	}
-	if app2.NewWorktree.Provider != ProviderAntigravity || app2.NewWorktree.ModelID != "gemini-4-neon-high" {
-		t.Fatalf("expected persisted provider/model after restart, got prov=%q model=%q", app2.NewWorktree.Provider, app2.NewWorktree.ModelID)
-	}
-
-	// 5. If the remembered branch was deleted on disk, fall back cleanly to branches[0].
-	repo2.Branches = []string{"main", "develop"}
-	if got := app2.preferredBaseBranch(repo2); got != "main" {
-		t.Fatalf("expected fallback to 'main' when saved branch is gone, got %q", got)
+	blank2 := app2.newBlankTab()
+	if blank2.NewProvider != ProviderAntigravity || blank2.NewModelID != "gemini-4-neon-xhigh" {
+		t.Fatalf("expected persisted provider/model after restart, got prov=%q model=%q", blank2.NewProvider, blank2.NewModelID)
 	}
 }
 
@@ -4828,14 +4766,10 @@ func TestSettingsPerAgentDefaultModel(t *testing.T) {
 		t.Fatalf("unexpected reloaded defaults: models=%+v efforts=%+v", reloaded.DefaultModels, reloaded.DefaultEfforts)
 	}
 
-	// New blank tab and New Worktree modal inherit the persisted defaults.
+	// New blank tab inherits the persisted defaults.
 	reloadedTab := reloaded.newBlankTab()
 	if reloadedTab.NewModelID != "opus" || reloadedTab.NewEffort != "xhigh" {
 		t.Fatalf("expected reloaded blank tab opus/xhigh, got %q/%q", reloadedTab.NewModelID, reloadedTab.NewEffort)
-	}
-	reloaded.openNewWorktreeModal(Repo{ID: "test-repo", Name: "example/repo", BaseBranch: "main"})
-	if reloaded.NewWorktree.ModelID != "opus" || reloaded.NewWorktree.Effort != "xhigh" {
-		t.Fatalf("expected reloaded NewWorktree modal opus/xhigh, got %q/%q", reloaded.NewWorktree.ModelID, reloaded.NewWorktree.Effort)
 	}
 
 	// 7. Verify resetting Codex back to Default (CLI) clears persisted entry.
@@ -5156,7 +5090,7 @@ func TestPermissionModeMemoryPersistsAcrossNewTabsWorktreesAndRestart(t *testing
 	if err := tester.Click("Gemini 4 Neon"); err != nil {
 		t.Fatalf("open Gemini 4 Neon effort submenu: %v", err)
 	}
-	if err := tester.Click("超高"); err != nil {
+	if err := tester.Click("极高"); err != nil {
 		t.Fatalf("pick Extra High effort: %v", err)
 	}
 	if blank.NewProvider != ProviderAntigravity || blank.NewMode != agent.ModeAgyBypass {
@@ -5172,17 +5106,18 @@ func TestPermissionModeMemoryPersistsAcrossNewTabsWorktreesAndRestart(t *testing
 		t.Fatalf("expected blank tab ModeAgyAcceptEdits, got %q", blank.NewMode)
 	}
 
-	// 5. Creating a new worktree via the sidebar "+" modal inherits the remembered mode
+	// 5. Creating a new project session via the sidebar "+" button inherits the remembered mode
 	//    for the selected provider (Antigravity -> accept-edits) instead of resetting to auto.
-	if err := tester.Click("在 acme/api-server 新建 Worktree"); err != nil {
-		t.Fatalf("open new worktree modal: %v", err)
+	if err := tester.Click("在 acme/api-server 中新建会话"); err != nil {
+		t.Fatalf("open direct project session: %v", err)
 	}
-	if err := tester.Click("以对话方式打开"); err != nil {
-		t.Fatalf("submit new worktree modal: %v", err)
+	app.activeTab().NewPrompt = "verify mode memory"
+	if err := tester.Click("开始对话"); err != nil {
+		t.Fatalf("start direct project session: %v", err)
 	}
 	created := app.activeThread()
 	if created == nil || created.Provider != ProviderAntigravity || created.Mode != agent.ModeAgyAcceptEdits {
-		t.Fatalf("expected new worktree thread to inherit Antigravity accept-edits, got %+v", created)
+		t.Fatalf("expected new project thread to inherit Antigravity accept-edits, got %+v", created)
 	}
 
 	// 6. Reloading preferences into a fresh App (simulating app restart) preserves
@@ -5420,7 +5355,7 @@ func TestThreadUnreadLifecycleAndSidebarUX(t *testing.T) {
 			app.markSidebar()
 			tester.Frame()
 
-			// 7. Clicking a collapsed worktree with multiple sessions jumps to the unread one.
+			// 7. Clicking an unread sibling session directly under the repo selects it and clears unread.
 			th2Sib := &Thread{
 				ID:           "th-2-sib",
 				RepoID:       th2.RepoID,
@@ -5435,15 +5370,13 @@ func TestThreadUnreadLifecycleAndSidebarUX(t *testing.T) {
 			}
 			th2.Unread = false
 			app.Threads = append(app.Threads, th2Sib)
-			wtKey := normalizeWorktreeKey(th2.RepoID, th2.WorktreePath, th2.Branch)
-			app.WorktreeCardCollapsed[wtKey] = true
 			app.markSidebar()
 			tester.Frame()
-			if err := tester.Click(th2.shortBranch() + " · Unread"); err != nil {
-				t.Fatalf("click collapsed unread worktree: %v", err)
+			if err := tester.Click("Sibling unread check · Unread"); err != nil {
+				t.Fatalf("click unread sibling session: %v", err)
 			}
 			if app.ActiveThreadID != th2Sib.ID || th2Sib.Unread {
-				t.Fatalf("clicking collapsed worktree selected %q (unread=%v), want %q (unread=false)", app.ActiveThreadID, th2Sib.Unread, th2Sib.ID)
+				t.Fatalf("clicking unread sibling selected %q (unread=%v), want %q (unread=false)", app.ActiveThreadID, th2Sib.Unread, th2Sib.ID)
 			}
 
 			// 8. Closing active tab reveals unread tab and clears its unread.

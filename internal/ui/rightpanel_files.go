@@ -2,13 +2,13 @@ package mycodeui
 
 import (
 	"context"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"mycode/internal/components"
+	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/pluginhost"
 	"mycode/internal/process"
@@ -199,6 +199,7 @@ func (a *App) renderRightFilesPluginPrompt(pal components.Palette, tab *RightPan
 // OpenFileInPreviewPanel opens a file in a dedicated RightPanelPreview tab (reusing
 // an already-open preview tab for the same path).
 func (a *App) OpenFileInPreviewPanel(absPath, relPath string) *RightPanelTab {
+	a.syncRightPanelSessionScope()
 	absPath = strings.TrimSpace(absPath)
 	if absPath == "" {
 		return nil
@@ -329,10 +330,6 @@ func (a *App) renderRightTerminalPanel(pal components.Palette, tab *RightPanelTa
 		a.initRightTerminalTab(tab)
 	}
 	ts := tab.Term
-	inputSig := ts.ensureInputSig()
-	ui.Watch(inputSig.Get, func(v, _ string) {
-		ts.Input = v
-	})
 
 	ui.Column().Key("rp-term-"+tab.ID).Style(
 		s.Grow(1),
@@ -340,7 +337,7 @@ func (a *App) renderRightTerminalPanel(pal components.Palette, tab *RightPanelTa
 		s.MinHeight(0),
 		s.Background(pal.Surface),
 	).Children(func() {
-		// Compact subbar: working directory + new terminal button.
+		// Compact subbar: working directory + dock to bottom + external terminal + new terminal button.
 		ui.Row().Style(
 			s.Height(32),
 			s.Width(s.Fill),
@@ -363,85 +360,28 @@ func (a *App) renderRightTerminalPanel(pal components.Palette, tab *RightPanelTa
 					s.MinWidth(0),
 				)
 			})
-			components.IconButton(pal, a.t("rightPanel.newTerminal"), icons.plus, false).
-				Key("rp-term-new-" + tab.ID).
-				Tooltip(a.t("rightPanel.newTerminal")).
-				OnClick(func() {
-					a.OpenNewRightPanel(RightPanelTerminal)
-				})
-		})
-
-		if ts.Term != nil {
-			terminal.View(ts.Term).Key("rp-term-pty-"+tab.ID).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
-			return
-		}
-
-		st := ts.ensureScroll()
-		if len(ts.Logs) != ts.lastLines {
-			st.ScrollTo(0, math.MaxFloat32)
-			ts.lastLines = len(ts.Logs)
-		}
-
-		ui.ScrollView().Key("rp-term-scroll-"+tab.ID).TrackScroll(st).Style(
-			s.Grow(1),
-			s.Width(s.Fill),
-			s.MinHeight(0),
-			s.Padding(10, 12),
-			s.Background(pal.Background),
-		).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-				if len(ts.Logs) == 0 {
-					ui.Text(a.t("rightPanel.terminalReady")).Style(
-						s.Font(pal.EffectiveMonoFont()),
-						s.FontSize(11),
-						s.TextColor(pal.TextMuted),
-					)
-				}
-				for _, line := range ts.Logs {
-					col := pal.TextMuted
-					if strings.HasPrefix(line, "✓") {
-						col = pal.Success
-					} else if strings.HasPrefix(line, "✕") {
-						col = pal.Danger
-					} else if strings.HasPrefix(line, "$") {
-						col = pal.Text
-					}
-					ui.Text(line).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.TextColor(col)).Selectable()
-				}
+			ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				components.IconButton(pal, a.t("rightPanel.dockBottom"), icons.panelBottom, false).
+					Key("rp-term-dock-bottom-" + tab.ID).
+					Tooltip(a.t("rightPanel.dockBottom")).
+					OnClick(func() {
+						a.SetTerminalPosition(config.TerminalPositionBottom)
+					})
+				components.IconButton(pal, a.t("rightPanel.openExternalTerminal"), icons.external, false).
+					Key("rp-term-ext-" + tab.ID).
+					Tooltip(a.t("rightPanel.openExternalTerminal")).
+					OnClick(func() {
+						a.openInExternalTerminal(ts.WorkDir)
+					})
+				components.IconButton(pal, a.t("rightPanel.newTerminal"), icons.plus, false).
+					Key("rp-term-new-" + tab.ID).
+					Tooltip(a.t("rightPanel.newTerminal")).
+					OnClick(func() {
+						a.OpenNewRightPanel(RightPanelTerminal)
+					})
 			})
 		})
 
-		ui.Row().Style(
-			s.Padding(6, 12),
-			s.BorderWidth(1, 0, 0, 0),
-			s.BorderColor(pal.BorderSubtle),
-			s.Align(s.Center),
-			s.Gap(8),
-			s.NoShrink(true),
-		).Children(func() {
-			ui.Text("$").Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(12), s.TextColor(pal.TextMuted))
-			ui.TextInputBase(inputSig).
-				Placeholder(func() string {
-					_ = a.sig.locale.Get()
-					return a.t("chat.trayPlaceholder")
-				}).
-				OnSubmit(func() {
-					cmd := strings.TrimSpace(inputSig.Peek())
-					if cmd == "" {
-						return
-					}
-					a.runRightTerminalFallbackCommand(tab, cmd)
-					ts.Input = ""
-					inputSig.Set("")
-				}).
-				Key("rp-term-in-"+tab.ID).
-				Style(
-					s.PlaceholderColor(pal.TextMuted),
-					s.Font(pal.EffectiveMonoFont()),
-					s.FontSize(12),
-					s.TextColor(pal.Text),
-					s.Grow(1),
-				)
-		})
+		a.renderTerminalTabBody(pal, tab, "rp-term-")
 	})
 }

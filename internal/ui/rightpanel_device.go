@@ -64,8 +64,14 @@ func (a *App) enableOrInstallDeviceMirrorPlugin() {
 			return nil
 		}
 		_, err := mgr.InstallFromCatalog(ctx, deviceMirrorPluginID, pluginhost.InstallOptions{
-			Source:             "official",
-			GrantedPermissions: []plugin.Permission{plugin.PermUISlot, plugin.PermDeviceBridge},
+			Source: "official",
+			GrantedPermissions: []plugin.Permission{
+				plugin.PermUISlot,
+				plugin.PermDeviceBridge,
+				plugin.PermKVStorage,
+				plugin.PermComposerExt,
+				plugin.PermCommandPalette,
+			},
 			HasGrantedOverride: true,
 			Enable:             true,
 		})
@@ -289,7 +295,7 @@ func (a *App) renderRightDevicePanel(pal components.Palette, tab *RightPanelTab)
 	}
 	ds := tab.Device
 
-	ui.Column().Key("rp-device-" + tab.ID).Style(
+	ui.Column().Key("rp-device-"+tab.ID).Style(
 		s.Grow(1),
 		s.Width(s.Fill),
 		s.MinHeight(0),
@@ -327,7 +333,7 @@ func (a *App) renderRightDevicePanel(pal components.Palette, tab *RightPanelTab)
 			}
 		})
 
-		ui.ScrollView().Key("rp-dev-scroll-" + tab.ID).Style(
+		ui.ScrollView().Key("rp-dev-scroll-"+tab.ID).Style(
 			s.Grow(1),
 			s.Width(s.Fill),
 			s.MinHeight(0),
@@ -368,7 +374,7 @@ func (a *App) renderRightDevicePanel(pal components.Palette, tab *RightPanelTab)
 						if online {
 							dotCol = pal.Success
 						}
-						components.Card(pal).Key("rp-dev-card-" + d.ID).Style(s.Padding(10, 12), s.Gap(4)).Children(func() {
+						components.Card(pal).Key("rp-dev-card-"+d.ID).Style(s.Padding(10, 12), s.Gap(4)).Children(func() {
 							ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 								ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
 									ui.Box().Style(s.Width(7), s.Height(7), s.Radius(components.RadiusPill), s.Background(dotCol), s.NoShrink(true))

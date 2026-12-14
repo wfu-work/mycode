@@ -7,6 +7,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
+	"mycode/internal/config"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -29,87 +30,104 @@ type appSignals struct {
 	chatRev       *ui.Signal[int]
 	diffRev       *ui.Signal[int]
 	rightPanelRev *ui.Signal[int]
+	bottomTermRev *ui.Signal[int]
 	overlayRev    *ui.Signal[int]
 	settingsRev   *ui.Signal[int]
 	onboardingRev *ui.Signal[int]
+	shortcutsRev  *ui.Signal[int]
 
 	// Top-level screen & layout signals.
-	themeMode      *ui.Signal[int]
-	fontSize       *ui.Signal[int]
-	uiFont         *ui.Signal[string]
-	monoFont       *ui.Signal[string]
-	locale         *ui.Signal[string]
-	showOnboarding   *ui.Signal[bool]
-	showSettings     *ui.Signal[bool]
-	showPluginCenter *ui.Signal[bool]
-	sidebarHidden    *ui.Signal[bool]
+	themeMode          *ui.Signal[int]
+	fontSize           *ui.Signal[int]
+	uiFont             *ui.Signal[string]
+	monoFont           *ui.Signal[string]
+	locale             *ui.Signal[string]
+	showOnboarding     *ui.Signal[bool]
+	showSettings       *ui.Signal[bool]
+	showPluginCenter   *ui.Signal[bool]
+	sidebarHidden      *ui.Signal[bool]
 	showDiff           *ui.Signal[bool]
 	showPR             *ui.Signal[bool]
 	rightPanelVisible  *ui.Signal[bool]
 	rightPanelExpanded *ui.Signal[bool]
+	bottomTermVisible  *ui.Signal[bool]
 	sidebarWidth       *ui.Signal[float32]
-	diffChatPct    *ui.Signal[float32]
-	chatLayout     *ui.Signal[*paneLayout]
-	diffFileKey    *ui.Signal[string]
+	diffChatPct        *ui.Signal[float32]
+	bottomTermPct      *ui.Signal[float32]
+	chatLayout         *ui.Signal[*paneLayout]
+	diffFileKey        *ui.Signal[string]
 
 	// Sidebar & diff controls.
-	sidebarSearchOpen *ui.Signal[bool]
+	sidebarSearchOpen   *ui.Signal[bool]
 	projectSortOpen     *ui.Signal[bool]
 	projectFilterSearch *ui.Signal[string]
-	quotaPopoverOpen  *ui.Signal[bool]
-	searchQuery       *ui.Signal[string]
-	statusFilter      *ui.Signal[int]
-	diffLayout        *ui.Signal[int]
+	quotaPopoverOpen    *ui.Signal[bool]
+	searchQuery         *ui.Signal[string]
+	statusFilter        *ui.Signal[int]
+	diffLayout          *ui.Signal[int]
 
 	// Settings controls.
-	settingsSearch    *ui.Signal[string]
-	settingsSection   *ui.Signal[int]
-	externalEditor    *ui.Signal[int]
-	compactDensity    *ui.Signal[bool]
-	runSetupScript    *ui.Signal[bool]
-	tmuxPersist       *ui.Signal[bool]
-	notifyApproval    *ui.Signal[bool]
-	notifyComplete    *ui.Signal[bool]
-	disableAutoUpdate *ui.Signal[bool]
-	mobileSyncEnabled *ui.Signal[bool]
-	customSyncURL     *ui.Signal[string]
-	relayURL          *ui.Signal[string]
-	relaySecret       *ui.Signal[string]
-	relayPairCode     *ui.Signal[string]
-	workspaceName     *ui.Signal[string]
-	worktreeRoot      *ui.Signal[string]
-	defaultBaseBranch *ui.Signal[string]
-	hookPort          *ui.Signal[string]
+	settingsSearch           *ui.Signal[string]
+	settingsSection          *ui.Signal[int]
+	activePluginSettingsKey  *ui.Signal[string]
+	externalEditor           *ui.Signal[int]
+	settingsEditorPickerOpen *ui.Signal[bool]
+	customEditorCmd          *ui.Signal[string]
+	terminalShell            *ui.Signal[string]
+	terminalPosition         *ui.Signal[string]
+	proxyURL                 *ui.Signal[string]
+	noProxy                  *ui.Signal[string]
+	compactDensity           *ui.Signal[bool]
+	floatingCanvas           *ui.Signal[bool]
+	motionMode               *ui.Signal[int]
+	runSetupScript           *ui.Signal[bool]
+	tmuxPersist              *ui.Signal[bool]
+	notifyApproval           *ui.Signal[bool]
+	notifyComplete           *ui.Signal[bool]
+	notifyQuietStart         *ui.Signal[string]
+	notifyQuietEnd           *ui.Signal[string]
+	disableAutoUpdate        *ui.Signal[bool]
+	mobileSyncEnabled        *ui.Signal[bool]
+	customSyncURL            *ui.Signal[string]
+	relayURL                 *ui.Signal[string]
+	relaySecret              *ui.Signal[string]
+	relayPairCode            *ui.Signal[string]
+	workspaceName            *ui.Signal[string]
+	worktreeRoot             *ui.Signal[string]
+	defaultBaseBranch        *ui.Signal[string]
+	hookPort                 *ui.Signal[string]
 
 	// Modals, command palette, and floating pickers.
-	cmdPaletteOpen          *ui.Signal[bool]
-	cmdPaletteQuery         *ui.Signal[string]
-	cmdPaletteSelected      *ui.Signal[int]
-	renameOpen              *ui.Signal[bool]
-	renameDraft             *ui.Signal[string]
-	confirmDeleteOpen       *ui.Signal[bool]
-	commitOpen              *ui.Signal[bool]
-	commitMsg               *ui.Signal[string]
-	newWorktreeOpen         *ui.Signal[bool]
-	newWorktreeBranch       *ui.Signal[string]
-	newWorktreeBranchSearch *ui.Signal[string]
-	newWorktreeModelSearch  *ui.Signal[string]
-	createProjectOpen       *ui.Signal[bool]
-	createProjectName       *ui.Signal[string]
-	folderImportOpen        *ui.Signal[bool]
-	updateModalOpen         *ui.Signal[bool]
-	mobileQRModalOpen       *ui.Signal[bool]
+	cmdPaletteOpen        *ui.Signal[bool]
+	cmdPaletteQuery       *ui.Signal[string]
+	cmdPaletteSelected    *ui.Signal[int]
+	renameOpen            *ui.Signal[bool]
+	renameDraft           *ui.Signal[string]
+	inlineTitleActive     *ui.Signal[bool]
+	inlineTitleDraft      *ui.Signal[string]
+	confirmDeleteOpen     *ui.Signal[bool]
+	confirmQuitOpen       *ui.Signal[bool]
+	commitOpen            *ui.Signal[bool]
+	commitMsg             *ui.Signal[string]
+	createProjectOpen     *ui.Signal[bool]
+	createProjectName     *ui.Signal[string]
+	folderImportOpen      *ui.Signal[bool]
+	updateModalOpen       *ui.Signal[bool]
+	mobileQRModalOpen     *ui.Signal[bool]
+	usageModalOpen        *ui.Signal[bool]
 	tabMenuOpen           *ui.Signal[bool]
 	tabMenuSubmenu        *ui.Signal[bool]
+	topBarMenuOpen        *ui.Signal[bool]
+	topBarMenuSub         *ui.Signal[string]
 	rightPanelAddMenuOpen *ui.Signal[bool]
 	rightPanelTabMenuOpen *ui.Signal[bool]
 	taskOverviewOpen      *ui.Signal[bool]
 	modelPickerOpen       *ui.Signal[bool]
-	simplePickerOpen        *ui.Signal[bool]
-	langPickerOpen          *ui.Signal[bool]
-	fontPickerOpen          *ui.Signal[bool]
-	fontPickerSearch        *ui.Signal[string]
-	lightboxOpen            *ui.Signal[bool]
+	simplePickerOpen      *ui.Signal[bool]
+	langPickerOpen        *ui.Signal[bool]
+	fontPickerOpen        *ui.Signal[bool]
+	fontPickerSearch      *ui.Signal[string]
+	lightboxOpen          *ui.Signal[bool]
 }
 
 func (a *App) ensureSignals() {
@@ -127,9 +145,11 @@ func (a *App) ensureSignals() {
 	a.sig.chatRev = ui.NewSignal(0)
 	a.sig.diffRev = ui.NewSignal(0)
 	a.sig.rightPanelRev = ui.NewSignal(0)
+	a.sig.bottomTermRev = ui.NewSignal(0)
 	a.sig.overlayRev = ui.NewSignal(0)
 	a.sig.settingsRev = ui.NewSignal(0)
 	a.sig.onboardingRev = ui.NewSignal(0)
+	a.sig.shortcutsRev = ui.NewSignal(0)
 
 	a.sig.themeMode = ui.NewSignal(a.ThemeMode)
 	a.sig.fontSize = ui.NewSignal(a.EffectiveFontSize())
@@ -145,9 +165,11 @@ func (a *App) ensureSignals() {
 	a.sig.showPR = ui.NewSignal(a.prs.panel != nil)
 	a.sig.rightPanelVisible = ui.NewSignal(a.isRightPanelVisible())
 	a.sig.rightPanelExpanded = ui.NewSignal(a.isRightPanelExpanded())
+	a.sig.bottomTermVisible = ui.NewSignal(a.isBottomTerminalVisible())
 	a.SidebarWidth = clampSidebarWidth(a.SidebarWidth)
 	a.sig.sidebarWidth = ui.NewSignal(a.SidebarWidth)
 	a.sig.diffChatPct = ui.NewSignal(a.diffPctFromWidth())
+	a.sig.bottomTermPct = ui.NewSignal(defaultBottomTermSplitPct)
 	a.sig.chatLayout = ui.NewSignal(a.chatLayout)
 	a.sig.diffFileKey = ui.NewSignal(a.activeDiffFileKey())
 
@@ -161,12 +183,23 @@ func (a *App) ensureSignals() {
 
 	a.sig.settingsSearch = ui.NewSignal(a.SettingsSearch)
 	a.sig.settingsSection = ui.NewSignal(a.SettingsSection)
+	a.sig.activePluginSettingsKey = ui.NewSignal(a.pluginUI.activeSettingsKey)
 	a.sig.externalEditor = ui.NewSignal(a.ExternalEditor)
+	a.sig.settingsEditorPickerOpen = ui.NewSignal(false)
+	a.sig.customEditorCmd = ui.NewSignal(a.CustomEditorCmd)
+	a.sig.terminalShell = ui.NewSignal(a.TerminalShell)
+	a.sig.terminalPosition = ui.NewSignal(config.NormalizeTerminalPosition(a.TerminalPosition))
+	a.sig.proxyURL = ui.NewSignal(a.ProxyURL)
+	a.sig.noProxy = ui.NewSignal(a.NoProxy)
 	a.sig.compactDensity = ui.NewSignal(a.CompactDensity)
+	a.sig.floatingCanvas = ui.NewSignal(a.FloatingCanvas)
+	a.sig.motionMode = ui.NewSignal(config.NormalizeMotionMode(a.MotionMode))
 	a.sig.runSetupScript = ui.NewSignal(a.RunSetupScript)
 	a.sig.tmuxPersist = ui.NewSignal(a.TmuxPersist)
 	a.sig.notifyApproval = ui.NewSignal(a.NotifyApproval)
 	a.sig.notifyComplete = ui.NewSignal(a.NotifyComplete)
+	a.sig.notifyQuietStart = ui.NewSignal(a.NotifyQuietStart)
+	a.sig.notifyQuietEnd = ui.NewSignal(a.NotifyQuietEnd)
 	a.sig.disableAutoUpdate = ui.NewSignal(a.DisableAutoUpdate)
 	a.sig.mobileSyncEnabled = ui.NewSignal(a.MobileSyncEnabled)
 	a.sig.customSyncURL = ui.NewSignal(a.CustomSyncURL)
@@ -183,20 +216,22 @@ func (a *App) ensureSignals() {
 	a.sig.cmdPaletteSelected = ui.NewSignal(a.CommandPalette.Selected)
 	a.sig.renameOpen = ui.NewSignal(a.RenameTab.Open)
 	a.sig.renameDraft = ui.NewSignal(a.RenameTab.Draft)
+	a.sig.inlineTitleActive = ui.NewSignal(a.InlineTitleEdit.Active)
+	a.sig.inlineTitleDraft = ui.NewSignal(a.InlineTitleEdit.Draft)
 	a.sig.confirmDeleteOpen = ui.NewSignal(a.ConfirmDelete.Open)
+	a.sig.confirmQuitOpen = ui.NewSignal(a.confirmQuitOpen)
 	a.sig.commitOpen = ui.NewSignal(a.CommitModal.Open)
 	a.sig.commitMsg = ui.NewSignal(a.CommitModal.Message)
-	a.sig.newWorktreeOpen = ui.NewSignal(a.NewWorktree.Open)
-	a.sig.newWorktreeBranch = ui.NewSignal(a.NewWorktree.BranchName)
-	a.sig.newWorktreeBranchSearch = ui.NewSignal(a.NewWorktree.BranchSearch)
-	a.sig.newWorktreeModelSearch = ui.NewSignal(a.NewWorktree.ModelSearch)
 	a.sig.createProjectOpen = ui.NewSignal(a.CreateProject.Open)
 	a.sig.createProjectName = ui.NewSignal(a.CreateProject.Name)
 	a.sig.folderImportOpen = ui.NewSignal(a.FolderImport.Open)
 	a.sig.updateModalOpen = ui.NewSignal(a.Update.ModalOpen)
 	a.sig.mobileQRModalOpen = ui.NewSignal(a.MobileQRModalOpen)
+	a.sig.usageModalOpen = ui.NewSignal(a.UsageModal.Open)
 	a.sig.tabMenuOpen = ui.NewSignal(a.TabMenu.Open)
 	a.sig.tabMenuSubmenu = ui.NewSignal(a.TabMenu.ShowSplitSubmenu)
+	a.sig.topBarMenuOpen = ui.NewSignal(a.TopBarMenu.Open)
+	a.sig.topBarMenuSub = ui.NewSignal(a.TopBarMenu.Submenu)
 	a.sig.rightPanelAddMenuOpen = ui.NewSignal(a.RightPanel.AddMenuOpen)
 	a.sig.rightPanelTabMenuOpen = ui.NewSignal(a.RightPanel.TabMenuOpen)
 	a.sig.taskOverviewOpen = ui.NewSignal(a.TaskOverview.Open)
@@ -260,6 +295,7 @@ func (a *App) clearPreviewFile() {
 }
 
 func (a *App) toggleDiffPanel() {
+	a.syncRightPanelSessionScope()
 	if a.prs.panel != nil {
 		a.closePRPanel()
 		a.openRightPanelDiff()
@@ -539,6 +575,7 @@ func (a *App) syncScalarSignals() {
 	setIfDiff(a.sig.showDiff, a.shouldShowDiffPanel())
 	setIfDiff(a.sig.rightPanelVisible, a.isRightPanelVisible())
 	setIfDiff(a.sig.rightPanelExpanded, a.isRightPanelExpanded())
+	setIfDiff(a.sig.bottomTermVisible, a.isBottomTerminalVisible())
 	a.SidebarWidth = clampSidebarWidth(a.SidebarWidth)
 	setIfDiff(a.sig.sidebarWidth, a.SidebarWidth)
 	setIfDiff(a.sig.diffChatPct, a.diffPctFromWidth())
@@ -552,12 +589,22 @@ func (a *App) syncScalarSignals() {
 
 	setIfDiff(a.sig.settingsSearch, a.SettingsSearch)
 	setIfDiff(a.sig.settingsSection, a.SettingsSection)
+	setIfDiff(a.sig.activePluginSettingsKey, a.pluginUI.activeSettingsKey)
 	setIfDiff(a.sig.externalEditor, a.ExternalEditor)
+	setIfDiff(a.sig.customEditorCmd, a.CustomEditorCmd)
+	setIfDiff(a.sig.terminalShell, a.TerminalShell)
+	setIfDiff(a.sig.terminalPosition, config.NormalizeTerminalPosition(a.TerminalPosition))
+	setIfDiff(a.sig.proxyURL, a.ProxyURL)
+	setIfDiff(a.sig.noProxy, a.NoProxy)
 	setIfDiff(a.sig.compactDensity, a.CompactDensity)
+	setIfDiff(a.sig.floatingCanvas, a.FloatingCanvas)
+	setIfDiff(a.sig.motionMode, config.NormalizeMotionMode(a.MotionMode))
 	setIfDiff(a.sig.runSetupScript, a.RunSetupScript)
 	setIfDiff(a.sig.tmuxPersist, a.TmuxPersist)
 	setIfDiff(a.sig.notifyApproval, a.NotifyApproval)
 	setIfDiff(a.sig.notifyComplete, a.NotifyComplete)
+	setIfDiff(a.sig.notifyQuietStart, a.NotifyQuietStart)
+	setIfDiff(a.sig.notifyQuietEnd, a.NotifyQuietEnd)
 	setIfDiff(a.sig.disableAutoUpdate, a.DisableAutoUpdate)
 	setIfDiff(a.sig.mobileSyncEnabled, a.MobileSyncEnabled)
 	setIfDiff(a.sig.customSyncURL, a.CustomSyncURL)
@@ -574,20 +621,22 @@ func (a *App) syncScalarSignals() {
 	setIfDiff(a.sig.cmdPaletteSelected, a.CommandPalette.Selected)
 	setIfDiff(a.sig.renameOpen, a.RenameTab.Open)
 	setIfDiff(a.sig.renameDraft, a.RenameTab.Draft)
+	setIfDiff(a.sig.inlineTitleActive, a.InlineTitleEdit.Active)
+	setIfDiff(a.sig.inlineTitleDraft, a.InlineTitleEdit.Draft)
 	setIfDiff(a.sig.confirmDeleteOpen, a.ConfirmDelete.Open)
+	setIfDiff(a.sig.confirmQuitOpen, a.confirmQuitOpen)
 	setIfDiff(a.sig.commitOpen, a.CommitModal.Open)
 	setIfDiff(a.sig.commitMsg, a.CommitModal.Message)
-	setIfDiff(a.sig.newWorktreeOpen, a.NewWorktree.Open)
-	setIfDiff(a.sig.newWorktreeBranch, a.NewWorktree.BranchName)
-	setIfDiff(a.sig.newWorktreeBranchSearch, a.NewWorktree.BranchSearch)
-	setIfDiff(a.sig.newWorktreeModelSearch, a.NewWorktree.ModelSearch)
 	setIfDiff(a.sig.createProjectOpen, a.CreateProject.Open)
 	setIfDiff(a.sig.createProjectName, a.CreateProject.Name)
 	setIfDiff(a.sig.folderImportOpen, a.FolderImport.Open)
 	setIfDiff(a.sig.updateModalOpen, a.Update.ModalOpen)
 	setIfDiff(a.sig.mobileQRModalOpen, a.MobileQRModalOpen)
+	setIfDiff(a.sig.usageModalOpen, a.UsageModal.Open)
 	setIfDiff(a.sig.tabMenuOpen, a.TabMenu.Open)
 	setIfDiff(a.sig.tabMenuSubmenu, a.TabMenu.ShowSplitSubmenu)
+	setIfDiff(a.sig.topBarMenuOpen, a.TopBarMenu.Open)
+	setIfDiff(a.sig.topBarMenuSub, a.TopBarMenu.Submenu)
 	setIfDiff(a.sig.rightPanelAddMenuOpen, a.RightPanel.AddMenuOpen)
 	setIfDiff(a.sig.rightPanelTabMenuOpen, a.RightPanel.TabMenuOpen)
 	setIfDiff(a.sig.taskOverviewOpen, a.TaskOverview.Open)
@@ -610,6 +659,8 @@ func (a *App) syncScalarSignals() {
 			msg.syncSignals()
 		}
 	}
+	a.syncSleepInhibitor()
+	a.syncDockBadge()
 
 	if a.pendingToast != "" && a.uiCtx != nil {
 		msg := a.pendingToast
@@ -626,6 +677,7 @@ func (a *App) canSyncSignals() bool {
 }
 
 func (a *App) Sync() {
+	a.syncRightPanelSessionScope()
 	if !a.canSyncSignals() {
 		return
 	}
@@ -687,6 +739,7 @@ func (a *App) markPanes() {
 }
 
 func (a *App) markTabs() {
+	a.syncRightPanelSessionScope()
 	if !a.canSyncSignals() {
 		return
 	}
@@ -736,6 +789,13 @@ func (a *App) markOnboarding() {
 	bumpSig(a.sig.onboardingRev)
 }
 
+func (a *App) markShortcuts() {
+	if !a.canSyncSignals() {
+		return
+	}
+	bumpSig(a.sig.shortcutsRev)
+}
+
 // applyWindowTheme configures MyGo's light/dark theme for the current ThemeMode.
 func (a *App) applyWindowTheme(c *ui.Context, mode int) {
 	if c == nil {
@@ -759,6 +819,21 @@ func (a *App) applyWindowTheme(c *ui.Context, mode int) {
 	}
 }
 
+// applyMotionPolicy configures MyGo's native motion policy for MotionMode.
+func (a *App) applyMotionPolicy(c *ui.Context, mode int) {
+	if c == nil {
+		return
+	}
+	switch config.NormalizeMotionMode(mode) {
+	case config.MotionModeFull:
+		c.SetMotion(ui.MotionFull)
+	case config.MotionModeReduced:
+		c.SetMotion(ui.MotionReduced)
+	default:
+		c.SetMotion(ui.MotionSystem)
+	}
+}
+
 // bindFieldEffects registers one-time effects that keep plain struct fields
 // synchronized when interactive MyGo 1.0 widgets update their bound signals
 // (e.g., dragging a Split, typing in a TextInput, or pressing Escape on DialogBase).
@@ -776,6 +851,11 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 		size := a.sig.fontSize.Get()
 		c.SetZoom(float32(size) / components.BaseFontSize)
 	})
+	ui.Effect(func() {
+		mode := config.NormalizeMotionMode(a.sig.motionMode.Get())
+		a.MotionMode = mode
+		a.applyMotionPolicy(c, mode)
+	})
 	ui.Effect(func() { a.SidebarWidth = a.sig.sidebarWidth.Get() })
 	ui.Effect(func() { a.DiffWidth = (100 - a.sig.diffChatPct.Get()) * 11.5 })
 	ui.Effect(func() { a.SidebarSearchOpen = a.sig.sidebarSearchOpen.Get() })
@@ -784,12 +864,20 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 	ui.Effect(func() { a.DiffLayout = a.sig.diffLayout.Get() })
 	ui.Effect(func() { a.SettingsSearch = a.sig.settingsSearch.Get() })
 	ui.Effect(func() { a.SettingsSection = a.sig.settingsSection.Get() })
+	ui.Effect(func() { a.pluginUI.activeSettingsKey = a.sig.activePluginSettingsKey.Get() })
 	ui.Effect(func() { a.ExternalEditor = a.sig.externalEditor.Get() })
+	ui.Effect(func() { a.CustomEditorCmd = a.sig.customEditorCmd.Get() })
+	ui.Effect(func() { a.TerminalShell = a.sig.terminalShell.Get() })
+	ui.Effect(func() { a.ProxyURL = a.sig.proxyURL.Get() })
+	ui.Effect(func() { a.NoProxy = a.sig.noProxy.Get() })
 	ui.Effect(func() { a.CompactDensity = a.sig.compactDensity.Get() })
+	ui.Effect(func() { a.FloatingCanvas = a.sig.floatingCanvas.Get() })
 	ui.Effect(func() { a.RunSetupScript = a.sig.runSetupScript.Get() })
 	ui.Effect(func() { a.TmuxPersist = a.sig.tmuxPersist.Get() })
 	ui.Effect(func() { a.NotifyApproval = a.sig.notifyApproval.Get() })
 	ui.Effect(func() { a.NotifyComplete = a.sig.notifyComplete.Get() })
+	ui.Effect(func() { a.NotifyQuietStart = a.sig.notifyQuietStart.Get() })
+	ui.Effect(func() { a.NotifyQuietEnd = a.sig.notifyQuietEnd.Get() })
 	ui.Effect(func() { a.DisableAutoUpdate = a.sig.disableAutoUpdate.Get() })
 	ui.Effect(func() { a.MobileSyncEnabled = a.sig.mobileSyncEnabled.Get() })
 	ui.Effect(func() { a.CustomSyncURL = a.sig.customSyncURL.Get() })
@@ -806,13 +894,11 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 	ui.Effect(func() { a.CommandPalette.Selected = a.sig.cmdPaletteSelected.Get() })
 	ui.Effect(func() { a.RenameTab.Open = a.sig.renameOpen.Get() })
 	ui.Effect(func() { a.RenameTab.Draft = a.sig.renameDraft.Get() })
+	ui.Effect(func() { a.InlineTitleEdit.Draft = a.sig.inlineTitleDraft.Get() })
 	ui.Effect(func() { a.ConfirmDelete.Open = a.sig.confirmDeleteOpen.Get() })
+	ui.Effect(func() { a.confirmQuitOpen = a.sig.confirmQuitOpen.Get() })
 	ui.Effect(func() { a.CommitModal.Open = a.sig.commitOpen.Get() })
 	ui.Effect(func() { a.CommitModal.Message = a.sig.commitMsg.Get() })
-	ui.Effect(func() { a.NewWorktree.Open = a.sig.newWorktreeOpen.Get() })
-	ui.Effect(func() { a.NewWorktree.BranchName = a.sig.newWorktreeBranch.Get() })
-	ui.Effect(func() { a.NewWorktree.BranchSearch = a.sig.newWorktreeBranchSearch.Get() })
-	ui.Effect(func() { a.NewWorktree.ModelSearch = a.sig.newWorktreeModelSearch.Get() })
 	ui.Effect(func() { a.CreateProject.Open = a.sig.createProjectOpen.Get() })
 	ui.Effect(func() { a.CreateProject.Name = a.sig.createProjectName.Get() })
 	ui.Effect(func() { a.FolderImport.Open = a.sig.folderImportOpen.Get() })

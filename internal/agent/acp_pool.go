@@ -461,10 +461,6 @@ func startACPWithPool(
 	if strings.TrimSpace(cfg.ProviderName) == "" {
 		cfg.ProviderName = "Agent"
 	}
-	formatTool := cfg.FormatToolCall
-	if formatTool == nil {
-		formatTool = formatToolCall
-	}
 
 	cmd, err := newCLIProcess(req, binPath, cfg.Args, cfg.ExtraEnv)
 	if err != nil {
@@ -499,17 +495,9 @@ func startACPWithPool(
 	var steeringSession atomic.Pointer[string]
 	var steeringMu sync.Mutex
 	var (
-		permMu          sync.Mutex
-		permSeq         int
-		pendingPerms    = map[string]*acpPendingPerm{}
-		suppressUpdates atomic.Bool
-		titles          sessionTitles
-		goals           acpGoals
-		emittedThought  atomic.Bool
-		done            = make(chan struct{})
-		faultCh         = make(chan error, 1)
+		done    = make(chan struct{})
+		faultCh = make(chan error, 1)
 	)
-	mimoDrain := newMiMoCodeDrain(req.Provider)
 
 	var cancelOnce sync.Once
 	cancelAll := func() {
@@ -526,21 +514,35 @@ func startACPWithPool(
 		})
 	}
 
-	resolveApproval := func(approvalID string, decision ApprovalDecision) bool {
-		permMu.Lock()
-		defer permMu.Unlock()
-		p, ok := pendingPerms[approvalID]
-		if !ok || runCtx.Err() != nil {
-			return false
-		}
-		id := selectACPOptionID(p.options, decision)
-		if id == "" && decision != ApprovalDeny {
-			return false
-		}
-		delete(pendingPerms, approvalID)
-		p.ch <- id
-		return true
-	}
+	proc := newACPTurnProcessor(runCtx, req, cfg, &worker.commands, onEvent, worker.writeJSON, acpTurnHooks{
+		expectedSessionID: func(replaying bool) string {
+			if !supportsACPCLISessions(req.Provider) {
+				return ""
+			}
+			if active := worker.session.Load(); active != nil && !replaying {
+				return active.SessionID
+			}
+			return req.SessionID
+		},
+		onConfigUpdate: func(sessionID string, upd acpUpdate) {
+			if supportsACPCLISessions(req.Provider) || req.Provider == ProviderHermes {
+				if snapshot := worker.updateSessionConfig(sessionID, upd); snapshot != nil {
+					if onEvent != nil {
+						onEvent(snapshot.configEvent(req.Provider))
+					}
+				}
+			}
+		},
+		onKiroCommands: func(raw json.RawMessage) {
+			if req.Provider == ProviderKiro {
+				worker.commands.kiroAvailable(raw, func(ev Event) {
+					if onEvent != nil {
+						onEvent(ev)
+					}
+				})
+			}
+		},
+	})
 
 	stopWatch := context.AfterFunc(runCtx, cancelAll)
 
@@ -550,210 +552,14 @@ func startACPWithPool(
 		defer stopWatch()
 		defer stopSteering()
 
-		var (
-			toolsMu       sync.Mutex
-			tools         = map[string]*acpToolTracker{}
-			usageMu       sync.Mutex
-			lastCostUSD   float64
-			emittedImages = map[string]bool{}
-		)
-
-		emit := func(ev Event) {
-			if onEvent != nil {
-				onEvent(ev)
-			}
-		}
-		emitImages := func(paths []string) {
-			for _, p := range paths {
-				if p == "" || emittedImages[p] {
-					continue
-				}
-				emittedImages[p] = true
-				emit(Event{Kind: EventText, Text: markdownImageBlock(p)})
-			}
-		}
-
-		handleUpdate := func(msg acpMessage) {
-			if msg.Method == "_kiro.dev/commands/available" {
-				if req.Provider == ProviderKiro {
-					worker.commands.kiroAvailable(msg.Params, emit)
-				}
-				return
-			}
-			raw := msg.Params
-			var env acpUpdateEnvelope
-			if err := json.Unmarshal(raw, &env); err != nil || len(env.Update) == 0 {
-				return
-			}
-			var upd acpUpdate
-			if err := json.Unmarshal(env.Update, &upd); err != nil {
-				return
-			}
-			goals.update(req.Provider, env, upd.SessionUpdate, emit)
-			// Resume can replay both old chat messages and the only available
-			// title. Current commands may also arrive only during session/load.
-			replaying := suppressUpdates.Load()
-			if replaying && upd.SessionUpdate != "session_info_update" &&
-				upd.SessionUpdate != "available_commands_update" {
-				return
-			}
-			if supportsACPCLISessions(req.Provider) {
-				sid := req.SessionID
-				if active := worker.session.Load(); active != nil && !replaying {
-					sid = active.SessionID
-				}
-				if sid != "" && env.SessionID != sid {
-					return
-				}
-			}
-			if mimoDrain != nil {
-				defer mimoDrain.received()
-			}
-
-			switch upd.SessionUpdate {
-			case "current_mode_update", "config_option_update":
-				if supportsACPCLISessions(req.Provider) || req.Provider == ProviderHermes {
-					if snapshot := worker.updateSessionConfig(env.SessionID, upd); snapshot != nil {
-						emit(snapshot.configEvent(req.Provider))
-					}
-				}
-			case "agent_thought_chunk":
-				if txt := extractACPTextContent(upd.Content, upd.Text); txt != "" {
-					emittedThought.Store(true)
-					emit(Event{Kind: EventThinking, Text: txt})
-				}
-			case "agent_message_chunk":
-				if txt := extractACPTextContent(upd.Content, upd.Text); txt != "" {
-					emit(Event{Kind: EventText, Text: txt})
-				}
-				emitImages(extractContentImages(upd.Content))
-			case "plan":
-				if len(upd.Entries) > 0 {
-					steps := make([]PlanStep, 0, len(upd.Entries))
-					for _, e := range upd.Entries {
-						title := strings.TrimSpace(firstNonEmpty(e.Content, e.Title))
-						if title == "" {
-							continue
-						}
-						steps = append(steps, PlanStep{
-							Title:  title,
-							Status: normalizePlanStatus(e.Status),
-						})
-					}
-					if len(steps) > 0 {
-						emit(Event{Kind: EventPlan, PlanSteps: steps})
-					}
-				}
-			case "available_commands_update":
-				worker.commands.update(env.SessionID, acpCommandList{commands: upd.AvailableCommands}, emit)
-			case "session_info_update":
-				titles.update(env.SessionID, firstNonEmpty(upd.Title, upd.Name), emit)
-
-			case "checkpoint":
-				emit(Event{Kind: EventStatus, Text: "Checkpoint saved"})
-			case "compact_boundary", "compaction":
-				emit(Event{Kind: EventStatus, Text: "Context compacted"})
-			case "usage_update":
-				var costUSD float64
-				if upd.Cost != nil && upd.Cost.Amount > 0 && (upd.Cost.Currency == "" || strings.EqualFold(upd.Cost.Currency, "USD")) {
-					costUSD = upd.Cost.Amount
-					usageMu.Lock()
-					lastCostUSD = costUSD
-					usageMu.Unlock()
-				}
-				total := upd.TotalTokens
-				if total == 0 {
-					total = upd.InputTokens + upd.OutputTokens
-				}
-				if total == 0 {
-					total = upd.Used
-				}
-				if total > 0 || costUSD > 0 || upd.Size > 0 {
-					emit(Event{
-						Kind: EventUsage,
-						Usage: &UsageStats{
-							InputTokens:    upd.InputTokens,
-							OutputTokens:   upd.OutputTokens,
-							CachedTokens:   upd.CachedReadTokens,
-							ThinkingTokens: upd.ThoughtTokens,
-							TotalTokens:    total,
-							ContextUsed:    upd.Used,
-							ContextWindow:  upd.Size,
-							CostUSD:        costUSD,
-						},
-					})
-				}
-			case "tool_call", "tool_call_update":
-				processACPToolUpdate(&toolsMu, tools, upd, formatTool, emit, emitImages)
-			}
-		}
-
-		questions := acpQuestions{ctx: runCtx, emit: emit, write: worker.writeJSON}
-		handlePerm := func(rawID json.RawMessage, rawParams json.RawMessage) {
-			var p acpPermissionParams
-			if err := json.Unmarshal(rawParams, &p); err != nil {
-				_ = worker.writeJSON(map[string]any{
-					"jsonrpc": "2.0",
-					"id":      rawID,
-					"result":  map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
-				})
-				return
-			}
-			if questions.permission(req.Provider, rawID, p) {
-				return
-			}
-			permMu.Lock()
-			permSeq++
-			apID := fmt.Sprintf("acp-ap-%d", permSeq)
-			ch := make(chan string, 1)
-			pendingPerms[apID] = &acpPendingPerm{options: p.Options, ch: ch}
-			permMu.Unlock()
-
-			emit(buildACPApprovalEvent(apID, cfg.ProviderName, p, req.WorktreePath))
-
-			go func(idCopy json.RawMessage) {
-				select {
-				case optID := <-ch:
-					if optID != "" {
-						_ = worker.writeJSON(map[string]any{
-							"jsonrpc": "2.0",
-							"id":      idCopy,
-							"result": map[string]any{
-								"outcome": map[string]any{
-									"outcome":  "selected",
-									"optionId": optID,
-								},
-							},
-						})
-					} else {
-						_ = worker.writeJSON(map[string]any{
-							"jsonrpc": "2.0",
-							"id":      idCopy,
-							"result":  map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
-						})
-					}
-				case <-runCtx.Done():
-					permMu.Lock()
-					delete(pendingPerms, apID)
-					permMu.Unlock()
-				}
-			}(append(json.RawMessage(nil), rawID...))
-		}
-
-		worker.sink.reset(handleUpdate, func(msg acpMessage) bool {
-			if msg.Method == "session/request_permission" {
-				handlePerm(msg.ID, msg.Params)
-				return true
-			}
-			return questions.handle(req.Provider, msg)
-		}, func(line string) {
-			emit(Event{Kind: EventLog, Text: line})
+		worker.sink.reset(proc.handleUpdate, proc.handleReverseRequest, func(line string) {
+			proc.emit(Event{Kind: EventLog, Text: line})
 		}, func(err error) {
 			select {
 			case faultCh <- err:
 			default:
 			}
-			emit(Event{Kind: EventError, Err: err.Error(), Outcome: TurnInterrupted})
+			proc.emit(Event{Kind: EventError, Err: err.Error(), Outcome: TurnInterrupted})
 		})
 
 		doneEvent := Event{Kind: EventDone}
@@ -767,9 +573,9 @@ func startACPWithPool(
 					return err
 				}
 				worker.canSteer = req.Provider == ProviderOhMyPi && init.Meta.Steering.Supported
-				emit(Event{Kind: EventLog, Text: cfg.Label + " session initialized"})
+				proc.emit(Event{Kind: EventLog, Text: cfg.Label + " session initialized"})
 			} else {
-				emit(Event{Kind: EventLog, Text: cfg.Label + " reused warm session"})
+				proc.emit(Event{Kind: EventLog, Text: cfg.Label + " reused warm session"})
 			}
 
 			cwd := req.WorktreePath
@@ -785,7 +591,7 @@ func startACPWithPool(
 			session := worker.session.Load()
 			if session == nil || (wantSID != "" && wantSID != session.SessionID) {
 				worker.commands.reset()
-				session, err := startACPSession(initCtx, worker.callRPC, cfg.Label, cwd, cfg.SendAddDirs, req, &suppressUpdates)
+				session, err := startACPSession(initCtx, worker.callRPC, cfg.Label, cwd, cfg.SendAddDirs, req, &proc.suppressUpdates)
 				if err != nil {
 					return err
 				}
@@ -813,15 +619,15 @@ func startACPWithPool(
 			// A live notification received during setup may be newer than the setup snapshot.
 			worker.session.CompareAndSwap(session, &configured)
 			worker.lastMode = targetMode
-			emit(Event{Kind: EventSession, SessionID: sid})
-			titles.bind(sid, "", emit)
-			goals.bind(sid, emit)
-			worker.commands.bind(sid, modes, emit)
-			if !worker.commands.prepareGoal(initCtx, &req, emit) {
+			proc.emit(Event{Kind: EventSession, SessionID: sid})
+			proc.titles.bind(sid, "", proc.emit)
+			proc.goals.bind(sid, proc.emit)
+			worker.commands.bind(sid, modes, proc.emit)
+			if !worker.commands.prepareGoal(initCtx, &req, proc.emit) {
 				return runCtx.Err()
 			}
 			if supportsACPCLISessions(req.Provider) || req.Provider == ProviderHermes {
-				emit(worker.session.Load().configEvent(req.Provider))
+				proc.emit(worker.session.Load().configEvent(req.Provider))
 			}
 
 			var preTurnState any
@@ -832,15 +638,15 @@ func startACPWithPool(
 			if req.Provider == ProviderKiro {
 				name, args := SplitSlashCommand(req.Prompt)
 				if worker.commands.kiroCommand(name) {
-					if err := worker.executeKiroCommand(runCtx, sid, name, args, emit); err != nil {
+					if err := worker.executeKiroCommand(runCtx, sid, name, args, proc.emit); err != nil {
 						return err
 					}
-					emit(Event{Kind: EventTurnCompleted})
+					proc.emit(Event{Kind: EventTurnCompleted})
 					return nil
 				}
 			}
 			if req.Provider == ProviderCline && targetMode != "" && req.Prompt == "" {
-				emit(Event{Kind: EventTurnCompleted})
+				proc.emit(Event{Kind: EventTurnCompleted})
 				return nil
 			}
 			promptBlocks := acpPromptBlocks(req)
@@ -866,66 +672,7 @@ func startACPWithPool(
 				return fmt.Errorf("%s", promptResp.Error.Message)
 			}
 
-			var pr acpPromptResult
-			if err := json.Unmarshal(promptResp.Result, &pr); err != nil {
-				return fmt.Errorf("decode ACP prompt result: %w", err)
-			}
-			switch pr.StopReason {
-			case "end_turn", "":
-				if err := mimoDrain.wait(runCtx, worker.stdoutEOF); err != nil {
-					return err
-				}
-			case "cancelled":
-				doneEvent.Outcome = TurnCancelled
-			default:
-				doneEvent.Outcome = TurnInterrupted
-				doneEvent.Text = pr.StopReason
-			}
-			if pr.Usage != nil {
-				if pr.Usage.ThoughtTokens > 0 && !emittedThought.Load() {
-					var fallback []string
-					if cfg.FallbackThinking != nil {
-						fallback = cfg.FallbackThinking(sid, preTurnState)
-					}
-					if len(fallback) > 0 {
-						for _, th := range fallback {
-							emit(Event{Kind: EventThinking, Text: th})
-						}
-					} else {
-						emit(Event{
-							Kind: EventThinking,
-							Text: fmt.Sprintf("Reasoning completed (%d thinking tokens)", pr.Usage.ThoughtTokens),
-						})
-					}
-				}
-				totalTokens := pr.Usage.TotalTokens
-				if totalTokens == 0 {
-					totalTokens = pr.Usage.InputTokens + pr.Usage.OutputTokens
-				}
-				usageMu.Lock()
-				costUSD := lastCostUSD
-				usageMu.Unlock()
-				if totalTokens > 0 || costUSD > 0 {
-					emit(Event{
-						Kind: EventUsage,
-						Usage: &UsageStats{
-							InputTokens:    pr.Usage.InputTokens,
-							OutputTokens:   pr.Usage.OutputTokens,
-							CachedTokens:   pr.Usage.CachedReadTokens,
-							ThinkingTokens: pr.Usage.ThoughtTokens,
-							TotalTokens:    totalTokens,
-							CostUSD:        costUSD,
-						},
-					})
-					if totalTokens > 0 {
-						emit(Event{Kind: EventLog, Text: fmt.Sprintf("✓ %d tokens", totalTokens)})
-					}
-				}
-			}
-			if doneEvent.Outcome == "" {
-				emit(Event{Kind: EventTurnCompleted})
-			}
-			return nil
+			return proc.finalizePromptResult(promptResp.Result, sid, preTurnState, worker.stdoutEOF, &doneEvent)
 		}()
 
 		worker.sink.clear()
@@ -950,15 +697,15 @@ func startACPWithPool(
 			if summary := worker.sink.stderrSummary(); summary != "" && strings.Contains(msg, "exited before replying") {
 				msg = summary
 			}
-			emit(Event{Kind: EventError, Err: msg})
+			proc.emit(Event{Kind: EventError, Err: msg})
 		}
 		if runCtx.Err() != nil {
 			doneEvent.Outcome = TurnCancelled
 		}
-		emit(doneEvent)
+		proc.emit(doneEvent)
 	}()
 
-	return NewInteractiveRunHandle(cancelAll, done, resolveApproval).
+	return NewInteractiveRunHandle(cancelAll, done, proc.resolveApproval).
 		WithSteer(func(prompt string, images []string) bool {
 			steeringMu.Lock()
 			defer steeringMu.Unlock()
@@ -968,178 +715,4 @@ func startACPWithPool(
 		WithSteerCheck(func() bool {
 			return steeringSession.Load() != nil && steeringCtx.Err() == nil
 		}), nil
-}
-
-// processACPToolUpdate handles both `tool_call` and `tool_call_update` frames
-// for pooled persistent ACP workers, mirroring startACP's tool lifecycle logic.
-func processACPToolUpdate(
-	toolsMu *sync.Mutex,
-	tools map[string]*acpToolTracker,
-	upd acpUpdate,
-	formatTool func(string, json.RawMessage) (string, string),
-	emit func(Event),
-	emitImages func([]string),
-) {
-	id := firstNonEmpty(upd.ToolCallID, upd.Name, upd.Title, "tool")
-	rawIn := firstMeaningfulRaw(upd.RawInput, upd.Args)
-	partial := extractACPToolOutput(upd.Content, upd.RawOutput)
-
-	compute := func(rawName, rawTitle, rawKind string, in json.RawMessage, locs []acpToolLocation) (string, SemanticTool, string, string) {
-		name := firstNonEmpty(rawName, rawTitle, "tool")
-		locPaths := make([]string, 0, len(locs))
-		for _, loc := range locs {
-			if p := strings.TrimSpace(loc.Path); p != "" {
-				locPaths = append(locPaths, p)
-			}
-		}
-		sem := SemanticizeToolCall(rawName, rawTitle, rawKind, in, locPaths...)
-		var command string
-		if sem.Action == ToolActionCommand || strings.EqualFold(rawKind, "execute") {
-			command = toolCommand(in)
-		}
-		input := formatToolInput(in)
-		if sem.Action == ToolActionTool && formatTool != nil {
-			if customLbl, _ := formatTool(name, in); customLbl != "" && customLbl != name {
-				sem.Label = truncateLine(customLbl, 64)
-				sem.Target = sem.Label
-			}
-		}
-		return name, sem, input, command
-	}
-
-	toolsMu.Lock()
-	tr, exists := tools[id]
-	var prevAction ToolAction
-	var prevTarget, prevSummary, prevLabel, prevInput, prevCommand, prevKind string
-	if !exists {
-		tr = &acpToolTracker{
-			name:      strings.TrimSpace(upd.Name),
-			title:     strings.TrimSpace(upd.Title),
-			kind:      strings.TrimSpace(upd.Kind),
-			rawInput:  append(json.RawMessage(nil), rawIn...),
-			locations: append([]acpToolLocation(nil), upd.Locations...),
-			startedAt: time.Now(),
-		}
-		tools[id] = tr
-	} else {
-		prevAction, prevTarget, prevSummary, prevLabel, prevInput, prevCommand, prevKind =
-			tr.action, tr.target, tr.summary, tr.label, tr.input, tr.command, tr.toolKind
-		if strings.TrimSpace(upd.Name) != "" {
-			tr.name = strings.TrimSpace(upd.Name)
-		}
-		tr.title = mergeACPTitle(tr.title, upd.Title)
-		if strings.TrimSpace(upd.Kind) != "" {
-			tr.kind = strings.TrimSpace(upd.Kind)
-		}
-		if len(rawIn) > 0 {
-			tr.rawInput = append(json.RawMessage(nil), rawIn...)
-		}
-		if len(upd.Locations) > 0 {
-			tr.locations = append([]acpToolLocation(nil), upd.Locations...)
-		}
-	}
-	resolvedName, sem, input, command := compute(tr.name, tr.title, tr.kind, tr.rawInput, tr.locations)
-	if sem.Action != "" {
-		tr.action = sem.Action
-	}
-	if sem.Target != "" {
-		tr.target = sem.Target
-	}
-	if sem.Summary != "" {
-		tr.summary = sem.Summary
-	}
-	if sem.Label != "" && sem.Label != "tool" {
-		tr.label = sem.Label
-	}
-	if input != "" {
-		tr.input = input
-	}
-	if command != "" {
-		tr.command = command
-	}
-	if sem.Kind != "" {
-		tr.toolKind = sem.Kind
-	}
-	if partial != "" {
-		tr.output = partial
-	}
-	status := strings.ToLower(strings.TrimSpace(upd.Status))
-	shouldEnd := !tr.ended && (status == "completed" || status == "failed" || status == "cancelled" || status == "error")
-	if shouldEnd {
-		tr.ended = true
-	}
-	metaChanged := exists && (tr.action != prevAction || tr.target != prevTarget || tr.summary != prevSummary || tr.label != prevLabel || tr.input != prevInput || tr.command != prevCommand || tr.toolKind != prevKind)
-	finalAction, finalTarget, finalSummary, finalLabel, finalInput, finalOutput, finalCommand, finalKind :=
-		tr.action, tr.target, tr.summary, tr.label, tr.input, tr.output, tr.command, tr.toolKind
-	mergedRawIn := append(json.RawMessage(nil), tr.rawInput...)
-	elapsed := time.Since(tr.startedAt)
-	toolsMu.Unlock()
-
-	if steps := parseACPToolPlan(resolvedName, mergedRawIn); len(steps) > 0 {
-		emit(Event{Kind: EventPlan, PlanSteps: steps})
-	}
-	if strings.EqualFold(resolvedName, "ask_question") || strings.EqualFold(resolvedName, "AskUserQuestion") {
-		if qs := ParseStructuredQuestions(mergedRawIn); len(qs) > 0 {
-			emit(Event{Kind: EventQuestions, ToolID: id, Questions: qs})
-		}
-	}
-
-	if !exists {
-		emit(Event{
-			Kind:        EventToolStart,
-			ToolID:      id,
-			ToolKind:    finalKind,
-			ToolAction:  finalAction,
-			ToolTarget:  finalTarget,
-			ToolSummary: finalSummary,
-			ToolLabel:   finalLabel,
-			ToolDetail:  firstNonEmpty(partial, finalInput),
-			ToolCommand: finalCommand,
-		})
-		emit(Event{Kind: EventLog, Text: "$ " + finalLabel})
-	}
-
-	if shouldEnd {
-		resDetail := firstNonEmpty(partial, finalOutput, finalInput)
-		exitCode := extractACPExitCode(upd.RawOutput, resDetail)
-		failed := status == "failed" || status == "error" || (exitCode != nil && *exitCode != 0)
-		if exitCode == nil && (status == "failed" || status == "error") {
-			code := 1
-			exitCode = &code
-		}
-		meta := ""
-		if status == "cancelled" {
-			meta = "stopped"
-		} else if elapsed >= 50*time.Millisecond {
-			meta = fmt.Sprintf("%.1fs", elapsed.Seconds())
-		}
-		emit(Event{
-			Kind:         EventToolEnd,
-			ToolID:       id,
-			ToolKind:     finalKind,
-			ToolAction:   finalAction,
-			ToolTarget:   finalTarget,
-			ToolSummary:  finalSummary,
-			ToolLabel:    finalLabel,
-			ToolMeta:     meta,
-			ToolDetail:   resDetail,
-			ToolCommand:  finalCommand,
-			ToolExitCode: exitCode,
-			ToolError:    failed,
-		})
-		emitImages(extractContentImages(upd.Content))
-		emitImages(extractContentImages(upd.RawOutput))
-	} else if partial != "" || metaChanged {
-		emit(Event{
-			Kind:        EventToolUpdate,
-			ToolID:      id,
-			ToolKind:    finalKind,
-			ToolAction:  finalAction,
-			ToolTarget:  finalTarget,
-			ToolSummary: finalSummary,
-			ToolLabel:   finalLabel,
-			ToolDetail:  firstNonEmpty(partial, finalOutput, finalInput),
-			ToolCommand: finalCommand,
-		})
-	}
 }

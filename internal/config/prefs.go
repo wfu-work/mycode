@@ -63,6 +63,26 @@ type SavedUsage struct {
 	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
 }
 
+// SavedUsageStep persists one individual LLM API call step inside a turn.
+// Field layout must remain identical to mycodeui.UsageStep.
+type SavedUsageStep struct {
+	StepID         string  `json:"step_id,omitempty"`
+	Model          string  `json:"model,omitempty"`
+	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
+	DurationMs     int64   `json:"duration_ms,omitempty"`
+	TTFTMs         int64   `json:"ttft_ms,omitempty"`
+	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
+	InputTokens    int     `json:"input_tokens,omitempty"`
+	OutputTokens   int     `json:"output_tokens,omitempty"`
+	CachedTokens   int     `json:"cached_tokens,omitempty"`
+	ThinkingTokens int     `json:"thinking_tokens,omitempty"`
+	TotalTokens    int     `json:"total_tokens,omitempty"`
+	ContextUsed    int     `json:"context_used,omitempty"`
+	ContextWindow  int     `json:"context_window,omitempty"`
+	CostUSD        float64 `json:"cost_usd,omitempty"`
+	IsCompact      bool    `json:"is_compact,omitempty"`
+}
+
 type SavedApproval struct {
 	ToolID   string `json:"tool_id,omitempty"`
 	Headline string `json:"headline"`
@@ -91,6 +111,54 @@ type SavedAgentRun struct {
 	Request   json.RawMessage `json:"request,omitempty"`
 }
 
+// SavedTurnRecovery checkpoints an active or restart-interrupted turn so MyCode
+// can reconcile upstream completion or offer 1-click / automatic resumption.
+type SavedTurnRecovery struct {
+	Prompt          string    `json:"prompt,omitempty"`
+	Images          []string  `json:"images,omitempty"`
+	Files           []string  `json:"files,omitempty"`
+	SessionID       string    `json:"session_id,omitempty"`
+	StartedAt       time.Time `json:"started_at,omitempty"`
+	InterruptedAt   time.Time `json:"interrupted_at,omitempty"`
+	Reason          string    `json:"reason,omitempty"` // "restart", "daemon_lost", "interrupted"
+	AutoResumeCount int       `json:"auto_resume_count,omitempty"`
+	Pending         bool      `json:"pending,omitempty"` // true while turn was live when saved
+}
+
+// RestartRecoveryMode values controlling how interrupted sessions behave on startup.
+const (
+	RestartRecoveryPrompt = 0 // Show inline 1-click Recovery Card (default)
+	RestartRecoveryAuto   = 1 // Auto-resume interrupted runs on startup (max 1x per turn)
+	RestartRecoveryOff    = 2 // Keep partial transcript only
+)
+
+// NormalizeRestartRecoveryMode clamps v to a valid RestartRecoveryMode constant.
+func NormalizeRestartRecoveryMode(v int) int {
+	switch v {
+	case RestartRecoveryAuto, RestartRecoveryOff:
+		return v
+	default:
+		return RestartRecoveryPrompt
+	}
+}
+
+// MotionMode values controlling MyCode's desktop animation intensity.
+const (
+	MotionModeSystem  = 0 // Follow OS Reduce Motion preference (default)
+	MotionModeFull    = 1 // Full smooth desktop animations
+	MotionModeReduced = 2 // Reduced motion (opacity fades, no large travel)
+)
+
+// NormalizeMotionMode clamps v to a valid MotionMode constant.
+func NormalizeMotionMode(v int) int {
+	switch v {
+	case MotionModeFull, MotionModeReduced:
+		return v
+	default:
+		return MotionModeSystem
+	}
+}
+
 // SavedCI keeps the initiating turn and its checks together across restarts.
 // URL is empty until the pushed branch has an associated PR.
 type SavedCI struct {
@@ -111,12 +179,15 @@ type SavedMessage struct {
 	ID                string             `json:"id"`
 	IsUser            bool               `json:"is_user,omitempty"`
 	Text              string             `json:"text,omitempty"`
+	SentAt            time.Time          `json:"sent_at,omitzero"`
+	FinishedAt        time.Time          `json:"finished_at,omitzero"`
 	ReasoningDuration string             `json:"reasoning_duration,omitempty"`
 	ReasoningSteps    []string           `json:"reasoning_steps,omitempty"`
 	Tools             []SavedToolItem    `json:"tools,omitempty"`
 	TimelineRecorded  bool               `json:"timeline_recorded,omitempty"`
 	Plan              []SavedPlanStep    `json:"plan,omitempty"`
 	Usage             *SavedUsage        `json:"usage,omitempty"`
+	UsageSteps        []SavedUsageStep   `json:"usage_steps,omitempty"`
 	Questions         json.RawMessage    `json:"questions,omitempty"`
 	Approvals         []SavedApproval    `json:"approvals,omitempty"`
 	ChangedFiles      []SavedChangedFile `json:"changed_files,omitempty"`
@@ -124,6 +195,7 @@ type SavedMessage struct {
 	CreatedPR         *SavedPRBadge      `json:"created_pr,omitempty"`
 	WorkDuration      string             `json:"work_duration,omitempty"`
 	BackgroundRun     *SavedAgentRun     `json:"background_run,omitempty"`
+	Recovery          *SavedTurnRecovery `json:"recovery,omitempty"`
 }
 
 // SavedGoal stores the latest session goal without any pending actions.
@@ -255,40 +327,67 @@ type SavedSidebar struct {
 
 // Preferences stores MyCode's first-launch and workspace settings.
 type Preferences struct {
-	Onboarded         bool              `json:"onboarded"`
-	Locale            string            `json:"locale"` // "" = follow system, "en", "zh-Hans"
-	EnabledAgents     []string          `json:"enabled_agents"`
-	QuotaAgents       []string          `json:"quota_agents,omitempty"`
-	LastProvider      string            `json:"last_provider,omitempty"`
-	DefaultModels     map[string]string `json:"default_models,omitempty"`
-	DefaultEfforts    map[string]string `json:"default_efforts,omitempty"`
-	DefaultModes      map[string]string `json:"default_modes,omitempty"`
-	LastBaseBranches  map[string]string `json:"last_base_branches,omitempty"`
-	Repos             []SavedRepo       `json:"repos,omitempty"`
-	Threads           []SavedThread     `json:"threads,omitempty"`
-	ChatLayout        *SavedPane        `json:"chat_layout,omitempty"`
-	Sidebar           SavedSidebar      `json:"sidebar,omitzero"`
-	WorkspaceName     string            `json:"workspace_name,omitempty"`
-	ExternalEditor    int               `json:"external_editor,omitempty"` // 0 VS Code, 1 Cursor, 2 Zed
-	ThemeMode         int               `json:"theme_mode,omitempty"`      // 0 System, 1 Light, 2 Dark
-	CompactDensity    bool              `json:"compact_density,omitempty"`
-	DiffLayout        int               `json:"diff_layout,omitempty"` // 0 Unified, 1 Split
-	FontSize          int               `json:"font_size,omitempty"`   // base body size in DIPs
-	UIFont            string            `json:"ui_font,omitempty"`     // "" = default UI font stack
-	MonoFont          string            `json:"mono_font,omitempty"`   // "" = default monospace font stack
-	WorktreeRoot      string            `json:"worktree_root,omitempty"`
-	BaseBranch        string            `json:"base_branch,omitempty"`
-	RunSetupScript    bool              `json:"run_setup_script"`
-	TmuxPersist       bool              `json:"tmux_persist"`
-	NotifyApproval    bool              `json:"notify_approval"`
-	NotifyComplete    bool              `json:"notify_complete"`
-	HookPort          string            `json:"hook_port,omitempty"`
-	HideHookOutput    bool              `json:"hide_hook_output,omitempty"`
-	DisableAutoUpdate bool              `json:"disable_auto_update,omitempty"`
-	SkippedVersion    string            `json:"skipped_version,omitempty"`
-	BackgroundRuns    *bool             `json:"background_runs_enabled,omitempty"`
-	KeepInMenuBar     *bool             `json:"keep_in_menu_bar,omitempty"`
-	MobileSyncEnabled *bool             `json:"mobile_sync_enabled,omitempty"`
+	Onboarded            bool              `json:"onboarded"`
+	Locale               string            `json:"locale"` // "" = follow system, "en", "zh-Hans"
+	EnabledAgents        []string          `json:"enabled_agents"`
+	QuotaAgents          []string          `json:"quota_agents,omitempty"`
+	LastProvider         string            `json:"last_provider,omitempty"`
+	DefaultModels        map[string]string `json:"default_models,omitempty"`
+	DefaultEfforts       map[string]string `json:"default_efforts,omitempty"`
+	DefaultModes         map[string]string `json:"default_modes,omitempty"`
+	LastBaseBranches     map[string]string `json:"last_base_branches,omitempty"`
+	Repos                []SavedRepo       `json:"repos,omitempty"`
+	Threads              []SavedThread     `json:"threads,omitempty"`
+	ChatLayout           *SavedPane        `json:"chat_layout,omitempty"`
+	Sidebar              SavedSidebar      `json:"sidebar,omitzero"`
+	WorkspaceName        string            `json:"workspace_name,omitempty"`
+	ExternalEditor       int               `json:"external_editor,omitempty"`    // 0 VS Code, 1 Cursor, 2 Zed, 3 Custom
+	ExternalEditorID     string            `json:"external_editor_id,omitempty"` // Canonical installed editor ID (e.g. "vscode", "goland", "antigravity", "custom")
+	CustomEditorCmd      string            `json:"custom_editor_cmd,omitempty"`
+	TerminalShell        string            `json:"terminal_shell,omitempty"`    // "" follow $SHELL, "zsh", "bash", "fish", or custom path
+	TerminalPosition     string            `json:"terminal_position,omitempty"` // "right" (default) or "bottom"
+	ExternalTerminal     string            `json:"external_terminal,omitempty"` // "", "terminal", "iterm2", "ghostty", "warp"
+	ThemeMode            int               `json:"theme_mode,omitempty"`        // 0 System, 1 Light, 2 Dark
+	MotionMode           int               `json:"motion_mode,omitempty"`       // 0 System, 1 Full, 2 Reduced
+	CompactDensity       bool              `json:"compact_density,omitempty"`
+	FloatingCanvas       *bool             `json:"floating_canvas,omitempty"` // default true: detached topbar outside floating content card
+	DiffLayout           int               `json:"diff_layout,omitempty"`     // 0 Unified, 1 Split
+	FontSize             int               `json:"font_size,omitempty"`       // base body size in DIPs
+	UIFont               string            `json:"ui_font,omitempty"`         // "" = default UI font stack
+	MonoFont             string            `json:"mono_font,omitempty"`       // "" = default monospace font stack
+	WorktreeRoot         string            `json:"worktree_root,omitempty"`
+	BaseBranch           string            `json:"base_branch,omitempty"`
+	RunSetupScript       bool              `json:"run_setup_script"`
+	TmuxPersist          bool              `json:"tmux_persist"`
+	NotifyApproval       bool              `json:"notify_approval"`
+	NotifyComplete       bool              `json:"notify_complete"`
+	NotifyError          *bool             `json:"notify_error,omitempty"` // default true
+	NotifyOnlyBackground bool              `json:"notify_only_background,omitempty"`
+	NotifySound          *bool             `json:"notify_sound,omitempty"` // default true
+	NotifyLevel          int               `json:"notify_level,omitempty"` // 0 Active banner, 1 Passive
+	NotifyHidePreview    bool              `json:"notify_hide_preview,omitempty"`
+	NotifyQuietEnabled   bool              `json:"notify_quiet_enabled,omitempty"`
+	NotifyQuietStart     string            `json:"notify_quiet_start,omitempty"` // "HH:MM", default "22:00"
+	NotifyQuietEnd       string            `json:"notify_quiet_end,omitempty"`   // "HH:MM", default "08:00"
+	DockBadgeEnabled     *bool             `json:"dock_badge_enabled,omitempty"` // default true
+	DockBadgeScope       int               `json:"dock_badge_scope,omitempty"`   // 0 unread, 1 waiting, 2 unread+waiting
+	DockBounce           bool              `json:"dock_bounce,omitempty"`
+	HookPort             string            `json:"hook_port,omitempty"`
+	HideHookOutput       bool              `json:"hide_hook_output,omitempty"`
+	DisableAutoUpdate    bool              `json:"disable_auto_update,omitempty"`
+	SkippedVersion       string            `json:"skipped_version,omitempty"`
+	BackgroundRuns       *bool             `json:"background_runs_enabled,omitempty"`
+	RestartRecoveryMode  int               `json:"restart_recovery_mode,omitempty"` // 0 prompt, 1 auto-resume, 2 off
+	KeepInMenuBar        *bool             `json:"keep_in_menu_bar,omitempty"`
+	LaunchAtLogin        bool              `json:"launch_at_login,omitempty"`
+	PreventSleep         bool              `json:"prevent_sleep,omitempty"`
+	StartupBehavior      int               `json:"startup_behavior,omitempty"` // 0 restore last layout, 1 fresh chat
+	ConfirmOnQuit        bool              `json:"confirm_on_quit,omitempty"`
+	ProxyMode            int               `json:"proxy_mode,omitempty"` // 0 follow system, 1 direct, 2 custom
+	ProxyURL             string            `json:"proxy_url,omitempty"`
+	NoProxy              string            `json:"no_proxy,omitempty"`
+	Shortcuts            map[string]string `json:"shortcuts,omitempty"` // action ID -> canonical chord (e.g. "Cmd+Shift+B") or "disabled"
+	MobileSyncEnabled    *bool             `json:"mobile_sync_enabled,omitempty"`
 	// MobileSyncNetwork selects the URL embedded in the pairing QR code:
 	// "" auto-prefers Relay -> Custom -> Tailscale -> LAN,
 	// "relay", "custom", "tailscale", or "lan" pins the corresponding route.
@@ -312,22 +411,53 @@ func (p Preferences) KeepInMenuBarOn() bool {
 	return p.KeepInMenuBar == nil || *p.KeepInMenuBar
 }
 
+// NotifyErrorOn reports whether failed/interrupted agent turns should emit desktop alerts (default true).
+func (p Preferences) NotifyErrorOn() bool {
+	return p.NotifyError == nil || *p.NotifyError
+}
+
+// NotifySoundOn reports whether desktop notifications should play the system sound (default true).
+func (p Preferences) NotifySoundOn() bool {
+	return p.NotifySound == nil || *p.NotifySound
+}
+
+// DockBadgeOn reports whether MyCode should display a Dock icon unread/pending badge (default true).
+func (p Preferences) DockBadgeOn() bool {
+	return p.DockBadgeEnabled == nil || *p.DockBadgeEnabled
+}
+
+// Terminal dock positions for the built-in PTY terminal.
+const (
+	TerminalPositionRight  = "right"
+	TerminalPositionBottom = "bottom"
+)
+
+// NormalizeTerminalPosition returns "bottom" or "right" (default).
+func NormalizeTerminalPosition(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), TerminalPositionBottom) {
+		return TerminalPositionBottom
+	}
+	return TerminalPositionRight
+}
+
 // DefaultPreferences returns initial first-launch defaults (follow system
 // language, Core built-in agents pre-selected for quick confirmation).
 func DefaultPreferences() Preferences {
 	return Preferences{
-		Onboarded:      false,
-		Locale:         "",
-		EnabledAgents:  []string{"claude", "codex", "antigravity"},
-		WorkspaceName:  "MyCode Workspace",
-		FontSize:       DefaultFontSize,
-		WorktreeRoot:   "~/.worktrees",
-		BaseBranch:     "main",
-		RunSetupScript: true,
-		TmuxPersist:    false,
-		NotifyApproval: true,
-		NotifyComplete: true,
-		HookPort:       "54912",
+		Onboarded:        false,
+		Locale:           "",
+		EnabledAgents:    []string{"claude", "codex", "antigravity"},
+		WorkspaceName:    "MyCode Workspace",
+		FontSize:         DefaultFontSize,
+		WorktreeRoot:     "~/.worktrees",
+		BaseBranch:       "main",
+		RunSetupScript:   true,
+		TmuxPersist:      false,
+		NotifyApproval:   true,
+		NotifyComplete:   true,
+		NotifyQuietStart: "22:00",
+		NotifyQuietEnd:   "08:00",
+		HookPort:         "54912",
 	}
 }
 

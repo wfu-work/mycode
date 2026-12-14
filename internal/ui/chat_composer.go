@@ -59,7 +59,7 @@ func (a *App) renderPlanCard(pal components.Palette, pane *ChatPane, m *Message)
 			return
 		}
 
-		ui.Column().Style(style.Width(style.Fill), style.Padding(2, 4, 2, 4), style.Gap(5)).Children(func() {
+		ui.Column().Key("plan-body-"+m.ID).Style(style.Width(style.Fill), style.Padding(2, 4, 2, 4), style.Gap(5), components.ExpandPanelTransition).Children(func() {
 			for i, st := range m.PlanSteps {
 				ui.Row().Key(fmt.Sprintf("ps-%s-%d", m.ID, i)).Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 					switch st.Status {
@@ -67,7 +67,11 @@ func (a *App) renderPlanCard(pal components.Palette, pane *ChatPane, m *Message)
 						ui.Icon(icons.check).Style(style.FontSize(12), style.TextColor(pal.Success), style.NoShrink(true))
 						ui.Text(st.Title).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 					case "in_progress":
-						ui.Box().Style(style.Width(7), style.Height(7), style.Margin(0, 2, 0, 3), style.Radius(4), style.Background(pal.PrimaryBg), style.NoShrink(true))
+						dotAttrs := []style.Attr{style.Width(7), style.Height(7), style.Margin(0, 2, 0, 3), style.Radius(4), style.Background(pal.PrimaryBg), style.NoShrink(true)}
+						if m.ThinkingLive {
+							dotAttrs = append(dotAttrs, style.Opacity(components.LivePulseOpacity()))
+						}
+						ui.Box().Style(dotAttrs...)
 						if m.ThinkingLive {
 							components.TextShimmer(pal, st.Title, false, 12, int(components.WeightMedium)).Style(style.Grow(1), style.MinWidth(0))
 						} else {
@@ -363,7 +367,7 @@ func (a *App) renderApprovalCard(pal components.Palette, pane *ChatPane, t *Thre
 			statusText = a.t("chat.toolStopped")
 			statusColor = pal.TextMuted
 		}
-		components.Inset(pal).Key(ap.ID).Style(style.Padding(9, 13)).Children(func() {
+		components.Inset(pal).Key(ap.ID).Style(style.Padding(9, 13), components.ExpandPanelTransition).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(12)).Children(func() {
 				ui.Text(headline).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				ui.Text(statusText).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(statusColor), style.SingleLine(true))
@@ -385,7 +389,7 @@ func (a *App) renderApprovalCard(pal components.Palette, pane *ChatPane, t *Thre
 	canAllowOnce := ap.Options == nil || slices.Contains(ap.Options, agent.ApprovalAllowOnce)
 	canAllowAlways := ap.Options == nil || slices.Contains(ap.Options, agent.ApprovalAllowAlways)
 
-	components.Card(pal).Key(ap.ID).Style(style.Padding(16), style.Gap(12)).Children(func() {
+	components.Card(pal).Key(ap.ID).Style(style.Padding(16), style.Gap(12), components.ExpandPanelTransition).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Icon(icons.hand).Style(style.FontSize(13), style.TextColor(pal.Warning))
@@ -783,7 +787,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 				}
 				surface.Children(func() {
 					ui.Show(dragOverSig, func() {
-						ui.Row().Style(style.Width(style.Fill), style.Padding(4, 6), style.Radius(8), style.Background(pal.SurfaceMuted), style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Row().Key("comp-drag-strip-"+tab.ID).Style(style.Width(style.Fill), style.Padding(4, 6), style.Radius(8), style.Background(pal.SurfaceMuted), style.Gap(6), style.Align(style.Center), components.ExpandPanelTransition).Children(func() {
 							ui.Icon(icons.paperclip).Style(style.FontSize(12), style.TextColor(pal.TextSecondary))
 							ui.Text(func() string {
 								_ = a.sig.locale.Get()
@@ -799,6 +803,8 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 							a.markChat()
 						})
 					})
+
+					a.renderVoiceRecordingStrip(pal, pane, tab, false)
 
 					var area *ui.TextAreaElement
 					area = ui.TextAreaBase(a.goalEditorText(tab, t, composerSig)).
@@ -895,12 +901,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 						compact := len(a.Panes) > 1
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
 							ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-								components.IconButton(pal, a.t("chat.attachFiles"), icons.paperclip, len(tab.Attachments) > 0).
-									Key("comp-attach-" + tab.ID).
-									OnClick(func() {
-										a.focusPane(pane)
-										a.openAttachmentPickerForTab(tab)
-									})
+								a.renderComposerAddContextButton(pal, pane, tab, "comp-attach-"+tab.ID, area)
 								trackRev(&t.sessionRev)
 								if a.canShowGoalToggle(tab, t) {
 									a.renderGoalToggle(pal, pane, tab, t, t.Provider, composerSig, area, surface)
@@ -951,21 +952,12 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 												a.openSimplePicker("mode", pane, tab, modeWrap.Bounds())
 											})
 									})
-									if a.threadHasGitDiffs(t) {
-										components.GhostButton(pal, "@git-diff", nil, pal.TextMuted, false).
-											Key("comp-gitdiff-" + tab.ID).
-											OnClick(func() {
-												a.focusPane(pane)
-												a.addQuoteRefToTab(tab, "git-diff")
-												a.markChat()
-											})
-									}
 									a.renderPluginSlotInline(pal, sdui.SlotChatComposerToolbar, "comp-slot-"+pane.ID+"-"+tab.ID, t.ID)
 								}
 							})
 
 							ui.Dynamic(func() {
-								hasDraft := strings.TrimSpace(composerSig.Get()) != "" || len(tab.Attachments) > 0
+								hasDraft := strings.TrimSpace(composerSig.Get()) != "" || len(tab.Attachments) > 0 || len(tab.QuotedRefs) > 0 || len(tab.MentionChips) > 0
 								goalDraft := agent.IsGoalCommand(agent.Provider(t.Provider), composerSig.Peek())
 								busy := isRunning && (goalDraft || !(hasDraft && t.monitoringTasks()))
 								ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
@@ -982,7 +974,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 													a.Sync()
 												})
 										}
-										components.PrimaryButton(pal, submitLabel, icons.send).
+										components.CirclePrimaryIconButton(pal, submitLabel, icons.send, false).
 											Key("comp-queue-" + tab.ID).
 											OnClick(func() {
 												a.sendMessageInTab(pane, tab)
@@ -990,6 +982,8 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 											})
 										components.IconButton(pal, a.t("chat.stop"), icons.stopSquare, false).
 											Key("comp-stop-icon-" + tab.ID).
+											Tooltip(a.t("chat.stop")).
+											Style(style.Radius(components.RadiusPill)).
 											OnClick(func() {
 												a.focusPane(pane)
 												a.stopThreadRun(t, liveMsg)
@@ -998,7 +992,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 										return
 									}
 									if busy {
-										components.PrimaryButton(pal, a.t("chat.stop"), icons.stopSquare).
+										components.CirclePrimaryIconButton(pal, a.t("chat.stop"), icons.stopSquare, false).
 											Key("comp-stop-" + tab.ID).
 											OnClick(func() {
 												a.focusPane(pane)
@@ -1010,10 +1004,8 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 									if !cliInstalled {
 										return
 									}
-									if !compact && !compactGoal() {
-										components.Keycap(pal, "↵", false)
-									}
-									components.PrimaryButton(pal, a.t("chat.send"), icons.send).
+									a.renderComposerVoiceButton(pal, pane, tab, false, "comp-voice-"+tab.ID, area)
+									components.CirclePrimaryIconButton(pal, a.t("chat.send"), icons.send, !hasDraft).
 										Key("comp-send-" + tab.ID).
 										OnClick(func() {
 											a.sendMessageInTab(pane, tab)

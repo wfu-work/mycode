@@ -1,10 +1,10 @@
 {
   "id": "mycode-linear-tracker",
   "name": {
-    "en": "Linear / GitLab Tracker & Report Cards",
-    "zh-Hans": "Linear / GitLab 工单与结构化报告卡片"
+    "en": "Issue Tracker",
+    "zh-Hans": "工单追踪"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": {
     "en": "Contributes @issue and @pr composer mentions, a right-hand Issues Inspector panel, and structured Arc SDUI cards for test suites and SQL/JSON tool outputs.",
     "zh-Hans": "提供 @issue / @pr 上下文引用、右侧工单 Inspector 面板，以及测试报告与 SQL/JSON 表格工具输出的结构化 Arc SDUI 卡片渲染。"

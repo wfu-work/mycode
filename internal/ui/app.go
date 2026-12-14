@@ -15,22 +15,23 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/contract/sdui"
 	"mycode/internal/core"
+	"mycode/internal/git"
 	"mycode/internal/pluginhost"
+	"mycode/internal/process"
 	"mycode/internal/remote"
-	"mycode/internal/sshremote"
 	"mycode/internal/updater"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
 const (
-	defaultSidebarWidth = 260
-	minSidebarWidth     = 240
-	maxSidebarWidth     = 420
-	minMainAreaWidth    = 420
+	minSidebarWidth           = 216
+	defaultSidebarWidth       = minSidebarWidth
+	maxSidebarWidth           = 420
+	minMainAreaWidth          = 420
+	sidebarPRModelTagMinWidth = 260
 )
 
 var sidebarSplitLimits = ui.SplitLimits{
@@ -59,40 +60,28 @@ type App struct {
 	FocusedPane int
 	chatLayout  *paneLayout
 
-	// Floating right-click context menus, command palette, modals, and composer dropdown pickers.
-	CommandPalette CommandPaletteState
-	TabMenu        TabContextMenuState
-	repoMenu       repoMenuState
-	sessionMenu    sessionMenuState
-	RenameTab      RenameTabState
-	ConfirmDelete  ConfirmDeleteState
-	CommitModal    CommitModalState
-	NewWorktree    NewWorktreeModalState
-	CreateProject  CreateProjectModalState
-	FolderImport   FolderImportModalState
-	ModelPicker    ModelPickerState
-	SimplePicker   SimplePickerState
-	LangPicker     LangPickerState
-	FontPicker     FontPickerState
+	// Floating context menus, pickers, modals, preferences, and host seams are
+	// grouped into cohesive embedded domain sub-structs (see app_state.go).
+	AppModalState
+	AppGeneralPrefs
+	AppNotificationState
+	AppShortcutState
+	AppRemoteSyncState
+	AppSidebarState
+	AppHostHooks
 
-	// Online software updater state, version metadata, and test hooks.
-	AppVersion            string
-	Updater               *updater.Client
-	Update                UpdateState
-	DisableAutoUpdate     bool
-	SkippedVersion        string
-	stageUpdateFunc       func(archivePath, version, execPath string) (*updater.StagedUpdate, error)
-	applyUpdateFunc       func(*updater.StagedUpdate) error
-	quitAppFunc           func()
-	openURLFunc           func(string)
-	attachmentDir         string
-	pickFilesFunc         func() ([]string, error)
-	pickFolderFunc        func() (string, error)
-	pickPluginArchiveFunc func() (string, error)
+	// Online software updater state and version metadata.
+	AppVersion        string
+	Updater           *updater.Client
+	Update            UpdateState
+	DisableAutoUpdate bool
+	SkippedVersion    string
+	attachmentDir     string
 
 	// OnLocaleChanged notifies the desktop host (e.g. main.go menu bar) when
 	// the active UI locale changes from anywhere in the UI.
-	OnLocaleChanged func(locale string)
+	OnLocaleChanged       func(locale string)
+	OnKeepInMenuBarChange func(bool)
 
 	// Per-provider selectable models (populated with defaults + live `agy models`)
 	// and user's last-picked provider, model, thinking effort, permission mode, and per-repo base branch.
@@ -112,30 +101,37 @@ type App struct {
 	navigatingHistory bool
 
 	// Layout state for nested ui.Split dividers.
-	SidebarWidth      float32
-	SidebarHidden     bool
-	DiffWidth         float32
-	RightPanel        RightPanelState
-	TaskOverview      taskOverviewState
-	detectDevicesFunc func() []detectedDevice
-	prs               prState
-	overlaps          overlapState
-	ShowDiff          bool
-	DiffLayout        int // 0 Unified, 1 Split
+	SidebarWidth   float32
+	SidebarHidden  bool
+	DiffWidth      float32
+	RightPanel     RightPanelState
+	BottomTerminal BottomTerminalState
+	TaskOverview   taskOverviewState
+	voice          voiceInputState
+	prs            prState
+	overlaps       overlapState
+	ShowDiff       bool
+	DiffLayout     int // 0 Unified, 1 Split
 
 	// Theme override: 0 follow system, 1 light, 2 dark.
 	ThemeMode int
 
 	// Typography preferences: base body size (11..18, default 13) and optional
 	// custom primary UI / monospace font families ("" = MyCode defaults).
-	FontSize             int
-	UIFont               string
-	MonoFont             string
-	fontFamiliesMu       sync.Mutex
-	fontFamilies         []ui.FontFamily
-	fontFamiliesLoaded   bool
-	fontFamiliesLoading  bool
-	listFontFamiliesFunc func() []ui.FontFamily
+	FontSize                int
+	UIFont                  string
+	MonoFont                string
+	fontFamiliesMu          sync.Mutex
+	fontFamilies            []ui.FontFamily
+	fontFamiliesLoaded      bool
+	fontFamiliesLoading     bool
+	installedEditorsMu      sync.Mutex
+	installedEditors        []git.InstalledEditor
+	installedEditorsLoaded  bool
+	installedEditorsLoading bool
+	selectedEditorID        string
+	editorIconsMu           sync.Mutex
+	editorIcons             map[string]ui.ImageSource
 
 	// LocaleOverride selects a supported BCP 47 language (see i18n.Supported),
 	// or "" to follow the system/window locale reported by MyGo.
@@ -147,60 +143,25 @@ type App struct {
 	EnabledAgents  map[Provider]bool
 	PrefsPath      string
 
-	// Settings & Plugin Center page state & user preferences.
-	ShowSettings          bool
-	ShowPluginCenter      bool
-	SettingsSection       int
-	SettingsSearch        string
-	WorkspaceName         string
-	ExternalEditor        int // 0 VS Code, 1 Cursor, 2 Zed
-	CompactDensity        bool
-	WorktreeRoot          string
-	DefaultBaseBranch     string
-	RunSetupScript        bool
-	TmuxPersist           bool
-	NotifyApproval        bool
-	NotifyComplete        bool
-	HookPort              string
-	HideHookOutput        bool
-	BackgroundRuns        bool
-	KeepInMenuBar         bool
-	OnKeepInMenuBarChange func(bool)
-	MobileSyncEnabled     bool
-	// MobileSyncNetwork is "" (auto: relay -> custom -> tailscale -> lan), "relay", "custom", "tailscale", or "lan".
-	MobileSyncNetwork         string
-	MobileQRModalOpen         bool
-	CustomSyncURL             string
-	RelayEnabled              bool
-	RelayURL                  string
-	RelaySecret               string
-	RelayHostID               string
-	RelayPairCode             string
-	RelayOAuthPending         bool
-	relayOAuthMu              sync.Mutex
-	relayOAuthCancel          context.CancelFunc
-	SSHServers                []config.SavedSSHServer
-	sshTunnels                *sshremote.TunnelManager
-	sshProbeStatus            map[string]string
-	sshAddHostInput           string
-	sshAddHostSig             *ui.Signal[string]
-	sshConfigPath             string
-	sshProbeFunc              func(context.Context, sshremote.Server) sshremote.RemoteProbe
+	// Settings & Plugin Center navigation and runtime helper state.
+	ShowSettings              bool
+	ShowPluginCenter          bool
+	SettingsSection           int
+	SettingsSearch            string
+	nextTurnAutoResumeCount   int
+	closing                   atomic.Bool
+	sleepInhibitor            *process.SleepInhibitor
+	cacheSizeBytes            int64
+	cacheSizeLoaded           bool
+	cliStatus                 process.CLIInstallStatus
+	cliStatusLoaded           bool
 	PluginMigrationDismissed  bool
 	legacyMigrationCandidates []LegacyAgentCandidate
 
-	// Sidebar filters & per-section / per-repo / per-worktree collapse state.
-	SidebarSearchOpen        bool
-	SearchQuery              string
-	StatusFilter             int // 0 All, 1 Waiting, 2 Running
-	PinnedSectionCollapsed   bool
-	ProjectsSectionCollapsed bool
-	ChatsSectionCollapsed    bool
-	ProjectSort              string // "", "name", "recent"
-	ProjectDisplay           string // "", "flat"
-	ProjectFilterID          string // "", or specific Repo.ID
-	RepoCollapsed            map[string]bool
-	WorktreeCardCollapsed    map[string]bool // Collapses a worktree node and its nested agent sessions
+	// Third-Party Licenses settings page interactive state (retained signals).
+	licFilterSig   *ui.Signal[int]
+	licSearchSig   *ui.Signal[string]
+	licExpandedSig *ui.Signal[string]
 
 	// Diff panel selection, file previews kept separate from changed files,
 	// image lightbox/cache, and Markdown options.
@@ -227,9 +188,6 @@ type App struct {
 	renderingThread       *Thread
 	renderingWorktreePath string
 	renderingMDOpts       *markdown.Options
-	openEditorFileFunc    func(editorIdx int, path string, line, col int)
-	revealFileFunc        func(path string)
-	notifyFunc            func(mygo.NotificationOptions)
 	MarkdownOpts          markdown.Options
 	ReasoningMDOpts       markdown.Options
 	UserMDOpts            markdown.Options
@@ -241,21 +199,17 @@ type App struct {
 	engineMu sync.Mutex
 
 	// Live local agent runtime & plugin host (nil in deterministic UI-only tests).
-	Runner        agent.Runner
-	Registry      *agent.ProviderRegistry
-	Plugins       *pluginhost.Manager
-	pluginUI      pluginUIState
-	unsubRegistry func()
-	background    backgroundRuntime
-	HookServer    *agent.HookServer
-	CLIStatus     map[agent.Provider]agent.CLIStatus
-	CLIAuth       map[agent.Provider]agent.AuthStatus
-	AgentUpdater  *agent.CLIUpdater
-	remote        remoteSyncState
-	// tailscaleDetect probes the system tailscale CLI for the given listen
-	// port. Nil in headless tests (EnableLiveRuntime installs the real probe)
-	// so unit tests never exec external binaries.
-	tailscaleDetect    func(port string) remote.TailscaleStatus
+	Runner             agent.Runner
+	Registry           *agent.ProviderRegistry
+	Plugins            *pluginhost.Manager
+	pluginUI           pluginUIState
+	unsubRegistry      func()
+	background         backgroundRuntime
+	HookServer         *agent.HookServer
+	CLIStatus          map[agent.Provider]agent.CLIStatus
+	CLIAuth            map[agent.Provider]agent.AuthStatus
+	AgentUpdater       *agent.CLIUpdater
+	remote             remoteSyncState
 	AgentUpdates       map[Provider]*AgentUpdateEntry
 	agentUpdateChecked bool
 	quota              quotaState
@@ -280,12 +234,6 @@ type App struct {
 	persistWG       sync.WaitGroup
 	diffRefreshWG   sync.WaitGroup
 	persistJobs     []func()
-
-	// openTerminal and openAgentTerminal create real libghostty-vt PTYs on
-	// demand; tests disable both to stay deterministic and headless.
-	openTerminal      func(dir string, env []string) (*terminal.Terminal, error)
-	openAgentTerminal func(dir string, command []string, env []string) (*terminal.Terminal, error)
-	onDiffRefreshDone func()
 }
 
 // NewApp initializes MyCode with Arc UI Pro sample worktree data and two open
@@ -324,23 +272,37 @@ func NewApp() *App {
 			ProviderCodex:       agent.DefaultModels(agent.ProviderCodex),
 			ProviderAntigravity: agent.DefaultModels(agent.ProviderAntigravity),
 		},
-		DefaultModels:         map[Provider]string{},
-		DefaultEfforts:        map[Provider]string{},
-		DefaultModes:          map[Provider]agent.PermissionMode{},
-		LastBaseBranches:      map[string]string{},
-		WorktreeCardCollapsed: map[string]bool{},
-		AgentUpdates:          map[Provider]*AgentUpdateEntry{},
-		WorkspaceName:         "MyCode Workspace",
-		FontSize:              config.DefaultFontSize,
-		WorktreeRoot:          "~/.worktrees",
-		DefaultBaseBranch:     "main",
-		RunSetupScript:        true,
-		NotifyApproval:        true,
-		NotifyComplete:        true,
-		HookPort:              "54912",
-		BackgroundRuns:        true,
-		KeepInMenuBar:         true,
-		MobileSyncEnabled:     true,
+		DefaultModels:    map[Provider]string{},
+		DefaultEfforts:   map[Provider]string{},
+		DefaultModes:     map[Provider]agent.PermissionMode{},
+		LastBaseBranches: map[string]string{},
+		AgentUpdates:     map[Provider]*AgentUpdateEntry{},
+		FontSize:         config.DefaultFontSize,
+		AppSidebarState: AppSidebarState{
+			WorktreeCardCollapsed: map[string]bool{},
+		},
+		AppGeneralPrefs: AppGeneralPrefs{
+			WorkspaceName:     "MyCode Workspace",
+			WorktreeRoot:      "~/.worktrees",
+			DefaultBaseBranch: "main",
+			RunSetupScript:    true,
+			HookPort:          "54912",
+			BackgroundRuns:    true,
+			KeepInMenuBar:     true,
+			FloatingCanvas:    true,
+		},
+		AppNotificationState: AppNotificationState{
+			NotifyApproval:   true,
+			NotifyComplete:   true,
+			NotifyError:      true,
+			NotifySound:      true,
+			NotifyQuietStart: "22:00",
+			NotifyQuietEnd:   "08:00",
+			DockBadgeEnabled: true,
+		},
+		AppRemoteSyncState: AppRemoteSyncState{
+			MobileSyncEnabled: true,
+		},
 	}
 	a.chatLayout = &paneLayout{pane: a.Panes[0]}
 	a.openTerminal = a.defaultOpenTerminal
@@ -357,8 +319,19 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.LocaleOverride = p.Locale
 	a.WorkspaceName = p.WorkspaceName
 	a.ExternalEditor = p.ExternalEditor
+	a.ExternalEditorID = strings.TrimSpace(p.ExternalEditorID)
+	a.CustomEditorCmd = strings.TrimSpace(p.CustomEditorCmd)
+	a.TerminalShell = strings.TrimSpace(p.TerminalShell)
+	a.customShellSelected = isCustomTerminalShell(a.TerminalShell)
+	a.TerminalPosition = config.NormalizeTerminalPosition(p.TerminalPosition)
+	a.ExternalTerminal = normalizeExternalTerminal(p.ExternalTerminal)
 	a.ThemeMode = p.ThemeMode
+	a.MotionMode = config.NormalizeMotionMode(p.MotionMode)
 	a.CompactDensity = p.CompactDensity
+	a.FloatingCanvas = true
+	if p.FloatingCanvas != nil {
+		a.FloatingCanvas = *p.FloatingCanvas
+	}
 	a.SidebarHidden = p.Sidebar.Hidden
 	a.PinnedSectionCollapsed = p.Sidebar.PinnedCollapsed
 	a.ProjectsSectionCollapsed = p.Sidebar.ProjectsCollapsed
@@ -381,12 +354,42 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.TmuxPersist = p.TmuxPersist
 	a.NotifyApproval = p.NotifyApproval
 	a.NotifyComplete = p.NotifyComplete
+	a.NotifyError = p.NotifyErrorOn()
+	a.NotifyOnlyBackground = p.NotifyOnlyBackground
+	a.NotifySound = p.NotifySoundOn()
+	a.NotifyLevel = normalizeNotifyLevel(p.NotifyLevel)
+	a.NotifyHidePreview = p.NotifyHidePreview
+	a.NotifyQuietEnabled = p.NotifyQuietEnabled
+	a.NotifyQuietStart = normalizeQuietClock(p.NotifyQuietStart, "22:00")
+	a.NotifyQuietEnd = normalizeQuietClock(p.NotifyQuietEnd, "08:00")
+	a.DockBadgeEnabled = p.DockBadgeOn()
+	a.DockBadgeScope = normalizeDockBadgeScope(p.DockBadgeScope)
+	a.DockBounce = p.DockBounce
 	a.HookPort = p.HookPort
 	a.HideHookOutput = p.HideHookOutput
 	a.DisableAutoUpdate = p.DisableAutoUpdate
 	a.SkippedVersion = p.SkippedVersion
 	a.BackgroundRuns = p.BackgroundRuns == nil || *p.BackgroundRuns
+	a.RestartRecoveryMode = config.NormalizeRestartRecoveryMode(p.RestartRecoveryMode)
 	a.KeepInMenuBar = p.KeepInMenuBarOn()
+	a.LaunchAtLogin = p.LaunchAtLogin
+	a.PreventSleep = p.PreventSleep
+	a.StartupBehavior = normalizeStartupBehavior(p.StartupBehavior)
+	a.ConfirmOnQuit = p.ConfirmOnQuit
+	a.ProxyMode = config.NormalizeProxyMode(p.ProxyMode)
+	a.ProxyURL = strings.TrimSpace(p.ProxyURL)
+	a.NoProxy = strings.TrimSpace(p.NoProxy)
+	a.Shortcuts = nil
+	if len(p.Shortcuts) > 0 {
+		a.Shortcuts = make(map[string]string, len(p.Shortcuts))
+		for k, v := range p.Shortcuts {
+			if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+				a.Shortcuts[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			}
+		}
+	}
+	a.applyProxyConfigToSubsystems()
+	a.markShortcuts()
 	a.MobileSyncEnabled = p.MobileSyncOn()
 	a.MobileSyncNetwork = normalizeMobileSyncNetwork(p.MobileSyncNetwork)
 	if norm, err := remote.NormalizeCustomEndpointURL(p.CustomSyncURL); err == nil {
@@ -485,9 +488,13 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 				repairedIDs = true
 			}
 			seenRepoIDs[repoID] = true
+			repoName := normalizeSavedRepoName(sr.Name, sr.Path, sr.RemoteSlug)
+			if repoName != sr.Name {
+				repairedIDs = true
+			}
 			a.Repos = append(a.Repos, Repo{
 				ID:         repoID,
-				Name:       sr.Name,
+				Name:       repoName,
 				Path:       sr.Path,
 				BaseBranch: base,
 				Branches:   branches,
@@ -542,12 +549,21 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 					outcome:          agent.TurnOutcome(sm.Outcome),
 					IsUser:           sm.IsUser,
 					Text:             sm.Text,
+					SentAt:           sm.SentAt,
+					finishedAt:       sm.FinishedAt,
 					WorkDuration:     sm.WorkDuration,
 					backgroundRun:    sm.BackgroundRun,
+					recovery:         cloneSavedTurnRecovery(sm.Recovery),
 					Usage:            (*MessageUsage)(sm.Usage),
 					CreatedPR:        (*PRBadge)(sm.CreatedPR),
 					CI:               slices.Clone(sm.CI),
 					timelineRecorded: sm.TimelineRecorded,
+				}
+				if len(sm.UsageSteps) > 0 {
+					msg.UsageSteps = make([]UsageStep, len(sm.UsageSteps))
+					for i, st := range sm.UsageSteps {
+						msg.UsageSteps[i] = UsageStep(st)
+					}
 				}
 				msg.restoreQuestions(sm.Questions)
 				if len(sm.ChangedFiles) > 0 {
@@ -707,7 +723,9 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 			}
 			a.Threads = append(a.Threads, th)
 		}
-		if p.ChatLayout == nil {
+		if a.StartupBehavior == 1 {
+			a.resetChatPanesFresh()
+		} else if p.ChatLayout == nil {
 			a.resetChatPanes()
 		} else {
 			a.ActiveThreadID = ""
@@ -718,6 +736,7 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 		a.savePreferences()
 	}
 	a.syncEngineRepos()
+	a.syncDockBadge()
 	a.Sync()
 }
 
@@ -829,6 +848,7 @@ func (a *App) AttachPluginManager(mgr *pluginhost.Manager) {
 		a.unsubRegistry = nil
 	}
 	a.Plugins = mgr
+	a.applyProxyConfigToSubsystems()
 	if mgr != nil {
 		mgr.SetOnUIDelta(func(pluginID string, delta sdui.NodeDelta) {
 			a.handlePluginUIDelta(pluginID, delta)

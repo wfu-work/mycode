@@ -40,7 +40,7 @@ func (e *Engine) CreateThread(ctx context.Context, in CreateThreadInput) (Thread
 	provider := NormalizeProvider(in.Provider)
 	workspaceMode := strings.TrimSpace(in.WorkspaceMode)
 	if workspaceMode == "" {
-		workspaceMode = "worktree"
+		workspaceMode = "main"
 	}
 
 	var targetRepo *Repo
@@ -229,9 +229,10 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 			}
 			if handledOnly {
 				return Message{
-					ID:   "msg-" + randomHex(4),
-					Role: "user",
-					Text: text,
+					ID:     "msg-" + randomHex(4),
+					Role:   "user",
+					Text:   text,
+					SentAt: time.Now().UTC(),
 				}, nil
 			}
 			if rewritten != text {
@@ -327,6 +328,7 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 		ID:              "msg-" + randomHex(4),
 		Role:            "user",
 		Text:            text,
+		SentAt:          time.Now().UTC(),
 		AttachedSummary: strings.TrimSpace(in.AttachedSummary),
 	}
 	for _, attachment := range attachments {
@@ -399,6 +401,9 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	}
 	if e.hookServer != nil {
 		req.HookURL = e.hookServer.ThreadURL(th.ID)
+	}
+	if mcpCfg := e.buildSessionMCPConfigLocked(th.ID, provider); mcpCfg != nil {
+		req.SessionMCP = mcpCfg
 	}
 	// Register the turn before Start, which may block or emit events synchronously.
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))

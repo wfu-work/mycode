@@ -24,27 +24,17 @@ type sessionReader interface {
 
 type viewPrefs struct {
 	mu              sync.Mutex
-	activeTab       int    // 0 = 上下文窗口, 1 = 调用明细, 2 = 总汇总
 	selectedAgent   string // "auto", "main", or subagent ID
 	expandSubagents bool
 }
 
-func (p *viewPrefs) snapshot() (tab int, agentID string, expand bool) {
+func (p *viewPrefs) snapshot() (agentID string, expand bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.selectedAgent == "" {
 		p.selectedAgent = "auto"
 	}
-	return p.activeTab, p.selectedAgent, p.expandSubagents
-}
-
-func (p *viewPrefs) setTab(tab int) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if tab < 0 || tab > 2 {
-		tab = 0
-	}
-	p.activeTab = tab
+	return p.selectedAgent, p.expandSubagents
 }
 
 func (p *viewPrefs) setAgent(agentID string) {
@@ -98,59 +88,40 @@ func buildServer(in io.Reader, out io.Writer, home string, reader sessionReader)
 			switch {
 			case action == "toggle_popover":
 				rep := loadReport(ctx, ev.ContextID)
-				title := "上下文窗口与每步用量"
+				title := "上下文窗口"
 				if rep.HasSession && rep.Title != "" {
-					title = fmt.Sprintf("当前窗口 (%s)", truncateRunes(rep.Title, 26))
+					title = fmt.Sprintf("当前窗口 (%s)", truncateRunes(rep.Title, 16))
 				}
 				return &sdui.UIResponse{
 					OpenPopover: &sdui.PopoverTarget{
 						PluginID: pluginID,
 						ViewID:   popoverViewID,
 						Title:    title,
-						Width:    560,
+						Width:    336,
 					},
 				}, nil
-
-			case action == "open_steps_popover":
-				prefs.setTab(1)
-				rep := loadReport(ctx, ev.ContextID)
-				title := "调用明细"
-				if rep.HasSession && rep.Title != "" {
-					title = fmt.Sprintf("当前窗口 (%s)", truncateRunes(rep.Title, 26))
-				}
-				return &sdui.UIResponse{
-					OpenPopover: &sdui.PopoverTarget{
-						PluginID: pluginID,
-						ViewID:   popoverViewID,
-						Title:    title,
-						Width:    560,
-					},
-				}, nil
-
-			case action == "switch_tab":
-				if raw, ok := ev.FormValues["cw-tab"]; ok {
-					switch v := raw.(type) {
-					case float64:
-						prefs.setTab(int(v))
-					case int:
-						prefs.setTab(v)
-					}
-				}
-				rep := loadReport(ctx, ev.ContextID)
-				root := renderPanelRoot(ev.ViewID, rep, prefs, false)
-				return &sdui.UIResponse{Root: &root}, nil
 
 			case strings.HasPrefix(action, "select_agent:"):
 				agentID := strings.TrimPrefix(action, "select_agent:")
 				prefs.setAgent(agentID)
 				rep := loadReport(ctx, ev.ContextID)
-				root := renderPanelRoot(ev.ViewID, rep, prefs, false)
+				var root sdui.UINode
+				if strings.HasPrefix(ev.ViewID, "page:") {
+					root = renderPageRoot(rep, prefs)
+				} else {
+					root = renderPanelRoot(ev.ViewID, rep, prefs)
+				}
 				return &sdui.UIResponse{Root: &root}, nil
 
 			case action == "toggle_expand_subs":
 				prefs.toggleExpand()
 				rep := loadReport(ctx, ev.ContextID)
-				root := renderPanelRoot(ev.ViewID, rep, prefs, false)
+				var root sdui.UINode
+				if strings.HasPrefix(ev.ViewID, "page:") {
+					root = renderPageRoot(rep, prefs)
+				} else {
+					root = renderPanelRoot(ev.ViewID, rep, prefs)
+				}
 				return &sdui.UIResponse{Root: &root}, nil
 
 			case action == "refresh":
@@ -159,11 +130,16 @@ func buildServer(in io.Reader, out io.Writer, home string, reader sessionReader)
 					root := renderTopBarSlot(rep)
 					return &sdui.UIResponse{Root: &root}, nil
 				}
-				root := renderPanelRoot(ev.ViewID, rep, prefs, strings.HasPrefix(ev.ViewID, "inspector:"))
+				var root sdui.UINode
+				if strings.HasPrefix(ev.ViewID, "page:") {
+					root = renderPageRoot(rep, prefs)
+				} else {
+					root = renderPanelRoot(ev.ViewID, rep, prefs)
+				}
 				return &sdui.UIResponse{
 					Root: &root,
 					Toast: &sdui.ToastMessage{
-						Text: "已刷新上下文与每步记录",
+						Text: "已刷新上下文窗口",
 						Tone: sdui.ToneSuccess,
 					},
 				}, nil
@@ -180,157 +156,66 @@ func renderView(req sdui.ViewRequest, rep SessionReport, prefs *viewPrefs) *sdui
 		return &sdui.UIResponse{Root: &root}
 	}
 	if req.Kind == "inspector" {
-		root := renderPanelRoot("inspector:context_panel", rep, prefs, true)
+		root := renderPanelRoot("inspector:context_panel", rep, prefs)
 		return &sdui.UIResponse{Root: &root}
 	}
 	if req.Kind == "popover" {
-		root := renderPanelRoot(popoverViewID, rep, prefs, false)
+		root := renderPanelRoot(popoverViewID, rep, prefs)
 		return &sdui.UIResponse{Root: &root}
 	}
 	root := renderPageRoot(rep, prefs)
 	return &sdui.UIResponse{Root: &root}
 }
 
-// renderTopBarSlot builds the compact top-right status bar capsules modeled on
-// antigravity-usage-monitor: live speed/TTFT capsule + context window % capsule.
+// renderTopBarSlot builds the compact top-bar context window % segment (`◎ 90%`).
+// Speed / TTFT telemetry lives in the standalone `mycode-step-usage` plugin so
+// both plugins compose cleanly without duplicating metrics in the top status strip.
 func renderTopBarSlot(rep SessionReport) sdui.UINode {
 	if !rep.HasSession || len(rep.Agents) == 0 {
-		return sdui.CapsuleButton(
+		btn := sdui.CapsuleButton(
 			"cw-topbar-ctx",
-			"◎ 上下文",
+			"0%",
 			"toggle_popover",
 			"",
-			"点击查看当前会话上下文窗口构成与每步 Token 记录",
+			"点击查看当前会话上下文窗口 10 类构成",
 			sdui.ToneNeutral,
 		)
+		btn.Props["ring_percent"] = 0.0
+		return btn
 	}
 
 	mainAg := rep.Agents[0]
-	ctxTone := contextTone(mainAg.Percent)
-	ctxLabel := fmt.Sprintf("◎ %s", formatPercent(mainAg.Percent))
-	ctxDot := contextDotColor(mainAg.Percent)
+	ctxTone := contextTopBarTone(mainAg.Percent)
+	ctxLabel := formatPercent(mainAg.Percent)
 
 	var tipParts []string
 	tipParts = append(tipParts, fmt.Sprintf("上下文: %s / %s (%s)", formatCompactTokens(mainAg.UsedTokens), formatCompactTokens(mainAg.LimitTokens), formatPercent(mainAg.Percent)))
 	if rep.Model != "" {
 		tipParts = append(tipParts, "模型: "+rep.Model)
 	}
-	if rep.Summary.StepCount > 0 {
-		tipParts = append(tipParts, fmt.Sprintf("调用: %d 步 · 缓存 %s · %s", rep.Summary.StepCount, formatPercent(rep.Summary.CacheHitPct), formatUSD(rep.Summary.TotalCostUSD)))
-	}
 	tip := strings.Join(tipParts, "\n")
 
-	ctxBtn := sdui.CapsuleButton("cw-topbar-ctx", ctxLabel, "toggle_popover", ctxDot, tip, ctxTone)
-
-	// Build optional live speed / running capsule right alongside context capsule.
-	var perfParts []string
-	if rep.RunningThreads > 0 || rep.Status == "running" {
-		runCount := max(1, rep.RunningThreads)
-		if rep.RunningSubs > 0 {
-			perfParts = append(perfParts, fmt.Sprintf("%d 运行 · %d 子", runCount, rep.RunningSubs))
-		} else {
-			perfParts = append(perfParts, fmt.Sprintf("%d 运行", runCount))
-		}
-	}
-	if rep.LatestTPS > 0 {
-		perfParts = append(perfParts, formatShortTPS(rep.LatestTPS))
-	}
-	if rep.LatestTTFTMs > 0 {
-		perfParts = append(perfParts, formatDurationSec(rep.LatestTTFTMs))
-	}
-
-	if len(perfParts) == 0 {
-		return ctxBtn
-	}
-
-	perfDot := ""
-	perfTone := sdui.ToneNeutral
-	if rep.RunningThreads > 0 || rep.Status == "running" {
-		perfDot = "#F59E0B"
-		perfTone = sdui.ToneWarning
-	} else if rep.LatestTPS > 0 {
-		perfTone = sdui.ToneAccent
-	}
-	perfBtn := sdui.CapsuleButton(
-		"cw-topbar-perf",
-		strings.Join(perfParts, " · "),
-		"open_steps_popover",
-		perfDot,
-		"点击直接打开每步 Token 调用明细",
-		perfTone,
-	)
-
-	row := sdui.Row("cw-topbar-row", 4, "", "center", perfBtn, ctxBtn)
-	row.Props["fit_content"] = true
-	return row
+	btn := sdui.CapsuleButton("cw-topbar-ctx", ctxLabel, "toggle_popover", "", tip, ctxTone)
+	btn.Props["ring_percent"] = mainAg.Percent
+	return btn
 }
 
-func renderPanelRoot(viewID string, rep SessionReport, prefs *viewPrefs, compactInspector bool) sdui.UINode {
-	tab, selAgent, expandSubs := prefs.snapshot()
+func renderPanelRoot(_ string, rep SessionReport, prefs *viewPrefs) sdui.UINode {
+	selAgent, expandSubs := prefs.snapshot()
 
 	if !rep.HasSession || len(rep.Agents) == 0 {
 		return sdui.EmptyState(
 			"cw-empty",
 			"暂无活跃会话数据",
-			"在任意对话中发送消息后，此处会实时展示上下文窗口构成与每步 Token 耗时记录。",
+			"在任意对话中发送消息后，此处会实时展示当前会话的上下文窗口构成与主/子代理占用。",
 			sdui.Button("cw-empty-refresh", "刷新", "secondary", "refresh"),
 		)
 	}
 
-	// Status & Refresh header strip
-	statusLbl := "就绪"
-	statusTone := sdui.ToneSuccess
-	if rep.Status == "running" {
-		statusLbl = "生成中"
-		statusTone = sdui.ToneWarning
-	} else if rep.Status == "waiting" {
-		statusLbl = "等待审批"
-		statusTone = sdui.ToneWarning
-	}
-	statusPill := sdui.StatusPill("cw-status-pill", statusLbl, statusTone)
-	if rep.Status == "running" {
-		statusPill.Props["spinning"] = true
-	}
-
-	metaLeft := sdui.Row("cw-meta-left", 6, "", "center",
-		sdui.Badge("cw-provider-badge", strings.ToUpper(firstNonEmpty(rep.Provider, "AGENT")), sdui.ToneNeutral),
-		sdui.Text("cw-model-lbl", formatShortModel(rep.Model), 11.5, true),
-	)
-	metaLeft.Props["fit_content"] = true
-
-	metaRight := sdui.Row("cw-meta-right", 6, "", "center",
-		statusPill,
-		sdui.Button("cw-refresh-btn", "刷新", "ghost", "refresh"),
-	)
-	metaRight.Props["fit_content"] = true
-
-	topStrip := sdui.Row("cw-top-strip", 8, "between", "center", metaLeft, metaRight)
-
-	// Segmented tab switcher: 上下文窗口 | 调用明细 (N) | 总汇总
-	stepTabLabel := fmt.Sprintf("调用明细 (%d)", len(rep.Steps))
-	tabs := sdui.Segmented(
-		"cw-tab-seg",
-		"cw-tab",
-		[]any{"上下文窗口", stepTabLabel, "总汇总"},
-		tab,
-		"switch_tab",
-	)
-	tabs.Props["stretch"] = true
-
-	var body sdui.UINode
-	switch tab {
-	case 1:
-		body = renderStepsSection(rep, compactInspector)
-	case 2:
-		body = renderSummarySection(rep)
-	default:
-		body = renderContextWindowSection(rep, selAgent, expandSubs)
-	}
-
-	return sdui.Column("cw-popover-root", 10, topStrip, tabs, body)
+	return renderContextWindowSection(rep, selAgent, expandSubs, true)
 }
 
-func renderContextWindowSection(rep SessionReport, selAgent string, expandSubs bool) sdui.UINode {
+func renderContextWindowSection(rep SessionReport, selAgent string, expandSubs, showRefresh bool) sdui.UINode {
 	activeAg := resolveSelectedAgent(rep.Agents, selAgent)
 	pctTone := contextTone(activeAg.Percent)
 
@@ -347,7 +232,7 @@ func renderContextWindowSection(rep SessionReport, selAgent string, expandSubs b
 		formatCompactTokens(activeAg.LimitTokens),
 		formatPercent(activeAg.Percent),
 	)
-	usageNode := sdui.Text("cw-ctx-usage", usageText, 12.5, false)
+	usageNode := sdui.Text("cw-ctx-usage", usageText, 12, false)
 	usageNode.Tone = pctTone
 	usageNode.Props["mono"] = true
 	usageNode.Props["weight"] = "semibold"
@@ -434,129 +319,31 @@ func renderContextWindowSection(rep SessionReport, selAgent string, expandSubs b
 
 	breakdownCol := sdui.Column("cw-breakdown-list", 3, rows...)
 	footerNote := sdui.Text("cw-source-note", "口径: "+activeAg.SourceQuality, 11, true)
-
-	return sdui.Column("cw-ctx-section", 9, hdrRow, pillRow, bar, breakdownCol, footerNote)
-}
-
-func renderStepsSection(rep SessionReport, compact bool) sdui.UINode {
-	if len(rep.Steps) == 0 {
-		return sdui.EmptyState(
-			"cw-steps-empty",
-			"暂无调用步骤记录",
-			"完成模型调用后，将按倒序展示每一步的速度、首字耗时、上下文/思考/正文、缓存与费用。",
+	footer := footerNote
+	if showRefresh {
+		footer = sdui.Row("cw-footer-row", 8, "between", "center",
+			footerNote,
+			sdui.Button("cw-refresh-btn", "刷新", "ghost", "refresh"),
 		)
 	}
 
-	cols := []string{"步骤", "模型", "速度", "首字", "上下文 / 思考 / 正文", "缓存", "费用"}
-	weights := []float64{0.6, 1.35, 1.05, 0.68, 1.95, 0.78, 0.82}
-	aligns := []string{"start", "start", "right", "right", "right", "right", "right"}
-	if compact {
-		cols = []string{"步", "速度", "首字", "上下文/输出", "缓存"}
-		weights = []float64{0.5, 1.0, 0.7, 1.5, 0.8}
-		aligns = []string{"start", "right", "right", "right", "right"}
-	}
-
-	// Reverse chronological order (newest step #N at top, matching antigravity-usage-monitor).
-	rows := make([]any, 0, len(rep.Steps))
-	for i := len(rep.Steps) - 1; i >= 0; i-- {
-		st := rep.Steps[i]
-		stepLbl := fmt.Sprintf("#%d", st.StepNumber)
-		if st.IsCompact {
-			stepLbl += "·压"
-		}
-		ttftTone := sdui.ToneNeutral
-		if st.TTFTMs >= 15000 {
-			ttftTone = sdui.ToneWarning
-		}
-		cacheTone := sdui.ToneDanger
-		if st.CachePct >= 80 {
-			cacheTone = sdui.ToneSuccess
-		} else if st.CachePct >= 40 {
-			cacheTone = sdui.ToneWarning
-		} else if st.ContextUsed == 0 {
-			cacheTone = sdui.ToneNeutral
-		}
-
-		ctxCombo := fmt.Sprintf("%s / %s / %s",
-			formatCompactTokens(st.ContextUsed),
-			formatCompactTokens(st.ThinkingTokens),
-			formatCompactTokens(st.OutputTokens),
-		)
-
-		if compact {
-			shortCombo := fmt.Sprintf("%s/%s", formatCompactTokens(st.ContextUsed), formatCompactTokens(st.OutputTokens+st.ThinkingTokens))
-			rows = append(rows, []any{
-				map[string]any{"text": stepLbl, "mono": true, "muted": true},
-				map[string]any{"text": formatTPS(st.TokensPerSec), "mono": true, "weight": "medium"},
-				map[string]any{"text": formatDurationSec(st.TTFTMs), "mono": true, "tone": string(ttftTone)},
-				map[string]any{"text": shortCombo, "mono": true},
-				map[string]any{"text": formatPercent(st.CachePct), "mono": true, "tone": string(cacheTone)},
-			})
-			continue
-		}
-
-		rows = append(rows, []any{
-			map[string]any{"text": stepLbl, "mono": true, "muted": true},
-			map[string]any{"text": st.ShortModel, "mono": true},
-			map[string]any{"text": formatTPS(st.TokensPerSec), "mono": true, "weight": "medium"},
-			map[string]any{"text": formatDurationSec(st.TTFTMs), "mono": true, "tone": string(ttftTone)},
-			map[string]any{"text": ctxCombo, "mono": true},
-			map[string]any{"text": formatPercent(st.CachePct), "mono": true, "tone": string(cacheTone)},
-			map[string]any{"text": formatUSD(st.CostUSD), "mono": true, "weight": "medium"},
-		})
-	}
-
-	tbl := sdui.UINode{
-		ID:   "cw-steps-table",
-		Kind: sdui.NodeDataTable,
-		Props: map[string]any{
-			"columns":        cols,
-			"rows":           rows,
-			"column_weights": weights,
-			"column_aligns":  aligns,
-			"compact":        true,
-		},
-	}
-
-	return sdui.Scroll("cw-steps-scroll", 360, 4, tbl)
-}
-
-func renderSummarySection(rep SessionReport) sdui.UINode {
-	sum := rep.Summary
-	cacheTone := sdui.ToneSuccess
-	if sum.CacheHitPct < 40 {
-		cacheTone = sdui.ToneWarning
-	}
-	kpis := sdui.Grid("cw-sum-kpis", 2, 8,
-		sdui.KpiMetric("cw-kpi-tps", "平均输出速度", formatTPS(sum.AvgTPS), fmt.Sprintf("共 %d 步调用", sum.StepCount), sdui.ToneAccent),
-		sdui.KpiMetric("cw-kpi-ttft", "平均首字耗时", formatDurationSec(sum.AvgTTFTMs), "最新 "+formatDurationSec(rep.LatestTTFTMs), sdui.ToneNeutral),
-		sdui.KpiMetric("cw-kpi-cache", "缓存命中率", formatPercent(sum.CacheHitPct), "约省 "+formatUSD(sum.CacheSavingsUSD), cacheTone),
-		sdui.KpiMetric("cw-kpi-cost", "会话估算费用", formatUSD(sum.TotalCostUSD), "峰值上下文 "+formatCompactTokens(sum.PeakContext), sdui.ToneNeutral),
-	)
-
-	totals := sdui.Card("cw-sum-card", "Token 累计拆解", "当前活跃会话全步累计",
-		sdui.KeyValueRow("cw-sum-in", "新增输入 Token", formatCompactTokens(sum.TotalInput), true, sdui.ToneNeutral),
-		sdui.KeyValueRow("cw-sum-cache", "缓存命中 Token", formatCompactTokens(sum.TotalCached), true, sdui.ToneSuccess),
-		sdui.KeyValueRow("cw-sum-think", "思考过程 Token", formatCompactTokens(sum.TotalThinking), true, sdui.ToneAccent),
-		sdui.KeyValueRow("cw-sum-out", "正文回复 Token", formatCompactTokens(sum.TotalOutput), true, sdui.ToneNeutral),
-	)
-	return sdui.Column("cw-sum-section", 10, kpis, totals)
+	return sdui.Column("cw-ctx-section", 9, hdrRow, pillRow, bar, breakdownCol, footer)
 }
 
 func renderPageRoot(rep SessionReport, prefs *viewPrefs) sdui.UINode {
-	_, selAgent, expandSubs := prefs.snapshot()
-	hdr := sdui.Row("cw-page-hdr", 8, "between", "center",
-		sdui.Text("cw-page-title", "上下文窗口与每步 Token 监控", 15, false),
-		sdui.Button("cw-page-refresh", "刷新", "secondary", "refresh"),
+	selAgent, expandSubs := prefs.snapshot()
+	hdr := sdui.PageHeader(
+		"cw-page-hdr",
+		sdui.Bi("上下文窗口监控", "Context Window Monitor"),
+		sdui.Bi("实时透视主代理与子代理的上下文窗口容量与 10 类 Token 构成分布", "Inspect live main and subagent context window usage and 10-category token breakdown"),
+		sdui.ButtonL("cw-page-refresh", sdui.Bi("刷新数据", "Refresh"), "secondary", "refresh"),
 	)
 	if !rep.HasSession || len(rep.Agents) == 0 {
-		return sdui.Column("cw-page-root", 14, hdr, sdui.EmptyState("cw-page-empty", "暂无活跃会话", "打开任意对话后即可查看上下文窗口与每步调用明细。"))
+		return sdui.Column("cw-page-root", 16, hdr, sdui.EmptyState("cw-page-empty", sdui.Bi("暂无活跃会话", "No active session"), sdui.Bi("打开任意对话后即可查看当前上下文窗口构成。", "Open any conversation to view context window composition.")))
 	}
-	return sdui.Column("cw-page-root", 14,
+	return sdui.Column("cw-page-root", 16,
 		hdr,
-		sdui.Card("cw-page-ctx-card", "上下文窗口构成", rep.Title, renderContextWindowSection(rep, selAgent, expandSubs)),
-		sdui.Card("cw-page-steps-card", fmt.Sprintf("调用明细 (%d)", len(rep.Steps)), "按步查看模型速度、首字耗时、上下文/思考/正文、缓存与费用", renderStepsSection(rep, false)),
-		renderSummarySection(rep),
+		sdui.Card("cw-page-ctx-card", "上下文窗口构成", rep.Title, renderContextWindowSection(rep, selAgent, expandSubs, false)),
 	)
 }
 
@@ -591,14 +378,14 @@ func contextTone(pct float64) sdui.Tone {
 	}
 }
 
-func contextDotColor(pct float64) string {
+func contextTopBarTone(pct float64) sdui.Tone {
 	switch {
 	case pct >= 85:
-		return "#EF4444"
+		return sdui.ToneDanger
 	case pct >= 60:
-		return "#F59E0B"
+		return sdui.ToneWarning
 	default:
-		return "#38BDF8"
+		return sdui.ToneNeutral
 	}
 }
 

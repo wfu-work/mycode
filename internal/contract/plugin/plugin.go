@@ -60,6 +60,7 @@ const (
 	PermNotifySend   Permission = "notify.send"
 	PermDeviceBridge Permission = "device.bridge"
 	PermRemoteBridge Permission = "remote.bridge"
+	PermSSHRemote    Permission = "ssh.remote"
 
 	// Native Arc SDUI extensions
 	PermUISlot  Permission = "ui.slot"
@@ -81,6 +82,7 @@ var validPermissions = map[Permission]bool{
 	PermNotifySend:     true,
 	PermDeviceBridge:   true,
 	PermRemoteBridge:   true,
+	PermSSHRemote:      true,
 	PermUISlot:         true,
 	PermUIPatch:        true,
 	PermUITheme:        true,
@@ -93,6 +95,7 @@ var highRiskPermissions = map[Permission]bool{
 	PermHTTPOutbound:   true,
 	PermDeviceBridge:   true,
 	PermRemoteBridge:   true,
+	PermSSHRemote:      true,
 }
 
 // ValidPermission reports whether p is a recognized MyCode plugin permission.
@@ -408,11 +411,14 @@ type RepoSummary struct {
 	NonGit     bool   `json:"non_git,omitempty"`
 }
 
-// SessionUsageStep captures sanitized per-turn token, latency, cost, and payload metrics.
+// SessionUsageStep captures sanitized per-step/per-turn token, latency, cost, and payload metrics.
 type SessionUsageStep struct {
 	Index          int     `json:"index"`
+	StepID         string  `json:"step_id,omitempty"`
 	MessageID      string  `json:"message_id,omitempty"`
-	Role           string  `json:"role"` // "user" | "assistant"
+	Role           string  `json:"role"`                 // "user" | "assistant"
+	AgentRole      string  `json:"agent_role,omitempty"` // "main" | "subagent"
+	IsSubStep      bool    `json:"is_sub_step,omitempty"`
 	Model          string  `json:"model,omitempty"`
 	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
 	DurationMs     int64   `json:"duration_ms,omitempty"`
@@ -465,6 +471,50 @@ type SessionSnapshot struct {
 	Subagents      []SessionSubagentSummary `json:"subagents,omitempty"`
 }
 
+// LiveSubagentSummary summarizes one subagent observed inside a live session list entry.
+type LiveSubagentSummary struct {
+	ID         string `json:"id"`
+	Index      int    `json:"index"`
+	Label      string `json:"label"`
+	Role       string `json:"role,omitempty"`
+	Status     string `json:"status"` // "running" | "done" | "error"
+	Detail     string `json:"detail,omitempty"`
+	Meta       string `json:"meta,omitempty"`
+	ElapsedSec int64  `json:"elapsed_sec,omitempty"`
+}
+
+// LiveSessionSummary gives session.read plugins a sanitized, lightweight view of
+// one thread across all workspaces for global live-task monitoring.
+type LiveSessionSummary struct {
+	ThreadID         string                `json:"thread_id"`
+	RepoName         string                `json:"repo_name,omitempty"`
+	Title            string                `json:"title"`
+	IsActive         bool                  `json:"is_active,omitempty"`
+	Provider         string                `json:"provider,omitempty"`
+	ModelLabel       string                `json:"model_label,omitempty"`
+	Status           string                `json:"status"` // "running" | "waiting" | "ready"
+	PendingApprovals int                   `json:"pending_approvals,omitempty"`
+	StartedAtUnix    int64                 `json:"started_at_unix,omitempty"`
+	UpdatedAtUnix    int64                 `json:"updated_at_unix,omitempty"`
+	ElapsedSec       int64                 `json:"elapsed_sec,omitempty"`
+	ActivityKind     string                `json:"activity_kind,omitempty"` // "command" | "reasoning" | "tool" | "subagent" | "waiting_approval" | "streaming" | "idle"
+	ActivitySummary  string                `json:"activity_summary,omitempty"`
+	TokensPerSec     float64               `json:"tokens_per_sec,omitempty"`
+	ContextPct       int                   `json:"context_pct,omitempty"`
+	Subagents        []LiveSubagentSummary `json:"subagents,omitempty"`
+}
+
+// LiveSessionsSnapshot aggregates running, waiting, and recent sessions across
+// the entire desktop workspace for real-time task overview plugins.
+type LiveSessionsSnapshot struct {
+	ActiveThreadID   string               `json:"active_thread_id,omitempty"`
+	RunningThreads   int                  `json:"running_threads"`
+	WaitingThreads   int                  `json:"waiting_threads"`
+	RunningSubagents int                  `json:"running_subagents"`
+	TotalSubagents   int                  `json:"total_subagents"`
+	Sessions         []LiveSessionSummary `json:"sessions,omitempty"`
+}
+
 // RemoteBridgeEndpoint describes the host's private loopback WorkspaceBackend
 // endpoint granted exclusively to plugins holding the high-risk remote.bridge permission.
 type RemoteBridgeEndpoint struct {
@@ -475,6 +525,20 @@ type RemoteBridgeEndpoint struct {
 	DevicesPath string `json:"devices_path,omitempty"`
 }
 
+// TaskDispatchRequest describes a scheduled task prompt dispatched by a
+// `task.cron`-permitted plugin directly into MyCode's desktop workspace.
+type TaskDispatchRequest struct {
+	Project  string `json:"project,omitempty"`
+	ThreadID string `json:"thread_id,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Prompt   string `json:"prompt"`
+}
+
+// TaskDispatchResult returns the desktop thread created or continued for a scheduled run.
+type TaskDispatchResult struct {
+	ThreadID string `json:"thread_id"`
+}
+
 // HostCallbacks exposes permission-gated reverse host capabilities to Wasm and Sidecar plugins.
 type HostCallbacks interface {
 	KVGet(ctx context.Context, pluginID, collection, key string) (value []byte, version int64, found bool, err error)
@@ -483,7 +547,9 @@ type HostCallbacks interface {
 	Notify(ctx context.Context, pluginID, title, body string, tone sdui.Tone) error
 	WorkspaceInfo(ctx context.Context, pluginID string) (*WorkspaceSnapshot, error)
 	SessionInfo(ctx context.Context, pluginID, threadID string) (*SessionSnapshot, error)
+	ListLiveSessions(ctx context.Context, pluginID string) (*LiveSessionsSnapshot, error)
 	ReadWorkspaceFile(ctx context.Context, pluginID, repoOrWorktreeRoot, relPath string, maxBytes int64) ([]byte, error)
 	ListWorkspaceDir(ctx context.Context, pluginID, repoOrWorktreeRoot, relDir string) ([]WorkspaceDirEntry, error)
 	RemoteBridgeEndpoint(ctx context.Context, pluginID string) (*RemoteBridgeEndpoint, error)
+	TaskDispatch(ctx context.Context, pluginID string, req TaskDispatchRequest) (*TaskDispatchResult, error)
 }

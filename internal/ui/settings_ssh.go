@@ -280,55 +280,60 @@ func (a *App) renderSettingsSSHServers(pal components.Palette) {
 				})
 		})
 
-		if len(a.SSHServers) == 0 {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(8, 2)).Children(func() {
-				ui.Text(a.t("settings.remote.sshEmpty")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
-			})
-			return
-		}
-
-		for _, srv := range a.SSHServers {
-			srv := srv
-			targetText := srv.Host
-			if srv.User != "" {
-				targetText = srv.User + "@" + targetText
-			}
-			if srv.Port > 0 && srv.Port != 22 {
-				targetText = fmt.Sprintf("%s:%d", targetText, srv.Port)
-			}
-			var statusLine string
-			tunnelRunning := false
-			if a.sshTunnels != nil {
-				if st := a.sshTunnels.Status(srv.ID); st.Running {
-					tunnelRunning = true
-					statusLine = st.LocalURL
-				}
-			}
-			if statusLine == "" && a.sshProbeStatus != nil {
-				statusLine = a.sshProbeStatus[srv.ID]
-			}
-			subtitle := targetText
-			if statusLine != "" {
-				subtitle = targetText + " · " + statusLine
-			}
-
-			components.InsetSettingRow(pal, true, srv.Name, subtitle, func() {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-					components.SecondaryButton(pal, a.t("settings.remote.sshTest"), nil).
-						Key("set-ssh-test-" + srv.ID).
-						OnClick(func() { a.ProbeSSHServer(srv.ID) })
-					toggleLabel := a.t("settings.remote.sshConnect")
-					if tunnelRunning {
-						toggleLabel = a.t("settings.remote.sshDisconnect")
-					}
-					components.SecondaryButton(pal, toggleLabel, nil).
-						Key("set-ssh-tunnel-" + srv.ID).
-						OnClick(func() { a.ToggleSSHTunnel(srv.ID) })
-					components.GhostButton(pal, a.t("settings.remote.sshRemove"), nil, pal.Danger, false).
-						Key("set-ssh-rm-" + srv.ID).
-						OnClick(func() { a.RemoveSSHServer(srv.ID) })
+		ui.Dynamic(func() {
+			_ = a.sig.settingsRev.Get()
+			if len(a.SSHServers) == 0 {
+				ui.Box().Style(s.Width(s.Fill), s.Padding(8, 2)).Children(func() {
+					ui.Text(a.t("settings.remote.sshEmpty")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 				})
+				return
+			}
+
+			ui.Column().Style(s.Width(s.Fill)).Children(func() {
+				for _, srv := range a.SSHServers {
+					srv := srv
+					targetText := srv.Host
+					if srv.User != "" {
+						targetText = srv.User + "@" + targetText
+					}
+					if srv.Port > 0 && srv.Port != 22 {
+						targetText = fmt.Sprintf("%s:%d", targetText, srv.Port)
+					}
+					var statusLine string
+					tunnelRunning := false
+					if a.sshTunnels != nil {
+						if st := a.sshTunnels.Status(srv.ID); st.Running {
+							tunnelRunning = true
+							statusLine = st.LocalURL
+						}
+					}
+					if statusLine == "" && a.sshProbeStatus != nil {
+						statusLine = a.sshProbeStatus[srv.ID]
+					}
+					subtitle := targetText
+					if statusLine != "" {
+						subtitle = targetText + " · " + statusLine
+					}
+
+					components.InsetSettingRow(pal, true, srv.Name, subtitle, func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+							components.SecondaryButton(pal, a.t("settings.remote.sshTest"), nil).
+								Key("set-ssh-test-" + srv.ID).
+								OnClick(func() { a.ProbeSSHServer(srv.ID) })
+							toggleLabel := a.t("settings.remote.sshConnect")
+							if tunnelRunning {
+								toggleLabel = a.t("settings.remote.sshDisconnect")
+							}
+							components.SecondaryButton(pal, toggleLabel, nil).
+								Key("set-ssh-tunnel-" + srv.ID).
+								OnClick(func() { a.ToggleSSHTunnel(srv.ID) })
+							components.GhostButton(pal, a.t("settings.remote.sshRemove"), nil, pal.Danger, false).
+								Key("set-ssh-rm-" + srv.ID).
+								OnClick(func() { a.RemoveSSHServer(srv.ID) })
+						})
+					})
+				}
 			})
-		}
+		})
 	})
 }

@@ -16,6 +16,7 @@ type SessionMCPConfig struct {
 	ServerName      string            `json:"server_name,omitempty"`
 	TasksOnly       bool              `json:"tasks_only,omitempty"`
 	WithPeers       bool              `json:"with_peers,omitempty"`
+	WithMobile      bool              `json:"with_mobile,omitempty"`
 	ThreadID        string            `json:"thread_id,omitempty"`
 	FromAgent       string            `json:"from_agent,omitempty"`
 	AccessMode      string            `json:"access_mode,omitempty"`
@@ -53,6 +54,9 @@ func BuildMCPCommandArgs(cfg SessionMCPConfig) []string {
 	}
 	if cfg.WithPeers {
 		args = append(args, "--with-peers")
+	}
+	if cfg.WithMobile {
+		args = append(args, "--with-mobile")
 	}
 	if id := strings.TrimSpace(cfg.ThreadID); id != "" {
 		args = append(args, "--thread", id)
@@ -102,6 +106,9 @@ func BuildMCPEnv(cfg SessionMCPConfig) map[string]string {
 	}
 	if tok := strings.TrimSpace(cfg.Token); tok != "" {
 		env["MYCODE_TOKEN"] = tok
+	}
+	if cfg.WithMobile {
+		env["MYCODE_WITH_MOBILE"] = "1"
 	}
 	return env
 }

@@ -95,51 +95,74 @@ func (m *mcpHubPlugin) renderView(req sdui.ViewRequest) *sdui.UIResponse {
 		return &sdui.UIResponse{Root: &root}
 	}
 
-	rows := make([][]string, 0, len(servers))
+	rows := make([][]any, 0, len(servers))
 	for _, srv := range servers {
-		rows = append(rows, []string{srv.Name, srv.Transport, srv.Source, srv.Target})
+		trTone := sdui.ToneAccent
+		if strings.EqualFold(srv.Transport, "stdio") {
+			trTone = sdui.ToneSuccess
+		}
+		rows = append(rows, []any{
+			map[string]any{"text": srv.Name, "weight": "medium"},
+			map[string]any{"text": strings.ToUpper(srv.Transport), "badge": true, "tone": string(trTone)},
+			map[string]any{"text": srv.Source, "muted": true},
+			map[string]any{"text": srv.Target, "mono": true, "muted": true},
+		})
 	}
 
 	if req.Kind == "inspector" {
 		var kv []sdui.UINode
-		for _, srv := range servers {
-			kv = append(kv, sdui.KeyValueRow("mcp-kv-"+srv.Name, srv.Name, srv.Transport+" · "+srv.Source, true, sdui.ToneAccent))
+		for i, srv := range servers {
+			kv = append(kv, sdui.KeyValueL("mcp-kv-"+srv.Name, srv.Name, srv.Transport+" · "+srv.Source, true, sdui.ToneAccent, i < len(servers)-1))
 		}
 		if len(kv) == 0 {
-			kv = append(kv, sdui.Text("mcp-insp-empty", "No local MCP servers discovered in ~/.claude.json or ~/.cursor/mcp.json.", 12, true))
+			kv = append(kv, sdui.EmptyState(
+				"mcp-insp-empty",
+				sdui.Bi("暂未发现本地 MCP 服务", "No local MCP servers"),
+				sdui.Bi("可在 ~/.config/mycode/mcp.json 或 ~/.claude.json 中添加", "Add entries in ~/.claude.json or ~/.cursor/mcp.json"),
+			))
 		}
-		root := sdui.Column("mcp-inspector-root", 10,
-			sdui.KpiMetric("mcp-insp-kpi", "MCP Servers", fmt.Sprintf("%d", len(servers)), "Auto-discovered locally", sdui.ToneAccent),
-			sdui.Card("mcp-insp-card", "Configured Servers", "Read-only local discovery", kv...),
+		root := sdui.Column("mcp-inspector-root", 12,
+			sdui.KpiL("mcp-insp-kpi", sdui.Bi("本地 MCP 服务", "MCP Servers"), fmt.Sprintf("%d", len(servers)), sdui.Bi("自动只读发现", "Auto-discovered locally"), sdui.ToneAccent),
+			sdui.CardL("mcp-insp-card", sdui.Bi("已配置的服务列表", "Configured Servers"), sdui.Bi("支持 MyCode、Claude 与 Cursor 配置文件", "Read-only local discovery"), fmt.Sprintf("%d", len(servers)), sdui.ToneNeutral, kv...),
 		)
 		return &sdui.UIResponse{Root: &root}
 	}
 
-	var bodyNode sdui.UINode
-	if len(rows) == 0 {
-		bodyNode = sdui.UINode{
-			ID:   "mcp-empty",
-			Kind: sdui.NodeEmptyState,
-			Props: map[string]any{
-				"title":    "No local MCP servers configured",
-				"subtitle": "Add mcpServers entries in ~/.config/mycode/mcp.json, ~/.claude.json, or ~/.cursor/mcp.json.",
-			},
-		}
-	} else {
-		bodyNode = sdui.DataTable("mcp-table", []string{"Server", "Transport", "Source", "Command / Endpoint"}, rows)
-	}
-
-	root := sdui.Column("mcp-hub-root", 14,
-		sdui.Row("mcp-hub-hdr", 8, "between", "center",
-			sdui.Text("mcp-hub-title", "MCP Server Hub", 15, false),
-			sdui.Button("mcp-hub-refresh", "Rescan Configs", "secondary", "rescan_mcp"),
+	root := sdui.Column("mcp-hub-root", 16,
+		sdui.PageHeader(
+			"mcp-hub-hdr",
+			sdui.Bi("MCP 服务中心", "MCP Server Hub"),
+			sdui.Bi("自动扫描本机已配置的 MCP 工具服务，支持在对话中通过 /mcp 或 @doc:<服务名> 引用能力", "Auto-discovers local MCP servers across MyCode, Claude, and Cursor configs"),
+			sdui.ButtonL("mcp-hub-refresh", sdui.Bi("重新扫描配置", "Rescan Configs"), "secondary", "rescan_mcp"),
 		),
-		sdui.Grid("mcp-hub-kpis", 3, 10,
-			sdui.KpiMetric("mcp-kpi-total", "Discovered Servers", fmt.Sprintf("%d", len(servers)), "stdio + HTTP/SSE", sdui.ToneAccent),
-			sdui.KpiMetric("mcp-kpi-sources", "Config Sources", "3", "MyCode · Claude · Cursor", sdui.ToneNeutral),
-			sdui.KpiMetric("mcp-kpi-docs", "Composer Tag", "@doc:", "Attach MCP capability docs", sdui.ToneSuccess),
+		sdui.Grid("mcp-hub-kpis", 3, 12,
+			sdui.KpiL("mcp-kpi-total", sdui.Bi("已发现服务", "Discovered Servers"), fmt.Sprintf("%d", len(servers)), sdui.Bi("支持 stdio 与 HTTP / SSE", "stdio + HTTP/SSE"), sdui.ToneAccent),
+			sdui.KpiL("mcp-kpi-sources", sdui.Bi("配置来源", "Config Sources"), "3", sdui.Bi("MyCode · Claude · Cursor", "MyCode · Claude · Cursor"), sdui.ToneNeutral),
+			sdui.KpiL("mcp-kpi-docs", sdui.Bi("对话快捷引用", "Composer Tag"), "@doc:", sdui.Bi("附加 MCP 工具说明文档", "Attach MCP capability docs"), sdui.ToneSuccess),
 		),
-		sdui.Card("mcp-hub-card", "Local MCP Registry", "Use /mcp in chat or @doc:<server> to reference server capabilities.", bodyNode),
+		sdui.CardL(
+			"mcp-hub-card",
+			sdui.Bi("本地 MCP 服务注册表", "Local MCP Registry"),
+			sdui.Bi("在对话中输入 /mcp 查看服务，或通过 @doc:<服务名> 引用工具文档", "Use /mcp in chat or @doc:<server> to reference server capabilities."),
+			fmt.Sprintf("%d", len(servers)),
+			sdui.ToneAccent,
+			sdui.DataTableL(
+				"mcp-table",
+				[]any{
+					sdui.Bi("服务名称", "Server"),
+					sdui.Bi("传输协议", "Transport"),
+					sdui.Bi("配置来源", "Source"),
+					sdui.Bi("启动命令 / 端点", "Command / Endpoint"),
+				},
+				rows,
+				map[string]any{
+					"column_weights": []float64{1.1, 0.8, 1.0, 2.0},
+					"column_aligns":  []string{"left", "center", "left", "left"},
+					"empty_title":    sdui.Bi("暂未配置本地 MCP 服务", "No local MCP servers configured"),
+					"empty_subtitle": sdui.Bi("请在 ~/.config/mycode/mcp.json、~/.claude.json 或 ~/.cursor/mcp.json 中添加 mcpServers 配置", "Add mcpServers entries in ~/.config/mycode/mcp.json, ~/.claude.json, or ~/.cursor/mcp.json."),
+				},
+			),
+		),
 	)
 	return &sdui.UIResponse{Root: &root}
 }
@@ -202,10 +225,11 @@ func (m *mcpHubPlugin) invokeCommand(_ context.Context, req sidecar.ComposerComm
 			PluginID: "mycode-mcp-hub",
 			Route:    "hub",
 		},
-		Toast: &sdui.ToastMessage{
-			Text: fmt.Sprintf("MCP Hub opened (%d server(s) discovered)", len(servers)),
-			Tone: sdui.ToneAccent,
-		},
+		Toast: sdui.ToastBi(
+			fmt.Sprintf("已打开 MCP 服务中心（发现 %d 个服务）", len(servers)),
+			fmt.Sprintf("MCP Hub opened (%d server(s) discovered)", len(servers)),
+			sdui.ToneAccent,
+		),
 	}, nil
 }
 
@@ -223,7 +247,7 @@ func buildServer(in io.Reader, out io.Writer, impl *mcpHubPlugin) *sidecar.Serve
 		func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
 			if ev.ActionID == "rescan_mcp" {
 				resp := impl.renderView(sdui.ViewRequest{Kind: "page", Route: "hub"})
-				resp.Toast = &sdui.ToastMessage{Text: "MCP configurations rescanned.", Tone: sdui.ToneSuccess}
+				resp.Toast = sdui.ToastBi("已重新扫描本地 MCP 配置", "MCP configurations rescanned.", sdui.ToneSuccess)
 				return resp, nil
 			}
 			return &sdui.UIResponse{}, nil

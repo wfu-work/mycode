@@ -95,6 +95,8 @@ type Engine struct {
 	bus               *EventBus
 	notifier          Notifier
 	plugins           *pluginhost.Manager
+	sessionMCPBaseURL string
+	sessionMCPToken   string
 	createPRFunc      func(ctx context.Context, worktreePath, baseBranch, title, body string) (PRResult, error)
 	disablePersist    bool
 	closed            bool
@@ -413,6 +415,29 @@ func (e *Engine) Plugins() *pluginhost.Manager {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.plugins
+}
+
+// SetSessionMCPTarget configures the loopback HTTP endpoint and bearer token
+// used when auto-injecting scoped `mycode mcp` sessions into launched agents.
+func (e *Engine) SetSessionMCPTarget(baseURL, token string) {
+	e.mu.Lock()
+	e.sessionMCPBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	e.sessionMCPToken = strings.TrimSpace(token)
+	e.mu.Unlock()
+}
+
+func (e *Engine) buildSessionMCPConfigLocked(threadID string, provider agent.Provider) *agent.SessionMCPConfig {
+	if e.sessionMCPBaseURL == "" || e.plugins == nil || !e.plugins.HasActivePlugin("mycode-device-mirror") {
+		return nil
+	}
+	return &agent.SessionMCPConfig{
+		Enabled:    true,
+		WithMobile: true,
+		ThreadID:   threadID,
+		FromAgent:  string(provider),
+		ServerURL:  e.sessionMCPBaseURL,
+		Token:      e.sessionMCPToken,
+	}
 }
 
 // EvaluatePluginHook evaluates workspace plugin hooks for req with a bounded

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/contract/plugin"
 	"mycode/internal/core"
 	"mycode/internal/git"
 	"mycode/internal/pluginhost"
@@ -329,6 +330,12 @@ func convertDesktopMessage(m *Message) core.Message {
 		Text:        m.Text,
 		IsStreaming: m.ThinkingLive,
 	}
+	if !m.SentAt.IsZero() {
+		cm.SentAt = m.SentAt.UTC()
+	}
+	if !m.finishedAt.IsZero() {
+		cm.FinishedAt = m.finishedAt.UTC()
+	}
 	// Use the turn snapshot so later edits to the same path cannot change this summary.
 	if m.InlineDiff != nil {
 		for _, f := range m.InlineDiff.Files {
@@ -579,7 +586,7 @@ func (d *desktopRemoteAdapter) RegisterRepo(ctx context.Context, path string) (c
 func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateThreadInput) (core.Thread, error) {
 	mode := strings.ToLower(strings.TrimSpace(in.WorkspaceMode))
 	if mode == "" {
-		mode = "worktree"
+		mode = "main"
 	}
 
 	prov := Provider(core.NormalizeProvider(in.Provider))
@@ -885,9 +892,10 @@ func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string,
 		}
 		if handledOnly {
 			return core.Message{
-				ID:   d.app.nextID("msg-u"),
-				Role: "user",
-				Text: text,
+				ID:     d.app.nextID("msg-u"),
+				Role:   "user",
+				Text:   text,
+				SentAt: d.app.sidebarNow().UTC(),
 			}, nil
 		}
 		if rewritten != text {
@@ -1016,7 +1024,7 @@ func remoteQueuedMessage(msg QueuedMessage) core.Message {
 			refs = append(refs, mc.Token)
 		}
 	}
-	return convertDesktopMessage(&Message{ID: msg.ID, IsUser: true, Text: formatPromptDisplay(msg.Text, refs), Attachments: msg.Attachments})
+	return convertDesktopMessage(&Message{ID: msg.ID, IsUser: true, Text: formatPromptDisplay(msg.Text, refs), SentAt: time.Now().UTC(), Attachments: msg.Attachments})
 }
 
 func (d *desktopRemoteAdapter) AnswerQuestion(ctx context.Context, threadID, questionID string, in core.AnswerQuestionInput) error {
@@ -1270,4 +1278,39 @@ func (d *desktopRemoteAdapter) CreatePR(ctx context.Context, threadID, title, bo
 func collapseRemoteSnippet(raw string) string {
 	s := strings.Join(strings.Fields(raw), " ")
 	return truncateRunes(s, 72)
+}
+
+// DispatchScheduledTask executes a prompt dispatched by a `task.cron`-permitted
+// plugin directly against the live desktop workspace (creating a quick or repo
+// thread and launching the chosen Agent, or continuing an existing thread).
+func (a *App) DispatchScheduledTask(ctx context.Context, req plugin.TaskDispatchRequest) (*plugin.TaskDispatchResult, error) {
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		return nil, fmt.Errorf("%w: prompt is required", plugin.ErrInvalidInput)
+	}
+	adapter := &desktopRemoteAdapter{app: a}
+	if tid := strings.TrimSpace(req.ThreadID); tid != "" {
+		if _, err := adapter.SendMessage(ctx, tid, core.SendMessageInput{Text: prompt}); err != nil {
+			return nil, err
+		}
+		return &plugin.TaskDispatchResult{ThreadID: tid}, nil
+	}
+	in := core.CreateThreadInput{
+		WorkspaceMode: "quick",
+		Provider:      strings.TrimSpace(req.Agent),
+		Prompt:        prompt,
+	}
+	if proj := strings.TrimSpace(req.Project); proj != "" {
+		in.WorkspaceMode = "main"
+		if strings.HasPrefix(proj, "/") || strings.HasPrefix(proj, "~") || strings.Contains(proj, string(filepath.Separator)) {
+			in.RepoPath = proj
+		} else {
+			in.RepoName = proj
+		}
+	}
+	th, err := adapter.CreateThread(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return &plugin.TaskDispatchResult{ThreadID: th.ID}, nil
 }

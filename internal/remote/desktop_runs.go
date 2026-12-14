@@ -35,6 +35,7 @@ type DesktopEvent struct {
 	StructuredQuestion bool                   `json:"structured_question,omitempty"`
 	Steered            *DesktopSteer          `json:"steered,omitempty"`
 	Baseline           *DesktopDiffBaseline   `json:"baseline,omitempty"`
+	DaemonLost         bool                   `json:"daemon_lost,omitempty"`
 }
 
 type DesktopDiffBaseline = core.TurnDiffBaseline
@@ -439,9 +440,12 @@ func (s *desktopRuns) events(w http.ResponseWriter, r *http.Request) {
 		}
 		if !active || !errors.Is(err, io.EOF) {
 			// A prior service may have exited before it could record completion.
-			_ = json.NewEncoder(w).Encode(DesktopEvent{Agent: &agent.Event{
-				Kind: agent.EventDone, Outcome: agent.TurnInterrupted,
-			}})
+			_ = json.NewEncoder(w).Encode(DesktopEvent{
+				Agent: &agent.Event{
+					Kind: agent.EventDone, Outcome: agent.TurnInterrupted,
+				},
+				DaemonLost: true,
+			})
 			return
 		}
 		select {

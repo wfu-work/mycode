@@ -680,6 +680,12 @@ func TestChatLinkColors(t *testing.T) {
 			tester.Frame()
 			frame := tester.Image()
 
+			pal := components.NewPalette(mode.dark)
+			neutralBlueLead := max(
+				max(0, int(pal.Background.B)-max(int(pal.Background.R), int(pal.Background.G))),
+				max(0, int(pal.Text.B)-max(int(pal.Text.R), int(pal.Text.G))),
+			)
+
 			for _, row := range []struct {
 				text string
 				blue bool
@@ -706,8 +712,9 @@ func TestChatLinkColors(t *testing.T) {
 					}
 				}
 				// ClearType's colored glyph edges balance out across neutral text.
-				// Blue link ink consistently leads both other channels.
-				blueLead := blue - max(red, green)
+				// Subtract the canvas/body neutral cool tint (e.g. #232325 / #F2F2F5)
+				// so only genuine blue link ink leads both other channels.
+				blueLead := (blue - max(red, green)) - neutralBlueLead*bounds.Dx()*bounds.Dy()
 				if (blueLead > 4*bounds.Dx()) != row.blue {
 					t.Errorf("chat row %q has a blue channel lead of %d, want blue text: %t", row.text, blueLead, row.blue)
 				}

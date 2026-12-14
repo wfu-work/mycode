@@ -38,6 +38,7 @@ func runMCPCLIWithIO(ctx context.Context, args []string, version string, in io.R
 	fs.SetOutput(errOut)
 	tasksOnly := fs.Bool("tasks-only", false, "Restrict exposed MCP tools to workspace/thread task operations")
 	withPeers := fs.Bool("with-peers", false, "Expose list_peers and cycle-guarded ask_peer delegation tools")
+	withMobile := fs.Bool("with-mobile", false, "Expose Mobile Use (mobile_*) automation tools via mycode-device-mirror plugin")
 	threadID := fs.String("thread", "", "Scoped current thread ID (defaults to $MYCODE_THREAD)")
 	fromAgent := fs.String("from", "", "Calling agent name for cycle prevention (defaults to $MYCODE_FROM_AGENT)")
 	accessMode := fs.String("access", "", "Access policy (workspace, readonly, full; defaults to $MYCODE_ACCESS)")
@@ -60,6 +61,7 @@ func runMCPCLIWithIO(ctx context.Context, args []string, version string, in io.R
 		Version:    version,
 		TasksOnly:  *tasksOnly,
 		WithPeers:  *withPeers,
+		WithMobile: *withMobile,
 		ThreadID:   *threadID,
 		FromAgent:  *fromAgent,
 		AccessMode: *accessMode,

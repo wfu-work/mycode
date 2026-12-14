@@ -111,6 +111,11 @@ app-mac: $(DYLIB_CACHE) plugins ## Build native macOS build/MyCode.app bundle wi
 	@echo "==> Building MyCode.app ($(VERSION), darwin/$(ARCH))"
 	@$(GO_ENV) GOOS=darwin GOARCH=$(ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o "$(APP_BUILD)/Contents/MacOS/MyCode" .
 	@chmod +x "$(APP_BUILD)/Contents/MacOS/MyCode"
+	@if command -v swiftc >/dev/null 2>&1 && [[ -f tools/speech-helper/main.swift ]]; then \
+	  echo "==> Building mycode-speech-helper (darwin/$(ARCH))"; \
+	  swiftc -O -framework AVFoundation -framework Speech tools/speech-helper/main.swift -o "$(APP_BUILD)/Contents/MacOS/mycode-speech-helper"; \
+	  chmod +x "$(APP_BUILD)/Contents/MacOS/mycode-speech-helper"; \
+	fi
 	@if [[ -f assets/icon.png ]]; then \
 	  ICONSET=$$(mktemp -d)/AppIcon.iconset; \
 	  mkdir -p "$$ICONSET"; \
@@ -146,16 +151,27 @@ app-mac: $(DYLIB_CACHE) plugins ## Build native macOS build/MyCode.app bundle wi
 	  "  <key>CFBundleVersion</key><string>$$PLIST_VER</string>" \
 	  '  <key>LSMinimumSystemVersion</key><string>13.0</string>' \
 	  '  <key>NSHighResolutionCapable</key><true/>' \
+	  '  <key>NSMicrophoneUsageDescription</key><string>MyCode uses the microphone for real-time voice input in the chat composer.</string>' \
+	  '  <key>NSSpeechRecognitionUsageDescription</key><string>MyCode uses Apple Speech Recognition to transcribe your voice into prompt text.</string>' \
 	  '  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>' \
 	  '</dict>' \
 	  '</plist>' > "$(APP_BUILD)/Contents/Info.plist"
+	@if [[ -f "$(APP_BUILD)/Contents/MacOS/mycode-speech-helper" ]]; then \
+	  codesign --force --sign - "$(APP_BUILD)/Contents/MacOS/mycode-speech-helper"; \
+	fi
 	@codesign --force --sign - "$(APP_BUILD)/Contents/Resources/libghostty-vt.dylib"
 	@codesign --force --deep --sign - "$(APP_BUILD)"
 	@codesign --verify --deep --strict "$(APP_BUILD)"
 
 install-mac: app-mac ## Build and install MyCode.app into /Applications (OPEN=1 launches app)
-	@osascript -e 'tell application "MyCode" to quit' >/dev/null 2>&1 || true
-	@sleep 0.3
+	@if pgrep -f "$(APP_INSTALL)/Contents/MacOS/MyCode" >/dev/null 2>&1; then \
+	  pkill -TERM -f "$(APP_INSTALL)/Contents/MacOS/MyCode" >/dev/null 2>&1 || true; \
+	  for _ in 1 2 3 4 5 6 7 8 9 10; do \
+	    pgrep -f "$(APP_INSTALL)/Contents/MacOS/MyCode" >/dev/null 2>&1 || break; \
+	    sleep 0.2; \
+	  done; \
+	  pkill -KILL -f "$(APP_INSTALL)/Contents/MacOS/MyCode" >/dev/null 2>&1 || true; \
+	fi
 	@rm -rf "$(APP_INSTALL)"
 	@ditto "$(APP_BUILD)" "$(APP_INSTALL)"
 	@touch "$(APP_INSTALL)"

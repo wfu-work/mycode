@@ -5,11 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"mycode/internal/components"
-	"mycode/internal/contract/sdui"
 	"mycode/internal/git"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,6 +54,24 @@ type closedRightPanelTab struct {
 	PluginPanelID string
 }
 
+// rightPanelSession stores the per-session right-hand panel state bound to a
+// single thread, blank new-chat tab, or plugin page tab so switching sessions
+// isolates panel visibility and open tabs cleanly.
+type rightPanelSession struct {
+	Visible            bool
+	Expanded           bool
+	ShowLauncher       bool
+	Tabs               []*RightPanelTab
+	ActiveTabID        string
+	ClosedStack        []closedRightPanelTab
+	ShowDiff           bool
+	ActiveInspectorKey string
+}
+
+func (s *rightPanelSession) isEmpty() bool {
+	return s == nil || (!s.Visible && !s.Expanded && !s.ShowLauncher && len(s.Tabs) == 0 && len(s.ClosedStack) == 0 && !s.ShowDiff && s.ActiveInspectorKey == "")
+}
+
 // RightPanelState holds the shell state for the collapsible, expandable right sidebar.
 type RightPanelState struct {
 	Visible      bool
@@ -75,12 +90,192 @@ type RightPanelState struct {
 	tabScroll *ui.ScrollState
 	nextSeq   int
 
+	// Per-session right panel binding: switching conversations saves the outgoing
+	// session's panel state and restores the incoming session's panel state.
+	activeScope string
+	sessions    map[string]*rightPanelSession
+
 	// Bridge tracking so legacy direct mutations of App.ShowDiff / prs.panel /
 	// pluginUI.activeInspectorKey stay seamlessly synchronized with RightPanelState.
 	lastSyncedShowDiff        bool
 	lastSyncedActiveInspector string
 	lastSyncedPRURL           string
 	deviceMirrorVisible       bool
+}
+
+func (a *App) rightPanelScopeKey() string {
+	if tab := a.activeTab(); tab != nil {
+		if tab.ThreadID != "" {
+			return "thread:" + tab.ThreadID
+		}
+		if tab.isPluginTab() {
+			return "plugin:" + tab.PluginID + ":" + tab.PluginRoute
+		}
+		if tab.ID != "" {
+			return "tab:" + tab.ID
+		}
+	}
+	if a.ActiveThreadID != "" {
+		return "thread:" + a.ActiveThreadID
+	}
+	return "default"
+}
+
+func (a *App) captureCurrentRightPanelSession() *rightPanelSession {
+	return &rightPanelSession{
+		Visible:            a.RightPanel.Visible,
+		Expanded:           a.RightPanel.Expanded,
+		ShowLauncher:       a.RightPanel.ShowLauncher,
+		Tabs:               a.RightPanel.Tabs,
+		ActiveTabID:        a.RightPanel.ActiveTabID,
+		ClosedStack:        a.RightPanel.ClosedStack,
+		ShowDiff:           a.RightPanel.lastSyncedShowDiff,
+		ActiveInspectorKey: a.RightPanel.lastSyncedActiveInspector,
+	}
+}
+
+func (a *App) disposeRightPanelSessionTabs(tabs []*RightPanelTab) {
+	for _, tab := range tabs {
+		a.destroyRightBrowserTab(tab)
+		a.destroyRightTerminalTab(tab)
+	}
+}
+
+// syncRightPanelSessionScope binds RightPanelState to the currently focused
+// conversation session. When the active session changes, the outgoing session's
+// open panels are snapshotted and the incoming session's panels are restored.
+func (a *App) syncRightPanelSessionScope() {
+	curScope := a.rightPanelScopeKey()
+	prevScope := a.RightPanel.activeScope
+	if prevScope == "" {
+		a.RightPanel.activeScope = curScope
+		return
+	}
+	if prevScope == curScope {
+		return
+	}
+	if a.RightPanel.sessions == nil {
+		a.RightPanel.sessions = make(map[string]*rightPanelSession)
+	}
+
+	// Snapshot the outgoing session using last-synced ShowDiff/Inspector so any
+	// pending external ShowDiff mutation made alongside switching threads applies
+	// to the incoming session rather than leaking onto the outgoing one.
+	prevSnap := a.captureCurrentRightPanelSession()
+	if prevSnap.isEmpty() {
+		delete(a.RightPanel.sessions, prevScope)
+	} else {
+		a.RightPanel.sessions[prevScope] = prevSnap
+	}
+
+	menusWereOpen := a.RightPanel.AddMenuOpen || a.RightPanel.TabMenuOpen
+	a.RightPanel.AddMenuOpen = false
+	a.RightPanel.TabMenuOpen = false
+	a.RightPanel.TabMenuTabID = ""
+
+	showDiffPending := a.ShowDiff != a.RightPanel.lastSyncedShowDiff
+	inspectorPending := a.pluginUI.activeInspectorKey != a.RightPanel.lastSyncedActiveInspector
+
+	next := a.RightPanel.sessions[curScope]
+	delete(a.RightPanel.sessions, curScope)
+	if next == nil {
+		next = &rightPanelSession{}
+	}
+
+	a.RightPanel.Visible = next.Visible
+	a.RightPanel.Expanded = next.Expanded
+	a.RightPanel.ShowLauncher = next.ShowLauncher
+	a.RightPanel.Tabs = next.Tabs
+	a.RightPanel.ActiveTabID = next.ActiveTabID
+	a.RightPanel.ClosedStack = next.ClosedStack
+	a.RightPanel.activeScope = curScope
+
+	if !showDiffPending {
+		a.ShowDiff = next.ShowDiff
+	}
+	if !inspectorPending {
+		a.pluginUI.activeInspectorKey = next.ActiveInspectorKey
+	}
+	a.RightPanel.lastSyncedShowDiff = next.ShowDiff
+	a.RightPanel.lastSyncedActiveInspector = next.ActiveInspectorKey
+	a.RightPanel.lastSyncedPRURL = ""
+
+	a.syncActiveTabShowTray()
+	a.syncDeviceMirrorVisibility()
+	if a.canSyncSignals() {
+		bumpSig(a.sig.rightPanelRev)
+		bumpSig(a.sig.diffRev)
+		if menusWereOpen {
+			bumpSig(a.sig.overlayRev)
+		}
+	}
+}
+
+// migrateRightPanelScope transfers a blank tab's right panel state to the newly
+// created thread when the user sends their first prompt from that tab.
+func (a *App) migrateRightPanelScope(fromScope, toScope string) {
+	if fromScope == "" || toScope == "" || fromScope == toScope {
+		return
+	}
+	if a.RightPanel.activeScope == fromScope {
+		a.RightPanel.activeScope = toScope
+		if a.RightPanel.sessions != nil {
+			delete(a.RightPanel.sessions, fromScope)
+			if stale, ok := a.RightPanel.sessions[toScope]; ok {
+				a.disposeRightPanelSessionTabs(stale.Tabs)
+				delete(a.RightPanel.sessions, toScope)
+			}
+		}
+		return
+	}
+	if a.RightPanel.sessions != nil {
+		if snap, ok := a.RightPanel.sessions[fromScope]; ok {
+			delete(a.RightPanel.sessions, fromScope)
+			if stale, exists := a.RightPanel.sessions[toScope]; exists {
+				a.disposeRightPanelSessionTabs(stale.Tabs)
+			}
+			if !snap.isEmpty() {
+				a.RightPanel.sessions[toScope] = snap
+			} else {
+				delete(a.RightPanel.sessions, toScope)
+			}
+		}
+	}
+}
+
+// disposeRightPanelScope tears down live resources (WebViews, PTYs) and removes
+// stored right panel state for a deleted thread or discarded blank tab.
+func (a *App) disposeRightPanelScope(scope string) {
+	if scope == "" {
+		return
+	}
+	if a.RightPanel.activeScope == scope {
+		a.disposeRightPanelSessionTabs(a.RightPanel.Tabs)
+		a.RightPanel.Visible = false
+		a.RightPanel.Expanded = false
+		a.RightPanel.ShowLauncher = false
+		a.RightPanel.Tabs = nil
+		a.RightPanel.ActiveTabID = ""
+		a.RightPanel.ClosedStack = nil
+		a.ShowDiff = false
+		a.pluginUI.activeInspectorKey = ""
+		a.RightPanel.lastSyncedShowDiff = false
+		a.RightPanel.lastSyncedActiveInspector = ""
+		a.RightPanel.lastSyncedPRURL = ""
+		a.RightPanel.activeScope = a.rightPanelScopeKey()
+		a.syncDeviceMirrorVisibility()
+		if a.canSyncSignals() {
+			bumpSig(a.sig.rightPanelRev)
+			bumpSig(a.sig.diffRev)
+		}
+		return
+	}
+	if a.RightPanel.sessions != nil {
+		if snap, ok := a.RightPanel.sessions[scope]; ok {
+			a.disposeRightPanelSessionTabs(snap.Tabs)
+			delete(a.RightPanel.sessions, scope)
+		}
+	}
 }
 
 func (a *App) ensureRightPanelScroll() *ui.ScrollState {
@@ -300,6 +495,7 @@ func (a *App) ToggleRightPanel() {
 	if a.ShowSettings {
 		a.closeSettings()
 	}
+	a.syncRightPanelSessionScope()
 	a.closeRightPanelMenus()
 	if a.RightPanel.Visible {
 		a.RightPanel.Visible = false
@@ -332,6 +528,7 @@ func (a *App) ShowRightPanelLauncher() {
 	if a.ShowSettings {
 		a.closeSettings()
 	}
+	a.syncRightPanelSessionScope()
 	a.closeRightPanelMenus()
 	a.RightPanel.Visible = true
 	a.RightPanel.ShowLauncher = true
@@ -349,6 +546,7 @@ func (a *App) SetRightPanelVisible(visible bool) {
 
 // ToggleRightPanelExpanded switches between side-by-side split and full-width expanded mode.
 func (a *App) ToggleRightPanelExpanded() {
+	a.syncRightPanelSessionScope()
 	if !a.RightPanel.Visible {
 		return
 	}
@@ -366,7 +564,16 @@ func (a *App) OpenRightPanel(kind RightPanelKind) *RightPanelTab {
 	if a.ShowSettings {
 		a.closeSettings()
 	}
+	a.syncRightPanelSessionScope()
 	a.closeRightPanelMenus()
+	if kind == RightPanelTerminal && a.isBottomTerminalMode() {
+		if a.isRightPanelLauncherVisible() && len(a.RightPanel.Tabs) == 0 {
+			a.RightPanel.Visible = false
+			a.RightPanel.ShowLauncher = false
+			a.markRightPanel()
+		}
+		return a.OpenBottomTerminal()
+	}
 	a.RightPanel.Visible = true
 	a.RightPanel.ShowLauncher = false
 
@@ -392,7 +599,16 @@ func (a *App) OpenNewRightPanel(kind RightPanelKind) *RightPanelTab {
 	if a.ShowSettings {
 		a.closeSettings()
 	}
+	a.syncRightPanelSessionScope()
 	a.closeRightPanelMenus()
+	if kind == RightPanelTerminal && a.isBottomTerminalMode() {
+		if a.isRightPanelLauncherVisible() && len(a.RightPanel.Tabs) == 0 {
+			a.RightPanel.Visible = false
+			a.RightPanel.ShowLauncher = false
+			a.markRightPanel()
+		}
+		return a.OpenNewBottomTerminal()
+	}
 	a.RightPanel.Visible = true
 	a.RightPanel.ShowLauncher = false
 
@@ -444,6 +660,7 @@ func (a *App) OpenNewRightPanel(kind RightPanelKind) *RightPanelTab {
 }
 
 func (a *App) openRightPanelDiff() *RightPanelTab {
+	a.syncRightPanelSessionScope()
 	a.pluginUI.activeInspectorKey = ""
 	a.RightPanel.lastSyncedActiveInspector = ""
 	a.RightPanel.Visible = true
@@ -468,6 +685,7 @@ func (a *App) openRightPanelPR(th *Thread, rawURL string) *RightPanelTab {
 	if th == nil || strings.TrimSpace(rawURL) == "" {
 		return nil
 	}
+	a.syncRightPanelSessionScope()
 	a.RightPanel.Visible = true
 	a.RightPanel.ShowLauncher = false
 	tab := a.findRightPanelTabByKind(RightPanelPR)
@@ -490,6 +708,7 @@ func (a *App) openRightPanelPR(th *Thread, rawURL string) *RightPanelTab {
 }
 
 func (a *App) openRightPanelPlugin(pluginID, panelID string) *RightPanelTab {
+	a.syncRightPanelSessionScope()
 	a.RightPanel.Visible = true
 	a.RightPanel.ShowLauncher = false
 	for _, existing := range a.RightPanel.Tabs {
@@ -687,6 +906,7 @@ func (a *App) CloseRightPanelTabsToRight(id string) {
 
 // ReopenClosedRightPanelTab restores the most recently closed right-panel tab.
 func (a *App) ReopenClosedRightPanelTab() {
+	a.syncRightPanelSessionScope()
 	a.closeRightPanelMenus()
 	if len(a.RightPanel.ClosedStack) == 0 {
 		return
@@ -716,15 +936,17 @@ func (a *App) ReopenClosedRightPanelTab() {
 }
 
 func (a *App) closeRightPanelResources() {
-	for _, tab := range a.RightPanel.Tabs {
-		a.destroyRightBrowserTab(tab)
-		a.destroyRightTerminalTab(tab)
+	a.disposeRightPanelSessionTabs(a.RightPanel.Tabs)
+	for scope, snap := range a.RightPanel.sessions {
+		a.disposeRightPanelSessionTabs(snap.Tabs)
+		delete(a.RightPanel.sessions, scope)
 	}
+	a.closeBottomTerminalResources()
 }
 
 func (a *App) syncActiveTabShowTray() {
-	termActive := a.RightPanel.Visible && !a.isRightPanelLauncherVisible()
-	if termActive {
+	termActive := a.isBottomTerminalVisible()
+	if !termActive && a.RightPanel.Visible && !a.isRightPanelLauncherVisible() {
 		cur := a.activeRightPanelTab()
 		termActive = cur != nil && cur.Kind == RightPanelTerminal
 	}
@@ -739,6 +961,8 @@ func (a *App) syncActiveTabShowTray() {
 // syncRightPanelBridge runs inside syncScalarSignals to keep legacy App.ShowDiff,
 // App.prs.panel, and App.pluginUI.activeInspectorKey seamlessly unified with RightPanelState.
 func (a *App) syncRightPanelBridge() {
+	a.syncRightPanelSessionScope()
+
 	// 1. Validate PR panel scope (a blank tab or unrelated thread closes the PR panel).
 	if p := a.prs.panel; p != nil {
 		tab := a.activeTab()
@@ -762,8 +986,10 @@ func (a *App) syncRightPanelBridge() {
 		}
 	} else {
 		// Remove stale PR tab if closePRPanel was called directly.
+		removedPR := false
 		for i := len(a.RightPanel.Tabs) - 1; i >= 0; i-- {
 			if a.RightPanel.Tabs[i].Kind == RightPanelPR {
+				removedPR = true
 				wasActive := a.RightPanel.ActiveTabID == a.RightPanel.Tabs[i].ID
 				a.RightPanel.Tabs = append(a.RightPanel.Tabs[:i], a.RightPanel.Tabs[i+1:]...)
 				if wasActive {
@@ -774,6 +1000,11 @@ func (a *App) syncRightPanelBridge() {
 					}
 				}
 			}
+		}
+		if removedPR && len(a.RightPanel.Tabs) == 0 && !a.RightPanel.ShowLauncher {
+			a.RightPanel.Visible = false
+			a.RightPanel.Expanded = false
+			a.ShowDiff = false
 		}
 	}
 
@@ -891,654 +1122,4 @@ func (a *App) ensureBridgePluginTab(pluginID, panelID string) {
 	}
 	a.RightPanel.Tabs = append(a.RightPanel.Tabs, tab)
 	a.RightPanel.ActiveTabID = tab.ID
-}
-
-// renderRightPanel renders the unified right sidebar host: top drag header
-// (with tab strip, [+], [⛶], [◧]), empty-state 4-item launcher, or active panel body.
-func (a *App) renderRightPanel(pal components.Palette) {
-	ui.Column().Key("right-panel-host").Style(
-		s.Width(s.Fill),
-		s.Height(s.Fill),
-		s.Background(pal.Surface),
-		s.Dynamic(func() s.Attr {
-			if a.sig.rightPanelExpanded.Get() {
-				return s.BorderWidth(0)
-			}
-			return s.BorderWidth(0, 0, 0, 1)
-		}),
-		s.BorderColor(pal.BorderSubtle),
-		components.SidePanelRightTransition,
-	).Children(func() {
-		ui.Dynamic(func() {
-			_ = a.sig.rightPanelRev.Get()
-			_ = a.sig.rightPanelExpanded.Get()
-			_ = a.sig.sidebarHidden.Get()
-			_ = a.sig.locale.Get()
-			_ = a.sig.diffRev.Get()
-
-			showLauncher := a.isRightPanelLauncherVisible()
-			a.renderRightPanelHeader(pal, showLauncher)
-
-			if showLauncher {
-				a.renderRightPanelLauncher(pal)
-				return
-			}
-			active := a.activeRightPanelTab()
-			if active == nil {
-				a.renderRightPanelLauncher(pal)
-				return
-			}
-			a.renderRightPanelBody(pal, active)
-		})
-	})
-}
-
-func (a *App) renderRightPanelHeader(pal components.Palette, showLauncher bool) {
-	c := ui.Current()
-	bar := c.TitleBar().Get()
-	barH := max(float32(40), bar.Height)
-
-	padL := float32(8)
-	if a.RightPanel.Expanded && a.SidebarHidden && bar.Left > 0 {
-		padL = bar.Left + 8
-	}
-	padR := max(float32(8), bar.Right+8)
-
-	headerAttrs := []s.Attr{
-		s.Height(barH),
-		s.Width(s.Fill),
-		s.Padding(0, padR, 0, padL),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-		s.Gap(6),
-		s.NoShrink(true),
-	}
-	if showLauncher {
-		headerAttrs = append(headerAttrs, s.Background(pal.Surface))
-	} else {
-		headerAttrs = append(headerAttrs,
-			s.Background(pal.Stage),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(pal.BorderSubtle),
-		)
-	}
-
-	ui.Row().Key("rp-header").DragWindow().Style(headerAttrs...).Children(func() {
-		// Left side: expanded window navigation chrome + scrollable tab strip + [+] button.
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(4), s.Align(s.Center)).Children(func() {
-			if a.RightPanel.Expanded {
-				if a.SidebarHidden {
-					components.IconButton(pal, a.t("tab.toggleSidebarLabel"), icons.panelLeft, false).
-						Key("rp-show-sidebar").
-						OnClick(func() {
-							a.SidebarHidden = false
-							a.markRightPanel()
-							a.markSidebar()
-						})
-				}
-				canBack := a.canNavBack()
-				backBtn := components.IconButton(pal, a.t("sidebar.navBack"), icons.chevronL, false).Key("rp-nav-back")
-				if !canBack {
-					backBtn.Disabled(true).Style(s.Opacity(0.35))
-				} else {
-					backBtn.OnClick(func() {
-						a.navBack()
-						a.markRightPanel()
-					})
-				}
-				canFwd := a.canNavForward()
-				fwdBtn := components.IconButton(pal, a.t("sidebar.navForward"), icons.chevronR, false).Key("rp-nav-fwd")
-				if !canFwd {
-					fwdBtn.Disabled(true).Style(s.Opacity(0.35))
-				} else {
-					fwdBtn.OnClick(func() {
-						a.navForward()
-						a.markRightPanel()
-					})
-				}
-			}
-
-			if !showLauncher && len(a.RightPanel.Tabs) > 0 {
-				ui.ScrollView().
-					Key("rp-tab-scroll").
-					TrackScroll(a.ensureRightPanelScroll()).
-					Scrollbars(false).
-					Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0)).
-					Children(func() {
-						ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
-							for _, tab := range a.RightPanel.Tabs {
-								a.renderRightPanelTabPill(pal, tab, tab.ID == a.RightPanel.ActiveTabID)
-							}
-						})
-					})
-
-				var addBtn ui.Element
-				addBtn = ui.ButtonBase().Key("rp-add-btn").
-					Label(a.t("rightPanel.addPanel")).
-					Tooltip(a.t("rightPanel.addPanel")).
-					Style(
-						s.Width(26),
-						s.Height(26),
-						s.Radius(7),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-						s.Cursor(s.CursorPointer),
-						s.NoShrink(true),
-						s.Hover(s.Background(pal.SurfaceHover)),
-						components.HoverTransition,
-						components.PressScale(0.92),
-					).
-					OnClick(func() {
-						a.RightPanel.TabMenuOpen = false
-						a.RightPanel.AddMenuAnchor = addBtn.Bounds()
-						a.RightPanel.AddMenuOpen = !a.RightPanel.AddMenuOpen
-						a.markOverlays()
-					})
-				addBtn.Children(func() {
-					ui.Icon(icons.plus).Style(s.FontSize(13), s.TextColor(pal.TextMuted))
-				})
-			}
-		})
-
-		// Right side: fixed [⛶ / ◱] expand-restore and [◧] hide buttons.
-		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			expandIcon := icons.maximize
-			expandLabel := a.t("rightPanel.expand")
-			if a.RightPanel.Expanded {
-				expandIcon = icons.minimize
-				expandLabel = a.t("rightPanel.restore")
-			}
-			components.IconButton(pal, expandLabel, expandIcon, a.RightPanel.Expanded).
-				Key("rp-expand-btn").
-				Tooltip(expandLabel).
-				OnClick(func() {
-					a.ToggleRightPanelExpanded()
-				})
-
-			hideLabel := a.t("rightPanel.hide")
-			a.renderPluginSlotInline(pal, sdui.SlotTopBarRightActions, "topbar-right", a.ActiveThreadID)
-			a.renderTaskOverviewTrigger(pal, "rp-task-overview-btn")
-			components.IconButton(pal, hideLabel, icons.panelRight, true).
-				Key("rp-hide-btn").
-				Tooltip(a.t("rightPanel.toggleShortcut")).
-				OnClick(func() {
-					a.ToggleRightPanel()
-				})
-		})
-	})
-}
-
-func (a *App) renderRightPanelTabPill(pal components.Palette, tab *RightPanelTab, active bool) {
-	title := a.rightPanelTabTitle(tab)
-	attrs := []s.Attr{
-		s.Height(28),
-		s.Padding(0, 6, 0, 8),
-		s.Radius(7),
-		s.Gap(5),
-		s.Align(s.Center),
-		s.NoShrink(true),
-		s.BorderWidth(1),
-		components.HoverTransition,
-	}
-	fg := pal.TextMuted
-	if active {
-		attrs = append(attrs, s.Background(pal.Surface), s.BorderColor(pal.Border))
-		fg = pal.Text
-	} else {
-		attrs = append(attrs, s.BorderColor(s.Transparent), s.Hover(s.Background(pal.SurfaceHover)))
-	}
-
-	pill := ui.Row().Key("rp-tab-" + tab.ID).Group().Style(attrs...)
-	pill.Children(func() {
-		sel := ui.ButtonBase().
-			Key("rp-tab-sel-"+tab.ID).
-			Label(title).
-			Style(
-				s.Gap(5),
-				s.Align(s.Center),
-				s.Cursor(s.CursorPointer),
-				s.MaxWidth(156),
-			).
-			OnClick(func() {
-				a.activateRightPanelTab(tab.ID)
-			}).
-			OnPointer(func(ev ui.PointerEvent) {
-				if ev.Kind != ui.PointerPress {
-					return
-				}
-				switch ev.Button {
-				case 1:
-					a.RightPanel.AddMenuOpen = false
-					a.RightPanel.TabMenuTabID = tab.ID
-					a.RightPanel.TabMenuAnchor = pill.Bounds()
-					a.RightPanel.TabMenuOpen = true
-					a.markOverlays()
-				case 2:
-					a.CloseRightPanelTab(tab.ID)
-				}
-			})
-		sel.Children(func() {
-			ui.Icon(a.rightPanelTabIcon(tab)).Style(s.FontSize(12), s.TextColor(fg), s.NoShrink(true))
-			ui.Text(title).Style(
-				s.FontSize(12),
-				s.FontWeight(components.WeightMedium),
-				s.TextColor(fg),
-				s.SingleLine(true),
-				s.MinWidth(0),
-			)
-		})
-
-		closeAttrs := []s.Attr{
-			s.Width(18),
-			s.Height(18),
-			s.Radius(5),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Cursor(s.CursorPointer),
-			s.NoShrink(true),
-			s.Hover(s.Background(pal.SurfaceActive)),
-		}
-		if !active {
-			closeAttrs = append(closeAttrs, s.Opacity(0), s.GroupHover(s.Opacity(1)))
-		}
-		closeBtn := ui.ButtonBase().
-			Key("rp-tab-close-" + tab.ID).
-			Label(a.tf("rightPanel.closeTabLabel", map[string]any{"title": title})).
-			Style(closeAttrs...).
-			OnClick(func() {
-				a.CloseRightPanelTab(tab.ID)
-			})
-		closeBtn.Children(func() {
-			ui.Icon(icons.closeX).Style(s.FontSize(10), s.TextColor(pal.TextMuted))
-		})
-	})
-}
-
-func (a *App) renderRightPanelLauncher(pal components.Palette) {
-	// Single-key shortcuts (B, T, F, M) are active ONLY while the launcher is
-	// mounted and MyGo automatically ignores them whenever a TextInput has focus.
-	canRunShortcut := func() bool {
-		return !a.ShowOnboarding && !a.ShowSettings && !a.CommandPalette.Open &&
-			!a.RightPanel.AddMenuOpen && !a.RightPanel.TabMenuOpen &&
-			a.isRightPanelLauncherVisible()
-	}
-	ui.Shortcut(0, ui.KeyB, func() {
-		if canRunShortcut() {
-			a.OpenRightPanel(RightPanelBrowser)
-		}
-	})
-	ui.Shortcut(0, ui.KeyT, func() {
-		if canRunShortcut() {
-			a.OpenRightPanel(RightPanelTerminal)
-		}
-	})
-	ui.Shortcut(0, ui.KeyF, func() {
-		if canRunShortcut() {
-			a.OpenRightPanel(RightPanelFiles)
-		}
-	})
-	ui.Shortcut(0, ui.KeyM, func() {
-		if canRunShortcut() {
-			a.OpenRightPanel(RightPanelDevice)
-		}
-	})
-
-	type launcherEntry struct {
-		kind     RightPanelKind
-		icon     *ui.SVG
-		labelKey string
-		shortcut string
-	}
-	entries := []launcherEntry{
-		{RightPanelBrowser, icons.globe, "rightPanel.browser", "B"},
-		{RightPanelTerminal, icons.terminalBox, "rightPanel.terminal", "T"},
-		{RightPanelFiles, icons.folderTree, "rightPanel.files", "F"},
-		{RightPanelDevice, icons.smartphone, "rightPanel.device", "M"},
-	}
-
-	ui.Column().Key("rp-launcher").Style(
-		s.Grow(1),
-		s.Width(s.Fill),
-		s.Padding(12, 16, 16, 16),
-		s.Gap(4),
-	).Children(func() {
-		ui.Text(a.t("rightPanel.openPanel")).Style(
-			s.FontSize(12),
-			s.FontWeight(components.WeightMedium),
-			s.TextColor(pal.TextMuted),
-			s.Padding(0, 6, 8, 6),
-		)
-
-		for _, item := range entries {
-			entry := item
-			label := a.t(entry.labelKey)
-			isOpen := a.hasRightPanelKind(entry.kind)
-			row := ui.ButtonBase().
-				Key("rp-launch-"+string(entry.kind)).
-				Group().
-				Label(label).
-				Style(
-					s.Width(s.Fill),
-					s.Padding(8, 8),
-					s.Radius(8),
-					s.Align(s.Center),
-					s.Justify(s.SpaceBetween),
-					s.Gap(10),
-					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(pal.SurfaceHover)),
-					components.HoverTransition,
-					components.PressScale(0.985),
-				).
-				OnClick(func() {
-					a.OpenRightPanel(entry.kind)
-				})
-			row.Children(func() {
-				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-					ui.Icon(entry.icon).Style(
-						s.FontSize(15),
-						s.TextColor(pal.TextSecondary),
-						s.GroupHover(s.TextColor(pal.Text)),
-						s.NoShrink(true),
-					)
-					ui.Text(label).Style(
-						s.FontSize(13),
-						s.FontWeight(components.WeightMedium),
-						s.TextColor(pal.Text),
-						s.SingleLine(true),
-					)
-				})
-				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-					if isOpen {
-						ui.Box().Style(
-							s.Width(6),
-							s.Height(6),
-							s.Radius(components.RadiusPill),
-							s.Background(pal.Link),
-						)
-					}
-					ui.Box().Style(
-						s.Width(22),
-						s.Height(22),
-						s.Radius(5),
-						s.Background(pal.SurfaceMuted),
-						s.BorderWidth(1),
-						s.BorderColor(pal.BorderSubtle),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-					).Children(func() {
-						ui.Text(entry.shortcut).Style(
-							s.Font(pal.EffectiveMonoFont()),
-							s.FontSize(11),
-							s.FontWeight(components.WeightMedium),
-							s.TextColor(pal.TextMuted),
-							s.SingleLine(true),
-						)
-					})
-				})
-			})
-		}
-
-		if len(a.RightPanel.Tabs) > 0 {
-			ui.Box().Style(s.Padding(12, 4, 0, 4)).Children(func() {
-				components.GhostButton(pal, a.t("rightPanel.backToActive"), icons.arrowLeft, pal.TextMuted, false).
-					Key("rp-launcher-back").
-					OnClick(func() {
-						a.RightPanel.ShowLauncher = false
-						a.markRightPanel()
-					})
-			})
-		}
-	})
-}
-
-func (a *App) renderRightPanelBody(pal components.Palette, tab *RightPanelTab) {
-	if tab == nil {
-		return
-	}
-	switch tab.Kind {
-	case RightPanelBrowser:
-		a.renderRightBrowserPanel(pal, tab)
-	case RightPanelTerminal:
-		a.renderRightTerminalPanel(pal, tab)
-	case RightPanelFiles:
-		a.renderRightFilesPluginPrompt(pal, tab)
-	case RightPanelDevice:
-		a.renderRightDevicePanel(pal, tab)
-	case RightPanelDiff:
-		a.renderDiffPanelBody(pal)
-	case RightPanelPR:
-		a.renderPRPanelBody(pal)
-	case RightPanelPreview:
-		a.renderRightPreviewPanel(pal, tab)
-	case RightPanelPlugin:
-		a.renderRightPluginPanel(pal, tab)
-	}
-}
-
-func (a *App) renderRightPluginPanel(pal components.Palette, tab *RightPanelTab) {
-	panel := a.findInspectorPanelByKey(inspectorPanelKey(tab.PluginID, tab.PluginPanelID))
-	isFileExplorer := a.isFileExplorerPluginTab(tab)
-	isDeviceMirror := a.isDeviceMirrorPluginTab(tab)
-	isFirstClass := isFileExplorer || isDeviceMirror
-	ui.Column().Key("rp-plugin-"+tab.ID).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-		if !isFirstClass {
-			a.renderInspectorPanelTabs(pal)
-		}
-		if panel == nil {
-			if isFileExplorer {
-				a.renderRightFilesPluginPrompt(pal, tab)
-				return
-			}
-			if isDeviceMirror {
-				a.renderRightDevicePanel(pal, tab)
-				return
-			}
-			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
-				ui.Text(a.t("diff.emptyTitle")).Style(s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text))
-			})
-			return
-		}
-		if !isFirstClass {
-			ui.Row().Style(
-				s.Padding(6, 12),
-				s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(pal.BorderSubtle),
-				s.Align(s.Center),
-				s.Justify(s.SpaceBetween),
-				s.Gap(8),
-				s.NoShrink(true),
-			).Children(func() {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-					ui.Text(panel.Title.Resolve(a.lang(), panel.ID)).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
-					components.Badge(pal.SurfaceMuted, pal.TextMuted, panel.PluginID)
-				})
-				scopeKey := "inspector:" + panel.PluginID + ":" + panel.ID + ":" + a.ActiveThreadID
-				components.IconButton(pal, a.t("diff.refresh"), icons.refresh, false).
-					Key("inspector-panel-refresh-" + panel.PluginID + "-" + panel.ID).
-					OnClick(func() {
-						a.reloadPluginView(scopeKey)
-					})
-			})
-		}
-		a.renderPluginInspectorBody(pal, panel)
-	})
-}
-
-func (a *App) renderRightPanelAddMenu(pal components.Palette) {
-	ui.Show(func() bool { return a.sig.rightPanelAddMenuOpen.Get() }, func() {
-		ui.Dynamic(func() {
-			_ = a.sig.overlayRev.Get()
-			_ = a.sig.locale.Get()
-			winBounds := a.currentWinBounds()
-			const cardW float32 = 220
-			const estH float32 = 300
-			anchor := a.RightPanel.AddMenuAnchor
-			rawX := anchor.X
-			if anchor.W > 0 && winBounds.W > 0 && anchor.X+cardW+12 > winBounds.W {
-				rawX = anchor.X + anchor.W - cardW
-			}
-			rawY := anchor.Y + anchor.H + 6
-			if rawY < 12 {
-				rawY = 44
-			}
-			px, py := components.ClampPosition(rawX, rawY, cardW, estH, 12, winBounds)
-
-			ui.Overlay(func() {
-				components.MenuBackdrop("rp-add-menu-backdrop", 115, func() {
-					a.closeRightPanelMenus()
-				})
-				components.MenuCard(pal, "rp-add-menu-card", px, py, cardW, 116).Children(func() {
-					renderMenuRow := func(key string, icon *ui.SVG, label, shortcut string, onClick func()) {
-						btn := ui.ButtonBase().Key("rp-add-opt-"+key).Label(label).Style(
-							s.Width(s.Fill),
-							s.Padding(7, 10),
-							s.Radius(8),
-							s.Justify(s.SpaceBetween),
-							s.Align(s.Center),
-							s.Gap(8),
-							s.Cursor(s.CursorPointer),
-							s.Hover(s.Background(pal.SurfaceHover)),
-							components.HoverTransition,
-						).OnClick(func() {
-							a.closeRightPanelMenus()
-							onClick()
-						})
-						btn.Children(func() {
-							ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-								ui.Icon(icon).Style(s.FontSize(13), s.TextColor(pal.TextSecondary), s.NoShrink(true))
-								ui.Text(label).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
-							})
-							if shortcut != "" {
-								ui.Text(shortcut).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(10), s.TextColor(pal.TextMuted), s.NoShrink(true))
-							}
-						})
-					}
-
-					renderMenuRow("browser", icons.globe, a.t("rightPanel.browser"), "B", func() {
-						a.OpenNewRightPanel(RightPanelBrowser)
-					})
-					renderMenuRow("terminal", icons.terminalBox, a.t("rightPanel.terminal"), "T", func() {
-						a.OpenNewRightPanel(RightPanelTerminal)
-					})
-					renderMenuRow("files", icons.folderTree, a.t("rightPanel.files"), "F", func() {
-						a.OpenRightPanel(RightPanelFiles)
-					})
-					renderMenuRow("device", icons.smartphone, a.t("rightPanel.device"), "M", func() {
-						a.OpenRightPanel(RightPanelDevice)
-					})
-
-					components.MenuDivider(pal)
-
-					renderMenuRow("diff", icons.file, a.t("diff.changes"), "⌘D", func() {
-						a.openRightPanelDiff()
-					})
-
-					if th := a.activeThread(); th != nil {
-						if pr := a.currentPR(th); pr != nil {
-							prURL := pr.URL
-							prLbl := "PR #" + pr.Number
-							renderMenuRow("pr", icons.pullRequest, prLbl, "", func() {
-								a.openPRPanel(th, prURL)
-							})
-						}
-					}
-
-					for _, panel := range a.inspectorPanels() {
-						p := panel
-						if (p.PluginID == fileExplorerPluginID && p.ID == fileExplorerPanelID) ||
-							(p.PluginID == deviceMirrorPluginID && p.ID == deviceMirrorPanelID) {
-							continue
-						}
-						renderMenuRow("plug-"+p.PluginID+"-"+p.ID, icons.sparkles, p.Title.Resolve(a.lang(), p.ID), "", func() {
-							a.OpenPluginInspector(p.PluginID, p.ID)
-						})
-					}
-
-					if len(a.RightPanel.ClosedStack) > 0 {
-						components.MenuDivider(pal)
-						renderMenuRow("reopen", icons.refresh, a.t("rightPanel.reopenClosed"), "", func() {
-							a.ReopenClosedRightPanelTab()
-						})
-					}
-				})
-			})
-		})
-	})
-}
-
-func (a *App) renderRightPanelTabMenu(pal components.Palette) {
-	ui.Show(func() bool { return a.sig.rightPanelTabMenuOpen.Get() }, func() {
-		ui.Dynamic(func() {
-			_ = a.sig.overlayRev.Get()
-			_ = a.sig.locale.Get()
-			tabID := a.RightPanel.TabMenuTabID
-			tabIdx := -1
-			for i, t := range a.RightPanel.Tabs {
-				if t.ID == tabID {
-					tabIdx = i
-					break
-				}
-			}
-			if tabIdx < 0 {
-				return
-			}
-			winBounds := a.currentWinBounds()
-			const cardW float32 = 200
-			const estH float32 = 160
-			anchor := a.RightPanel.TabMenuAnchor
-			px, py := components.ClampPosition(anchor.X, anchor.Y+anchor.H+4, cardW, estH, 12, winBounds)
-
-			ui.Overlay(func() {
-				components.MenuBackdrop("rp-tab-menu-backdrop", 115, func() {
-					a.closeRightPanelMenus()
-				})
-				components.MenuCard(pal, "rp-tab-menu-card", px, py, cardW, 116).Children(func() {
-					row := func(key, label string, enabled bool, onClick func()) {
-						attrs := []s.Attr{
-							s.Width(s.Fill),
-							s.Padding(7, 10),
-							s.Radius(8),
-							s.Align(s.Center),
-							s.Justify(s.Start),
-						}
-						fg := pal.Text
-						if enabled {
-							attrs = append(attrs, s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.SurfaceHover)), components.HoverTransition)
-						} else {
-							fg = pal.TextMuted
-							attrs = append(attrs, s.Opacity(0.5))
-						}
-						btn := ui.ButtonBase().Key("rp-tmenu-" + key).Label(label).Style(attrs...)
-						if !enabled {
-							btn.Disabled(true)
-						} else {
-							btn.OnClick(func() {
-								a.closeRightPanelMenus()
-								onClick()
-							})
-						}
-						btn.Children(func() {
-							ui.Text(label).Style(s.FontSize(12), s.TextColor(fg), s.SingleLine(true))
-						})
-					}
-
-					row("close", a.t("rightPanel.closeTab"), true, func() {
-						a.CloseRightPanelTab(tabID)
-					})
-					row("close-others", a.t("rightPanel.closeOtherTabs"), len(a.RightPanel.Tabs) > 1, func() {
-						a.CloseOtherRightPanelTabs(tabID)
-					})
-					row("close-right", a.t("rightPanel.closeTabsRight"), tabIdx < len(a.RightPanel.Tabs)-1, func() {
-						a.CloseRightPanelTabsToRight(tabID)
-					})
-					if len(a.RightPanel.ClosedStack) > 0 {
-						components.MenuDivider(pal)
-						row("reopen", a.t("rightPanel.reopenClosed"), true, func() {
-							a.ReopenClosedRightPanelTab()
-						})
-					}
-				})
-			})
-		})
-	})
 }

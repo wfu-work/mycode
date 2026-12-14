@@ -179,3 +179,93 @@ func TestUpgradeOfficialBundledPluginsRespectsHighRiskGuard(t *testing.T) {
 		t.Fatalf("expected version to stay 1.2.0 on high-risk escalation, got %s", got2.CurrentVersion)
 	}
 }
+
+func TestUpgradePersistsVersionUnderConcurrentStateCallbacks(t *testing.T) {
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	catalogDir := t.TempDir()
+
+	pack := func(ver string) []byte {
+		mf := plugin.Manifest{
+			ID:          "demo-concurrent-upgrade",
+			Name:        map[string]string{"en": "Concurrent Upgrade"},
+			Version:     ver,
+			Author:      "MyCode Official",
+			Runtime:     plugin.RuntimeUIPatch,
+			Permissions: []plugin.Permission{plugin.PermUIPatch},
+		}
+		if err := signing.SignManifest(&mf, priv); err != nil {
+			t.Fatalf("SignManifest(%s): %v", ver, err)
+		}
+		data, _, err := signing.BuildArchiveBytes(mf, nil)
+		if err != nil {
+			t.Fatalf("BuildArchiveBytes(%s): %v", ver, err)
+		}
+		return data
+	}
+
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir:     dataDir,
+		Role:        plugin.RoleDesktop,
+		CatalogDirs: []string{catalogDir},
+		TrustedKeys: []ed25519.PublicKey{pub},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	pkgPath := filepath.Join(catalogDir, "demo-concurrent-upgrade.mcpkg")
+	if err := os.WriteFile(pkgPath, pack("1.0.0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.InstallFromFile(ctx, pkgPath, InstallOptions{
+		Source:             "official",
+		GrantedPermissions: []plugin.Permission{plugin.PermUIPatch},
+		HasGrantedOverride: true,
+		Enable:             true,
+		RequireSignature:   true,
+	}); err != nil {
+		t.Fatalf("install 1.0.0: %v", err)
+	}
+
+	// Hammer onRuntimeStateChange concurrently while Upgrade runs to reproduce
+	// async sidecar StateDisabled/StateStarting/StateRunning callbacks.
+	if err := os.WriteFile(pkgPath, pack("1.0.2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				mgr.onRuntimeStateChange("demo-concurrent-upgrade", plugin.StateRunning, "")
+			}
+		}
+	}()
+
+	n, err := mgr.UpgradeOfficialBundledPlugins(ctx)
+	close(stop)
+	<-done
+	if err != nil || n != 1 {
+		t.Fatalf("expected 1 upgrade, got n=%d err=%v", n, err)
+	}
+
+	// Verify BOTH in-memory state AND persisted SQLite store hold v1.0.2 (never clobbered to 1.0.0).
+	gotMem, err := mgr.Get(ctx, "demo-concurrent-upgrade")
+	if err != nil || gotMem.CurrentVersion != "1.0.2" {
+		t.Fatalf("in-memory version = %+v (err=%v), want 1.0.2", gotMem, err)
+	}
+	gotDB, err := mgr.store.GetPlugin(ctx, "demo-concurrent-upgrade")
+	if err != nil || gotDB.CurrentVersion != "1.0.2" {
+		t.Fatalf("SQLite persisted version = %+v (err=%v), want 1.0.2", gotDB, err)
+	}
+}

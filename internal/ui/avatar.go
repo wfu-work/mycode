@@ -96,14 +96,17 @@ func (a *App) renderRepoMenuButton(pal components.Palette, repo Repo, header ui.
 func (a *App) openRepoMenu(id string, anchor ui.Rect) {
 	a.closeTabContextMenu()
 	a.closeSessionMenu()
+	if prev := a.repoMenu.id; prev != "" && prev != id {
+		a.clearConfirm("rm-repo-" + prev)
+	}
 	a.repoMenu = repoMenuState{id: id, anchor: anchor}
 	a.markOverlays()
 }
 
 func (a *App) closeRepoMenu() {
-	if a.repoMenu.id != "" {
+	if prev := a.repoMenu.id; prev != "" {
 		a.repoMenu = repoMenuState{}
-		a.markOverlays()
+		a.clearConfirm("rm-repo-" + prev)
 	}
 }
 
@@ -118,26 +121,57 @@ func (a *App) renderRepoMenu(pal components.Palette) {
 		if repo == nil {
 			return
 		}
+		repoCopy := *repo
 		const width = 224
-		height := float32(44)
+		height := float32(180)
 		if repo.AvatarPath != "" {
-			height = 76
+			height = 214
 		}
 		x, y := components.ClampPosition(menu.anchor.X, menu.anchor.Y+menu.anchor.H+4, width, height, 12, a.currentWinBounds())
 		components.MenuBackdrop("repo-menu-backdrop", 90, a.closeRepoMenu)
 		components.MenuCard(pal, "repo-menu-card", x, y, width, 100).Children(func() {
-			components.MenuItem(pal, "repo-avatar-change-"+menu.id, icons.edit, a.t("sidebar.repoAvatarChange"), "", nil).
+			components.MenuItem(pal, "repo-edit-"+menu.id, icons.edit, a.t("sidebar.repoEdit"), "", nil).
+				OnClick(func() {
+					a.closeRepoMenu()
+					a.openEditProjectModal(repoCopy)
+				})
+			components.MenuItem(pal, "repo-refresh-"+menu.id, icons.refresh, a.t("sidebar.repoRefresh"), "", nil).
+				OnClick(func() {
+					a.closeRepoMenu()
+					a.refreshRepoWorktrees(repoCopy)
+					a.markSidebar()
+				})
+			components.MenuDivider(pal)
+			components.MenuItem(pal, "repo-avatar-change-"+menu.id, icons.paletteIcon, a.t("sidebar.repoAvatarChange"), "", nil).
 				OnClick(func() {
 					a.closeRepoMenu()
 					a.chooseRepoAvatar(menu.id)
 				})
 			if repo.AvatarPath != "" {
-				components.MenuItem(pal, "repo-avatar-reset-"+menu.id, icons.refresh, a.t("sidebar.repoAvatarReset"), "", nil).
+				components.MenuItem(pal, "repo-avatar-reset-"+menu.id, icons.noColor, a.t("sidebar.repoAvatarReset"), "", nil).
 					OnClick(func() {
 						a.closeRepoMenu()
 						a.setRepoAvatar(menu.id, "")
 					})
 			}
+			components.MenuDivider(pal)
+			rmKey := "rm-repo-" + menu.id
+			rmArmed := a.isConfirmArmed(rmKey)
+			rmLabel := a.t("sidebar.repoRemove")
+			if rmArmed {
+				rmLabel = a.t("sidebar.repoRemoveConfirm")
+			}
+			components.MenuDangerItem(pal, rmKey, icons.trash, rmLabel, rmArmed, nil).
+				OnClick(func() {
+					if rmArmed {
+						a.clearConfirm(rmKey)
+						a.closeRepoMenu()
+						a.removeRepo(menu.id)
+						a.Sync()
+					} else {
+						a.armConfirm(rmKey)
+					}
+				})
 		})
 	})
 }

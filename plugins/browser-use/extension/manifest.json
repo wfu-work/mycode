@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "MyCode Browser Bridge",
+  "version": "1.1.0",
+  "description": "Connect your Chrome/Edge/Brave/Arc browser to MyCode for authenticated tab inspection, snapshots, clicks, typing, and screenshots.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAj+9CHepGyfCEgd1X1Bxr/MhqkRAAfA4sykRctC5arFzQJARurKdkg93zb+jG5p19xvKh7YSr4yFbYGXqMreevKiVZOXgha7wzs9KtAlJ7R95tc1RARB/ou3nF4UJLH7UXVRYDm53WsgNlJk6vquFgCSJtFJtog8BzmN2jxNRORtJaBH0bcj77EV5h0L2KR2EcoYSKP+ts8lz0n/r3v44iayz/NDEZ27JcrNVSWEHazEXruPAc7YvQu3vjnp5RC6UbaZ0+J0TJ7iYf1gxPUPFnr24WGTdEw1rq14FyWChDYWaQNKsDmjhY/Wv609YxYy4r1Fbl08GBsH4fgC8Mj+BLwIDAQAB",
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "scripting",
+    "nativeMessaging",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "MyCode Browser Bridge",
+    "default_popup": "popup.html"
+  }
+}

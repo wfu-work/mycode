@@ -14,12 +14,18 @@ import (
 
 func buildServer(in io.Reader, out io.Writer, ctrl *computerController) *sidecar.Server {
 	srv := sidecar.NewServer(in, out)
-	srv.OnInit(func(_ context.Context, init sidecar.InitParams) error {
+	if ctrl.kv == nil {
+		ctrl.AttachKV(srv.Host())
+	}
+
+	srv.OnInit(func(ctx context.Context, init sidecar.InitParams) error {
 		ctrl.applyConfig(init.Config)
+		ctrl.LoadPersisted(ctx)
+		ctrl.CheckPermissions(false)
 		return nil
 	})
 
-	for _, action := range []string{"apps", "state", "open", "click", "type", "key", "scroll", "drag", "steps"} {
+	for _, action := range []string{"permissions", "apps", "state", "screenshot", "wait", "open", "click", "type", "key", "scroll", "drag", "steps"} {
 		act := action
 		srv.Handle("computer."+act, func(ctx context.Context, params json.RawMessage) (any, error) {
 			var p map[string]any
@@ -30,7 +36,7 @@ func buildServer(in io.Reader, out io.Writer, ctrl *computerController) *sidecar
 		})
 	}
 
-	srv.Handle("computer.policy.set", func(_ context.Context, params json.RawMessage) (any, error) {
+	srv.Handle("computer.policy.set", func(ctx context.Context, params json.RawMessage) (any, error) {
 		var p struct {
 			App    string    `json:"app"`
 			Policy appPolicy `json:"policy"`
@@ -42,6 +48,7 @@ func buildServer(in io.Reader, out io.Writer, ctrl *computerController) *sidecar
 		if err != nil {
 			return nil, err
 		}
+		_ = ctrl.savePersisted(ctx)
 		return map[string]any{"app": key, "policy": p.Policy}, nil
 	})
 
@@ -49,123 +56,257 @@ func buildServer(in io.Reader, out io.Writer, ctrl *computerController) *sidecar
 		return map[string]any{"policies": ctrl.ListPolicies()}, nil
 	})
 
+	srv.Handle("computer.settings.set", func(ctx context.Context, params json.RawMessage) (any, error) {
+		var p struct {
+			Enabled            *bool  `json:"enabled,omitempty"`
+			AutoAllowApps      *bool  `json:"auto_allow_apps,omitempty"`
+			AllowSensitiveApps *bool  `json:"allow_sensitive_apps,omitempty"`
+			RevokeApp          string `json:"revoke_app,omitempty"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &sidecar.RPCError{Code: sidecar.CodeInvalidParams, Message: err.Error()}
+		}
+		if p.Enabled != nil {
+			ctrl.SetEnabled(*p.Enabled)
+		}
+		if p.AutoAllowApps != nil {
+			ctrl.SetAutoAllowApps(*p.AutoAllowApps)
+		}
+		if p.AllowSensitiveApps != nil {
+			ctrl.SetAllowSensitiveApps(*p.AllowSensitiveApps)
+		}
+		if strings.TrimSpace(p.RevokeApp) != "" {
+			_, _ = ctrl.SetAppPolicy(p.RevokeApp, appPolicyAsk)
+		}
+		_ = ctrl.savePersisted(ctx)
+		return ctrl.Execute(ctx, "permissions", nil)
+	})
+
+	srv.Handle("computer.open_system_settings", func(ctx context.Context, params json.RawMessage) (any, error) {
+		var p struct {
+			Pane string `json:"pane"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &p)
+		}
+		if err := ctrl.OpenSystemSettings(ctx, p.Pane); err != nil {
+			return nil, err
+		}
+		return map[string]any{"opened": p.Pane}, nil
+	})
+
+	srv.Handle("computer.self_test", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		ok, summary := ctrl.RunSelfTest(ctx)
+		return map[string]any{"ok": ok, "summary": summary}, nil
+	})
+
 	srv.HandleComposerCommand(func(_ context.Context, req sidecar.ComposerCommandInvokeRequest) (*sidecar.ComposerCommandInvokeResponse, error) {
-		if req.Name != "desktop" {
+		if req.Name != "computer" && req.Name != "desktop" {
 			return &sidecar.ComposerCommandInvokeResponse{Handled: false}, nil
 		}
 		return &sidecar.ComposerCommandInvokeResponse{
 			Handled:       true,
-			OpenPluginTab: &sdui.PluginTabTarget{PluginID: "mycode-computer-use-macos", Route: "computer-use"},
-			Toast:         &sdui.ToastMessage{Text: "Opened macOS Computer Use control panel", Tone: sdui.ToneAccent},
+			OpenPluginTab: &sdui.PluginTabTarget{PluginID: pluginID, Route: "computer-use"},
+			Toast:         sdui.ToastBi("已打开 macOS 电脑控制工作台", "Opened macOS Computer Use workbench", sdui.ToneAccent),
 		}, nil
 	})
 
 	srv.HandleUI(
-		func(_ context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
-			return renderComputerView(ctrl), nil
+		func(ctx context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
+			ctrl.LoadPersisted(ctx)
+			ctrl.CheckPermissions(false)
+			return renderComputerView(req, ctrl), nil
 		},
-		func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
-			switch ev.ActionID {
-			case "toggle_kill_switch":
+		func(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			ctrl.LoadPersisted(ctx)
+			viewReq := sdui.ViewRequest{ViewID: ev.ViewID}
+			if strings.HasPrefix(ev.ViewID, "settings:") {
+				viewReq.Kind = "settings"
+			} else {
+				viewReq.Kind = "page"
+				viewReq.Route = "computer-use"
+			}
+
+			switch {
+			case ev.ActionID == "toggle_enabled" || ev.ActionID == "toggle_kill_switch":
 				ctrl.mu.RLock()
 				cur := ctrl.enabled
 				ctrl.mu.RUnlock()
-				ctrl.SetEnabled(!cur)
-				resp := renderComputerView(ctrl)
-				msg := "Desktop control enabled"
-				tone := sdui.ToneSuccess
-				if cur {
-					msg = "Kill switch engaged — desktop actions paused"
-					tone = sdui.ToneWarning
+				next := !cur
+				if v, ok := ev.FormValues["enabled"].(bool); ok && ev.ActionID == "toggle_enabled" {
+					next = v
 				}
-				resp.Toast = &sdui.ToastMessage{Text: msg, Tone: tone}
+				ctrl.SetEnabled(next)
+				_ = ctrl.savePersisted(ctx)
+				resp := renderComputerView(viewReq, ctrl)
+				if !next {
+					resp.Toast = sdui.ToastBi("已暂停电脑控制（全局急停已生效）", "Computer Use paused (kill switch active)", sdui.ToneWarning)
+				} else {
+					perms := ctrl.CurrentPermissions()
+					if perms.Supported && !perms.Ready() {
+						resp.Toast = sdui.ToastBi("已启用电脑控制，请确保下方 macOS 系统权限已开启", "Computer Use enabled — please grant macOS permissions below", sdui.ToneWarning)
+					} else {
+						resp.Toast = sdui.ToastBi("已启用 macOS 电脑控制", "macOS Computer Use enabled", sdui.ToneSuccess)
+					}
+				}
 				return resp, nil
 
-			case "allow_app":
-				appName, _ := ev.FormValues["app"].(string)
+			case ev.ActionID == "toggle_auto_allow":
+				ctrl.mu.RLock()
+				cur := ctrl.autoAllowApps
+				ctrl.mu.RUnlock()
+				next := !cur
+				if v, ok := ev.FormValues["auto_allow_apps"].(bool); ok {
+					next = v
+				}
+				ctrl.SetAutoAllowApps(next)
+				_ = ctrl.savePersisted(ctx)
+				resp := renderComputerView(viewReq, ctrl)
+				if next {
+					resp.Toast = sdui.ToastBi("已开启自动允许常规桌面应用（敏感应用仍受硬拦截保护）", "Auto-allow enabled for non-sensitive apps (sensitive apps stay guarded)", sdui.ToneSuccess)
+				} else {
+					resp.Toast = sdui.ToastBi("已切回逐应用白名单授权模式", "Switched back to explicit per-app approval", sdui.ToneNeutral)
+				}
+				return resp, nil
+
+			case ev.ActionID == "toggle_allow_sensitive":
+				ctrl.mu.RLock()
+				cur := ctrl.allowSensitiveApps
+				ctrl.mu.RUnlock()
+				next := !cur
+				if v, ok := ev.FormValues["allow_sensitive_apps"].(bool); ok {
+					next = v
+				}
+				ctrl.SetAllowSensitiveApps(next)
+				_ = ctrl.savePersisted(ctx)
+				resp := renderComputerView(viewReq, ctrl)
+				if next {
+					resp.Toast = sdui.ToastBi("已允许手动授权敏感应用（仍需显式加入白名单）", "Manual authorization of sensitive apps unlocked", sdui.ToneWarning)
+				} else {
+					resp.Toast = sdui.ToastBi("已恢复敏感系统/密码应用强制硬拦截", "Sensitive-app hard guardrail re-enabled", sdui.ToneSuccess)
+				}
+				return resp, nil
+
+			case ev.ActionID == "check_permissions":
+				perms := ctrl.CheckPermissions(false)
+				resp := renderComputerView(viewReq, ctrl)
+				switch {
+				case !perms.Supported:
+					resp.Toast = sdui.ToastBi("当前非 macOS 系统，电脑控制不可用", "Computer Use requires macOS", sdui.ToneWarning)
+				case perms.Ready():
+					resp.Toast = sdui.ToastBi("辅助功能与录屏权限均已就绪", "Accessibility & Screen Recording permissions are ready", sdui.ToneSuccess)
+				case !perms.Accessibility && !perms.ScreenRecording:
+					resp.Toast = sdui.ToastBi("尚未开启辅助功能与录屏权限，请点击「前往开启」", "Accessibility & Screen Recording not yet granted", sdui.ToneWarning)
+				case !perms.Accessibility:
+					resp.Toast = sdui.ToastBi("缺少「辅助功能」权限，请前往系统设置开启", "Missing Accessibility permission", sdui.ToneWarning)
+				default:
+					resp.Toast = sdui.ToastBi("缺少「录屏与系统录音」权限，请前往系统设置开启", "Missing Screen Recording permission", sdui.ToneWarning)
+				}
+				return resp, nil
+
+			case ev.ActionID == "open_perm_accessibility":
+				err := ctrl.OpenSystemSettings(ctx, "accessibility")
+				resp := renderComputerView(viewReq, ctrl)
+				if err != nil {
+					resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneDanger}
+				} else {
+					resp.Toast = sdui.ToastBi("已打开「系统设置 › 辅助功能」，开启后点击「检测权限」刷新", "Opened System Settings › Accessibility — click Check Permissions once enabled", sdui.ToneAccent)
+				}
+				return resp, nil
+
+			case ev.ActionID == "open_perm_screen":
+				err := ctrl.OpenSystemSettings(ctx, "screen_recording")
+				resp := renderComputerView(viewReq, ctrl)
+				if err != nil {
+					resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneDanger}
+				} else {
+					resp.Toast = sdui.ToastBi("已打开「系统设置 › 录屏与系统录音」，开启后点击「检测权限」刷新", "Opened System Settings › Screen Recording — click Check Permissions once enabled", sdui.ToneAccent)
+				}
+				return resp, nil
+
+			case ev.ActionID == "scan_running_apps":
+				apps, _, err := ctrl.ListApps(ctx, true)
+				resp := renderComputerView(viewReq, ctrl)
+				if err != nil {
+					resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneDanger}
+				} else {
+					resp.Toast = sdui.ToastBi(fmt.Sprintf("已扫描到 %d 个运行中的桌面应用", len(apps)), fmt.Sprintf("Discovered %d running desktop apps", len(apps)), sdui.ToneSuccess)
+				}
+				return resp, nil
+
+			case ev.ActionID == "allow_app" || strings.HasPrefix(ev.ActionID, "allow_app:"):
+				appName := strings.TrimPrefix(ev.ActionID, "allow_app:")
+				if ev.ActionID == "allow_app" {
+					appName, _ = ev.FormValues["app"].(string)
+				}
 				key, err := ctrl.SetAppPolicy(appName, appPolicyAllow)
-				resp := renderComputerView(ctrl)
+				if err == nil {
+					_ = ctrl.savePersisted(ctx)
+				}
+				resp := renderComputerView(viewReq, ctrl)
 				if err != nil {
 					resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneDanger}
 				} else {
-					resp.Toast = &sdui.ToastMessage{Text: "Authorized app: " + key, Tone: sdui.ToneSuccess}
+					resp.Toast = sdui.ToastBi("已允许控制应用："+key, "Authorized app: "+key, sdui.ToneSuccess)
 				}
 				return resp, nil
 
-			case "deny_app":
-				appName, _ := ev.FormValues["app"].(string)
+			case ev.ActionID == "deny_app" || strings.HasPrefix(ev.ActionID, "deny_app:"):
+				appName := strings.TrimPrefix(ev.ActionID, "deny_app:")
+				if ev.ActionID == "deny_app" {
+					appName, _ = ev.FormValues["app"].(string)
+				}
 				key, err := ctrl.SetAppPolicy(appName, appPolicyDeny)
-				resp := renderComputerView(ctrl)
+				if err == nil {
+					_ = ctrl.savePersisted(ctx)
+				}
+				resp := renderComputerView(viewReq, ctrl)
 				if err != nil {
 					resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneDanger}
 				} else {
-					resp.Toast = &sdui.ToastMessage{Text: "Denied app: " + key, Tone: sdui.ToneWarning}
+					resp.Toast = sdui.ToastBi("已禁止控制应用："+key, "Denied app: "+key, sdui.ToneWarning)
 				}
+				return resp, nil
+
+			case strings.HasPrefix(ev.ActionID, "revoke_app:"):
+				appName := strings.TrimPrefix(ev.ActionID, "revoke_app:")
+				key, err := ctrl.SetAppPolicy(appName, appPolicyAsk)
+				if err == nil {
+					_ = ctrl.savePersisted(ctx)
+				}
+				resp := renderComputerView(viewReq, ctrl)
+				if err != nil {
+					resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneDanger}
+				} else {
+					resp.Toast = sdui.ToastBi("已撤销应用规则："+key, "Revoked rule for "+key, sdui.ToneNeutral)
+				}
+				return resp, nil
+
+			case ev.ActionID == "run_self_test":
+				ok, summary := ctrl.RunSelfTest(ctx)
+				resp := renderComputerView(viewReq, ctrl)
+				if ok {
+					resp.Toast = sdui.ToastBi("自检通过："+summary, "Self-test passed: "+summary, sdui.ToneSuccess)
+				} else {
+					resp.Toast = sdui.ToastBi("自检发现待处理项："+summary, "Self-test warning: "+summary, sdui.ToneWarning)
+				}
+				return resp, nil
+
+			case ev.ActionID == "clear_audit":
+				ctrl.ClearAudit()
+				resp := renderComputerView(viewReq, ctrl)
+				resp.Toast = sdui.ToastBi("已清空桌面操作审计记录", "Cleared audit trail", sdui.ToneNeutral)
+				return resp, nil
+
+			case ev.ActionID == "open_workbench":
+				resp := renderComputerView(viewReq, ctrl)
+				resp.OpenPluginTab = &sdui.PluginTabTarget{PluginID: pluginID, Route: "computer-use"}
 				return resp, nil
 			}
-			return renderComputerView(ctrl), nil
+			return renderComputerView(viewReq, ctrl), nil
 		},
 	)
 	return srv
-}
-
-func renderComputerView(ctrl *computerController) *sdui.UIResponse {
-	ctrl.mu.RLock()
-	enabled := ctrl.enabled
-	platform := ctrl.platform
-	ctrl.mu.RUnlock()
-
-	policies := ctrl.ListPolicies()
-	audit := ctrl.recentAudit(15)
-
-	polRows := make([][]string, 0, len(policies))
-	for _, k := range sortedAppKeys(policies) {
-		polRows = append(polRows, []string{k, strings.ToUpper(string(policies[k]))})
-	}
-	if len(polRows) == 0 {
-		polRows = append(polRows, []string{"(fail-closed default)", "ASK / DENY"})
-	}
-
-	auditRows := make([][]string, 0, len(audit))
-	for _, a := range audit {
-		auditRows = append(auditRows, []string{a.Timestamp.Format("15:04:05"), a.Action, a.App, a.Status, a.Detail})
-	}
-	if len(auditRows) == 0 {
-		auditRows = append(auditRows, []string{"-", "ready", "-", "idle", "Awaiting authorized action"})
-	}
-
-	statusLabel := "ACTIVE"
-	statusTone := sdui.ToneSuccess
-	killBtnLabel := "Pause (Kill Switch)"
-	if !enabled {
-		statusLabel = "PAUSED"
-		statusTone = sdui.ToneWarning
-		killBtnLabel = "Resume Control"
-	}
-
-	root := sdui.Column("cu-root", 14,
-		sdui.Row("cu-hdr", 8, "between", "center",
-			sdui.Text("cu-title", "macOS Computer Use (Zero-CGO Sidecar)", 15, false),
-			sdui.Button("cu-kill-btn", killBtnLabel, "secondary", "toggle_kill_switch"),
-		),
-		sdui.Grid("cu-kpis", 3, 10,
-			sdui.KpiMetric("cu-kpi-state", "Control State", statusLabel, "Platform: "+platform, statusTone),
-			sdui.KpiMetric("cu-kpi-apps", "Per-App Rules", fmt.Sprintf("%d", len(policies)), "Sensitive apps hard-guarded", sdui.ToneAccent),
-			sdui.KpiMetric("cu-kpi-cache", "App Cache TTL", "15s", "Fail-closed Accessibility gate", sdui.ToneNeutral),
-		),
-		sdui.Card("cu-policy-card", "Per-App Authorization Matrix", "Grant or revoke control per macOS app name or Bundle ID",
-			sdui.Input("cu-in-app", "app", "App Name or Bundle ID", "Safari or com.apple.Safari", ""),
-			sdui.Row("cu-pol-btns", 8, "start", "center",
-				sdui.Button("cu-btn-allow", "Authorize App", "primary", "allow_app"),
-				sdui.Button("cu-btn-deny", "Deny App", "secondary", "deny_app"),
-			),
-			sdui.DataTable("cu-pol-table", []string{"Application", "Policy"}, polRows),
-		),
-		sdui.Card("cu-audit-card", "Action Audit Trail", "apps · state · open · click · type · key · scroll · drag · steps",
-			sdui.DataTable("cu-audit-table", []string{"Time", "Action", "App", "Status", "Detail"}, auditRows),
-		),
-	)
-	return &sdui.UIResponse{Root: &root}
 }
 
 func main() {

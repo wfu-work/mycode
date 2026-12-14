@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/config"
+	"mycode/internal/git"
 	"mycode/internal/i18n"
 	"mycode/internal/remote"
 
@@ -53,11 +55,11 @@ func (a *App) drainPersistence() {
 func savedMessagesStart(th *Thread) int {
 	start := max(0, len(th.Messages)-60)
 	for i, message := range th.Messages[:start] {
-		if message.backgroundRun != nil {
+		if message.backgroundRun != nil || message.recovery != nil {
 			return max(0, i-1)
 		}
 	}
-	if start > 0 && th.Messages[start].backgroundRun != nil {
+	if start > 0 && (th.Messages[start].backgroundRun != nil || th.Messages[start].recovery != nil) {
 		return start - 1
 	}
 	return start
@@ -80,11 +82,24 @@ func buildSavedMessages(th *Thread) []config.SavedMessage {
 			Text:             m.Text,
 			WorkDuration:     m.WorkDuration,
 			BackgroundRun:    m.backgroundRun,
+			Recovery:         cloneSavedTurnRecovery(m.recovery),
 			Questions:        m.savedQuestions(),
 			Usage:            (*config.SavedUsage)(m.Usage),
 			CreatedPR:        (*config.SavedPRBadge)(m.CreatedPR),
 			CI:               slices.Clone(m.CI),
 			TimelineRecorded: m.timelineRecorded,
+		}
+		if !m.SentAt.IsZero() {
+			sm.SentAt = m.SentAt.UTC()
+		}
+		if !m.finishedAt.IsZero() {
+			sm.FinishedAt = m.finishedAt.UTC()
+		}
+		if len(m.UsageSteps) > 0 {
+			sm.UsageSteps = make([]config.SavedUsageStep, len(m.UsageSteps))
+			for i, st := range m.UsageSteps {
+				sm.UsageSteps[i] = config.SavedUsageStep(st)
+			}
 		}
 		if m.InlineDiff != nil {
 			for _, f := range inlineDiffFiles(th, m.InlineDiff) {
@@ -165,6 +180,12 @@ func threadMessagesFingerprint(th *Thread) string {
 			writeSep("a")
 		}
 		writeSep(m.Text)
+		if !m.SentAt.IsZero() {
+			writeSep("sent:" + strconv.FormatInt(m.SentAt.Unix(), 10))
+		}
+		if !m.finishedAt.IsZero() {
+			writeSep("done:" + strconv.FormatInt(m.finishedAt.Unix(), 10))
+		}
 		writeSep(string(m.HandoffFrom))
 		writeSep(string(m.HandoffTo))
 		if m.autoHandoff {
@@ -181,11 +202,23 @@ func threadMessagesFingerprint(th *Thread) string {
 		if m.backgroundRun != nil {
 			writeSep(m.backgroundRun.ID)
 		}
+		if m.recovery != nil {
+			writeSep(fmt.Sprintf("rec:%s:%s:%s:%t:%d:%d:%d",
+				m.recovery.SessionID, m.recovery.Reason, m.recovery.Prompt,
+				m.recovery.Pending, m.recovery.AutoResumeCount,
+				m.recovery.StartedAt.Unix(), m.recovery.InterruptedAt.Unix()))
+		}
 		if m.Usage != nil {
 			writeSep(fmt.Sprintf("%d:%d:%d:%d:%d:%d:%d:%.6f:%d:%d:%.2f",
 				m.Usage.InputTokens, m.Usage.OutputTokens, m.Usage.CachedTokens, m.Usage.ThinkingTokens, m.Usage.TotalTokens,
 				m.Usage.ContextUsed, m.Usage.ContextWindow, m.Usage.CostUSD,
 				m.Usage.DurationMs, m.Usage.TTFTMs, m.Usage.TokensPerSec))
+		}
+		for _, st := range m.UsageSteps {
+			writeSep(fmt.Sprintf("us:%s:%s:%d:%d:%d:%.2f:%d:%d:%d:%d:%d:%d:%d:%.6f:%t",
+				st.StepID, st.Model, st.StartedAtUnix, st.DurationMs, st.TTFTMs, st.TokensPerSec,
+				st.InputTokens, st.OutputTokens, st.CachedTokens, st.ThinkingTokens, st.TotalTokens,
+				st.ContextUsed, st.ContextWindow, st.CostUSD, st.IsCompact))
 		}
 		for _, check := range m.CI {
 			writeSep(strconv.FormatInt(check.Started, 10))
@@ -243,26 +276,6 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		}
 		return
 	}
-	var enabled, quotaAgents []string
-	seenEnabled := make(map[string]bool, len(a.EnabledAgents))
-	for _, m := range a.providerCatalog() {
-		if a.EnabledAgents[m.Provider] {
-			id := string(m.Provider)
-			enabled = append(enabled, id)
-			seenEnabled[id] = true
-		}
-		if a.quota.tracked[m.Provider] {
-			quotaAgents = append(quotaAgents, string(m.Provider))
-		}
-	}
-	// Preserve legacy migrated agent selections even before their plugins are installed.
-	for _, mig := range agent.OfficialMigratedAgents() {
-		id := string(mig.Provider)
-		if !seenEnabled[id] && a.EnabledAgents[Provider(id)] {
-			enabled = append(enabled, id)
-			seenEnabled[id] = true
-		}
-	}
 	sidebar := config.SavedSidebar{
 		Hidden:            a.SidebarHidden,
 		PinnedCollapsed:   a.PinnedSectionCollapsed,
@@ -272,29 +285,13 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		ProjectDisplay:    normalizeProjectDisplay(a.ProjectDisplay),
 		ProjectFilterID:   a.effectiveProjectFilterID(),
 	}
-	// Snapshot only live groups. The background writer must not share mutable UI maps.
-	var savedRepos []config.SavedRepo
 	for _, r := range a.Repos {
-		if r.IsDemo {
-			continue
-		}
-		if a.RepoCollapsed[r.ID] {
+		if !r.IsDemo && a.RepoCollapsed[r.ID] {
 			if sidebar.CollapsedRepos == nil {
 				sidebar.CollapsedRepos = make(map[string]bool)
 			}
 			sidebar.CollapsedRepos[r.ID] = true
 		}
-		savedRepos = append(savedRepos, config.SavedRepo{
-			ID:         r.ID,
-			Name:       r.Name,
-			Path:       r.Path,
-			BaseBranch: r.BaseBranch,
-			NonGit:     r.NonGit,
-			SubRepos:   slices.Clone(r.SubRepos),
-			RemoteHost: r.RemoteHost,
-			RemoteSlug: r.RemoteSlug,
-			AvatarPath: r.AvatarPath,
-		})
 	}
 
 	type dirtyThreadWrite struct {
@@ -355,89 +352,14 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 			LastActiveUnix:  threadLastActiveUnix(th),
 		})
 	}
-	var defaultModels map[string]string
-	for k, v := range a.DefaultModels {
-		if v != "" {
-			if defaultModels == nil {
-				defaultModels = make(map[string]string, len(a.DefaultModels))
-			}
-			defaultModels[string(k)] = v
-		}
-	}
-	var defaultEfforts map[string]string
-	for k, v := range a.DefaultEfforts {
-		if v != "" {
-			if defaultEfforts == nil {
-				defaultEfforts = make(map[string]string, len(a.DefaultEfforts))
-			}
-			defaultEfforts[string(k)] = v
-		}
-	}
-	var defaultModes map[string]string
-	for k, v := range a.DefaultModes {
-		if k != "" && v != "" {
-			if defaultModes == nil {
-				defaultModes = make(map[string]string, len(a.DefaultModes))
-			}
-			defaultModes[string(k)] = string(a.providerRegistry().NormalizePermissionMode(agent.Provider(k), v))
-		}
-	}
-	var lastBaseBranches map[string]string
-	if len(a.LastBaseBranches) > 0 {
-		lastBaseBranches = make(map[string]string, len(a.LastBaseBranches))
-		for k, v := range a.LastBaseBranches {
-			if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
-				lastBaseBranches[k] = strings.TrimSpace(v)
-			}
-		}
-	}
+
 	prefsPath := a.PrefsPath
-	backgroundRuns := a.BackgroundRuns
-	keepInMenuBar := a.KeepInMenuBar
-	mobileSyncOn := a.MobileSyncEnabled
-	indexPrefs := config.Preferences{
-		Onboarded:                !a.ShowOnboarding,
-		Locale:                   a.LocaleOverride,
-		EnabledAgents:            enabled,
-		QuotaAgents:              quotaAgents,
-		LastProvider:             string(a.LastProvider),
-		DefaultModels:            defaultModels,
-		DefaultEfforts:           defaultEfforts,
-		DefaultModes:             defaultModes,
-		LastBaseBranches:         lastBaseBranches,
-		Repos:                    savedRepos,
-		Threads:                  savedThreads,
-		ChatLayout:               a.savePaneLayout(a.chatLayout, activeIDs),
-		Sidebar:                  sidebar,
-		WorkspaceName:            a.WorkspaceName,
-		ExternalEditor:           a.ExternalEditor,
-		ThemeMode:                a.ThemeMode,
-		CompactDensity:           a.CompactDensity,
-		DiffLayout:               a.DiffLayout,
-		FontSize:                 a.EffectiveFontSize(),
-		UIFont:                   strings.TrimSpace(a.UIFont),
-		MonoFont:                 strings.TrimSpace(a.MonoFont),
-		WorktreeRoot:             a.WorktreeRoot,
-		BaseBranch:               a.DefaultBaseBranch,
-		RunSetupScript:           a.RunSetupScript,
-		TmuxPersist:              a.TmuxPersist,
-		NotifyApproval:           a.NotifyApproval,
-		NotifyComplete:           a.NotifyComplete,
-		HookPort:                 a.HookPort,
-		HideHookOutput:           a.HideHookOutput,
-		DisableAutoUpdate:        a.DisableAutoUpdate,
-		SkippedVersion:           a.SkippedVersion,
-		BackgroundRuns:           &backgroundRuns,
-		KeepInMenuBar:            &keepInMenuBar,
-		MobileSyncEnabled:        &mobileSyncOn,
-		MobileSyncNetwork:        a.MobileSyncNetwork,
-		CustomSyncURL:            strings.TrimSpace(a.CustomSyncURL),
-		RelayEnabled:             a.RelayEnabled,
-		RelayURL:                 strings.TrimSpace(a.RelayURL),
-		RelayHostID:              strings.TrimSpace(a.RelayHostID),
-		SSHServers:               slices.Clone(a.SSHServers),
-		PluginMigrationDismissed: a.PluginMigrationDismissed,
-	}
+	indexPrefs := a.currentPreferencesSnapshot()
+	indexPrefs.Threads = savedThreads
+	indexPrefs.ChatLayout = a.savePaneLayout(a.chatLayout, activeIDs)
+	indexPrefs.Sidebar = sidebar
+	indexPrefs.SkippedVersion = a.SkippedVersion
+	indexPrefs.PluginMigrationDismissed = a.PluginMigrationDismissed
 
 	a.enqueuePersist(func() {
 		// Crash-safe ordering: write dirty thread files first so legacy migration
@@ -458,6 +380,156 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 // SavePreferences persists the current user preferences to disk when configured.
 func (a *App) SavePreferences() {
 	a.savePreferences()
+}
+
+func cloneNonEmptyProviderMap(src map[Provider]string) map[string]string {
+	var out map[string]string
+	for k, v := range src {
+		if v = strings.TrimSpace(v); k != "" && v != "" {
+			if out == nil {
+				out = make(map[string]string, len(src))
+			}
+			out[string(k)] = v
+		}
+	}
+	return out
+}
+
+func cloneNonEmptyStringMap(src map[string]string) map[string]string {
+	var out map[string]string
+	for k, v := range src {
+		if k, v = strings.TrimSpace(k), strings.TrimSpace(v); k != "" && v != "" {
+			if out == nil {
+				out = make(map[string]string, len(src))
+			}
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// currentPreferencesSnapshot builds the single canonical Preferences snapshot
+// shared by disk persistence and portable settings export.
+func (a *App) currentPreferencesSnapshot() config.Preferences {
+	var enabled, quotaAgents []string
+	seenEnabled := make(map[string]bool, len(a.EnabledAgents))
+	for _, m := range a.providerCatalog() {
+		if a.EnabledAgents[m.Provider] {
+			id := string(m.Provider)
+			enabled = append(enabled, id)
+			seenEnabled[id] = true
+		}
+		if a.quota.tracked[m.Provider] {
+			quotaAgents = append(quotaAgents, string(m.Provider))
+		}
+	}
+	// Preserve legacy migrated agent selections even before their plugins are installed.
+	for _, mig := range agent.OfficialMigratedAgents() {
+		id := string(mig.Provider)
+		if !seenEnabled[id] && a.EnabledAgents[Provider(id)] {
+			enabled = append(enabled, id)
+			seenEnabled[id] = true
+		}
+	}
+	var defaultModes map[string]string
+	reg := a.providerRegistry()
+	for k, v := range a.DefaultModes {
+		if k != "" && strings.TrimSpace(string(v)) != "" {
+			if defaultModes == nil {
+				defaultModes = make(map[string]string, len(a.DefaultModes))
+			}
+			defaultModes[string(k)] = string(reg.NormalizePermissionMode(agent.Provider(k), v))
+		}
+	}
+	var savedRepos []config.SavedRepo
+	for _, r := range a.Repos {
+		if r.IsDemo {
+			continue
+		}
+		savedRepos = append(savedRepos, config.SavedRepo{
+			ID:         r.ID,
+			Name:       r.Name,
+			Path:       r.Path,
+			BaseBranch: r.BaseBranch,
+			NonGit:     r.NonGit,
+			SubRepos:   slices.Clone(r.SubRepos),
+			RemoteHost: r.RemoteHost,
+			RemoteSlug: r.RemoteSlug,
+			AvatarPath: r.AvatarPath,
+		})
+	}
+	backgroundRuns := a.BackgroundRuns
+	keepInMenuBar := a.KeepInMenuBar
+	mobileSyncOn := a.MobileSyncEnabled
+	notifyErrorOn := a.NotifyError
+	notifySoundOn := a.NotifySound
+	dockBadgeOn := a.DockBadgeEnabled
+	floatingCanvasOn := a.FloatingCanvas
+	return config.Preferences{
+		Onboarded:            !a.ShowOnboarding,
+		Locale:               a.LocaleOverride,
+		EnabledAgents:        enabled,
+		QuotaAgents:          quotaAgents,
+		LastProvider:         string(a.LastProvider),
+		DefaultModels:        cloneNonEmptyProviderMap(a.DefaultModels),
+		DefaultEfforts:       cloneNonEmptyProviderMap(a.DefaultEfforts),
+		DefaultModes:         defaultModes,
+		LastBaseBranches:     cloneNonEmptyStringMap(a.LastBaseBranches),
+		Repos:                savedRepos,
+		WorkspaceName:        a.WorkspaceName,
+		ExternalEditor:       a.ExternalEditor,
+		ExternalEditorID:     strings.TrimSpace(a.ExternalEditorID),
+		CustomEditorCmd:      strings.TrimSpace(a.CustomEditorCmd),
+		TerminalShell:        strings.TrimSpace(a.TerminalShell),
+		TerminalPosition:     config.NormalizeTerminalPosition(a.TerminalPosition),
+		ExternalTerminal:     normalizeExternalTerminal(a.ExternalTerminal),
+		ThemeMode:            a.ThemeMode,
+		MotionMode:           config.NormalizeMotionMode(a.MotionMode),
+		CompactDensity:       a.CompactDensity,
+		FloatingCanvas:       &floatingCanvasOn,
+		DiffLayout:           a.DiffLayout,
+		FontSize:             a.EffectiveFontSize(),
+		UIFont:               strings.TrimSpace(a.UIFont),
+		MonoFont:             strings.TrimSpace(a.MonoFont),
+		WorktreeRoot:         a.WorktreeRoot,
+		BaseBranch:           a.DefaultBaseBranch,
+		RunSetupScript:       a.RunSetupScript,
+		TmuxPersist:          a.TmuxPersist,
+		NotifyApproval:       a.NotifyApproval,
+		NotifyComplete:       a.NotifyComplete,
+		NotifyError:          &notifyErrorOn,
+		NotifyOnlyBackground: a.NotifyOnlyBackground,
+		NotifySound:          &notifySoundOn,
+		NotifyLevel:          normalizeNotifyLevel(a.NotifyLevel),
+		NotifyHidePreview:    a.NotifyHidePreview,
+		NotifyQuietEnabled:   a.NotifyQuietEnabled,
+		NotifyQuietStart:     normalizeQuietClock(a.NotifyQuietStart, "22:00"),
+		NotifyQuietEnd:       normalizeQuietClock(a.NotifyQuietEnd, "08:00"),
+		DockBadgeEnabled:     &dockBadgeOn,
+		DockBadgeScope:       normalizeDockBadgeScope(a.DockBadgeScope),
+		DockBounce:           a.DockBounce,
+		HookPort:             a.HookPort,
+		HideHookOutput:       a.HideHookOutput,
+		DisableAutoUpdate:    a.DisableAutoUpdate,
+		BackgroundRuns:       &backgroundRuns,
+		RestartRecoveryMode:  config.NormalizeRestartRecoveryMode(a.RestartRecoveryMode),
+		KeepInMenuBar:        &keepInMenuBar,
+		LaunchAtLogin:        a.LaunchAtLogin,
+		PreventSleep:         a.PreventSleep,
+		StartupBehavior:      normalizeStartupBehavior(a.StartupBehavior),
+		ConfirmOnQuit:        a.ConfirmOnQuit,
+		ProxyMode:            config.NormalizeProxyMode(a.ProxyMode),
+		ProxyURL:             strings.TrimSpace(a.ProxyURL),
+		NoProxy:              strings.TrimSpace(a.NoProxy),
+		Shortcuts:            maps.Clone(a.Shortcuts),
+		MobileSyncEnabled:    &mobileSyncOn,
+		MobileSyncNetwork:    a.MobileSyncNetwork,
+		CustomSyncURL:        strings.TrimSpace(a.CustomSyncURL),
+		RelayEnabled:         a.RelayEnabled,
+		RelayURL:             strings.TrimSpace(a.RelayURL),
+		RelayHostID:          strings.TrimSpace(a.RelayHostID),
+		SSHServers:           slices.Clone(a.SSHServers),
+	}
 }
 
 // SetKeepInMenuBar toggles desktop menu bar icon visibility and background
@@ -541,6 +613,8 @@ func (a *App) TrayStats() TraySnapshot {
 
 // OpenSettings toggles or opens the Arc-styled Settings page.
 func (a *App) OpenSettings() {
+	a.closeTopBarMenu()
+	a.closeQuotaPopover()
 	a.ShowOnboarding = false
 	a.ShowPluginCenter = false
 	a.LangPicker.Open = false
@@ -549,6 +623,14 @@ func (a *App) OpenSettings() {
 	a.closeModelPicker()
 	a.ShowSettings = true
 	a.Sync()
+}
+
+// OpenSettingsSection opens the Settings page directly on a specific built-in section.
+func (a *App) OpenSettingsSection(sec int) {
+	a.pluginUI.activeSettingsKey = ""
+	a.SettingsSection = sec
+	a.SettingsSearch = ""
+	a.OpenSettings()
 }
 
 // OpenOnboarding reopens the 2-step setup wizard from step 1.
@@ -665,12 +747,14 @@ func (a *App) armConfirm(key string) {
 	a.confirmUntil[key] = expiry
 	a.markChat()
 	a.markSidebar()
+	a.markOverlays()
 	if c != nil {
 		c.After(3*time.Second, func() {
 			if cur, ok := a.confirmUntil[key]; ok && !cur.After(expiry) {
 				delete(a.confirmUntil, key)
 				a.markChat()
 				a.markSidebar()
+				a.markOverlays()
 			}
 		})
 	}
@@ -700,6 +784,7 @@ func (a *App) clearConfirm(key string) {
 	delete(a.confirmUntil, key)
 	a.markChat()
 	a.markSidebar()
+	a.markOverlays()
 }
 
 func (a *App) toast(msg string) {
@@ -849,9 +934,14 @@ func (a *App) defaultOpenTerminal(dir string, env []string) (*terminal.Terminal,
 		// Never silently fall back to MyCode's own process CWD when a worktree path is missing.
 		return nil, fmt.Errorf("worktree directory does not exist: %s", workDir)
 	}
+	termEnv := env
+	if a.ProxyMode == config.ProxyModeCustom && strings.TrimSpace(a.ProxyURL) != "" {
+		termEnv = config.ApplyProxyEnv(env, a.ProxyMode, a.ProxyURL, a.NoProxy)
+	}
 	return terminal.New(terminal.Options{
+		Command:          git.ResolveTerminalShellCommand(a.TerminalShell),
 		Dir:              workDir,
-		Env:              env,
+		Env:              termEnv,
 		Font:             terminal.Font{Family: a.EffectiveMonoFont()},
 		OnZoom:           a.handleTerminalZoom,
 		ShellIntegration: true,
@@ -889,7 +979,12 @@ func expandHome(p string) string {
 // Close shuts down active agent processes, Ghostty terminals, the embedded
 // remote sync server, and the Hook server.
 func (a *App) Close() {
+	a.closing.Store(true)
 	a.CancelRelayOAuth()
+	a.clearDockBadgeOnClose()
+	if a.sleepInhibitor != nil {
+		a.sleepInhibitor.Close()
+	}
 	if a.background.disconnect != nil {
 		a.background.disconnect()
 	}
@@ -906,9 +1001,14 @@ func (a *App) Close() {
 	a.closeQuotaPolling()
 	a.stopPRPolling()
 	a.stopOverlapPolling()
+	a.stopPluginTimers()
+	a.cancelVoiceInput()
 	a.closeRightPanelResources()
 	for _, t := range a.Threads {
 		if t.background == nil {
+			if t.Status == StatusRunning && t.runningMessage != nil && !t.IsDemo {
+				a.checkpointInterruptedOnClose(t, t.runningMessage)
+			}
 			t.cancelTurn()
 		}
 		if t.Term != nil {

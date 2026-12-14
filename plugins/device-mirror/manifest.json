@@ -1,25 +1,31 @@
 {
   "id": "mycode-device-mirror",
   "name": {
-    "en": "Device Mirror",
-    "zh-Hans": "手机镜像",
-    "zh-Hant": "手機鏡像",
-    "ja": "デバイスミラー",
-    "ko": "디바이스 미러",
-    "es": "Espejo de dispositivo",
-    "fr": "Miroir d'appareil",
-    "de": "Gerätespiegelung"
+    "en": "Mobile Use & Device Mirror",
+    "zh-Hans": "手机操控与镜像",
+    "zh-Hant": "手機操控與鏡像",
+    "ja": "モバイル操作・デバイスミラー",
+    "ko": "모바일 제어 및 미러링",
+    "de": "Mobilsteuerung & Spiegelung",
+    "es": "Control móvil y espejo",
+    "fr": "Contrôle mobile et miroir"
   },
-  "version": "1.0.0",
+  "version": "2.0.1",
   "description": {
-    "en": "Official native device mirror for MyCode's right sidebar. Streams live Android (adb) and iOS Simulator screens via Arc SDUI with tap/swipe control, virtual keys, simulator boot, and instant screenshots.",
-    "zh-Hans": "MyCode 官方原生手机镜像插件，基于 Arc SDUI 实时投屏 Android（真机/模拟器）与 iOS Simulator，支持点击/滑动操控、虚拟导航键、文本输入、一键启动模拟器与截屏预览。"
+    "en": "Pure-Go Mobile Use & live Device Mirror plugin for Android (real/emulator) and iOS Simulator (with optional idb/mobilecli acceleration): compact accessibility UI trees with @ref targeting, scaled/clipped screenshots with coordinate mapping, batched actions, app lifecycle & logs, per-app guardrails, instant kill switch, and live right-sidebar mirroring.",
+    "zh-Hans": "纯 Go 零 CGO 手机操控与实时镜像插件，全面支持 Android（真机/模拟器）与 iOS Simulator（自动探测本机可选 idb/mobilecli 加速）：紧凑无障碍 UI 树与 @ref 语义定位、智能缩放/裁剪截图与坐标换算提示、多步批处理、App 生命周期与日志诊断、敏感应用护栏、一键急停开关与右侧栏实时镜像联动。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-device-mirror",
   "lazy_activation": true,
-  "permissions": ["ui.slot", "device.bridge"],
+  "permissions": [
+    "ui.slot",
+    "device.bridge",
+    "kv.storage",
+    "composer.ext",
+    "command.palette"
+  ],
   "config_schema": [
     {
       "key": "refresh_interval_ms",
@@ -46,6 +52,59 @@
       },
       "type": "bool",
       "default_val": true
+    }
+  ],
+  "composer_commands": [
+    {
+      "name": "mobile",
+      "description": {
+        "en": "Open Mobile Use workbench, manage devices, app guardrails, and live action audit",
+        "zh-Hans": "打开手机操控工作台，管理设备连接、应用护栏与操作审计"
+      },
+      "input_hint": "status | devices"
+    },
+    {
+      "name": "device",
+      "description": {
+        "en": "Alias for /mobile — open Mobile Use & Device Mirror workbench",
+        "zh-Hans": "打开手机操控与镜像工作台（/mobile 别名）"
+      },
+      "input_hint": "status | devices"
+    }
+  ],
+  "settings_tabs": [
+    {
+      "id": "mobile_use_settings",
+      "title": {
+        "en": "Mobile Use",
+        "zh-Hans": "手机操控",
+        "zh-Hant": "手機操控",
+        "ja": "モバイル操作",
+        "ko": "모바일 제어",
+        "de": "Mobilsteuerung",
+        "es": "Control móvil",
+        "fr": "Contrôle mobile"
+      },
+      "icon": "smartphone",
+      "keywords": "mobile android ios simulator emulator adb simctl device mirror automation tap swipe app 手机 手机操控 手机镜像 移动端 模拟器 安卓 自动化 设备",
+      "priority": 35
+    }
+  ],
+  "pages": [
+    {
+      "id": "mobile-use",
+      "route": "mobile-use",
+      "title": {
+        "en": "Mobile Use",
+        "zh-Hans": "手机操控",
+        "zh-Hant": "手機操控",
+        "ja": "モバイル操作",
+        "ko": "모바일 제어",
+        "de": "Mobilsteuerung",
+        "es": "Control móvil",
+        "fr": "Contrôle mobile"
+      },
+      "priority": 35
     }
   ],
   "inspector_panels": [

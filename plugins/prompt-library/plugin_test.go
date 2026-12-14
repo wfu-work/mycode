@@ -49,6 +49,47 @@ func TestPromptLibraryManifestAndLifecycle(t *testing.T) {
 		t.Fatalf("expected OpenPluginTab prompts, got %+v", openResp.OpenPluginTab)
 	}
 
+	// Default card grid view renders prompt-card-grid.
+	var initResp sdui.UIResponse
+	if err := h.Call("ui.render_view", sdui.ViewRequest{ViewID: "settings:manage", Kind: "settings"}, &initResp); err != nil {
+		t.Fatalf("render settings: %v", err)
+	}
+	rawInit, _ := json.Marshal(initResp.Root)
+	if !strings.Contains(string(rawInit), "prompt-card-grid") {
+		t.Fatalf("expected default card grid view, got: %s", string(rawInit))
+	}
+
+	// Switch to list view and verify prompt-list-card + KV persistence.
+	var listResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID:   pluginID,
+		ViewID:     "settings:manage",
+		ActionID:   "set_view_mode",
+		FormValues: map[string]any{"view_mode": float64(viewModeList)},
+	}, &listResp); err != nil {
+		t.Fatalf("set_view_mode list: %v", err)
+	}
+	rawList, _ := json.Marshal(listResp.Root)
+	if !strings.Contains(string(rawList), "prompt-list-card") || strings.Contains(string(rawList), "prompt-card-grid") {
+		t.Fatalf("expected list view card after toggle, got: %s", string(rawList))
+	}
+
+	// Switch back to card view.
+	var cardResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID:   pluginID,
+		ViewID:     "settings:manage",
+		ActionID:   "set_view_mode",
+		FormValues: map[string]any{"view_mode": float64(viewModeCard)},
+	}, &cardResp); err != nil {
+		t.Fatalf("set_view_mode card: %v", err)
+	}
+	rawCard, _ := json.Marshal(cardResp.Root)
+	if !strings.Contains(string(rawCard), "prompt-card-grid") {
+		t.Fatalf("expected card grid restored, got: %s", string(rawCard))
+	}
+
+	// Insert built-in prompt.
 	var insResp sdui.UIResponse
 	if err := h.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "page:prompts", ActionID: "insert:builtin-review"}, &insResp); err != nil {
 		t.Fatalf("insert: %v", err)
@@ -57,15 +98,35 @@ func TestPromptLibraryManifestAndLifecycle(t *testing.T) {
 		t.Fatalf("unexpected InsertPrompt: %q", insResp.InsertPrompt)
 	}
 
+	// Favorite a built-in template and filter by favorites.
+	var favResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "page:prompts", ActionID: "fav:builtin-commit"}, &favResp); err != nil {
+		t.Fatalf("fav: %v", err)
+	}
+	var favScopeResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "page:prompts", ActionID: "scope:favorites"}, &favScopeResp); err != nil {
+		t.Fatalf("scope:favorites: %v", err)
+	}
+	rawFav, _ := json.Marshal(favScopeResp.Root)
+	if !strings.Contains(string(rawFav), "builtin-commit") || strings.Contains(string(rawFav), "builtin-refactor") {
+		t.Fatalf("expected favorites filter to show only builtin-commit, got: %s", string(rawFav))
+	}
+	// Reset filters.
+	if err := h.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "page:prompts", ActionID: "reset_filters"}, &favScopeResp); err != nil {
+		t.Fatalf("reset_filters: %v", err)
+	}
+
+	// Create custom template and verify KV persistence.
 	var createResp sdui.UIResponse
 	if err := h.Call("ui.handle_event", sdui.UIEvent{
 		PluginID: pluginID,
 		ViewID:   "page:prompts",
 		ActionID: "create_template",
 		FormValues: map[string]any{
-			"title":    "Release Checklist",
-			"category": "Ops",
-			"body":     "Verify changelog, semver tag, and checksums before release.",
+			"title":       "Release Checklist",
+			"category":    "Ops",
+			"description": "Pre-release verification",
+			"body":        "Verify changelog, semver tag, and checksums before release.",
 		},
 	}, &createResp); err != nil {
 		t.Fatalf("create_template: %v", err)
@@ -83,6 +144,32 @@ func TestPromptLibraryManifestAndLifecycle(t *testing.T) {
 		t.Fatalf("unexpected persisted templates: %+v, err=%v", saved, err)
 	}
 
+	// Edit existing custom template.
+	var editOpenResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "page:prompts", ActionID: "edit:" + saved[0].ID}, &editOpenResp); err != nil {
+		t.Fatalf("edit open: %v", err)
+	}
+	var editSaveResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID: pluginID,
+		ViewID:   "page:prompts",
+		ActionID: "save_template",
+		FormValues: map[string]any{
+			"title":       "Release Checklist v2",
+			"category":    "Ops",
+			"description": "Updated verification",
+			"body":        "Verify changelog, semver tag, signatures, and checksums.",
+		},
+	}, &editSaveResp); err != nil {
+		t.Fatalf("save_template edit: %v", err)
+	}
+	raw, _, _, _ = kv.KVGet(context.Background(), kvCollection, kvCustomListKey)
+	_ = json.Unmarshal(raw, &saved)
+	if len(saved) != 1 || saved[0].Title != "Release Checklist v2" {
+		t.Fatalf("expected updated custom template title, got: %+v", saved)
+	}
+
+	// Delete custom template.
 	var delResp sdui.UIResponse
 	if err := h.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "page:prompts", ActionID: "delete:" + saved[0].ID}, &delResp); err != nil {
 		t.Fatalf("delete: %v", err)

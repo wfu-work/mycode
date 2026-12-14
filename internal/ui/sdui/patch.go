@@ -159,14 +159,28 @@ func (pe *PatchEngine) ThemeOverride() *contractsdui.ThemeOverride {
 func (pe *PatchEngine) ApplyPalette(base components.Palette, dark bool) components.Palette {
 	th := pe.ThemeOverride()
 	if th == nil {
+		components.SetAccentOverride("", "")
 		return base
 	}
-	hexVal := strings.TrimSpace(th.AccentLight)
-	if dark {
-		hexVal = strings.TrimSpace(th.AccentDark)
+	lHex := strings.TrimSpace(th.AccentLight)
+	dHex := strings.TrimSpace(th.AccentDark)
+	if !isValidHexColor(lHex) {
+		lHex = ""
+	}
+	if !isValidHexColor(dHex) {
+		dHex = ""
+	}
+	components.SetAccentOverride(lHex, dHex)
+	hexVal := lHex
+	if dark && dHex != "" {
+		hexVal = dHex
+	} else if hexVal == "" {
+		hexVal = dHex
 	}
 	if isValidHexColor(hexVal) {
-		base.Link = s.Hex(hexVal)
+		col := s.Hex(hexVal)
+		base.Link = col
+		base.Unread = col
 	}
 	return base
 }

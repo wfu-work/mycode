@@ -65,31 +65,18 @@ func TestSidebarScopedDisclosure(t *testing.T) {
 				}
 			}
 
-			projectName := map[string]any{"name": "Example Project"}
-			worktreeName := map[string]any{"name": "review"}
 			collapseProjects := app.t("sidebar.collapseProjects")
 			expandProjects := app.t("sidebar.expandProjects")
-			collapseRepo := app.tf("sidebar.collapseRepoSessions", projectName)
-			expandRepo := app.tf("sidebar.expandRepoSessions", projectName)
-			collapseWorktree := app.tf("sidebar.collapseWorktreeSessions", worktreeName)
-			expandWorktree := app.tf("sidebar.expandWorktreeSessions", worktreeName)
 			checkBeforeAdd(collapseProjects, app.t("sidebar.addRepoTitle"))
-			checkBeforeAdd(collapseRepo, app.tf("sidebar.newWorktreeInRepo", projectName))
-			checkBeforeAdd(collapseWorktree, app.tf("sidebar.newSessionInWorktree", map[string]any{"branch": "review"}))
 			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 				savePNG(t, filepath.Join(dir, "mycode-sidebar-projects-expanded-"+tc.name+".png"), tester.Image())
 			}
 
-			click(collapseWorktree)
-			checkVisible(false, "Synthetic review session")
-			checkVisible(true, "review", "Synthetic main session", "Synthetic feature session")
-			click(expandWorktree)
-			checkVisible(true, "Synthetic review session")
-
-			click(collapseRepo)
+			// Collapsing Example Project hides its sessions while keeping Example Library's sessions visible.
+			click("Example Project")
 			checkVisible(false, "Synthetic main session", "Synthetic review session")
-			checkVisible(true, "review", "Synthetic feature session")
-			click(expandRepo)
+			checkVisible(true, "Example Project", "Synthetic feature session")
+			click("Example Project")
 			checkVisible(true, "Synthetic main session", "Synthetic review session")
 
 			click(collapseProjects)
@@ -158,10 +145,7 @@ func TestSidebarRestoresCollapseStateAcrossRestarts(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			fold := app.tf("sidebar.toggleWorktree", map[string]any{"branch": "alpha"})
 			toggle := app.t("tab.toggleSidebarLabel")
-			click(fold)
-			click(app.tf("sidebar.toggleMainRepo", map[string]any{"name": "mock-project"}))
 			click("mock-project")
 			click(app.t("sidebar.togglePinnedSection"))
 			click(app.t("sidebar.toggleProjectsSection"))
@@ -181,26 +165,13 @@ func TestSidebarRestoresCollapseStateAcrossRestarts(t *testing.T) {
 			}
 			click(toggle)
 			click(app.t("sidebar.toggleProjectsSection"))
-			if _, visible := tester.Find(fold); visible {
+			if tester.HasText("Nested session") || tester.HasText("Main session") {
 				t.Fatal("repository reopened after restart")
 			}
 			click("mock-project")
-			if tester.HasText("Nested session") || tester.HasText("Main session") {
-				t.Fatal("worktree reopened after restart")
-			}
-			click(fold)
 			restart()
-			if !tester.HasText("Nested session") || tester.HasText("Main session") || !app.PinnedSectionCollapsed || !app.ChatsSectionCollapsed {
-				t.Fatal("reopening the worktree should preserve the other collapsed sections")
-			}
-
-			// A folded repository can be expanded in bulk before any worktree is rendered.
-			click(app.tf("sidebar.toggleMainRepo", map[string]any{"name": "mock-project"}))
-			click("mock-project")
-			restart()
-			click(app.tf("sidebar.expandRepoSessions", map[string]any{"name": "mock-project"}))
-			if !tester.HasText("Nested session") || !tester.HasText("Main session") {
-				t.Fatal("expanding the restored repository should reveal both sessions")
+			if !tester.HasText("Nested session") || !tester.HasText("Main session") || !app.PinnedSectionCollapsed || !app.ChatsSectionCollapsed {
+				t.Fatal("reopening the project should preserve the other collapsed sections")
 			}
 			app.Close()
 		})
@@ -276,6 +247,7 @@ func TestSidebarSessionPRLink(t *testing.T) {
 			app.DisableLiveTerminal()
 			app.LocaleOverride = tc.locale
 			app.ThemeMode = tc.themeMode
+			app.SidebarWidth = sidebarPRModelTagMinWidth
 			app.Repos = []Repo{{ID: "repo-1", Name: "example-owner/example-project", Path: "/tmp/example-project"}}
 			active := &Thread{
 				ID: "th-1", RepoID: "repo-1", Title: "Check build", Branch: "feat/example",
@@ -446,6 +418,12 @@ func TestSidebarSessionRowFullHitArea(t *testing.T) {
 			if rowRect.H < pinRect.H+8 {
 				t.Fatalf("expected session clickable row height to include card padding (>= %.1f), got %.1f", pinRect.H+8, rowRect.H)
 			}
+			// Model tag must align flush to the row's right padding (not shifted left by hidden hover buttons).
+			if tagRect, ok := tester.Find("neon"); !ok {
+				t.Fatalf("could not find model tag 'neon'")
+			} else if gap := (rowRect.X + rowRect.W) - (tagRect.X + tagRect.W); gap > 14 {
+				t.Fatalf("expected model tag aligned near row right edge (gap <= 14px), got gap=%.1f (row=%+v, tag=%+v)", gap, rowRect, tagRect)
+			}
 
 			// Clicking the top padding, bottom padding, left padding, and right-side model tag ("neon")
 			// must all select the session.
@@ -545,58 +523,30 @@ func TestSidebarWorktreeAndRepoRowFullHitArea(t *testing.T) {
 
 	tester := ui.NewTester(app.View, 1200, 760)
 
-	// Clicking the top padding and right-side diff stat ("+12") on the beta worktree header row must select th-2.
-	wtRect, ok := tester.Find("beta")
+	// Clicking the top padding of a session row directly under the repo must select th-2.
+	sessRect, ok := tester.Find("Second session")
 	if !ok {
-		t.Fatalf("could not find beta worktree row")
+		t.Fatalf("could not find Second session row")
 	}
-	diffRect, ok := tester.Find("+12")
-	if !ok {
-		t.Fatalf("could not find worktree diff stat '+12'")
-	}
-	for _, tc := range []struct {
-		name string
-		pt   ui.Point
-	}{
-		{"worktree top edge", ui.Point{X: wtRect.X + 40, Y: wtRect.Y + 1}},
-		{"worktree diff stat", diffRect.Center()},
-	} {
-		app.selectThread("th-1")
-		app.Sync()
-		tester.Frame()
-		tester.ClickAt(tc.pt)
-		if got := app.activeTab().ThreadID; got != "th-2" {
-			t.Fatalf("clicking %s did not select th-2 (active=%q)", tc.name, got)
-		}
-	}
-
-	// Clicking the worktree fold chevron must collapse without switching the active thread.
 	app.selectThread("th-1")
 	app.Sync()
 	tester.Frame()
-	foldLabel := app.tf("sidebar.toggleWorktree", map[string]any{"branch": "beta"})
-	if err := tester.Click(foldLabel); err != nil {
-		t.Fatalf("click fold chevron: %v", err)
-	}
-	wtKey := normalizeWorktreeKey("repo-1", "/tmp/example-workspace/.worktrees/beta", "feat/beta")
-	if !app.WorktreeCardCollapsed[wtKey] {
-		t.Fatalf("expected beta worktree collapsed after clicking chevron")
-	}
-	if got := app.activeTab().ThreadID; got != "th-1" {
-		t.Fatalf("clicking worktree chevron must not switch active thread (active=%q)", got)
+	tester.ClickAt(ui.Point{X: sessRect.X + 24, Y: sessRect.Y + 1})
+	if got := app.activeTab().ThreadID; got != "th-2" {
+		t.Fatalf("clicking session top edge did not select th-2 (active=%q)", got)
 	}
 
-	// Clicking the top edge and right-side worktree count ("2") on the repo header row must toggle RepoCollapsed.
+	// Clicking the top edge and right-side session count ("2") on the repo header row must toggle RepoCollapsed.
 	repoRect, ok := tester.Find("example/workspace")
 	if !ok {
 		t.Fatalf("could not find repo header")
 	}
-	addWtLabel := app.tf("sidebar.newWorktreeInRepo", map[string]any{"name": "example/workspace"})
-	addWtRect, ok := tester.Find(addWtLabel)
+	addBtnLabel := app.tf("sidebar.newSessionInFolder", map[string]any{"name": "example/workspace"})
+	addBtnRect, ok := tester.Find(addBtnLabel)
 	if !ok {
-		t.Fatalf("could not find add worktree button")
+		t.Fatalf("could not find add session button")
 	}
-	countPt := ui.Point{X: addWtRect.X + addWtRect.W + 6, Y: addWtRect.Y + addWtRect.H/2}
+	countPt := ui.Point{X: addBtnRect.X + addBtnRect.W + 6, Y: addBtnRect.Y + addBtnRect.H/2}
 	topEdgePt := ui.Point{X: repoRect.X + 24, Y: repoRect.Y + 1}
 
 	tester.ClickAt(topEdgePt)
@@ -605,25 +555,25 @@ func TestSidebarWorktreeAndRepoRowFullHitArea(t *testing.T) {
 	}
 	tester.ClickAt(countPt)
 	if app.RepoCollapsed["repo-1"] {
-		t.Fatalf("clicking repo worktree count at (%.1f, %.1f) did not expand repo-1 (repoRect=%+v, addWtRect=%+v)", countPt.X, countPt.Y, repoRect, addWtRect)
+		t.Fatalf("clicking repo session count at (%.1f, %.1f) did not expand repo-1 (repoRect=%+v, addBtnRect=%+v)", countPt.X, countPt.Y, repoRect, addBtnRect)
 	}
 
-	// Right-clicking the right-side worktree count on the repo header must open the repo menu.
+	// Right-clicking the right-side session count on the repo header must open the repo menu.
 	tester.RightClickAt(countPt)
 	if app.repoMenu.id != "repo-1" {
-		t.Fatalf("right-clicking repo worktree count at (%.1f, %.1f) did not open repo menu", countPt.X, countPt.Y)
+		t.Fatalf("right-clicking repo session count at (%.1f, %.1f) did not open repo menu", countPt.X, countPt.Y)
 	}
 	tester.Key(0, ui.KeyEscape)
 
-	// Clicking the inner "+" button on the repo header must open the New Worktree modal without collapsing the repo.
-	if err := tester.Click(addWtLabel); err != nil {
-		t.Fatalf("click add worktree button: %v", err)
+	// Clicking the inner "+" button on the repo header must open a direct blank session for repo-1 without collapsing the repo.
+	if err := tester.Click(addBtnLabel); err != nil {
+		t.Fatalf("click add session button: %v", err)
 	}
 	if app.RepoCollapsed["repo-1"] {
 		t.Fatalf("clicking '+' button must not collapse repo-1")
 	}
-	if !app.NewWorktree.Open {
-		t.Fatalf("expected New Worktree modal open after clicking '+' button")
+	if cur := app.activeTab(); cur == nil || cur.ThreadID != "" || cur.NewSessionMode != NewSessionMainRepo {
+		t.Fatalf("expected direct blank project session after clicking '+' button, got %+v", cur)
 	}
 }
 
@@ -651,9 +601,13 @@ func TestSidebarDividerHiddenAndWidthClamped(t *testing.T) {
 			app.DisableLiveTerminal()
 			app.LocaleOverride = "en"
 			app.ThemeMode = tc.themeMode
+			app.FloatingCanvas = false
 			app.Panes = []*ChatPane{{ID: "pane-1", Tabs: []*ChatTab{{ID: "tab-1"}}}}
 
 			tester := ui.NewTester(app.View, 1200, 760)
+			if app.SidebarWidth != minSidebarWidth {
+				t.Fatalf("default SidebarWidth = %.1f, want minSidebarWidth %.1f", app.SidebarWidth, float32(minSidebarWidth))
+			}
 			pal := components.NewPalette(tc.dark)
 			stageRGBA := color.RGBA{R: pal.Stage.R, G: pal.Stage.G, B: pal.Stage.B, A: 255}
 			bgRGBA := color.RGBA{R: pal.Background.R, G: pal.Background.G, B: pal.Background.B, A: 255}
@@ -668,20 +622,63 @@ func TestSidebarDividerHiddenAndWidthClamped(t *testing.T) {
 				return d
 			}
 
+			blendOver := func(fg style.Color, bg color.RGBA) color.RGBA {
+				a := float64(fg.A) / 255.0
+				return color.RGBA{
+					R: uint8(float64(fg.R)*a + float64(bg.R)*(1-a) + 0.5),
+					G: uint8(float64(fg.G)*a + float64(bg.G)*(1-a) + 0.5),
+					B: uint8(float64(fg.B)*a + float64(bg.B)*(1-a) + 0.5),
+					A: 255,
+				}
+			}
+			rimCol := pal.Border
+			rimOverBg := blendOver(rimCol, bgRGBA)
+			rimOverStage := blendOver(rimCol, stageRGBA)
+
+			inSeamRange := func(got color.RGBA) bool {
+				loR := min(int(stageRGBA.R), min(int(bgRGBA.R), min(int(rimOverBg.R), int(rimOverStage.R)))) - 4
+				hiR := max(int(stageRGBA.R), max(int(bgRGBA.R), max(int(rimOverBg.R), int(rimOverStage.R)))) + 4
+				loG := min(int(stageRGBA.G), min(int(bgRGBA.G), min(int(rimOverBg.G), int(rimOverStage.G)))) - 4
+				hiG := max(int(stageRGBA.G), max(int(bgRGBA.G), max(int(rimOverBg.G), int(rimOverStage.G)))) + 4
+				loB := min(int(stageRGBA.B), min(int(bgRGBA.B), min(int(rimOverBg.B), int(rimOverStage.B)))) - 4
+				hiB := max(int(stageRGBA.B), max(int(bgRGBA.B), max(int(rimOverBg.B), int(rimOverStage.B)))) + 4
+				return int(got.R) >= loR && int(got.R) <= hiR &&
+					int(got.G) >= loG && int(got.G) <= hiG &&
+					int(got.B) >= loB && int(got.B) <= hiB
+			}
+
 			assertNoDividerLine := func(phase string, seamX int) {
 				t.Helper()
 				img := tester.Image()
-				// In the top bar (y=20) both sides share pal.Stage; in the body
-				// (y=220, 420) sidebar is pal.Stage and main area is pal.Background.
-				// Neither band may contain a vertical divider hairline (nor Accent).
-				for _, y := range []int{20, 220, 420} {
+				// The main content pane fills 100% height edge-to-edge (zero top/bottom
+				// outer gutters) with 12px top-left and bottom-left rounded corners
+				// meeting the pal.Stage sidebar shell:
+				// - Inside the 12px corner cutouts at (seamX+1, y=1/758), pal.Stage shows through.
+				// - Past the 12px corner radius at (seamX+16, y=2/757), pal.Background spans full height.
+				// - Along the vertical seam (y=20, 220, 420, 740) and corner edges (y=4, 755)
+				//   only pal.Stage, pal.Background, or anti-aliased blends with the subtle
+				//   0.5px FrameRim hairline may appear — never Accent or an opaque split divider.
+				for _, y := range []int{1, 758} {
+					if got := img.RGBAAt(seamX+1, y); colorDist(got, stageRGBA) > 8 {
+						t.Fatalf("%s: expected rounded corner stage cutout at (%d, %d), got %v (want stage=%v)", phase, seamX+1, y, got, stageRGBA)
+					}
+				}
+				for _, y := range []int{2, 757} {
+					if got := img.RGBAAt(seamX-6, y); colorDist(got, stageRGBA) > 8 {
+						t.Fatalf("%s: expected sidebar stage pixel at (%d, %d), got %v (want stage=%v)", phase, seamX-6, y, got, stageRGBA)
+					}
+					if got := img.RGBAAt(seamX+16, y); colorDist(got, bgRGBA) > 8 {
+						t.Fatalf("%s: expected full-height content background at (%d, %d), got %v (want bg=%v)", phase, seamX+16, y, got, bgRGBA)
+					}
+				}
+				for _, y := range []int{4, 20, 220, 420, 755} {
 					for x := seamX - 2; x <= seamX+2; x++ {
 						got := img.RGBAAt(x, y)
 						if colorDist(got, accentRGBA) < 24 {
 							t.Fatalf("%s: unexpected divider accent pixel %v at (%d, %d) (accent=%v)", phase, got, x, y, accentRGBA)
 						}
-						if colorDist(got, stageRGBA) > 8 && colorDist(got, bgRGBA) > 8 {
-							t.Fatalf("%s: unexpected seam pixel %v at (%d, %d) (want stage=%v or bg=%v)", phase, got, x, y, stageRGBA, bgRGBA)
+						if !inSeamRange(got) {
+							t.Fatalf("%s: unexpected seam pixel %v at (%d, %d) (want blend of stage=%v, bg=%v, rim=%v)", phase, got, x, y, stageRGBA, bgRGBA, rimOverBg)
 						}
 					}
 				}
@@ -762,6 +759,107 @@ func TestSidebarDividerHiddenAndWidthClamped(t *testing.T) {
 		if app.SidebarWidth != initial.want {
 			t.Fatalf("initial SidebarWidth %.1f clamped to %.1f, want %.1f", initial.in, app.SidebarWidth, initial.want)
 		}
+	}
+}
+
+func TestFloatingCanvasLayoutDetachedTopBarBottomGutterAndToggle(t *testing.T) {
+	colorDist := func(a, b color.RGBA) int {
+		abs := func(v int) int {
+			if v < 0 {
+				return -v
+			}
+			return v
+		}
+		return abs(int(a.R)-int(b.R)) + abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
+	}
+
+	app := NewApp()
+	app.DisableLiveTerminal()
+	app.LocaleOverride = "zh-Hans"
+	app.ThemeMode = 1 // Light
+	app.PrefsPath = filepath.Join(t.TempDir(), "preferences.json")
+	app.Panes = []*ChatPane{{ID: "pane-1", Tabs: []*ChatTab{{ID: "tab-1"}}}}
+
+	if !app.FloatingCanvas {
+		t.Fatalf("expected FloatingCanvas enabled by default")
+	}
+
+	tester := ui.NewTester(app.View, 1200, 760)
+	pal := components.NewPalette(false)
+	stageRGBA := color.RGBA{R: pal.Stage.R, G: pal.Stage.G, B: pal.Stage.B, A: 255}
+	bgRGBA := color.RGBA{R: pal.Background.R, G: pal.Background.G, B: pal.Background.B, A: 255}
+
+	img := tester.Image()
+	checkX := int(defaultSidebarWidth) + 80
+	// 1. Floating card enabled: top status bar (y=12), bottom gutter (y=755), and right gutter (x=1196, y=300)
+	// render on pal.Stage, while the floating card interior (y=90) renders on pal.Background.
+	if got := img.RGBAAt(checkX, 12); colorDist(got, stageRGBA) > 8 {
+		t.Fatalf("expected detached topbar on stage at (%d,12), got %v (want stage=%v)", checkX, got, stageRGBA)
+	}
+	if got := img.RGBAAt(checkX, 755); colorDist(got, stageRGBA) > 8 {
+		t.Fatalf("expected bottom card gutter on stage at (%d,755), got %v (want stage=%v)", checkX, got, stageRGBA)
+	}
+	if got := img.RGBAAt(1196, 300); colorDist(got, stageRGBA) > 8 {
+		t.Fatalf("expected right card gutter on stage at (1196,300), got %v (want stage=%v)", got, stageRGBA)
+	}
+	if got := img.RGBAAt(checkX, 90); colorDist(got, bgRGBA) > 8 {
+		t.Fatalf("expected floating card interior on background at (%d,90), got %v (want bg=%v)", checkX, got, bgRGBA)
+	}
+
+	// 2. Open Settings -> Appearance: verify Settings itself honors FloatingCanvas
+	// and shares the exact same left sidebar & outer canvas background as main Stage.
+	app.OpenSettingsSection(settingsSecAppearance)
+	tester.Frame()
+	setImg := tester.Image()
+	setShell := stageRGBA
+	setCheckX := 320
+	if got := setImg.RGBAAt(20, 600); colorDist(got, setShell) > 8 {
+		t.Fatalf("expected Settings left sidebar to match main sidebar Stage at (20,600), got %v (want %v)", got, setShell)
+	}
+	if got := setImg.RGBAAt(setCheckX, 12); colorDist(got, setShell) > 8 {
+		t.Fatalf("expected Settings detached breadcrumb on shellBg at (%d,12), got %v (want %v)", setCheckX, got, setShell)
+	}
+	if got := setImg.RGBAAt(setCheckX, 757); colorDist(got, setShell) > 8 {
+		t.Fatalf("expected Settings bottom card gutter on shellBg at (%d,757), got %v (want %v)", setCheckX, got, setShell)
+	}
+	if got := setImg.RGBAAt(1197, 300); colorDist(got, setShell) > 8 {
+		t.Fatalf("expected Settings right card gutter on shellBg at (1197,300), got %v (want %v)", got, setShell)
+	}
+
+	// Toggle off in Settings -> Appearance and verify immediate switch + persistence.
+	if err := tester.Click(app.t("settings.appearance.floatingCanvas")); err != nil {
+		t.Fatalf("click floatingCanvas switch: %v", err)
+	}
+	tester.Frame()
+	if app.FloatingCanvas {
+		t.Fatalf("expected FloatingCanvas toggled off from Settings -> Appearance")
+	}
+	setImgClassic := tester.Image()
+	if got := setImgClassic.RGBAAt(setCheckX, 12); colorDist(got, bgRGBA) > 8 {
+		t.Fatalf("expected Settings classic header inside white sheet at (%d,12), got %v (want bg=%v)", setCheckX, got, bgRGBA)
+	}
+	if got := setImgClassic.RGBAAt(setCheckX, 757); colorDist(got, bgRGBA) > 8 {
+		t.Fatalf("expected Settings classic full-height sheet at (%d,757), got %v (want bg=%v)", setCheckX, got, bgRGBA)
+	}
+
+	loaded, err := config.Load(app.PrefsPath)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if loaded.FloatingCanvas == nil || *loaded.FloatingCanvas {
+		t.Fatalf("expected persisted floating_canvas=false, got %v", loaded.FloatingCanvas)
+	}
+
+	// Close Settings and confirm classic full-height integrated sheet (y=12 & y=755 now pal.Background).
+	app.closeSettings()
+	app.Sync()
+	tester.Frame()
+	imgClassic := tester.Image()
+	if got := imgClassic.RGBAAt(checkX, 12); colorDist(got, bgRGBA) > 8 {
+		t.Fatalf("expected classic topbar inside background sheet at (%d,12), got %v (want bg=%v)", checkX, got, bgRGBA)
+	}
+	if got := imgClassic.RGBAAt(checkX, 755); colorDist(got, bgRGBA) > 8 {
+		t.Fatalf("expected classic full-height sheet at (%d,755), got %v (want bg=%v)", checkX, got, bgRGBA)
 	}
 }
 
@@ -876,7 +974,7 @@ func TestSidebarMultiRepoWorktreeRowNoOverlap(t *testing.T) {
 	for i := range subRepos {
 		subRepos[i] = fmt.Sprintf("repo-%02d", i+1)
 	}
-	for _, width := range []float32{defaultSidebarWidth, minSidebarWidth} {
+	for _, width := range []float32{minSidebarWidth, sidebarPRModelTagMinWidth} {
 		t.Run(fmt.Sprintf("w%.0f", width), func(t *testing.T) {
 			app := NewApp()
 			app.DisableLiveTerminal()
@@ -906,24 +1004,22 @@ func TestSidebarMultiRepoWorktreeRowNoOverlap(t *testing.T) {
 			app.Panes = []*ChatPane{{ID: "pane-1", Tabs: []*ChatTab{{ID: "tab-1", ThreadID: "th-gpt"}}}}
 
 			tester := ui.NewTester(app.View, 1200, 760)
+			// In the flattened 2-level sidebar, "GPT" sits directly above "Antigravity" with no
+			// intermediate multi-repo worktree row, while the active workspace badge renders in the chat header.
+			repoRect, ok := tester.Find("GPT")
+			if !ok {
+				t.Fatalf("missing project header 'GPT'")
+			}
+			sessRect, ok := tester.Find("Antigravity")
+			if !ok {
+				t.Fatalf("missing session row 'Antigravity'")
+			}
+			if sessRect.Y < repoRect.Y+repoRect.H {
+				t.Fatalf("session row (%+v) overlaps project header (%+v)", sessRect, repoRect)
+			}
 			labelText := app.tf("sidebar.multiRepoBadge", map[string]any{"count": 35})
-			lblRect, ok := tester.Find(labelText)
-			if !ok {
-				t.Fatalf("missing multi-repo label %q", labelText)
-			}
-			addRect, ok := tester.Find("+245k")
-			if !ok {
-				t.Fatalf("missing compact added diff '+245k' among %q", tester.Texts())
-			}
-			delRect, ok := tester.Find("-233k")
-			if !ok {
-				t.Fatalf("missing compact deleted diff '-233k' among %q", tester.Texts())
-			}
-			if lblRect.X+lblRect.W > addRect.X {
-				t.Fatalf("worktree label %q (%+v) overlaps added diff '+245k' (%+v)", labelText, lblRect, addRect)
-			}
-			if addRect.X+addRect.W > delRect.X {
-				t.Fatalf("added diff '+245k' (%+v) overlaps deleted diff '-233k' (%+v)", addRect, delRect)
+			if !tester.HasText(labelText) {
+				t.Fatalf("missing multi-repo badge %q in workspace header/canvas among %q", labelText, tester.Texts())
 			}
 		})
 	}
@@ -1385,5 +1481,597 @@ func TestSidebarProjectFilterSearchAndFlatDisplay(t *testing.T) {
 				t.Fatalf("expected removing filtered repo to reset ProjectFilterID, got %q", app2.ProjectFilterID)
 			}
 		})
+	}
+}
+
+func TestRepoOptionsMenuEditRefreshRemove(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		locale    string
+		themeMode int
+	}{
+		{"dark-zh", "zh-Hans", 2},
+		{"light-en", "en", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpBase := t.TempDir()
+			if resolved, err := filepath.EvalSymlinks(tmpBase); err == nil {
+				tmpBase = resolved
+			}
+			dirA := filepath.Join(tmpBase, "alpha")
+			dirB := filepath.Join(tmpBase, "beta")
+			dirC := filepath.Join(tmpBase, "gamma")
+			initSynthGitRepo(t, dirA, "main")
+			initSynthGitRepo(t, dirB, "develop")
+			initSynthGitRepo(t, dirC, "release")
+
+			prefsPath := filepath.Join(t.TempDir(), "mycode", "preferences.json")
+			app := NewApp()
+			app.DisableLiveTerminal()
+			app.ApplyPreferences(prefsPath, config.Preferences{
+				Onboarded: true,
+				Locale:    tc.locale,
+				ThemeMode: tc.themeMode,
+				Repos: []config.SavedRepo{
+					{ID: "repo-a", Name: "Alpha", Path: dirA, BaseBranch: "main"},
+					{ID: "repo-b", Name: "Beta", Path: dirB, BaseBranch: "develop"},
+				},
+			})
+			defer app.Close()
+
+			tester := ui.NewTester(app.View, 1200, 760)
+
+			// 1. Inline refresh and delete buttons must no longer appear on the repo header row.
+			if _, ok := tester.Find(app.tf("sidebar.syncRepo", map[string]any{"name": "Alpha"})); ok {
+				t.Fatalf("expected inline refresh button removed from repo header")
+			}
+			if _, ok := tester.Find(app.tf("sidebar.removeRepo", map[string]any{"name": "Alpha"})); ok {
+				t.Fatalf("expected inline remove button removed from repo header")
+			}
+
+			// 2. Opening the "..." menu exposes Edit, Refresh, Change avatar, and Remove.
+			optLabel := app.tf("sidebar.repoOptions", map[string]any{"name": "Alpha"})
+			if err := tester.Click(optLabel); err != nil {
+				t.Fatalf("open repo options menu: %v", err)
+			}
+			for _, want := range []string{
+				app.t("sidebar.repoEdit"),
+				app.t("sidebar.repoRefresh"),
+				app.t("sidebar.repoAvatarChange"),
+				app.t("sidebar.repoRemove"),
+			} {
+				if !tester.HasText(want) {
+					t.Fatalf("missing repo menu item %q among %q", want, tester.Texts())
+				}
+			}
+
+			// 3. Edit project name via modal and verify persistence.
+			if err := tester.Click(app.t("sidebar.repoEdit")); err != nil {
+				t.Fatalf("click edit project: %v", err)
+			}
+			if !app.CreateProject.Open || app.CreateProject.EditRepoID != "repo-a" {
+				t.Fatalf("expected edit modal open for repo-a, got %+v", app.CreateProject)
+			}
+			if !tester.HasText(app.t("editProject.title")) || !tester.HasText(app.t("editProject.confirm")) {
+				t.Fatalf("expected edit project modal title/confirm among %q", tester.Texts())
+			}
+			app.sig.createProjectName.Set("Alpha Renamed")
+			tester.Frame()
+			if err := tester.Click(app.t("editProject.confirm")); err != nil {
+				t.Fatalf("save edited project name: %v", err)
+			}
+			if app.CreateProject.Open {
+				t.Fatalf("expected edit modal closed after saving")
+			}
+			repoA := app.repoByID("repo-a")
+			if repoA == nil || repoA.Name != "Alpha Renamed" || repoA.Path != dirA {
+				t.Fatalf("expected renamed repo-a keeping dirA, got %+v", repoA)
+			}
+
+			// 4. Changing folder to another existing project's folder is rejected cleanly;
+			//    changing to a new folder updates path + base branch and persists.
+			if err := tester.Click(app.tf("sidebar.repoOptions", map[string]any{"name": "Alpha Renamed"})); err != nil {
+				t.Fatalf("reopen repo options menu: %v", err)
+			}
+			if err := tester.Click(app.t("sidebar.repoEdit")); err != nil {
+				t.Fatalf("reopen edit modal: %v", err)
+			}
+			pickedDir := dirB
+			app.pickFolderFunc = func() (string, error) { return pickedDir, nil }
+			if err := tester.Click(app.t("createProject.changeFolder")); err != nil {
+				t.Fatalf("pick duplicate folder: %v", err)
+			}
+			if err := tester.Click(app.t("editProject.confirm")); err != nil {
+				t.Fatalf("submit duplicate folder: %v", err)
+			}
+			if !app.CreateProject.Open || app.CreateProject.ErrorMsg != app.t("editProject.duplicateFolder") {
+				t.Fatalf("expected duplicate folder error keeping modal open, got open=%v err=%q", app.CreateProject.Open, app.CreateProject.ErrorMsg)
+			}
+
+			pickedDir = dirC
+			if err := tester.Click(app.t("createProject.changeFolder")); err != nil {
+				t.Fatalf("pick gamma folder: %v", err)
+			}
+			if err := tester.Click(app.t("editProject.confirm")); err != nil {
+				t.Fatalf("save edited folder: %v", err)
+			}
+			repoA = app.repoByID("repo-a")
+			if repoA == nil || repoA.Path != dirC || repoA.BaseBranch != "release" || repoA.Name != "Alpha Renamed" {
+				t.Fatalf("expected updated folder/branch on repo-a, got %+v", repoA)
+			}
+
+			// 5. Refresh item closes menu cleanly without removing repo.
+			if err := tester.Click(app.tf("sidebar.repoOptions", map[string]any{"name": "Alpha Renamed"})); err != nil {
+				t.Fatalf("open menu for refresh: %v", err)
+			}
+			if err := tester.Click(app.t("sidebar.repoRefresh")); err != nil {
+				t.Fatalf("click refresh in menu: %v", err)
+			}
+			if app.repoMenu.id != "" {
+				t.Fatalf("expected menu closed after refresh")
+			}
+
+			// 6. Remove project requires two-step confirmation inside the menu.
+			if err := tester.Click(app.tf("sidebar.repoOptions", map[string]any{"name": "Alpha Renamed"})); err != nil {
+				t.Fatalf("open menu for remove: %v", err)
+			}
+			if err := tester.Click(app.t("sidebar.repoRemove")); err != nil {
+				t.Fatalf("first click remove: %v", err)
+			}
+			if app.repoByID("repo-a") == nil || app.repoMenu.id != "repo-a" {
+				t.Fatalf("expected first remove click to arm confirmation without deleting")
+			}
+			if !tester.HasText(app.t("sidebar.repoRemoveConfirm")) {
+				t.Fatalf("expected armed confirmation label %q among %q", app.t("sidebar.repoRemoveConfirm"), tester.Texts())
+			}
+			if err := tester.Click(app.t("sidebar.repoRemoveConfirm")); err != nil {
+				t.Fatalf("confirm remove click: %v", err)
+			}
+			if app.repoMenu.id != "" || app.repoByID("repo-a") != nil {
+				t.Fatalf("expected repo-a removed and menu closed after confirm")
+			}
+			saved, err := config.Load(prefsPath)
+			if err != nil {
+				t.Fatalf("reload prefs: %v", err)
+			}
+			if len(saved.Repos) != 1 || saved.Repos[0].ID != "repo-b" {
+				t.Fatalf("expected only repo-b persisted after removal, got %+v", saved.Repos)
+			}
+		})
+	}
+}
+
+func TestSettingsSheetFlushFullHeightWithLeftRoundedCorners(t *testing.T) {
+	pxDist := func(a, b color.RGBA) int {
+		abs := func(v int) int {
+			if v < 0 {
+				return -v
+			}
+			return v
+		}
+		return abs(int(a.R)-int(b.R)) + abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
+	}
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{name: "light", dark: false},
+		{name: "dark", dark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, tester := newHeadlessApp(tc.dark, "zh-Hans")
+			app.FloatingCanvas = false
+			app.OpenSettings()
+			app.Sync()
+			tester.Frame()
+
+			pal := components.NewPalette(tc.dark)
+			bgRGBA := color.RGBA{R: pal.Background.R, G: pal.Background.G, B: pal.Background.B, A: 255}
+
+			img := tester.Image()
+			b := img.Bounds()
+			// Locate the vertical seam where the right settings sheet begins (content
+			// zoom scales the 232 DIP rail to ~250px at default 14px UI font size).
+			tol := 2
+			if !tc.dark {
+				tol = 6
+			}
+			seamX := -1
+			for x := 210; x < 320; x++ {
+				if pxDist(img.RGBAAt(x, b.Dy()/2), bgRGBA) <= tol {
+					seamX = x
+					break
+				}
+			}
+			if seamX < 220 || seamX > 280 {
+				t.Fatalf("%s: unexpected settings sheet left edge seamX=%d (bounds=%v)", tc.name, seamX, b)
+			}
+			shellRGBA := img.RGBAAt(seamX-12, 10)
+			// Top-left & bottom-left 12px corner cutouts reveal the sidebar shellBg.
+			for _, y := range []int{1, b.Dy() - 2} {
+				if got := img.RGBAAt(seamX+1, y); pxDist(got, shellRGBA) > tol {
+					t.Fatalf("%s: expected 12px left corner cutout at (%d, %d), got %v (want shell=%v)", tc.name, seamX+1, y, got, shellRGBA)
+				}
+			}
+			// Top, bottom, and right outer edges sit flush against the window with zero gutter.
+			for _, pt := range [][2]int{
+				{seamX + 24, 1},
+				{seamX + 24, b.Dy() - 2},
+				{b.Dx() - 2, 1},
+				{b.Dx() - 2, b.Dy() / 2},
+				{b.Dx() - 2, b.Dy() - 2},
+			} {
+				if got := img.RGBAAt(pt[0], pt[1]); pxDist(got, bgRGBA) > tol {
+					t.Fatalf("%s: expected flush settings sheet background at (%d, %d), got %v (want bg=%v)", tc.name, pt[0], pt[1], got, bgRGBA)
+				}
+			}
+		})
+	}
+}
+
+func TestSidebarTimeGroupingAndDateHeaders(t *testing.T) {
+	loc := time.Local
+	fixedNow := time.Date(2026, 12, 14, 14, 40, 0, 0, loc)
+
+	for _, tc := range []struct {
+		name           string
+		locale         string
+		themeMode      int
+		wantToday      string
+		wantTodayDate  string
+		wantYest       string
+		wantYestDate   string
+		wantLast7      string
+		wantLast7Date  string
+		wantLast30     string
+		wantLast30Date string
+		wantOctMonth   string
+		wantEarlier    string
+		wantNoActivity string
+		wantLast7Row   string
+		wantSingleRow  string
+	}{
+		{
+			name:           "light-zh",
+			locale:         "zh-Hans",
+			themeMode:      1,
+			wantToday:      "今天",
+			wantTodayDate:  "12月14日",
+			wantYest:       "昨天",
+			wantYestDate:   "12月13日",
+			wantLast7:      "近 7 天",
+			wantLast7Date:  "12/09–12/11",
+			wantLast30:     "近 30 天",
+			wantLast30Date: "11月25日",
+			wantOctMonth:   "2026年10月",
+			wantEarlier:    "更早",
+			wantNoActivity: "暂无活动",
+			wantLast7Row:   "12/11",
+			wantSingleRow:  "12/11 16:05",
+		},
+		{
+			name:           "dark-en",
+			locale:         "en",
+			themeMode:      2,
+			wantToday:      "Today",
+			wantTodayDate:  "Dec 14",
+			wantYest:       "Yesterday",
+			wantYestDate:   "Dec 13",
+			wantLast7:      "Previous 7 Days",
+			wantLast7Date:  "Dec 9–11",
+			wantLast30:     "Previous 30 Days",
+			wantLast30Date: "Nov 25",
+			wantOctMonth:   "Oct 2026",
+			wantEarlier:    "Earlier",
+			wantNoActivity: "No activity",
+			wantLast7Row:   "Dec 11",
+			wantSingleRow:  "Dec 11 · 16:05",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "preferences.json")
+			repoCode := t.TempDir()
+			repoMail := t.TempDir()
+			repoGPT := t.TempDir()
+			repoIdle := t.TempDir()
+
+			prefs := config.DefaultPreferences()
+			prefs.Onboarded = true
+			prefs.Locale = tc.locale
+			prefs.ThemeMode = tc.themeMode
+			prefs.Sidebar.ProjectDisplay = ProjectDisplayFlat
+			prefs.Repos = []config.SavedRepo{
+				{ID: "repo-code", Name: "mycode", Path: repoCode},
+				{ID: "repo-mail", Name: "mymail", Path: repoMail},
+				{ID: "repo-gpt", Name: "GPT", Path: repoGPT},
+				{ID: "repo-idle", Name: "idle-repo", Path: repoIdle},
+			}
+			prefs.Threads = []config.SavedThread{
+				{ID: "th-today-1", RepoID: "repo-code", Title: "Today newest", Workspace: "main", Branch: "main", WorktreePath: repoCode, LastActiveUnix: time.Date(2026, 12, 14, 14, 32, 0, 0, loc).Unix()},
+				{ID: "th-today-2", RepoID: "repo-mail", Title: "Today morning", Workspace: "main", Branch: "main", WorktreePath: repoMail, LastActiveUnix: time.Date(2026, 12, 14, 10, 15, 0, 0, loc).Unix()},
+				{ID: "th-yest", RepoID: "repo-gpt", Title: "Yesterday analysis", Workspace: "main", Branch: "main", WorktreePath: repoGPT, LastActiveUnix: time.Date(2026, 12, 13, 18, 45, 0, 0, loc).Unix()},
+				{ID: "th-7d-a", RepoID: "repo-code", Title: "Three days ago", Workspace: "main", Branch: "main", WorktreePath: repoCode, LastActiveUnix: time.Date(2026, 12, 11, 16, 5, 0, 0, loc).Unix()},
+				{ID: "th-7d-b", RepoID: "repo-mail", Title: "Five days ago", Workspace: "main", Branch: "main", WorktreePath: repoMail, LastActiveUnix: time.Date(2026, 12, 9, 9, 20, 0, 0, loc).Unix()},
+				{ID: "th-30d", RepoID: "repo-gpt", Title: "November review", Workspace: "main", Branch: "main", WorktreePath: repoGPT, LastActiveUnix: time.Date(2026, 11, 25, 11, 0, 0, 0, loc).Unix()},
+				{ID: "th-oct", RepoID: "repo-code", Title: "October migration", Workspace: "main", Branch: "main", WorktreePath: repoCode, LastActiveUnix: time.Date(2026, 10, 3, 8, 30, 0, 0, loc).Unix()},
+				{ID: "th-legacy", RepoID: "repo-mail", Title: "Legacy no-time", Workspace: "main", Branch: "main", WorktreePath: repoMail, LastActiveUnix: 0},
+			}
+
+			app := NewApp()
+			app.DisableLiveTerminal()
+			app.nowFunc = func() time.Time { return fixedNow }
+			app.ApplyPreferences(path, prefs)
+			defer app.Close()
+			tester := ui.NewTester(app.View, 1200, 960)
+
+			// 1. Verify all date group headers, concrete date hints, and per-row timestamps.
+			for _, want := range []string{
+				tc.wantToday, tc.wantTodayDate,
+				tc.wantYest, tc.wantYestDate,
+				tc.wantLast7, tc.wantLast7Date,
+				tc.wantLast30, tc.wantLast30Date,
+				tc.wantOctMonth,
+				tc.wantEarlier,
+				"14:32", "18:45", tc.wantLast7Row,
+			} {
+				if !tester.HasText(want) {
+					t.Fatalf("expected flat time-grouped text %q in %v", want, tester.Texts())
+				}
+			}
+
+			// Verify strict top-to-bottom ordering of headers and items.
+			ordered := []string{
+				tc.wantToday, "Today newest", "Today morning",
+				tc.wantYest, "Yesterday analysis",
+				tc.wantLast7, "Three days ago", "Five days ago",
+				tc.wantLast30, "November review",
+				tc.wantOctMonth, "October migration",
+				tc.wantEarlier, "Legacy no-time",
+			}
+			prevY := float32(-1)
+			for _, lbl := range ordered {
+				r, ok := tester.Find(lbl)
+				if !ok {
+					t.Fatalf("missing ordered element %q", lbl)
+				}
+				if r.Y <= prevY {
+					t.Fatalf("expected %q (Y=%.1f) below previous element (Y=%.1f)", lbl, r.Y, prevY)
+				}
+				prevY = r.Y
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "sidebar-time-groups-flat-"+tc.name+".png"), tester.Image())
+			}
+
+			// 2. Clicking an older session to view it must NOT jump it into Today.
+			if err := tester.Click("Yesterday analysis"); err != nil {
+				t.Fatalf("click Yesterday analysis: %v", err)
+			}
+			yestHdr, _ := tester.Find(tc.wantYest)
+			yestItem, _ := tester.Find("Yesterday analysis")
+			last7Hdr, _ := tester.Find(tc.wantLast7)
+			if !(yestHdr.Y < yestItem.Y && yestItem.Y < last7Hdr.Y) {
+				t.Fatalf("expected Yesterday analysis to remain under Yesterday after click, got yestHdr=%.1f item=%.1f last7Hdr=%.1f", yestHdr.Y, yestItem.Y, last7Hdr.Y)
+			}
+
+			// 3. Collapsing and expanding a time group header toggles its sidebar items.
+			if err := tester.Click(tc.wantLast7); err != nil {
+				t.Fatalf("collapse Previous 7 Days group: %v", err)
+			}
+			if _, ok := tester.Find("Three days ago"); ok {
+				t.Fatalf("expected Three days ago hidden when Previous 7 Days group is collapsed")
+			}
+			if _, ok := tester.Find("Five days ago"); ok {
+				t.Fatalf("expected Five days ago hidden when Previous 7 Days group is collapsed")
+			}
+			if err := tester.Click(tc.wantLast7); err != nil {
+				t.Fatalf("expand Previous 7 Days group: %v", err)
+			}
+			if _, ok := tester.Find("Three days ago"); !ok {
+				t.Fatalf("expected Three days ago visible again after expanding Previous 7 Days group")
+			}
+
+			// 4. Single-project filter in time-grouped mode shows full date+clock on older rows.
+			app.ProjectFilterID = "repo-code"
+			app.markSidebar()
+			tester.Frame()
+			if !tester.HasText(tc.wantSingleRow) {
+				t.Fatalf("expected single-repo older row timestamp %q in %v", tc.wantSingleRow, tester.Texts())
+			}
+
+			// 5. Switch to Grouped by project + Recent activity sort -> repos grouped by latest activity date.
+			app.ProjectFilterID = ""
+			app.ProjectDisplay = ProjectDisplayGrouped
+			app.ProjectSort = ProjectSortRecent
+			app.markSidebar()
+			tester.Frame()
+
+			for _, want := range []string{tc.wantToday, tc.wantTodayDate, tc.wantYest, tc.wantYestDate, tc.wantNoActivity} {
+				if !tester.HasText(want) {
+					t.Fatalf("expected grouped+recent text %q in %v", want, tester.Texts())
+				}
+			}
+			rTodayHdr, okT := tester.Find(tc.wantToday)
+			rCode, okC := tester.Find("mycode")
+			rYestHdr, okY := tester.Find(tc.wantYest)
+			rGPT, okG := tester.Find("GPT")
+			rIdleHdr, okIH := tester.Find(tc.wantNoActivity)
+			rIdle, okI := tester.Find("idle-repo")
+			if !okT || !okC || !okY || !okG || !okIH || !okI {
+				t.Fatalf("missing grouped+recent rows: ok=(%v,%v,%v,%v,%v,%v)", okT, okC, okY, okG, okIH, okI)
+			}
+			if !(rTodayHdr.Y < rCode.Y && rCode.Y < rYestHdr.Y && rYestHdr.Y < rGPT.Y && rGPT.Y < rIdleHdr.Y && rIdleHdr.Y < rIdle.Y) {
+				t.Fatalf("unexpected grouped+recent vertical order: today=%.1f code=%.1f yest=%.1f gpt=%.1f idleHdr=%.1f idle=%.1f",
+					rTodayHdr.Y, rCode.Y, rYestHdr.Y, rGPT.Y, rIdleHdr.Y, rIdle.Y)
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "sidebar-time-groups-grouped-"+tc.name+".png"), tester.Image())
+			}
+		})
+	}
+}
+
+func TestSidebarSessionMenuEditTitle(t *testing.T) {
+	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
+	app := NewApp()
+	app.DisableLiveTerminal()
+	defer app.Close()
+
+	repoDir := t.TempDir()
+	app.ApplyPreferences(prefsPath, config.Preferences{
+		Onboarded: true,
+		Repos: []config.SavedRepo{
+			{ID: "repo-1", Name: "GPT", Path: repoDir, BaseBranch: "main"},
+		},
+		Threads: []config.SavedThread{
+			{ID: "th-active", RepoID: "repo-1", Title: "AI Identity Inquiry", Branch: "main", WorktreePath: repoDir, Provider: string(ProviderAntigravity), Workspace: "main"},
+			{ID: "th-closed", RepoID: "repo-1", Title: "Background Task", Branch: "main", WorktreePath: repoDir, Provider: string(ProviderAntigravity), Workspace: "main"},
+		},
+	})
+	app.openThreadInPane(app.focusedPane(), "th-active")
+
+	tester := ui.NewTester(app.View, 1320, 840)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// Right-click a sidebar session that is NOT open in any tab.
+	if err := tester.RightClick("Background Task"); err != nil {
+		t.Fatalf("right-click closed sidebar thread: %v", err)
+	}
+	if !tester.HasText(app.t("sidebar.sessionEdit")) || !tester.HasText(app.t("menu.markUnread")) || !tester.HasText(app.t("menu.fork")) {
+		t.Fatalf("expected edit/unread/fork items in session menu, got %v", tester.Texts())
+	}
+	if err := tester.Click(app.t("sidebar.sessionEdit")); err != nil {
+		t.Fatalf("click edit in session menu: %v", err)
+	}
+	if !app.RenameTab.Open || app.RenameTab.ThreadID != "th-closed" || app.RenameTab.Draft != "Background Task" {
+		t.Fatalf("unexpected RenameTab state after sidebar menu edit: %+v", app.RenameTab)
+	}
+
+	app.sig.renameDraft.Set("重构计划与测试")
+	tester.Frame()
+	if err := tester.Click(app.t("rename.save")); err != nil {
+		t.Fatalf("click save rename modal: %v", err)
+	}
+	closedTh := app.threadByID("th-closed")
+	if closedTh == nil || closedTh.CustomTitle != "重构计划与测试" {
+		t.Fatalf("expected CustomTitle updated on closed thread, got %+v", closedTh)
+	}
+	if !tester.HasText("重构计划与测试") {
+		t.Fatalf("expected sidebar to display updated thread title immediately")
+	}
+
+	// Verify persistence across reload.
+	app.Close()
+	loaded, err := config.Load(prefsPath)
+	if err != nil {
+		t.Fatalf("reload prefs: %v", err)
+	}
+	var persisted string
+	for _, st := range loaded.Threads {
+		if st.ID == "th-closed" {
+			persisted = st.CustomTitle
+		}
+	}
+	if persisted != "重构计划与测试" {
+		t.Fatalf("persisted CustomTitle = %q, want %q", persisted, "重构计划与测试")
+	}
+}
+
+func TestTopBarTitleClickInlineEdit(t *testing.T) {
+	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
+	app := NewApp()
+	app.DisableLiveTerminal()
+	defer app.Close()
+
+	repoDir := t.TempDir()
+	app.ApplyPreferences(prefsPath, config.Preferences{
+		Onboarded: true,
+		Repos: []config.SavedRepo{
+			{ID: "repo-1", Name: "GPT", Path: repoDir, BaseBranch: "main"},
+		},
+		Threads: []config.SavedThread{
+			{ID: "th-1", RepoID: "repo-1", Title: "AI Identity Inquiry", Branch: "main", WorktreePath: repoDir, Provider: string(ProviderAntigravity), Workspace: "main"},
+			{ID: "th-2", RepoID: "repo-1", Title: "Second Chat", Branch: "main", WorktreePath: repoDir, Provider: string(ProviderAntigravity), Workspace: "main"},
+		},
+	})
+	app.openThreadInPane(app.focusedPane(), "th-1")
+
+	tester := ui.NewTester(app.View, 1320, 840)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// 1. Single-click top-bar session title enters inline edit mode.
+	if err := tester.Click("Tab AI Identity Inquiry"); err != nil {
+		t.Fatalf("click top-bar title: %v", err)
+	}
+	if !app.InlineTitleEdit.Active || app.InlineTitleEdit.ThreadID != "th-1" || app.InlineTitleEdit.Draft != "AI Identity Inquiry" {
+		t.Fatalf("expected inline title edit active, got %+v", app.InlineTitleEdit)
+	}
+	if _, ok := tester.Find(app.t("sidebar.sessionEdit")); !ok {
+		t.Fatalf("expected top-bar inline input mounted")
+	}
+
+	// 2. Edit text and press Enter to commit -> updates both top bar and sidebar.
+	app.sig.inlineTitleDraft.Set("架构评估与重构")
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	if app.InlineTitleEdit.Active {
+		t.Fatalf("expected inline edit closed after Enter")
+	}
+	th := app.threadByID("th-1")
+	if th == nil || th.CustomTitle != "架构评估与重构" {
+		t.Fatalf("expected CustomTitle saved after Enter, got %+v", th)
+	}
+	if _, ok := tester.Find("Tab 架构评估与重构"); !ok {
+		t.Fatalf("expected top-bar title updated to %q", "Tab 架构评估与重构")
+	}
+	// Auto-generated session title event must not overwrite user-edited CustomTitle.
+	app.applyAgentEvent(th, &Message{}, agent.Event{Kind: agent.EventSessionInfo, SessionTitle: "Overridden By Agent"}, nil, false)
+	if th.displayTitle() != "架构评估与重构" {
+		t.Fatalf("expected CustomTitle preserved over auto-title, got %q", th.displayTitle())
+	}
+
+	// 3. Escape cancels inline edit without altering title.
+	if err := tester.Click("Tab 架构评估与重构"); err != nil {
+		t.Fatalf("re-enter inline edit: %v", err)
+	}
+	app.sig.inlineTitleDraft.Set("临时取消稿")
+	tester.Frame()
+	tester.Key(0, ui.KeyEscape)
+	if app.InlineTitleEdit.Active {
+		t.Fatalf("expected inline edit cancelled after Escape")
+	}
+	if th.CustomTitle != "架构评估与重构" {
+		t.Fatalf("expected title unchanged after Escape, got %q", th.CustomTitle)
+	}
+
+	// 4. Submitting whitespace preserves existing title instead of clearing it.
+	if err := tester.Click("Tab 架构评估与重构"); err != nil {
+		t.Fatalf("re-enter inline edit for blank guard: %v", err)
+	}
+	app.sig.inlineTitleDraft.Set("   ")
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	if app.InlineTitleEdit.Active || th.CustomTitle != "架构评估与重构" {
+		t.Fatalf("expected blank inline submit to preserve title, active=%v title=%q", app.InlineTitleEdit.Active, th.CustomTitle)
+	}
+
+	// 5. Switching to another thread while inline editing auto-commits cleanly.
+	if err := tester.Click("Tab 架构评估与重构"); err != nil {
+		t.Fatalf("re-enter inline edit before thread switch: %v", err)
+	}
+	app.sig.inlineTitleDraft.Set("切走自动保存标题")
+	tester.Frame()
+	app.openThreadInPane(app.focusedPane(), "th-2")
+	tester.Frame()
+	if app.InlineTitleEdit.Active {
+		t.Fatalf("expected inline edit closed when switching threads")
+	}
+	if th.CustomTitle != "切走自动保存标题" {
+		t.Fatalf("expected pending inline title committed on switch, got %q", th.CustomTitle)
+	}
+	if th2 := app.threadByID("th-2"); th2 == nil || th2.CustomTitle != "" {
+		t.Fatalf("expected th-2 untouched, got %+v", th2)
 	}
 }

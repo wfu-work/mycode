@@ -56,13 +56,46 @@ func buildToolGuardWasmArchive(t *testing.T, priv ed25519.PrivateKey) []byte {
 
 func buildUICustomizeArchive(t *testing.T, priv ed25519.PrivateKey) []byte {
 	t.Helper()
-	rawManifest, err := os.ReadFile(filepath.Join("..", "..", "plugins", "ui-customize", "manifest.json"))
-	if err != nil {
-		t.Fatalf("read ui-customize manifest.json: %v", err)
-	}
-	var mf plugin.Manifest
-	if err := json.Unmarshal(rawManifest, &mf); err != nil {
-		t.Fatalf("unmarshal ui-customize manifest: %v", err)
+	mf := plugin.Manifest{
+		ID:          "mycode-ui-customize",
+		Name:        sdui.LocalizedText{"en": "UI Customize", "zh-Hans": "界面定制"},
+		Version:     "0.1.0",
+		Description: sdui.LocalizedText{"en": "Declarative ui_patch reference fixture"},
+		Author:      "MyCode Official",
+		Runtime:     plugin.RuntimeUIPatch,
+		Permissions: []plugin.Permission{plugin.PermUIPatch, plugin.PermUITheme},
+		Patches: []sdui.UIPatch{
+			{
+				ID:       "rename-projects",
+				Target:   "v1:sidebar:sections",
+				Op:       sdui.PatchRenameItem,
+				Priority: 10,
+				Enabled:  true,
+				ItemID:   "projects",
+				Label:    sdui.LocalizedText{"en": "Workspaces", "zh-Hans": "工作空间"},
+			},
+			{
+				ID:       "hide-chats",
+				Target:   "v1:sidebar:sections",
+				Op:       sdui.PatchHideItem,
+				Priority: 20,
+				Enabled:  true,
+				ItemID:   "chats",
+			},
+			{
+				ID:       "brand-theme",
+				Target:   "v1:theme:brand",
+				Op:       sdui.PatchOverrideTheme,
+				Priority: 30,
+				Enabled:  true,
+				Theme: &sdui.ThemeOverride{
+					AppName:     "MyCode Studio",
+					AccentLight: "#0066CC",
+					AccentDark:  "#58A6FF",
+					FooterText:  "MyCode Studio",
+				},
+			},
+		},
 	}
 	if len(priv) > 0 {
 		if err := signing.SignManifest(&mf, priv); err != nil {

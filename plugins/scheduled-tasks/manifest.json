@@ -1,21 +1,22 @@
 {
   "id": "mycode-scheduled-tasks",
   "name": {
-    "en": "Scheduled Tasks & Automated Inspections",
-    "zh-Hans": "定时任务与自动化巡检"
+    "en": "Scheduled Tasks",
+    "zh-Hans": "定时任务"
   },
-  "version": "1.0.0",
+  "version": "1.0.4",
   "description": {
-    "en": "User-facing Cron (5-field + IANA timezone), fixed-interval Every (>=5m floor), and one-shot At task scheduler that dispatches prompts to MyCode threads with 10m missed-run grace, cross-process locking, and active wake-locks.",
-    "zh-Hans": "用户级定时任务调度插件：支持 Cron（5 段 + IANA 时区）、固定间隔 Every（强制 ≥5 分钟下限）与单次定时 At，内置 10 分钟漏跑宽限、跨进程防重入锁、运行期防系统休眠与 /schedule 快捷命令。"
+    "en": "User-facing Cron (5-field + IANA timezone), fixed-interval Every (>=5m floor), and one-shot At task scheduler with sidebar workspace, KV persistence, execution history, templates, cross-process locking, and active wake-locks.",
+    "zh-Hans": "用户级定时任务调度插件：在主侧边栏提供独立定时任务工作台，支持 Cron（5 段 + IANA 时区）、固定间隔（≥5 分钟下限）与单次定时，内置任务模板、KV 持久化、执行历史追踪、跨进程锁与运行期防休眠。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-scheduled-tasks",
-  "lazy_activation": true,
+  "lazy_activation": false,
   "permissions": [
     "task.cron",
     "kv.storage",
+    "workspace.read",
     "ui.slot",
     "composer.ext",
     "command.palette",
@@ -37,22 +38,22 @@
     {
       "name": "schedule",
       "description": {
-        "en": "Create or list scheduled agent tasks (/schedule every 30m <prompt> | list)",
-        "zh-Hans": "创建或查看定时 Agent 任务（/schedule every 30m <提示词> | list）"
+        "en": "Create or list scheduled agent tasks (/schedule every 30m <prompt> | cron 0 9 * * 1-5 <prompt> | at +1h <prompt> | list)",
+        "zh-Hans": "创建或查看定时 Agent 任务（/schedule every 30m <提示词> | cron 0 9 * * 1-5 <提示词> | at +1h <提示词> | list）"
       },
-      "input_hint": "every 30m Run test suite"
+      "input_hint": "every 30m 运行单元测试并汇总异常"
     }
   ],
   "config_schema": [
     {
       "key": "mycode_server_url",
-      "label": { "en": "MyCode Local Server URL", "zh-Hans": "本机 MyCode 服务地址" },
+      "label": { "en": "External MyCode Server URL (optional)", "zh-Hans": "自定义 MyCode 服务地址（可选，留空默认直连本机桌面）" },
       "type": "string",
       "default_val": "http://127.0.0.1:9420"
     },
     {
       "key": "mycode_token",
-      "label": { "en": "MyCode API Token", "zh-Hans": "MyCode 接口令牌" },
+      "label": { "en": "External MyCode API Token (optional)", "zh-Hans": "自定义 MyCode 接口令牌（直连桌面端时无需填写）" },
       "type": "string",
       "secret": true
     },
@@ -75,7 +76,9 @@
       "id": "tasks",
       "route": "tasks",
       "title": { "en": "Scheduled Tasks", "zh-Hans": "定时任务" },
-      "priority": 28
+      "icon": "calendar-clock",
+      "sidebar_nav": true,
+      "priority": 10
     }
   ],
   "slots": [

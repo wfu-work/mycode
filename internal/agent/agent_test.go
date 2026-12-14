@@ -379,11 +379,14 @@ func TestParseTabModels(t *testing.T) {
 		"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n" +
 		"gemini-4-neon-low\tGemini 4 Neon (Low)\n" +
 		"gemini-4-neon-medium\tGemini 4 Neon (Medium)\n" +
+		"claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n" +
+		"claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n" +
+		"claude-opus-5-5-high\tClaude Opus 5.5 (High)\n" +
 		"claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n" +
 		"claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n"
 	got := ParseTabModels(raw)
-	if len(got) != 2 {
-		t.Fatalf("expected 2 grouped model families, got %d (%+v)", len(got), got)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 grouped model families, got %d (%+v)", len(got), got)
 	}
 	if got[0].Label != "Gemini 4 Neon" || got[0].IconKind != "gemini" || len(got[0].Efforts) != 4 {
 		t.Fatalf("unexpected Gemini group: %+v", got[0])
@@ -391,8 +394,11 @@ func TestParseTabModels(t *testing.T) {
 	if got[0].Efforts[0].Level != "low" || got[0].Efforts[1].Level != "medium" || got[0].Efforts[2].Level != "high" || got[0].Efforts[3].Level != "xhigh" {
 		t.Fatalf("expected efforts sorted Low->Medium->High->Extra High, got %+v", got[0].Efforts)
 	}
-	if got[1].Label != "Claude Sonnet 5.5" || got[1].IconKind != "claude" || len(got[1].Efforts) != 2 {
-		t.Fatalf("unexpected Claude group: %+v", got[1])
+	if got[1].Label != "Claude Opus 5.5" || got[1].DefaultEffort != "medium" || got[1].ID != "claude-opus-5-5-medium" {
+		t.Fatalf("expected Claude Opus 5.5 default effort normalized to medium, got %+v", got[1])
+	}
+	if got[2].Label != "Claude Sonnet 5.5" || got[2].IconKind != "claude" || len(got[2].Efforts) != 2 {
+		t.Fatalf("unexpected Claude Sonnet group: %+v", got[2])
 	}
 }
 
@@ -992,5 +998,45 @@ func TestCodexStreamExtractsBrowserCompleteWithoutFlicker(t *testing.T) {
 	wantStatuses := []string{"Located sample app", "Checked window", "Standalone step"}
 	if strings.Join(statuses, "|") != strings.Join(wantStatuses, "|") {
 		t.Fatalf("statuses = %v, want %v", statuses, wantStatuses)
+	}
+}
+
+func TestClaudePerStepUsageEmission(t *testing.T) {
+	lines := []string{
+		`{"type":"stream_event","event":{"type":"message_start"}}`,
+		`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Step 1"}}}`,
+		`{"type":"assistant","message":{"id":"msg_step_1","model":"claude-sonnet-4","content":[{"type":"text","text":"Step 1"}],"usage":{"input_tokens":1500,"cache_read_input_tokens":12000,"cache_creation_input_tokens":500,"output_tokens":180}}}`,
+		`{"type":"stream_event","event":{"type":"message_start"}}`,
+		`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Thinking..."}}}`,
+		`{"type":"assistant","message":{"id":"msg_step_2","model":"claude-sonnet-4","content":[{"type":"thinking","thinking":"Thinking..."},{"type":"text","text":"Done"}],"usage":{"input_tokens":800,"cache_read_input_tokens":14200,"cache_creation_input_tokens":0,"output_tokens":240}}}`,
+		`{"type":"result","subtype":"success","total_cost_usd":0.062,"usage":{"input_tokens":2300,"cache_read_input_tokens":26200,"cache_creation_input_tokens":500,"output_tokens":420},"modelUsage":{"claude-sonnet-4":{"contextWindow":200000}}}`,
+	}
+
+	var stepUsages []*StepUsage
+	var finalUsage *UsageStats
+	parse := newClaudeParser()
+	for _, l := range lines {
+		parse(l, func(ev Event) {
+			if ev.Kind != EventUsage || ev.Usage == nil {
+				return
+			}
+			if ev.Usage.StepOnly && ev.Usage.Step != nil {
+				stepUsages = append(stepUsages, ev.Usage.Step)
+			} else if !ev.Usage.StepOnly {
+				finalUsage = ev.Usage
+			}
+		})
+	}
+	if len(stepUsages) != 2 {
+		t.Fatalf("expected 2 mid-turn per-step usage events, got %d: %+v", len(stepUsages), stepUsages)
+	}
+	if stepUsages[0].StepID != "msg_step_1" || stepUsages[0].ContextUsed != 14000 || stepUsages[0].CachedTokens != 12000 {
+		t.Fatalf("unexpected step 0: %+v", stepUsages[0])
+	}
+	if stepUsages[1].StepID != "msg_step_2" || stepUsages[1].ContextUsed != 15000 || stepUsages[1].OutputTokens != 240 {
+		t.Fatalf("unexpected step 1: %+v", stepUsages[1])
+	}
+	if finalUsage == nil || finalUsage.ContextWindow != 200000 || finalUsage.CostUSD < 0.06 {
+		t.Fatalf("unexpected final turn usage: %+v", finalUsage)
 	}
 }

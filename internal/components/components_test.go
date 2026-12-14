@@ -401,3 +401,63 @@ func TestDesignSystemTypographyAndPaletteTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupedSettingsNoticeAndSteppers(t *testing.T) {
+	pal := NewPalette(false)
+	swOn := false
+	segVal := 0
+	appliedVal := ""
+	stepVal := 13
+	textSig := ui.NewSignal("initial")
+
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(UITheme(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10)).Children(func() {
+			MetricStrip(pal, "kpi", []MetricCard{
+				{Key: "m1", Bg: pal.SuccessBg, Fg: pal.Success, Label: "Status", Value: "Active", Sub: "3/3"},
+			})
+			NoticeBanner(pal, "banner-1", NoticeWarning, nil, "Conflict detected", "Choose action", s.Color{}, func() {
+				PrimaryButton(pal, "Resolve", nil)
+			})
+			NoticeCard(pal, "card-1", NoticeInfo, func() {
+				KeycapRow(pal, []string{"⌘", "K"}, true, false)
+				CopyButton(pal, "cp-subtle", "Copy", "Copied", nil, nil, false, CopyButtonSubtle)
+				CopyButton(pal, "cp-outline", "Copy JSON", "Copied", nil, nil, true, CopyButtonOutlined)
+				CopyIconButton(pal, "cp-icon", "Copy command", nil, nil, true)
+			})
+			GroupedSettings(pal, "grp-1", "System", "", func(g *SettingGroup) {
+				g.SwitchRow("sw-1", "Background", "Keep running", swOn, func(on bool) { swOn = on })
+				g.SegmentedRow("Recovery", "Restart behavior", segVal, func(v int) { segVal = v }, "Prompt", "Auto", "Off")
+				g.TextApplyRow("in-1", "apply-1", "Custom", "Command", textSig, "cmd", 160, "Apply", func(v string) { appliedVal = v })
+				g.Row("Font size", "Scale", func() {
+					NumericStepper(pal, "fs", "13 px", "Decrease", "Increase", nil, nil, true, true,
+						func() { stepVal-- }, func() { stepVal++ })
+				})
+			})
+		})
+	}, 640, 560)
+
+	if err := tester.Click("Auto"); err != nil {
+		t.Fatalf("click Auto segment: %v", err)
+	}
+	if segVal != 1 {
+		t.Fatalf("expected segVal=1, got %d", segVal)
+	}
+	if err := tester.Click("Apply"); err != nil {
+		t.Fatalf("click Apply: %v", err)
+	}
+	if appliedVal != "initial" {
+		t.Fatalf("expected appliedVal=initial, got %q", appliedVal)
+	}
+	if err := tester.Click("Increase"); err != nil {
+		t.Fatalf("click Increase: %v", err)
+	}
+	if stepVal != 14 {
+		t.Fatalf("expected stepVal=14, got %d", stepVal)
+	}
+	if !tester.HasText("Conflict detected") || !tester.HasText("⌘") {
+		t.Fatal("expected NoticeBanner and KeycapRow rendered")
+	}
+	checkCleanSignals(t, tester)
+}

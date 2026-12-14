@@ -71,6 +71,7 @@ type AgentUpdateInfo struct {
 // endpoints for newer versions, and runs in-place CLI updates with streamed
 // logs and process-group cancellation.
 type CLIUpdater struct {
+	httpClientMu   sync.RWMutex
 	HTTPClient     *http.Client
 	Registry       *ProviderRegistry
 	NPMRegistry    string
@@ -81,6 +82,17 @@ type CLIUpdater struct {
 	RunUpdateFn    func(ctx context.Context, plan UpdatePlan, onLog func(string)) error
 	DetectCLIsFn   func() map[Provider]CLIStatus
 	ProbeAuthFn    func(Provider) AuthStatus
+}
+
+// SetHTTPClient safely replaces the HTTP client used by CLIUpdater (e.g. when
+// applying custom proxy configuration at runtime).
+func (u *CLIUpdater) SetHTTPClient(client *http.Client) {
+	if u == nil {
+		return
+	}
+	u.httpClientMu.Lock()
+	u.HTTPClient = client
+	u.httpClientMu.Unlock()
 }
 
 func (u *CLIUpdater) registry() *ProviderRegistry {
@@ -110,8 +122,13 @@ func NewCLIUpdaterWithRegistry(reg *ProviderRegistry) *CLIUpdater {
 }
 
 func (u *CLIUpdater) httpClient() *http.Client {
-	if u != nil && u.HTTPClient != nil {
-		return u.HTTPClient
+	if u != nil {
+		u.httpClientMu.RLock()
+		c := u.HTTPClient
+		u.httpClientMu.RUnlock()
+		if c != nil {
+			return c
+		}
 	}
 	return &http.Client{Timeout: 12 * time.Second}
 }

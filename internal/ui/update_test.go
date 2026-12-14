@@ -122,8 +122,12 @@ func TestInAppUpdateCheckDownloadStageAndRestartFlow(t *testing.T) {
 		quitCalled = true
 	}
 
-	// Open Settings and toggle auto-updates off/on to verify preference persistence.
+	// Open Settings -> About Software and toggle auto-updates off/on to verify preference persistence.
 	app.OpenSettings()
+	tester.Frame()
+	if err := tester.Click(app.t("settings.nav.about")); err != nil {
+		t.Fatalf("navigate to About Software: %v", err)
+	}
 	tester.Frame()
 	if err := tester.Click("Toggle 自动检查更新"); err != nil {
 		t.Fatalf("toggle auto-update switch off: %v", err)
@@ -139,7 +143,7 @@ func TestInAppUpdateCheckDownloadStageAndRestartFlow(t *testing.T) {
 		t.Fatalf("toggle auto-update switch back on: %v", err)
 	}
 
-	// Trigger "检查更新" from Settings -> General.
+	// Trigger "检查更新" from Settings -> About Software.
 	if err := tester.Click("检查更新"); err != nil {
 		t.Fatalf("click 检查更新 in Settings: %v", err)
 	}

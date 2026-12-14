@@ -94,6 +94,24 @@ type PlanStep struct {
 	Status string // "pending", "in_progress", "done", "failed", "skipped"
 }
 
+// StepUsage captures one individual LLM API call step within an agent turn.
+type StepUsage struct {
+	StepID         string
+	Model          string
+	InputTokens    int
+	OutputTokens   int
+	CachedTokens   int
+	ThinkingTokens int
+	TotalTokens    int
+	ContextUsed    int
+	ContextWindow  int
+	CostUSD        float64
+	DurationMs     int64
+	TTFTMs         int64
+	TokensPerSec   float64
+	IsCompact      bool
+}
+
 // UsageStats reports token accounting and optional USD cost for a turn.
 type UsageStats struct {
 	InputTokens    int
@@ -104,6 +122,8 @@ type UsageStats struct {
 	ContextUsed    int
 	ContextWindow  int
 	CostUSD        float64
+	Step           *StepUsage
+	StepOnly       bool // True when emitted mid-turn for a single LLM step without replacing turn totals.
 }
 
 type ContextWindowChoice struct {

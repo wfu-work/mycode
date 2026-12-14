@@ -1,4 +1,4 @@
-# Workspace Branding & Layout (`mycode-ui-customize`)
+# UI Customize (`mycode-ui-customize`)
 
 Official MyCode zero-binary declarative `ui_patch` reference plugin.
 
@@ -10,6 +10,6 @@ Official MyCode zero-binary declarative `ui_patch` reference plugin.
 
 ## Safe Mode & Granular Controls
 
-- Toggle individual patches (`rename-projects`, `hide-chats`, `brand-theme`) directly from **Settings -> Plugins -> Workspace Branding & Layout**.
+- Toggle individual patches (`rename-projects`, `hide-chats`, `brand-theme`) directly from **Settings -> Plugins -> UI Customize**.
 - Enable **Safe Mode** in Settings (or launch with `--safe-mode`) to bypass all patches and restore default MyCode surfaces immediately.
 - Immutable host security surfaces (`security:*`, including ApprovalGate and Permission Review modals) cannot be patched or hidden.

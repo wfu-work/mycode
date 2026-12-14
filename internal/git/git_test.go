@@ -757,14 +757,18 @@ func initSyntheticRepoAt(t *testing.T, dir, branch, fileName, content string) {
 func TestInspectWorkspaceGitPlainAndMultiRepo(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. Regular Git repository.
-	gitDir := initSyntheticRepo(t)
+	// 1. Regular Git repository (even with an origin remote, display name stays short folder name without owner/ prefix).
+	gitDir := filepath.Join(t.TempDir(), "mymail")
+	initSyntheticRepoAt(t, gitDir, "main", "README.md", "# mymail\n")
+	if _, err := runGit(ctx, gitDir, "remote", "add", "origin", "git@github.com:wfu-work/mymail.git"); err != nil {
+		t.Fatalf("add origin remote: %v", err)
+	}
 	gitInfo, err := InspectWorkspace(ctx, gitDir)
 	if err != nil {
 		t.Fatalf("InspectWorkspace(gitDir): %v", err)
 	}
-	if !gitInfo.IsGit || len(gitInfo.SubRepos) != 0 {
-		t.Fatalf("expected regular Git repo, got %+v", gitInfo)
+	if !gitInfo.IsGit || len(gitInfo.SubRepos) != 0 || gitInfo.Name != "mymail" || gitInfo.RemoteHost != "github.com" || gitInfo.RemoteSlug != "wfu-work/mymail" {
+		t.Fatalf("expected regular Git repo named 'mymail' with preserved remote slug, got %+v", gitInfo)
 	}
 
 	// 2. Plain non-Git folder.

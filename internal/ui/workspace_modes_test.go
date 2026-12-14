@@ -54,92 +54,56 @@ func (r *captureRunner) lastRequest() (agent.RunRequest, bool) {
 	return r.requests[len(r.requests)-1], true
 }
 
-func TestBlankCanvasFourModesSwitchAndLaunch(t *testing.T) {
+func TestBlankCanvasProjectAndQuickModesSwitchAndLaunch(t *testing.T) {
 	app, tester := newHeadlessApp(false, "zh-Hans")
 
-	// Open a fresh New Chat tab and capture the 4-mode switcher canvas.
+	// Open a fresh New Chat tab: defaults directly to current project directory (no worktree switcher).
 	if err := tester.Click("新对话"); err != nil {
 		t.Fatalf("click 新对话: %v", err)
 	}
-	if app.activeTab().NewSessionMode != NewSessionWorktree {
-		t.Fatalf("expected default NewSessionWorktree, got %v", app.activeTab().NewSessionMode)
-	}
-	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
-		savePNG(t, filepath.Join(dir, "mycode-blank-4modes-light-zh.png"), tester.Image())
-	}
-
-	// 1. Switch to Existing Worktree mode, open the worktree picker, choose jwt-refresh-lock, and launch.
-	if err := tester.Click("已有 Worktree"); err != nil {
-		t.Fatalf("click 已有 Worktree: %v", err)
-	}
 	tab := app.activeTab()
-	if tab.NewSessionMode != NewSessionExistingWorktree || tab.TargetBranch != "feat/api-rate-limit" {
-		t.Fatalf("expected auto-selected feat/api-rate-limit, got mode=%v branch=%q", tab.NewSessionMode, tab.TargetBranch)
-	}
-	if err := tester.Click("api-rate-limit ▾"); err != nil {
-		t.Fatalf("open existing worktree picker: %v", err)
-	}
-	if err := tester.Click("jwt-refresh-lock"); err != nil {
-		t.Fatalf("pick jwt-refresh-lock worktree: %v", err)
-	}
-	if tab.TargetBranch != "fix/jwt-refresh-lock" {
-		t.Fatalf("expected TargetBranch fix/jwt-refresh-lock, got %q", tab.TargetBranch)
-	}
-	tab.NewPrompt = "核对并发刷新锁"
-	wantStartLbl := i18n.Tf("zh-Hans", "blank.startSessionInWorktree", map[string]any{"branch": truncateRunes("jwt-refresh-lock", 14)})
-	if err := tester.Click(wantStartLbl); err != nil {
-		t.Fatalf("start session in existing worktree (%q): %v", wantStartLbl, err)
-	}
-	thExisting := app.activeThread()
-	if thExisting == nil || !thExisting.isWorktree() || thExisting.Branch != "fix/jwt-refresh-lock" {
-		t.Fatalf("expected active thread in existing worktree fix/jwt-refresh-lock, got %+v", thExisting)
-	}
-
-	// 2. Switch to Main Directory mode and launch directly in the main repo checkout.
-	if err := tester.Click("新对话"); err != nil {
-		t.Fatalf("click 新对话 for main dir: %v", err)
-	}
-	if err := tester.Click("主目录"); err != nil {
-		t.Fatalf("click 主目录: %v", err)
-	}
-	tab = app.activeTab()
 	if tab.NewSessionMode != NewSessionMainRepo {
-		t.Fatalf("expected NewSessionMainRepo, got %v", tab.NewSessionMode)
+		t.Fatalf("expected default NewSessionMainRepo, got %v", tab.NewSessionMode)
 	}
-	if !tester.HasText("主目录 · main") {
-		t.Fatalf("expected main directory pill 主目录 · main")
+	if tester.HasText("新建 Worktree") || tester.HasText("已有 Worktree") {
+		t.Fatalf("blank canvas must not render legacy worktree mode buttons")
 	}
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "mycode-blank-maindir-light-zh.png"), tester.Image())
 	}
-	tab.NewPrompt = "直接在主目录检查配置"
-	if err := tester.Click("在主目录启动"); err != nil {
-		t.Fatalf("click 在主目录启动: %v", err)
+
+	// 1. Launch directly in the active project directory.
+	tab.NewPrompt = "直接在项目目录检查配置"
+	if err := tester.Click("开始对话"); err != nil {
+		t.Fatalf("click 开始对话: %v", err)
 	}
 	thMain := app.activeThread()
 	if thMain == nil || !thMain.isMainRepo() || thMain.WorktreePath != app.Repos[0].Path {
-		t.Fatalf("expected main-repo thread bound to %q, got %+v", app.Repos[0].Path, thMain)
+		t.Fatalf("expected project-dir thread bound to %q, got %+v", app.Repos[0].Path, thMain)
 	}
 	// Diff panel should show Delete Session (移除会话), never Delete Worktree (删除 Worktree).
 	if err := tester.Click("Diff 0"); err != nil {
-		t.Fatalf("open diff panel on main-repo thread: %v", err)
+		t.Fatalf("open diff panel on project thread: %v", err)
 	}
 	if !tester.HasText("移除会话") {
-		t.Fatalf("expected 移除会话 in diff footer for main-repo session")
+		t.Fatalf("expected 移除会话 in diff footer for project session")
 	}
 	if _, found := tester.Find("删除 Worktree"); found {
-		t.Fatalf("main-repo session diff footer must not render 删除 Worktree button")
+		t.Fatalf("project session diff footer must not render 删除 Worktree button")
 	}
 	if err := tester.Click("Diff 0"); err != nil {
 		t.Fatalf("close diff panel: %v", err)
 	}
 
-	// 3. Switch to Quick Chat mode and launch a lightweight session with no repo/worktree.
+	// 2. Switch to Quick Chat via the unified project picker and launch a lightweight session.
 	if err := tester.Click("新对话"); err != nil {
 		t.Fatalf("click 新对话 for quick chat: %v", err)
 	}
+	if err := tester.Click(app.Repos[0].Name + " ▾"); err != nil {
+		t.Fatalf("open project picker: %v", err)
+	}
 	if err := tester.Click("轻量对话"); err != nil {
-		t.Fatalf("click 轻量对话: %v", err)
+		t.Fatalf("click 轻量对话 in project picker: %v", err)
 	}
 	tab = app.activeTab()
 	if tab.NewSessionMode != NewSessionQuick {
@@ -278,8 +242,8 @@ func TestMainRepoSessionLiveGitDiffAndSafeDeletion(t *testing.T) {
 	tab.NewPrompt = "Update README in main dir"
 	app.Sync()
 	tester.Frame()
-	if err := tester.Click("Start in main dir"); err != nil {
-		t.Fatalf("click Start in main dir: %v", err)
+	if err := tester.Click("Start chat"); err != nil {
+		t.Fatalf("click Start chat: %v", err)
 	}
 	th := app.activeThread()
 	if th == nil || !th.isMainRepo() {
@@ -329,19 +293,19 @@ func TestMainRepoSessionLiveGitDiffAndSafeDeletion(t *testing.T) {
 		t.Fatalf("main repository files must remain untouched on disk: %v", err)
 	}
 
-	// Also verify NewWorktreeModal Main Directory mode creates a main-repo thread without WorktreeCreating.
-	app.openNewWorktreeModal(*repo)
-	app.Sync()
+	// Also verify opening a new session directly from the repo "+" button binds a blank tab to repo.Path.
+	app.openBlankTabForRepo(*repo)
 	tester.Frame()
-	if err := tester.Click("Main Directory"); err != nil {
-		t.Fatalf("click Main Directory in NewWorktreeModal: %v", err)
+	directTab := app.activeTab()
+	if directTab == nil || directTab.ThreadID != "" || directTab.NewSessionMode != NewSessionMainRepo {
+		t.Fatalf("expected blank tab in NewSessionMainRepo for %q, got %+v", repo.Name, directTab)
 	}
-	if err := tester.Click("Open in Chat"); err != nil {
-		t.Fatalf("click Open in Chat: %v", err)
-	}
-	modalThread := app.activeThread()
-	if modalThread == nil || !modalThread.isMainRepo() || modalThread.WorktreeCreating || modalThread.WorktreePath != repo.Path {
-		t.Fatalf("expected modal main-dir thread ready immediately in %q, got %+v", repo.Path, modalThread)
+	directTab.NewPrompt = "Verify direct repo launch"
+	app.createThreadInTab(app.focusedPane(), directTab)
+	app.Sync()
+	directThread := app.activeThread()
+	if directThread == nil || !directThread.isMainRepo() || directThread.WorktreeCreating || directThread.WorktreePath != repo.Path {
+		t.Fatalf("expected direct project thread ready immediately in %q, got %+v", repo.Path, directThread)
 	}
 }
 
@@ -645,8 +609,8 @@ func TestPlainNonGitFolderWorkflowAndPersistence(t *testing.T) {
 	if app.activeTab().NewSessionMode != NewSessionMainRepo {
 		t.Fatalf("expected blank tab in NewSessionMainRepo for non-Git folder, got %v", app.activeTab().NewSessionMode)
 	}
-	if !tester.HasText("Local folder") {
-		t.Fatalf("expected Local folder pill on blank canvas")
+	if !tester.HasText(filepath.Base(plainDir) + " ▾") {
+		t.Fatalf("expected project picker showing folder name on blank canvas")
 	}
 	if tester.HasText("New Worktree") {
 		t.Fatalf("non-Git folder blank canvas must not offer New Worktree mode")
@@ -686,19 +650,22 @@ func TestPlainNonGitFolderWorkflowAndPersistence(t *testing.T) {
 		t.Fatalf("plain non-Git folder thread should report hasGitDiffs=false, canCommit=false")
 	}
 
-	// Opening "+" modal on a non-Git folder hides branch/worktree controls and opens directly.
-	app.openNewWorktreeModal(app.Repos[0])
-	app.Sync()
+	// Clicking "+" on a non-Git folder opens a blank session directly bound to the folder (no modal).
+	app.openBlankTabForRepo(app.Repos[0])
 	tester.Frame()
 	if tester.HasText("Base branch") {
-		t.Fatalf("non-Git folder modal must not render Base branch picker")
+		t.Fatalf("non-Git folder blank canvas must not render Base branch picker")
 	}
-	if err := tester.Click("Open in Chat"); err != nil {
-		t.Fatalf("click Open in Chat on non-Git folder modal: %v", err)
+	blankTab := app.activeTab()
+	if blankTab == nil || blankTab.ThreadID != "" || blankTab.NewSessionMode != NewSessionMainRepo {
+		t.Fatalf("expected blank tab in NewSessionMainRepo for non-Git folder, got %+v", blankTab)
 	}
-	modalTh := app.activeThread()
-	if modalTh == nil || !modalTh.isMainRepo() || modalTh.WorktreePath != plainDir || modalTh.WorktreeCreating {
-		t.Fatalf("unexpected modal thread for non-Git folder: %+v", modalTh)
+	blankTab.NewPrompt = "Inspect folder layout"
+	app.createThreadInTab(app.focusedPane(), blankTab)
+	app.Sync()
+	directTh := app.activeThread()
+	if directTh == nil || !directTh.isMainRepo() || directTh.WorktreePath != plainDir || directTh.WorktreeCreating {
+		t.Fatalf("unexpected direct thread for non-Git folder: %+v", directTh)
 	}
 
 	// Persist and reload to ensure NonGit flag survives restart.
@@ -833,7 +800,24 @@ func TestMultiRepoFolderImportModalBothFlows(t *testing.T) {
 	if app.Repos[0].NonGit || app.Repos[1].NonGit {
 		t.Fatalf("expected imported child repos to be full Git repos, got %+v", app.Repos[:2])
 	}
-	if app.activeTab().NewSessionMode != NewSessionWorktree {
-		t.Fatalf("expected blank tab in NewSessionWorktree after importing Git repos, got %v", app.activeTab().NewSessionMode)
+	if app.activeTab().NewSessionMode != NewSessionMainRepo {
+		t.Fatalf("expected blank tab in NewSessionMainRepo after importing Git repos, got %v", app.activeTab().NewSessionMode)
+	}
+}
+
+func TestNormalizeSavedRepoNameStripsOwnerPrefix(t *testing.T) {
+	cases := []struct {
+		name, path, slug, want string
+	}{
+		{"wfu-work/mymail", "/Users/wfu/Documents/GPT/mymail", "wfu-work/mymail", "mymail"},
+		{"wfu-work/mymail", "/Users/wfu/Documents/GPT/mymail", "", "mymail"},
+		{"group/sub/mymail", "/Users/wfu/Documents/GPT/mymail", "group/sub/mymail", "mymail"},
+		{"我的邮件", "/Users/wfu/Documents/GPT/mymail", "wfu-work/mymail", "我的邮件"},
+		{"", "/Users/wfu/Documents/GPT/mymail", "", "mymail"},
+	}
+	for _, tc := range cases {
+		if got := normalizeSavedRepoName(tc.name, tc.path, tc.slug); got != tc.want {
+			t.Errorf("normalizeSavedRepoName(%q, %q, %q) = %q, want %q", tc.name, tc.path, tc.slug, got, tc.want)
+		}
 	}
 }

@@ -95,8 +95,11 @@ func TestValidateManifestSidecarAndWasm(t *testing.T) {
 }
 
 func TestPermissionClassification(t *testing.T) {
-	if !IsHighRiskPermission(PermAgentProvider) || !IsHighRiskPermission(PermWorkspaceWrite) {
-		t.Fatal("expected agent.provider and workspace.write to be high-risk")
+	if !IsHighRiskPermission(PermAgentProvider) || !IsHighRiskPermission(PermWorkspaceWrite) || !IsHighRiskPermission(PermSSHRemote) {
+		t.Fatal("expected agent.provider, workspace.write, and ssh.remote to be high-risk")
+	}
+	if !ValidPermission(PermSSHRemote) {
+		t.Fatal("expected ssh.remote to be a valid permission")
 	}
 	if IsHighRiskPermission(PermKVStorage) || IsHighRiskPermission(PermUISlot) {
 		t.Fatal("kv.storage and ui.slot should not be classified as high-risk")

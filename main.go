@@ -72,7 +72,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 		{Label: t("app.menu.workspace"), Submenu: []*mygo.MenuItem{
 			{
 				Label:       t("app.menu.newTab"),
-				Accelerator: "CmdOrCtrl+T",
+				Accelerator: app.ShortcutAccelerator("new_tab"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if app.Win != nil {
 						app.Win.Update(func() {
@@ -84,7 +84,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 			},
 			{
 				Label:       t("app.menu.toggleSplit"),
-				Accelerator: "CmdOrCtrl+\\",
+				Accelerator: app.ShortcutAccelerator("toggle_split"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if app.Win != nil {
 						app.Win.Update(func() {
@@ -96,7 +96,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 			},
 			{
 				Label:       t("app.menu.toggleSidebar"),
-				Accelerator: "CmdOrCtrl+B",
+				Accelerator: app.ShortcutAccelerator("toggle_sidebar"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if app.Win != nil {
 						app.Win.Update(app.ToggleSidebar)
@@ -105,7 +105,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 			},
 			{
 				Label:       t("app.menu.toggleDiff"),
-				Accelerator: "CmdOrCtrl+D",
+				Accelerator: app.ShortcutAccelerator("toggle_diff"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if app.Win != nil {
 						app.Win.Update(app.ToggleDiffPanel)
@@ -115,7 +115,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 			mygo.Separator(),
 			{
 				Label:       t("app.menu.fontSizeIncrease"),
-				Accelerator: "CmdOrCtrl+=",
+				Accelerator: app.ShortcutAccelerator("zoom_in"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if app.Win != nil {
 						app.Win.Update(func() {
@@ -127,7 +127,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 			},
 			{
 				Label:       t("app.menu.fontSizeDecrease"),
-				Accelerator: "CmdOrCtrl+-",
+				Accelerator: app.ShortcutAccelerator("zoom_out"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if app.Win != nil {
 						app.Win.Update(func() {
@@ -139,7 +139,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 			},
 			{
 				Label:       t("app.menu.fontSizeReset"),
-				Accelerator: "CmdOrCtrl+0",
+				Accelerator: app.ShortcutAccelerator("zoom_reset"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if app.Win != nil {
 						app.Win.Update(func() {
@@ -175,7 +175,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 			},
 			{
 				Label:       t("app.menu.settings"),
-				Accelerator: "CmdOrCtrl+,",
+				Accelerator: app.ShortcutAccelerator("open_settings"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if app.Win != nil {
 						app.Win.Update(func() {
@@ -284,7 +284,9 @@ func main() {
 		CatalogIndexURL:      os.Getenv("MYCODE_PLUGIN_CATALOG_URL"),
 		WorkspaceProvider:    app.WorkspaceSnapshot,
 		SessionProvider:      app.SessionSnapshot,
+		LiveSessionsProvider: app.LiveSessionsSnapshot,
 		RemoteBridgeProvider: app.EnsureLocalCoreBridge,
+		TaskDispatcher:       app.DispatchScheduledTask,
 	}); err != nil {
 		log.Printf("plugin host disabled: %v", err)
 	} else {
@@ -295,7 +297,7 @@ func main() {
 		}
 		if !safeMode {
 			bundledChanged := false
-			for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror"} {
+			for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror", "mycode-live-tasks", "mycode-ssh-remote", "mycode-model-catalog"} {
 				if err := pluginMgr.EnsureBundledPlugin(context.Background(), bundledID); err != nil {
 					log.Printf("bundled %s plugin warning: %v", bundledID, err)
 				} else {
@@ -316,7 +318,7 @@ func main() {
 		if prefs, err := config.Load(prefsPath); err == nil {
 			app.ApplyPreferences(prefsPath, prefs)
 			app.RefreshLegacyMigrationAsync()
-			if runtime.GOOS == "darwin" {
+			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows" {
 				if executable, err := os.Executable(); err == nil {
 					app.EnableBackgroundRuns(remote.NewDesktopClient(prefsPath, executable))
 				}
@@ -347,7 +349,20 @@ func main() {
 	closeApp := func() {
 		closeOnce.Do(app.Close)
 	}
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if !e.SessionEnding && app.ShouldPromptBeforeQuit() {
+			e.PreventDefault()
+			quitting.Store(false)
+			if app.Win != nil {
+				app.Win.Show()
+				app.Win.Focus()
+				app.Win.Update(func() {
+					app.OpenConfirmQuitModal()
+					app.Sync()
+				})
+			}
+			return
+		}
 		quitting.Store(true)
 	})
 	mygo.App.OnQuitCanceled(func() {
@@ -375,6 +390,13 @@ func main() {
 			mygo.App.SetMenu(buildMenu(app, locale))
 			tray.RefreshLocale()
 		}
+		app.OnShortcutsChanged = func() {
+			loc := app.LocaleOverride
+			if loc == "" {
+				loc = mygo.App.Locale()
+			}
+			mygo.App.SetMenu(buildMenu(app, loc))
+		}
 		mygo.App.SetMenu(buildMenu(app, mygo.App.Locale()))
 		_ = mygo.App.Dock.SetIcon(appIconPNG)
 
@@ -385,8 +407,8 @@ func main() {
 			MinWidth:             880,
 			MinHeight:            580,
 			TitleBarStyle:        mygo.TitleBarHiddenInset,
-			TrafficLightPosition: &mygo.Point{X: 16, Y: 14},
-			TitleBarHeight:       40,
+			TrafficLightPosition: &mygo.Point{X: 14, Y: 11},
+			TitleBarHeight:       34,
 			StateKey:             "mycode-main",
 			Content:              ui.View(app.View),
 		})
@@ -403,6 +425,7 @@ func main() {
 		})
 		app.RefreshModelCatalogs()
 		app.ResumeBackgroundRuns()
+		app.RecoverInterruptedSessions()
 		app.StartAutoUpdateCheck()
 		app.StartAutoAgentUpdateCheck()
 		app.StartQuotaPolling()

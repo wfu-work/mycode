@@ -13,7 +13,7 @@ func Card(pal Palette) ui.Element {
 		s.Width(s.Fill),
 		s.Radius(RadiusPanel),
 		s.Background(pal.Surface),
-		s.BorderWidth(1),
+		s.BorderWidth(0.5),
 		s.BorderColor(pal.Border),
 	)
 }
@@ -25,7 +25,7 @@ func Inset(pal Palette) ui.Element {
 		s.Width(s.Fill),
 		s.Radius(10),
 		s.Background(pal.SurfaceMuted),
-		s.BorderWidth(1),
+		s.BorderWidth(0.5),
 		s.BorderColor(pal.BorderSubtle),
 	)
 }
@@ -39,7 +39,7 @@ func ComposerSurface(pal Palette) ui.Element {
 		s.Gap(10),
 		s.Radius(RadiusSurface),
 		s.Background(pal.Surface),
-		s.BorderWidth(1),
+		s.BorderWidth(0.5),
 		s.BorderColor(pal.Border),
 		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: pal.ShadowSoft}),
 		s.FocusWithin(
@@ -50,17 +50,20 @@ func ComposerSurface(pal Palette) ui.Element {
 	)
 }
 
-// TooltipSurface supplies the chrome that MyGo leaves to custom tooltip builders.
+// TooltipSurface supplies the chrome that MyGo leaves to custom tooltip builders,
+// paired with a gentle fade+scale entrance so tooltips never snap abruptly.
 func TooltipSurface(pal Palette) s.Attr {
 	return s.Of(
 		s.Radius(8),
 		s.Background(pal.SurfaceMuted),
 		s.BorderWidth(1),
 		s.BorderColor(pal.Border),
+		s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: pal.ShadowSoft}),
+		TooltipTransition,
 	)
 }
 
-// Divider renders a subtle 1px horizontal hairline separator.
+// Divider renders a subtle 0.5px horizontal Retina hairline separator.
 func Divider(pal Palette) ui.Element {
-	return ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.BorderSubtle))
+	return ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.Background(pal.BorderSubtle))
 }

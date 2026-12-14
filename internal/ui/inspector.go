@@ -131,23 +131,51 @@ func (a *App) renderPluginInspectorBody(pal components.Palette, panel *sdui.Insp
 		return a.Plugins.RenderInspectorPanel(ctx, panel.PluginID, panel.ID, ctxID)
 	})
 
-	ui.ScrollView().Key("inspector-scroll-"+panel.PluginID+"-"+panel.ID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(12, 14)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-			ui.Dynamic(func() {
-				_ = a.sig.diffRev.Get()
-				_ = a.sig.locale.Get()
-				if vs.Loading.Get() && vs.Root.Get() == nil {
-					ui.Row().Style(s.Padding(20, 0), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Spinner().Style(s.FontSize(12), s.TextColor(pal.TextMuted))
-						ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
-					})
-					return
-				}
-				if root := vs.Root.Get(); root != nil {
-					opts := a.buildSDUIRenderOptions(pal, scopeKey, panel.PluginID, viewID, ctxID, vs)
-					uisdui.RenderNode(opts, root)
-				}
+	scrollPadTop, scrollPadRight, scrollPadBottom, scrollPadLeft := float32(12), float32(14), float32(12), float32(14)
+	if panel.PluginID == fileExplorerPluginID && panel.ID == fileExplorerPanelID {
+		// Reserve a clean 14 DIP right gutter so the floating slim scrollbar
+		// never overlaps the header refresh icon or row hover actions.
+		scrollPadTop, scrollPadRight, scrollPadBottom, scrollPadLeft = 10, 14, 10, 10
+	}
+	scrollSt := vs.ScrollState()
+	wrapHovered := vs.ScrollHovered()
+	scrollWrap := ui.Box().
+		Key("inspector-scroll-wrap-"+scopeKey).
+		Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).
+		OnHover(func(in bool) {
+			wrapHovered.Set(in)
+		})
+	wrapSize := scrollWrap.Size()
+	scrollWrap.Children(func() {
+		ui.ScrollView().
+			Key("inspector-scroll-"+scopeKey).
+			TrackScroll(scrollSt).
+			Scrollbars(false).
+			Style(
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+				s.Padding(scrollPadTop, scrollPadRight, scrollPadBottom, scrollPadLeft),
+			).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				ui.Dynamic(func() {
+					_ = a.sig.diffRev.Get()
+					_ = a.sig.locale.Get()
+					if vs.Loading.Get() && vs.Root.Get() == nil {
+						ui.Row().Style(s.Padding(20, 0), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Spinner().Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+							ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+						})
+						return
+					}
+					if root := vs.Root.Get(); root != nil {
+						opts := a.buildSDUIRenderOptions(pal, scopeKey, panel.PluginID, viewID, ctxID, vs)
+						uisdui.RenderNode(opts, root)
+					}
+				})
 			})
 		})
+		components.SlimVerticalScrollbar(pal, "inspector-slim-bar-"+scopeKey, scrollSt, func() float32 {
+			return wrapSize.Get().Height
+		}, wrapHovered)
 	})
 }

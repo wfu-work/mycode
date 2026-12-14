@@ -541,11 +541,11 @@ func (a *App) renderQuestionCard(
 	}
 
 	collapsed := !interactive && qCard.Collapsed
-	cardAttrs := []style.Attr{style.Padding(16), style.Gap(14)}
+	cardAttrs := []style.Attr{style.Padding(16), style.Gap(14), components.DisclosureTransition}
 	if collapsed {
-		cardAttrs = []style.Attr{style.Padding(8, 12), style.Gap(6), style.BorderColor(pal.BorderSubtle)}
+		cardAttrs = []style.Attr{style.Padding(8, 12), style.Gap(6), style.BorderColor(pal.BorderSubtle), components.DisclosureTransition}
 	} else if !interactive {
-		cardAttrs = []style.Attr{style.Padding(12, 14), style.Gap(12), style.BorderColor(pal.BorderSubtle)}
+		cardAttrs = []style.Attr{style.Padding(12, 14), style.Gap(12), style.BorderColor(pal.BorderSubtle), components.DisclosureTransition}
 	}
 	box := components.Card(pal).Key("qcard-" + pane.ID + "-" + cardID).Style(cardAttrs...)
 	if interactive && tab != nil {
@@ -556,7 +556,7 @@ func (a *App) renderQuestionCard(
 		ui.OnCleanup(func() { delete(tab.questionTargets, qCard) })
 		if tab.jumpQuestion == qCard {
 			tab.jumpQuestion = nil
-			box.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start})
+			box.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start, Animation: &components.AnimPanel})
 		}
 	}
 	box.Children(func() {

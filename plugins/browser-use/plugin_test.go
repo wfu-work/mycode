@@ -2,27 +2,51 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wfu/mycode/sdk/plugin-go/plugintest"
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
 	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 )
 
+type memKV struct {
+	data map[string][]byte
+}
+
+func (m *memKV) KVGet(_ context.Context, col, key string) ([]byte, int64, bool, error) {
+	v, ok := m.data[col+":"+key]
+	return v, 1, ok, nil
+}
+
+func (m *memKV) KVPut(_ context.Context, col, key string, value []byte, _ *int64, _ int64) (int64, error) {
+	if m.data == nil {
+		m.data = map[string][]byte{}
+	}
+	m.data[col+":"+key] = append([]byte(nil), value...)
+	return 1, nil
+}
+
 func TestBrowserUseOriginPoliciesAutoFallbackAndCDPWebSocket(t *testing.T) {
 	plugintest.ValidateManifestFile(t, "manifest.json")
 
-	// Mock headless Chromium CDP server (HTTP /json/list + RFC 6455 WS /devtools/page/1).
+	// Mock headless Chromium CDP server (HTTP /json/version + /json/list + RFC 6455 WS /devtools/page/1).
 	var cdpSrv *httptest.Server
 	cdpSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/json/version":
+			_ = json.NewEncoder(w).Encode(map[string]any{"Browser": "HeadlessChrome/132.0"})
 		case "/json/list":
 			wsURL := "ws://" + strings.TrimPrefix(cdpSrv.URL, "http://") + "/devtools/page/1"
 			_ = json.NewEncoder(w).Encode([]TabInfo{
@@ -52,6 +76,20 @@ func TestBrowserUseOriginPoliciesAutoFallbackAndCDPWebSocket(t *testing.T) {
 	defer extSrv.Close()
 
 	eng := newBrowserEngine()
+	kv := &memKV{}
+	eng.AttachKV(kv)
+	tempHome := t.TempDir()
+	eng.nativeHost = &nativeHostManager{
+		homeDirFn:    func() (string, error) { return tempHome, nil },
+		exePathFn:    func() (string, error) { return "/Applications/MyCode.app/Contents/MacOS/mycode-browser-use", nil },
+		goos:         "darwin",
+		openFolderFn: func(_ context.Context, _ string) error { return nil },
+	}
+	eng.headless = &managedHeadless{
+		detectFn: func() BrowserBinaryInfo {
+			return BrowserBinaryInfo{Found: true, Name: "Chrome", Path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
+		},
+	}
 	eng.client = cdpSrv.Client()
 	eng.applyConfig(map[string]any{
 		"mode":                  "auto",
@@ -118,8 +156,155 @@ func TestBrowserUseOriginPoliciesAutoFallbackAndCDPWebSocket(t *testing.T) {
 	if err := h.Call("browser.policy.set", map[string]any{"origin": "https://docs.example.com", "policy": "allow"}, &polResp); err != nil {
 		t.Fatalf("browser.policy.set: %v", err)
 	}
+	plugintest.RunUICompliance(t, h, sdui.ViewRequest{ViewID: "settings:browser_settings", Kind: "settings"})
 	plugintest.RunUICompliance(t, h, sdui.ViewRequest{ViewID: "page:browser", Kind: "page", Route: "browser"})
 	plugintest.RunUICompliance(t, h, sdui.ViewRequest{ViewID: "inspector:browser_panel", Kind: "inspector", PanelID: "browser_panel"})
+
+	// 5. Auto-allow sites permits standard http/https while STILL blocking denied origins & unsafe schemes.
+	eng.SetAutoAllowSites(true)
+	if _, err := eng.CheckOrigin("https://new-site.example.com/docs"); err != nil {
+		t.Fatalf("expected auto_allow_sites to allow standard https origin, got %v", err)
+	}
+	if _, err := eng.CheckOrigin("https://blocked.example.com/x"); err == nil {
+		t.Fatal("expected explicit deny to override auto_allow_sites")
+	}
+	if _, err := eng.CheckOrigin("chrome://extensions"); err == nil {
+		t.Fatal("expected chrome:// still blocked under auto_allow_sites")
+	}
+	eng.SetAutoAllowSites(false)
+
+	// 6. Embedded MV3 extension extraction + Native Messaging Host registration across macOS browsers.
+	_ = os.MkdirAll(filepath.Join(tempHome, "Library", "Application Support", "Arc", "User Data"), 0o755)
+	_ = os.MkdirAll(filepath.Join(tempHome, "Library", "Application Support", "Microsoft Edge"), 0o755)
+	eng.UpdateAdvancedConfig("", "", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	nhSt, err := eng.RegisterNativeHost(context.Background())
+	if err != nil {
+		t.Fatalf("RegisterNativeHost: %v", err)
+	}
+	if !nhSt.Registered || !nhSt.ExtensionReady || len(nhSt.Browsers) < 3 {
+		t.Fatalf("expected Chrome/Edge/Arc Native Host registered + extension extracted, got %+v", nhSt)
+	}
+	if _, err := os.Stat(filepath.Join(nhSt.ExtensionDir, "background.js")); err != nil {
+		t.Fatalf("expected extracted background.js: %v", err)
+	}
+	manifestBytes, err := os.ReadFile(nhSt.ManifestPaths[0])
+	if err != nil {
+		t.Fatalf("read written native host manifest: %v", err)
+	}
+	if !strings.Contains(string(manifestBytes), builtinExtensionID) || !strings.Contains(string(manifestBytes), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
+		t.Fatalf("expected both builtin and custom extension IDs in manifest: %s", string(manifestBytes))
+	}
+
+	// 7. Interactive SDUI event round-trips + KV persistence.
+	var evResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID: pluginID,
+		ViewID:   "settings:browser_settings",
+		ActionID: "copy_extensions_url",
+	}, &evResp); err != nil || evResp.CopyText != "chrome://extensions" {
+		t.Fatalf("copy_extensions_url failed: err=%v copy=%q", err, evResp.CopyText)
+	}
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID: pluginID,
+		ViewID:   "settings:browser_settings",
+		ActionID: "revoke_origin:https://docs.example.com",
+	}, &evResp); err != nil {
+		t.Fatalf("revoke_origin failed: %v", err)
+	}
+	if _, exists := eng.ListOriginPolicies()["https://docs.example.com"]; exists {
+		t.Fatalf("expected https://docs.example.com revoked")
+	}
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID: pluginID,
+		ViewID:   "settings:browser_settings",
+		ActionID: "run_self_test",
+	}, &evResp); err != nil {
+		t.Fatalf("run_self_test failed: %v", err)
+	}
+
+	if dumpPath := os.Getenv("MYCODE_DUMP_BU_SDUI"); dumpPath != "" {
+		resp := renderBrowserView(context.Background(), sdui.ViewRequest{ViewID: "settings:browser_settings", Kind: "settings"}, eng)
+		if raw, merr := json.MarshalIndent(resp, "", "  "); merr == nil {
+			_ = os.WriteFile(dumpPath, raw, 0o600)
+		}
+	}
+}
+
+func TestNativeHostStdioLoopbackBridgeRoundTrip(t *testing.T) {
+	// Allocate a free loopback port for the bridge HTTP server.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	extToHostR, extToHostW := io.Pipe()
+	hostToExtR, hostToExtW := io.Pipe()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- runNativeHostBridge(ctx, extToHostR, hostToExtW, addr)
+	}()
+
+	// Mock Chrome extension responding to native messaging frames.
+	go func() {
+		frame, rerr := readNativeFrame(hostToExtR)
+		if rerr != nil {
+			return
+		}
+		var req struct {
+			ID     int64  `json:"id"`
+			Action string `json:"action"`
+		}
+		_ = json.Unmarshal(frame, &req)
+		reply, _ := json.Marshal(map[string]any{
+			"id":     req.ID,
+			"ok":     true,
+			"result": map[string]any{"pong": true, "echo": req.Action},
+		})
+		_ = writeNativeFrame(extToHostW, reply)
+	}()
+
+	// Wait until /health responds.
+	hc := &http.Client{Timeout: 2 * time.Second}
+	ready := false
+	for range 30 {
+		if resp, err := hc.Get("http://" + addr + "/health"); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("native host HTTP bridge did not become ready on %s", addr)
+	}
+
+	resp, err := hc.Post("http://"+addr+"/command", "application/json", bytes.NewReader([]byte(`{"action":"ping"}`)))
+	if err != nil {
+		t.Fatalf("POST /command: %v", err)
+	}
+	defer resp.Body.Close()
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode /command response: %v", err)
+	}
+	if body["pong"] != true || body["echo"] != "ping" {
+		t.Fatalf("unexpected native host round-trip response: %+v", body)
+	}
+	_ = extToHostW.Close()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("native host bridge did not shut down cleanly")
+	}
 }
 
 func serveMockCDPWebSocket(w http.ResponseWriter, r *http.Request) {

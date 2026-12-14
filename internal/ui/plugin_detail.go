@@ -39,7 +39,10 @@ func pluginHasConfig(pl plugin.InstalledPlugin) bool {
 }
 
 func pluginHasUICustomizations(pl plugin.InstalledPlugin) bool {
-	return len(pl.Manifest.Slots) > 0 || len(pl.Manifest.Patches) > 0
+	return len(pl.Manifest.Slots) > 0 ||
+		len(pl.Manifest.Patches) > 0 ||
+		slices.Contains(pl.Manifest.Permissions, plugin.PermUIPatch) ||
+		slices.Contains(pl.Manifest.Permissions, plugin.PermUITheme)
 }
 
 func (a *App) pluginLogCount(pluginID string) int {
@@ -224,7 +227,7 @@ func (a *App) renderPluginDetailPage(pal components.Palette, st *pluginCenterSta
 	_, catKey := classifyPluginCategory(mf)
 	bundle := a.pluginBundle()
 
-	ui.Column().Key("plug-detail-page-"+mf.ID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Background)).Children(func() {
+	ui.Column().Key("plug-detail-page-"+mf.ID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Background), components.PageEnterTransition).Children(func() {
 		// 1. Draggable Breadcrumb Back Header (replaces top chat tab strip cleanly)
 		a.renderPluginDetailTopBar(pal, topH, dispName, func() {
 			components.Badge(pal.SurfaceHover, pal.TextSecondary, pluginRuntimeLabel(mf.Runtime))
@@ -249,7 +252,7 @@ func (a *App) renderPluginDetailPage(pal components.Palette, st *pluginCenterSta
 						s.Width(s.Fill),
 						s.Padding(18, 20),
 						s.Radius(14),
-						s.Background(components.SettingsGroupBg(pal)),
+						components.SettingsGroupSurface(pal),
 						s.Gap(12),
 					).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(16), s.Wrap(true)).Children(func() {
@@ -480,7 +483,7 @@ func (a *App) renderPluginDetailTopBar(pal components.Palette, topH func() s.Len
 	).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Show(func() bool { return a.sig.sidebarHidden.Get() }, func() {
-				expBtn := ui.ButtonBase().Key("plug-detail-expand-sb").Label(a.t("tab.toggleSidebarLabel")).Style(
+				expBtn := ui.ButtonBase().Group().Key("plug-detail-expand-sb").Label(a.t("tab.toggleSidebarLabel")).Style(
 					s.Width(26),
 					s.Height(26),
 					s.Radius(6),
@@ -488,18 +491,19 @@ func (a *App) renderPluginDetailTopBar(pal components.Palette, topH func() s.Len
 					s.Justify(s.Center),
 					s.Cursor(s.CursorPointer),
 					s.NoShrink(true),
-					s.Hover(s.Background(pal.SurfaceHover)),
+					s.Hover(s.Background(pal.SurfaceHover), s.Scale(1.04)),
+					components.PressScale(0.92),
 					components.HoverTransition,
 				).OnClick(func() {
 					a.SidebarHidden = false
 					a.markScreen()
 				})
 				expBtn.Children(func() {
-					ui.Icon(icons.panelLeft).Style(s.FontSize(15), s.TextColor(pal.IconMuted))
+					ui.Icon(icons.panelLeft).Style(s.FontSize(15), s.TextColor(pal.IconMuted), s.GroupHover(s.TextColor(pal.Text)), components.IconHoverAttr(icons.panelLeft))
 				})
 			})
 
-			backBtn := ui.ButtonBase().Key("plug-detail-back").Label(a.t("plugins.backToCenter")).Style(
+			backBtn := ui.ButtonBase().Group().Key("plug-detail-back").Label(a.t("plugins.backToCenter")).Style(
 				s.Height(28),
 				s.Padding(0, 8, 0, 6),
 				s.Radius(7),
@@ -514,7 +518,7 @@ func (a *App) renderPluginDetailTopBar(pal components.Palette, topH func() s.Len
 				a.closePluginDetail()
 			})
 			backBtn.Children(func() {
-				ui.Icon(icons.chevronL).Style(s.FontSize(12), s.TextColor(pal.IconMuted))
+				ui.Icon(icons.chevronL).Style(s.FontSize(12), s.TextColor(pal.IconMuted), s.GroupHover(s.TextColor(pal.Text)), components.IconHoverAttr(icons.chevronL))
 				ui.Text(a.t("plugins.backToCenter")).Style(s.FontSize(12.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
 			})
 
@@ -605,6 +609,12 @@ func (a *App) renderPluginDetailStatsStrip(pal components.Palette, installed *pl
 		rssVal := "—"
 		if installed.Metrics.RSSBytes > 0 {
 			rssVal = formatPluginBytes(installed.Metrics.RSSBytes)
+		} else if installed.Manifest.Runtime == plugin.RuntimeACPSpec ||
+			installed.Manifest.Runtime == plugin.RuntimeUIPatch ||
+			!installed.Enabled ||
+			installed.State == plugin.StateSleeping ||
+			installed.State == plugin.StateDisabled {
+			rssVal = "0 B"
 		}
 		latVal := "—"
 		if installed.Metrics.AvgLatencyMs > 0 {
@@ -636,7 +646,7 @@ func (a *App) renderPluginDetailStatsStrip(pal components.Palette, installed *pl
 				s.MinWidth(0),
 				s.Padding(12, 14),
 				s.Radius(13),
-				s.Background(components.SettingsGroupBg(pal)),
+				components.SettingsGroupSurface(pal),
 				s.Gap(4),
 			).Children(func() {
 				ui.Text(it.label).Style(s.FontSize(11.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextMuted), s.SingleLine(true))
@@ -664,7 +674,7 @@ func (a *App) renderPluginDetailOverviewTab(pal components.Palette, st *pluginCe
 				s.Height(s.Fill),
 				s.Padding(15, 16),
 				s.Radius(13),
-				s.Background(components.SettingsGroupBg(pal)),
+				components.SettingsGroupSurface(pal),
 				s.Gap(10),
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
@@ -716,7 +726,7 @@ func (a *App) renderPluginDetailOverviewTab(pal components.Palette, st *pluginCe
 				s.Height(s.Fill),
 				s.Padding(15, 16),
 				s.Radius(13),
-				s.Background(components.SettingsGroupBg(pal)),
+				components.SettingsGroupSurface(pal),
 				s.Gap(10),
 			).Children(func() {
 				ui.Text(a.t("plugins.capTitle")).Style(s.FontSize(13), s.FontWeight(components.WeightSemibold), s.TextColor(pal.Text))
@@ -794,12 +804,26 @@ func (a *App) renderPluginDetailConfigTab(pal components.Palette, st *pluginCent
 }
 
 func (a *App) renderPluginDetailUITab(pal components.Palette, pl plugin.InstalledPlugin) {
-	if len(pl.Manifest.Slots) == 0 && len(pl.Manifest.Patches) == 0 {
+	livePatches := append([]sdui.UIPatch(nil), pl.Manifest.Patches...)
+	seenPatch := make(map[string]bool, len(livePatches))
+	for _, pt := range livePatches {
+		seenPatch[pt.ID] = true
+	}
+	if bundle := a.pluginBundle(); bundle != nil {
+		for _, pt := range bundle.Patches {
+			if pt.PluginID == pl.ID && !seenPatch[pt.ID] {
+				livePatches = append(livePatches, pt)
+				seenPatch[pt.ID] = true
+			}
+		}
+	}
+
+	if len(pl.Manifest.Slots) == 0 && len(livePatches) == 0 {
 		ui.Column().Key("plug-detail-ui-empty").Style(
 			s.Width(s.Fill),
 			s.Padding(28, 20),
 			s.Radius(13),
-			s.Background(components.SettingsGroupBg(pal)),
+			components.SettingsGroupSurface(pal),
 			s.Align(s.Center),
 			s.Gap(6),
 		).Children(func() {
@@ -826,14 +850,17 @@ func (a *App) renderPluginDetailUITab(pal components.Palette, pl plugin.Installe
 				}
 			})
 		}
-		if len(pl.Manifest.Patches) > 0 {
+		if len(livePatches) > 0 {
 			components.GroupedSection(pal, "plug-det-patches-"+pl.ID, a.t("plugins.patchesSectionTitle"), "", func() {
-				for i, pt := range pl.Manifest.Patches {
+				for i, pt := range livePatches {
 					patch := pt
 					on := !slices.Contains(pl.DisabledPatchIDs, patch.ID)
 					swSig := ui.NewSignal(on)
 					title := fmt.Sprintf("%s (%s)", patch.Target, patch.Op)
 					sub := fmt.Sprintf("ID: %s · P%d", patch.ID, patch.Priority)
+					if patch.Description != "" {
+						sub = patch.Description + " · " + sub
+					}
 					components.InsetSettingRow(pal, i > 0, title, sub, func() {
 						components.Switch(pal, "plug-det-patch-sw-"+pl.ID+"-"+patch.ID, swSig, patch.ID, func(next bool) {
 							ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)

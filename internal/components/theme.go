@@ -137,92 +137,88 @@ const (
 	BaseFontSize float32 = 13
 )
 
-// NewPalette returns the Arc UI Pro neutral OKLCH palette for light or dark mode.
+// NewPalette returns the Meso Studio neutral palette (aligned with mgso's
+// exact measured Light & Dark tokens) with calm graphite dark depth, cool-pearl
+// light chrome, high-legibility typography, and Apple-grade semantic accents.
 func NewPalette(dark bool) Palette {
 	if dark {
-		bg := s.Oklch(0.19, 0, 0)
-		surface := s.Oklch(0.215, 0, 0)
-		muted := s.Oklch(0.255, 0, 0)
+		bg := s.Hex("#232325")
+		surface := s.Hex("#2A2A2C")
+		muted := s.Hex("#2E2E30")
 		fg := s.Hex("#F2F2F5")
-		succ := s.Oklch(0.79, 0.14, 162)
-		warn := s.Oklch(0.83, 0.12, 78)
-		errC := s.Oklch(0.71, 0.155, 8)
 		return Palette{
 			Dark:           true,
-			Stage:          s.Oklch(0.165, 0, 0),
+			Stage:          s.Hex("#252627"),
 			Background:     bg,
 			Surface:        surface,
 			SurfaceMuted:   muted,
-			SurfaceHover:   fg.Alpha(0.055),
-			SurfaceActive:  fg.Alpha(0.095),
-			Border:         fg.Alpha(0.09),
-			BorderSubtle:   fg.Alpha(0.045),
-			BorderStrong:   fg.Alpha(0.19),
+			SurfaceHover:   s.RGBA(255, 255, 255, 0.06),
+			SurfaceActive:  s.Hex("#3B3C3D"),
+			Border:         s.RGBA(255, 255, 255, 0.072),
+			BorderSubtle:   s.RGBA(255, 255, 255, 0.048),
+			BorderStrong:   s.RGBA(255, 255, 255, 0.18),
 			Text:           fg,
 			TextSecondary:  s.Hex("#AEAEB2"),
 			TextMuted:      s.Hex("#86868D"),
 			IconMuted:      s.Hex("#8E8E93"),
-			Link:           s.Oklch(0.76, 0.09, 250),
-			Unread:         s.Hex("#75B8FF"),
-			PrimaryBg:      s.Oklch(0.93, 0, 0),
-			PrimaryText:    bg,
-			ControlTrack:   s.Oklch(0.33, 0, 0),
-			ControlThumb:   s.Oklch(0.97, 0, 0),
-			ControlThumbOn: bg,
-			Success:        succ,
-			SuccessBg:      succ.Alpha(0.14),
-			Warning:        warn,
-			WarningBg:      warn.Alpha(0.14),
-			Danger:         errC,
-			DangerBg:       errC.Alpha(0.14),
-			DangerText:     s.Oklch(1.0, 0, 0),
+			Link:           s.Hex("#5289F7"),
+			Unread:         s.Hex("#3D8BFF"),
+			PrimaryBg:      s.Hex("#F2F2F5"),
+			PrimaryText:    s.Hex("#1D1D1F"),
+			ControlTrack:   s.Hex("#3B3B3C"),
+			ControlThumb:   s.Hex("#FFFFFF"),
+			ControlThumbOn: s.Hex("#FFFFFF"),
+			Success:        s.Hex("#6EC073"),
+			SuccessBg:      s.Hex("#2C362E"),
+			Warning:        s.Hex("#E0B557"),
+			WarningBg:      s.Hex("#383022"),
+			Danger:         s.Hex("#ED6D6E"),
+			DangerBg:       s.RGBA(237, 109, 110, 0.16),
+			DangerText:     s.Hex("#FFFFFF"),
 			ClaudeBrand:    s.Oklch(0.72, 0.14, 38),
-			GeminiBrand:    s.Oklch(0.74, 0.14, 245),
-			ShadowSoft:     s.RGBA(0, 0, 0, 0.24),
-			ShadowThumb:    s.RGBA(0, 0, 0, 0.28),
+			GeminiBrand:    s.Hex("#5289F7"),
+			ShadowSoft:     s.RGBA(0, 0, 0, 0.30),
+			ShadowThumb:    s.RGBA(0, 0, 0, 0.34),
 			UIFont:         UIFont,
 			MonoFont:       MonoFont,
 		}
 	}
 
-	bg := s.Oklch(1.0, 0, 0)
+	bg := s.Hex("#FFFFFF")
 	fg := s.Hex("#1D1D1F")
-	succ := s.Oklch(0.50, 0.12, 162)
-	warn := s.Oklch(0.55, 0.12, 68)
-	errC := s.Oklch(0.53, 0.18, 10)
 	return Palette{
 		Dark:           false,
-		Stage:          s.Oklch(0.978, 0, 0),
+		Stage:          s.Hex("#F1F1F4"),
 		Background:     bg,
 		Surface:        bg,
-		SurfaceMuted:   s.Oklch(0.962, 0, 0),
-		SurfaceHover:   fg.Alpha(0.045),
-		SurfaceActive:  fg.Alpha(0.08),
-		Border:         fg.Alpha(0.085),
-		BorderSubtle:   fg.Alpha(0.045),
-		BorderStrong:   fg.Alpha(0.17),
+		SurfaceMuted:   s.Hex("#F6F6F8"),
+		SurfaceHover:   s.RGBA(0, 0, 0, 0.045),
+		SurfaceActive:  s.Hex("#E4E4E9"),
+		Border:         s.RGBA(0, 0, 0, 0.058),
+		BorderSubtle:   s.RGBA(0, 0, 0, 0.038),
+		BorderStrong:   s.RGBA(0, 0, 0, 0.15),
 		Text:           fg,
 		TextSecondary:  s.Hex("#5E5E63"),
 		TextMuted:      s.Hex("#8E8E93"),
 		IconMuted:      s.Hex("#6E6E73"),
-		Link:           s.Oklch(0.49, 0.11, 255),
-		Unread:         s.Hex("#005FCC"),
-		PrimaryBg:      s.Oklch(0.22, 0, 0),
+		Link:           s.Hex("#007AFF"),
+		Unread:         s.Hex("#007AFF"),
+		PrimaryBg:      s.Hex("#1D1D1F"),
 		PrimaryText:    bg,
-		ControlTrack:   s.Oklch(0.895, 0, 0),
+		ControlTrack:   s.Hex("#DCDCE2"),
 		ControlThumb:   bg,
 		ControlThumbOn: bg,
-		Success:        succ,
-		SuccessBg:      succ.Alpha(0.11),
-		Warning:        warn,
-		WarningBg:      warn.Alpha(0.12),
-		Danger:         errC,
-		DangerBg:       errC.Alpha(0.11),
+		Success:        s.Hex("#248A3D"),
+		SuccessBg:      s.RGBA(40, 167, 69, 0.12),
+		Warning:        s.Hex("#B45309"),
+		WarningBg:      s.RGBA(245, 158, 11, 0.12),
+		Danger:         s.Hex("#D93838"),
+		DangerBg:       s.RGBA(239, 68, 68, 0.12),
 		DangerText:     bg,
 		ClaudeBrand:    s.Oklch(0.64, 0.14, 38),
-		GeminiBrand:    s.Oklch(0.58, 0.15, 245),
-		ShadowSoft:     s.RGBA(0, 0, 0, 0.055),
-		ShadowThumb:    s.RGBA(0, 0, 0, 0.075),
+		GeminiBrand:    s.Hex("#007AFF"),
+		ShadowSoft:     s.RGBA(0, 0, 0, 0.06),
+		ShadowThumb:    s.RGBA(0, 0, 0, 0.085),
 		UIFont:         UIFont,
 		MonoFont:       MonoFont,
 	}
@@ -306,5 +302,30 @@ func UITheme(p Palette) *ui.Theme {
 	base.Radius = RadiusControl
 	base.Font = p.EffectiveUIFont()
 	base.FontSize = BaseFontSize
+	if p.Dark {
+		base.Scrollbar = s.RGBA(255, 255, 255, 0.16)
+		base.ScrollbarWidth = 3.5
+		base.ScrollbarStyle = ui.ScrollbarStyle{
+			TrackWidth: 9,
+			ThumbWidth: 3.5,
+			Radius:     2,
+			MinLength:  18,
+			Thumb:      s.RGBA(255, 255, 255, 0.16),
+			Hover:      s.RGBA(255, 255, 255, 0.30),
+			Active:     s.RGBA(255, 255, 255, 0.46),
+		}
+	} else {
+		base.Scrollbar = s.RGBA(0, 0, 0, 0.14)
+		base.ScrollbarWidth = 3.5
+		base.ScrollbarStyle = ui.ScrollbarStyle{
+			TrackWidth: 9,
+			ThumbWidth: 3.5,
+			Radius:     2,
+			MinLength:  18,
+			Thumb:      s.RGBA(0, 0, 0, 0.14),
+			Hover:      s.RGBA(0, 0, 0, 0.28),
+			Active:     s.RGBA(0, 0, 0, 0.42),
+		}
+	}
 	return base
 }

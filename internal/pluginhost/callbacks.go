@@ -147,6 +147,20 @@ func (h *hostCallbacks) SessionInfo(ctx context.Context, pluginID, threadID stri
 	return h.mgr.cfg.SessionProvider(ctx, strings.TrimSpace(threadID))
 }
 
+func (h *hostCallbacks) ListLiveSessions(ctx context.Context, pluginID string) (*plugin.LiveSessionsSnapshot, error) {
+	pl, err := h.lookupPlugin(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPermission(pl, plugin.PermSessionRead) {
+		return nil, fmt.Errorf("%w: plugin %q lacks %s", plugin.ErrPermissionDenied, pluginID, plugin.PermSessionRead)
+	}
+	if h.mgr.cfg.LiveSessionsProvider == nil {
+		return &plugin.LiveSessionsSnapshot{}, nil
+	}
+	return h.mgr.cfg.LiveSessionsProvider(ctx)
+}
+
 func (h *hostCallbacks) RemoteBridgeEndpoint(ctx context.Context, pluginID string) (*plugin.RemoteBridgeEndpoint, error) {
 	pl, err := h.lookupPlugin(ctx, pluginID)
 	if err != nil {
@@ -159,6 +173,23 @@ func (h *hostCallbacks) RemoteBridgeEndpoint(ctx context.Context, pluginID strin
 		return nil, fmt.Errorf("%w: host remote bridge unavailable", plugin.ErrNotFound)
 	}
 	return h.mgr.cfg.RemoteBridgeProvider(ctx)
+}
+
+func (h *hostCallbacks) TaskDispatch(ctx context.Context, pluginID string, req plugin.TaskDispatchRequest) (*plugin.TaskDispatchResult, error) {
+	pl, err := h.lookupPlugin(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPermission(pl, plugin.PermCronTask) {
+		return nil, fmt.Errorf("%w: plugin %q lacks %s", plugin.ErrPermissionDenied, pluginID, plugin.PermCronTask)
+	}
+	if strings.TrimSpace(req.Prompt) == "" {
+		return nil, fmt.Errorf("%w: prompt is required", plugin.ErrInvalidInput)
+	}
+	if h.mgr.cfg.TaskDispatcher == nil {
+		return nil, fmt.Errorf("%w: host task dispatcher unavailable", plugin.ErrNotFound)
+	}
+	return h.mgr.cfg.TaskDispatcher(ctx, req)
 }
 
 // ReadWorkspaceFile reads a relative file path strictly confined within a registered

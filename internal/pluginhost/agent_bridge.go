@@ -634,6 +634,9 @@ func (p *sidecarAgentProvider) Start(ctx context.Context, cli agent.CLIStatus, r
 		"add_dirs":      req.AddDirs,
 		"binary_path":   cli.Path,
 	}
+	if req.SessionMCP != nil && req.SessionMCP.Enabled {
+		params["session_mcp"] = req.SessionMCP
+	}
 
 	go func() {
 		defer close(done)

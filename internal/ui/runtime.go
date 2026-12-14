@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"mycode/internal/agent"
-	"mycode/internal/core"
 	"mycode/internal/git"
 	"mycode/internal/i18n"
 	"mycode/internal/remote"
@@ -77,14 +76,21 @@ func (a *App) clearDemoData() {
 	a.Sync()
 }
 
-// syncRealRepoAsync refreshes local branches and discovers any existing linked
-// Git worktrees (or child Git repositories for multi-repo folders) on disk
-// without blocking the UI frame.
+// syncRealRepoAsync refreshes local branches, workspace metadata (including
+// child Git repositories for multi-repo folders), and PR status on disk
+// without blocking the UI frame or auto-importing external Git worktrees.
 func (a *App) syncRealRepoAsync(repo Repo) {
+	hasLegacyWorktrees := false
+	for _, th := range a.Threads {
+		if th != nil && th.RepoID == repo.ID && !th.IsDemo && th.isWorktree() {
+			hasLegacyWorktrees = true
+			break
+		}
+	}
 	go func() {
 		info, err := git.InspectWorkspace(context.Background(), repo.Path)
 		var wts []git.WorktreeInfo
-		if err == nil && info.IsGit {
+		if err == nil && info.IsGit && hasLegacyWorktrees {
 			wts, _ = git.ListWorktrees(context.Background(), repo.Path)
 		}
 		subRels := repoSubRepoRels(info)
@@ -99,7 +105,15 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 							!slices.Equal(a.Repos[i].SubRepos, subRels) {
 							metaChanged = true
 						}
-						a.Repos[i].Name = info.Name
+						oldSlugName := legacyRemoteRepoDisplayName(info.RemoteSlug)
+						curName := strings.TrimSpace(a.Repos[i].Name)
+						isLegacyPrefixed := curName == "" ||
+							(oldSlugName != "" && strings.EqualFold(curName, oldSlugName)) ||
+							(strings.Contains(curName, "/") && strings.EqualFold(curName[strings.LastIndex(curName, "/")+1:], info.Name))
+						if isLegacyPrefixed && a.Repos[i].Name != info.Name {
+							a.Repos[i].Name = info.Name
+							metaChanged = true
+						}
 						a.Repos[i].BaseBranch = info.BaseBranch
 						a.Repos[i].Branches = info.Branches
 						a.Repos[i].NonGit = !info.IsGit
@@ -109,6 +123,16 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 						break
 					}
 				}
+				if info.IsGit && info.BaseBranch != "" {
+					for _, th := range a.Threads {
+						if th != nil && th.RepoID == repo.ID && !th.IsDemo && th.isMainRepo() && th.Branch != info.BaseBranch {
+							th.Branch = info.BaseBranch
+							th.BaseBranch = info.BaseBranch
+							bumpSig(th.sessionRev)
+							metaChanged = true
+						}
+					}
+				}
 			}
 			if metaChanged {
 				a.syncEngineRepos()
@@ -116,11 +140,10 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 				a.markSidebar()
 				a.savePreferences()
 			}
-			added := false
 			healed := false
 			for _, wt := range wts {
-				// Auto-heal any saved thread whose stored WorktreePath is missing or relative
-				// (e.g. from an earlier worktree path bug) when git reports the real directory.
+				// Auto-heal any legacy saved worktree thread whose stored WorktreePath is missing
+				// when git reports the real directory on disk.
 				for _, th := range a.Threads {
 					if th.RepoID == repo.ID && th.Branch == wt.Branch && !th.IsDemo && th.isWorktree() {
 						cur := expandHome(th.WorktreePath)
@@ -130,29 +153,8 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 						}
 					}
 				}
-				if a.hasWorktreePath(wt.Path) {
-					continue
-				}
-				models := a.enabledModels()
-				defModel := models[0]
-				th := &Thread{
-					ID:           a.nextID("th"),
-					RepoID:       repo.ID,
-					Title:        wt.Branch,
-					Branch:       wt.Branch,
-					BaseBranch:   repo.BaseBranch,
-					WorktreePath: wt.Path,
-					Provider:     defModel.Provider,
-					ModelLabel:   defModel.Label,
-					Mode:         a.defaultModeFor(defModel.Provider),
-					Status:       StatusReady,
-					IsDemo:       false,
-				}
-				a.Threads = append(a.Threads, th)
-				a.refreshThreadDiffsAsync(th, nil, false)
-				added = true
 			}
-			if added || healed {
+			if healed {
 				a.savePreferences()
 			}
 			if err == nil {
@@ -208,8 +210,20 @@ func (a *App) RefreshModelCatalogs() {
 }
 
 func (a *App) refreshWorkspaceModelsAsync(p Provider, workDir string) {
-	if a.providerRegistry().UsesWorkspaceModels(agent.Provider(p)) {
+	provider := agent.Provider(p)
+	if a.providerRegistry().UsesWorkspaceModels(provider) {
 		a.refreshModelsAsync(p, workDir)
+		return
+	}
+	// Retry provider-wide probes (e.g. `agy models`) when the picker opens and
+	// no live catalog has loaded yet (such as after a startup network timeout).
+	if a.Win == nil {
+		return
+	}
+	status := a.CLIStatus[provider]
+	catalog := a.modelCatalogs[modelCatalogKey{p, ""}]
+	if catalog == nil || catalog.status != status || len(catalog.models) == 0 {
+		a.refreshModelsAsync(p, "")
 	}
 }
 
@@ -429,6 +443,51 @@ func (a *App) openCreateProjectModal() {
 	a.markOverlays()
 }
 
+// openEditProjectModal opens the project dialog prefilled with an existing
+// repository's name and source folder so the user can rename it or change its
+// workspace path.
+func (a *App) openEditProjectModal(repo Repo) {
+	a.closeTabContextMenu()
+	a.closeModelPicker()
+	a.closeRepoMenu()
+	a.SimplePicker.Open = false
+	if a.sig.projectSortOpen != nil {
+		a.sig.projectSortOpen.Set(false)
+	}
+	subInfos := make([]git.RepoInfo, len(repo.SubRepos))
+	for i, rel := range repo.SubRepos {
+		subInfos[i] = git.RepoInfo{
+			Root:  filepath.Join(repo.Path, rel),
+			Name:  filepath.Base(rel),
+			IsGit: true,
+		}
+	}
+	info := git.RepoInfo{
+		Root:       repo.Path,
+		Name:       filepath.Base(repo.Path),
+		IsGit:      !repo.NonGit,
+		BaseBranch: repo.BaseBranch,
+		Branches:   slices.Clone(repo.Branches),
+		SubRepos:   subInfos,
+		RemoteHost: repo.RemoteHost,
+		RemoteSlug: repo.RemoteSlug,
+	}
+	a.CreateProject = CreateProjectModalState{
+		Open:       true,
+		EditRepoID: repo.ID,
+		Name:       repo.Name,
+		Folder:     repo.Path,
+		Info:       &info,
+	}
+	if a.sig.createProjectName != nil {
+		a.sig.createProjectName.Set(repo.Name)
+	}
+	if a.sig.createProjectOpen != nil {
+		a.sig.createProjectOpen.Set(true)
+	}
+	a.markOverlays()
+}
+
 func (a *App) closeCreateProjectModal() {
 	a.CreateProject = CreateProjectModalState{}
 	if a.sig.createProjectName != nil {
@@ -461,6 +520,40 @@ func (a *App) applyCreateProjectFolder(info git.RepoInfo, err error) {
 		}
 	}
 	a.markOverlays()
+}
+
+func (a *App) pickFolderForSDUI(title string, onPicked func(path string)) {
+	if onPicked == nil {
+		return
+	}
+	if a.pickFolderFunc != nil {
+		dir, err := a.pickFolderFunc()
+		if err == nil && strings.TrimSpace(dir) != "" {
+			onPicked(dir)
+		}
+		return
+	}
+	if a.Win == nil {
+		return
+	}
+	dialogTitle := strings.TrimSpace(title)
+	if dialogTitle == "" {
+		dialogTitle = a.t("sidebar.addRepoTitle")
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:    a.Win,
+			Title:     dialogTitle,
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+			return
+		}
+		chosen := paths[0]
+		a.runOnUI(func() {
+			onPicked(chosen)
+		})
+	}()
 }
 
 func (a *App) pickCreateProjectFolder() {
@@ -506,6 +599,10 @@ func (a *App) confirmCreateProject() {
 	if !a.CreateProject.Open || strings.TrimSpace(a.CreateProject.Folder) == "" {
 		return
 	}
+	if a.CreateProject.EditRepoID != "" {
+		a.confirmEditProject()
+		return
+	}
 	var info git.RepoInfo
 	if a.CreateProject.Info != nil {
 		info = *a.CreateProject.Info
@@ -527,6 +624,88 @@ func (a *App) confirmCreateProject() {
 	}
 	a.closeCreateProjectModal()
 	a.handlePickedDirectory(info)
+	a.Sync()
+}
+
+func (a *App) confirmEditProject() {
+	repo := a.repoByID(a.CreateProject.EditRepoID)
+	if repo == nil {
+		a.closeCreateProjectModal()
+		return
+	}
+	folder := strings.TrimSpace(a.CreateProject.Folder)
+	if folder == "" {
+		return
+	}
+	name := a.CreateProject.Name
+	if a.sig.createProjectName != nil {
+		name = a.sig.createProjectName.Peek()
+	}
+	trimmedName := strings.TrimSpace(name)
+
+	pathChanged := filepath.Clean(folder) != filepath.Clean(repo.Path)
+	if !pathChanged {
+		if trimmedName == "" {
+			trimmedName = filepath.Base(repo.Path)
+			if trimmedName == "" || trimmedName == "." || trimmedName == string(filepath.Separator) {
+				trimmedName = repo.Name
+			}
+		}
+		repo.Name = trimmedName
+		a.syncEngineRepos()
+		if !repo.IsDemo {
+			a.savePreferences()
+		}
+		a.closeCreateProjectModal()
+		a.markSidebar()
+		a.markTabs()
+		a.markChat()
+		a.Sync()
+		return
+	}
+
+	var info git.RepoInfo
+	if a.CreateProject.Info != nil && filepath.Clean(a.CreateProject.Info.Root) == filepath.Clean(folder) {
+		info = *a.CreateProject.Info
+	} else {
+		inspected, err := git.InspectWorkspace(context.Background(), folder)
+		if err != nil {
+			a.CreateProject.ErrorMsg = addLocalRepoErrorToast(a.currentLocaleTag(), err)
+			a.markOverlays()
+			return
+		}
+		info = inspected
+	}
+	for _, existing := range a.Repos {
+		if existing.ID != repo.ID && filepath.Clean(existing.Path) == filepath.Clean(info.Root) {
+			a.CreateProject.ErrorMsg = a.t("editProject.duplicateFolder")
+			a.markOverlays()
+			return
+		}
+	}
+	if trimmedName != "" {
+		repo.Name = trimmedName
+	} else {
+		repo.Name = info.Name
+	}
+	repo.Path = info.Root
+	repo.BaseBranch = info.BaseBranch
+	repo.Branches = info.Branches
+	repo.NonGit = !info.IsGit
+	repo.SubRepos = repoSubRepoRels(info)
+	repo.RemoteHost = info.RemoteHost
+	repo.RemoteSlug = info.RemoteSlug
+	repo.IsDemo = false
+	a.syncEngineRepos()
+	a.savePreferences()
+	updated := *repo
+	a.closeCreateProjectModal()
+	if a.Win != nil && !updated.NonGit {
+		a.syncRealRepoAsync(updated)
+	}
+	a.markSidebar()
+	a.markTabs()
+	a.markChat()
 	a.Sync()
 }
 
@@ -584,16 +763,11 @@ func (a *App) handlePickedDirectory(info git.RepoInfo) {
 	if a.Win != nil && !repo.NonGit {
 		a.syncRealRepoAsync(repo)
 	}
-	tab := a.openBlankTab(a.focusedPane())
+	tab := a.openOrReuseBlankTab(a.focusedPane())
 	tab.NewRepoIdx = a.repoIndexByID(repo.ID)
-	if repo.NonGit {
-		tab.NewSessionMode = NewSessionMainRepo
-		tab.NewBranchIdx = 0
-		tab.clearWorktreeTarget()
-	} else {
-		tab.NewSessionMode = NewSessionWorktree
-		tab.NewBranchIdx = a.preferredBranchIndex(repo)
-	}
+	tab.NewSessionMode = NewSessionMainRepo
+	tab.NewBranchIdx = 0
+	tab.clearWorktreeTarget()
 }
 
 func (a *App) openFolderImportModal(info git.RepoInfo) {
@@ -690,10 +864,10 @@ func (a *App) confirmFolderImportSubRepos() {
 		}
 	}
 	a.savePreferences()
-	tab := a.openBlankTab(a.focusedPane())
+	tab := a.openOrReuseBlankTab(a.focusedPane())
 	tab.NewRepoIdx = a.repoIndexByID(first.ID)
-	tab.NewSessionMode = NewSessionWorktree
-	tab.NewBranchIdx = a.preferredBranchIndex(first)
+	tab.NewSessionMode = NewSessionMainRepo
+	tab.NewBranchIdx = 0
 	tab.clearWorktreeTarget()
 	a.pendingToast = i18n.Tf(a.currentLocaleTag(), "toast.importedRepos", map[string]any{"count": len(chosen)})
 	a.Sync()
@@ -720,6 +894,45 @@ func (a *App) AddLocalRepo(dir string) (*Repo, error) {
 	repo := a.registerRealRepo(info)
 	a.savePreferences()
 	return &repo, nil
+}
+
+func legacyRemoteRepoDisplayName(remoteSlug string) string {
+	slug := strings.Trim(strings.TrimSpace(remoteSlug), "/")
+	if slug == "" {
+		return ""
+	}
+	parts := strings.Split(slug, "/")
+	if len(parts) >= 2 {
+		return parts[len(parts)-2] + "/" + parts[len(parts)-1]
+	}
+	return slug
+}
+
+func normalizeSavedRepoName(name, path, remoteSlug string) string {
+	trimmed := strings.TrimSpace(name)
+	base := ""
+	if p := strings.TrimSpace(path); p != "" {
+		b := filepath.Base(filepath.Clean(p))
+		if b != "" && b != "." && b != string(filepath.Separator) {
+			base = b
+		}
+	}
+	if trimmed == "" {
+		return base
+	}
+	if oldSlug := legacyRemoteRepoDisplayName(remoteSlug); oldSlug != "" &&
+		(strings.EqualFold(trimmed, oldSlug) || strings.EqualFold(trimmed, strings.Trim(strings.TrimSpace(remoteSlug), "/"))) {
+		if base != "" {
+			return base
+		}
+		parts := strings.Split(oldSlug, "/")
+		return parts[len(parts)-1]
+	}
+	if strings.Contains(trimmed, "/") && base != "" &&
+		strings.EqualFold(trimmed[strings.LastIndex(trimmed, "/")+1:], base) {
+		return base
+	}
+	return trimmed
 }
 
 func (a *App) registerRealRepo(info git.RepoInfo) Repo {
@@ -817,59 +1030,4 @@ func (a *App) permissionModeOption(prov Provider, mode agent.PermissionMode) age
 func (a *App) permissionModeLabel(prov Provider, mode agent.PermissionMode) string {
 	opt := a.permissionModeOption(prov, mode)
 	return a.permissionLabel(opt)
-}
-
-// createStandaloneWorktreeAsync creates an isolated Git worktree on disk from
-// the sidebar repo "+" button without waiting for an initial chat prompt.
-// When openInTUI is true (or the user switches the tab to TUI while git runs),
-// the interactive agent terminal is launched only after finalWt exists on disk.
-func (a *App) createStandaloneWorktreeAsync(repo Repo, th *Thread, openInTUI bool) {
-	wtPath := th.WorktreePath
-	branch := th.Branch
-	baseBranch := th.BaseBranch
-	runSetup := a.RunSetupScript
-	eng := a.ensureEngine()
-	go func() {
-		finalBranch, finalWt, logs, err := eng.CreateWorktree(context.Background(), core.CreateWorktreeRequest{
-			RepoID:         repo.ID,
-			RepoName:       repo.Name,
-			RepoPath:       repo.Path,
-			ThreadID:       th.ID,
-			WorktreePath:   wtPath,
-			Branch:         branch,
-			BaseBranch:     baseBranch,
-			Provider:       string(th.Provider),
-			RunSetupScript: &runSetup,
-		})
-		a.runOnUI(func() {
-			th.WorktreeCreating = false
-			th.TerminalLogs = append(th.TerminalLogs, logs...)
-			if err != nil {
-				th.AgentTermErr = err.Error()
-				th.TerminalLogs = append(th.TerminalLogs, "✕ "+err.Error())
-				a.pendingToast = i18n.Tf(a.currentLocaleTag(), "toast.gitError", map[string]any{"err": err.Error()})
-				return
-			}
-			th.Branch = finalBranch
-			th.WorktreePath = finalWt
-			th.Title = th.shortBranch()
-			a.savePreferences()
-			a.refreshThreadDiffsAsync(th, nil, false)
-
-			wantsTUI := openInTUI
-			if !wantsTUI {
-				for _, p := range a.Panes {
-					for _, tab := range p.Tabs {
-						if tab.ThreadID == th.ID && tab.ViewMode == 1 {
-							wantsTUI = true
-							break
-						}
-					}
-				}
-			}
-			if wantsTUI && a.threadByID(th.ID) == th {
-				a.ensureAgentTUI(th, true)
-			}
-		})
-	}()
 }

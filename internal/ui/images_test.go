@@ -1209,3 +1209,41 @@ func TestStreamedMixedParagraphListImageTransitionsFromPendingToRendered(t *test
 		t.Fatalf("streamed mixed-paragraph image pixel = %+v, want %+v", px, teal)
 	}
 }
+
+func TestLocalStatCacheTTLExpiryAndClear(t *testing.T) {
+	clearLocalStatCache()
+	t.Cleanup(clearLocalStatCache)
+
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "sample.go")
+	base := time.Now()
+
+	// Missing file caches negative entry until localStatNegCacheTTL expires.
+	miss := cachedLocalStatAt(path, base)
+	if miss.exists {
+		t.Fatalf("expected missing file before creation")
+	}
+	if err := os.WriteFile(path, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Still cached within negative TTL.
+	if st := cachedLocalStatAt(path, base.Add(localStatNegCacheTTL/2)); st.exists {
+		t.Fatalf("expected negative cache hit within TTL")
+	}
+	// After negative TTL expires, re-stats and sees the newly created file.
+	hit := cachedLocalStatAt(path, base.Add(localStatNegCacheTTL+time.Millisecond))
+	if !hit.exists || hit.isDir || !hit.isRegular || hit.size == 0 {
+		t.Fatalf("expected fresh positive stat after negative TTL expiry, got %+v", hit)
+	}
+	// Remove file: positive entry stays cached within localStatCacheTTL, then clears on clearLocalStatCache.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if st := cachedLocalStatAt(path, base.Add(localStatNegCacheTTL+time.Second)); !st.exists {
+		t.Fatalf("expected positive cache hit within TTL")
+	}
+	clearLocalStatCache()
+	if st := cachedLocalStatAt(path, base.Add(localStatNegCacheTTL+time.Second)); st.exists {
+		t.Fatalf("expected cache miss after clearLocalStatCache")
+	}
+}

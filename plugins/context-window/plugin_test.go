@@ -111,8 +111,8 @@ func TestComplianceAndTopBarPopoverFlow(t *testing.T) {
 		t.Fatalf("render topbar slot failed: %v", err)
 	}
 	rawSlot, _ := json.Marshal(slotResp.Root)
-	if !strings.Contains(string(rawSlot), "30%") || !strings.Contains(string(rawSlot), "47.9 t/s") {
-		t.Fatalf("expected topbar capsule with 30%% and 47.9 t/s, got: %s", string(rawSlot))
+	if !strings.Contains(string(rawSlot), "30%") || !strings.Contains(string(rawSlot), "toggle_popover") {
+		t.Fatalf("expected topbar context capsule with 30%%, got: %s", string(rawSlot))
 	}
 
 	// 2. Clicking top-bar capsule returns OpenPopover targeting popover:context.
@@ -128,8 +128,12 @@ func TestComplianceAndTopBarPopoverFlow(t *testing.T) {
 	if evResp.OpenPopover == nil || evResp.OpenPopover.ViewID != popoverViewID {
 		t.Fatalf("expected OpenPopover=%q, got %+v", popoverViewID, evResp.OpenPopover)
 	}
+	if evResp.OpenPopover.Width != 336 {
+		t.Fatalf("expected compact popover width 336, got %d", evResp.OpenPopover.Width)
+	}
 
-	// 3. Rendering popover shows Context Window tab with stacked_bar + subagent pills.
+	// 3. Rendering popover shows ONLY Context Window data (stacked_bar + subagent pills),
+	// without redundant "调用明细" or "总汇总" tabs.
 	var popResp sdui.UIResponse
 	if err := h.Call("ui.render_view", sdui.ViewRequest{
 		ViewID:    popoverViewID,
@@ -140,46 +144,50 @@ func TestComplianceAndTopBarPopoverFlow(t *testing.T) {
 		t.Fatalf("render popover failed: %v", err)
 	}
 	rawPop, _ := json.Marshal(popResp.Root)
-	for _, want := range []string{"stacked_bar", "上下文窗口", "模型回复", "工具结果", "子1 94.3%"} {
+	for _, want := range []string{"stacked_bar", "上下文窗口", "模型回复", "工具结果", "子1 94.3%", "cw-refresh-btn"} {
 		if !strings.Contains(string(rawPop), want) {
 			t.Fatalf("expected popover context view to contain %q, got: %s", want, string(rawPop))
 		}
 	}
-
-	// 4. Switching to tab 1 ("调用明细") renders per-step table with #1, TPS, TTFT, cache %, cost.
-	var stepEvResp sdui.UIResponse
-	if err := h.Call("ui.handle_event", sdui.UIEvent{
-		PluginID:   pluginID,
-		ViewID:     popoverViewID,
-		ActionID:   "switch_tab",
-		ContextID:  "th-1",
-		FormValues: map[string]any{"cw-tab": 1},
-	}, &stepEvResp); err != nil {
-		t.Fatalf("switch_tab event failed: %v", err)
-	}
-	if err := sdui.ValidateTree(stepEvResp.Root); err != nil {
-		t.Fatalf("invalid step table tree: %v", err)
-	}
-	rawSteps, _ := json.Marshal(stepEvResp.Root)
-	for _, want := range []string{"cw-steps-table", "47.9 tok/s", "6.1s", "97.1%", "$0.041"} {
-		if !strings.Contains(string(rawSteps), want) {
-			t.Fatalf("expected step table to contain %q, got: %s", want, string(rawSteps))
+	for _, forbidden := range []string{"cw-tab-seg", "调用明细", "总汇总", "cw-steps-table", "cw-top-strip", "cw-provider-badge"} {
+		if strings.Contains(string(rawPop), forbidden) {
+			t.Fatalf("expected popover context view NOT to contain %q, got: %s", forbidden, string(rawPop))
 		}
 	}
 
-	// 5. Switching to tab 2 ("总汇总") renders summary KPIs.
-	var sumEvResp sdui.UIResponse
+	// 4. Selecting subagent pill switches context breakdown to subagent 1.
+	var subEvResp sdui.UIResponse
 	if err := h.Call("ui.handle_event", sdui.UIEvent{
-		PluginID:   pluginID,
-		ViewID:     popoverViewID,
-		ActionID:   "switch_tab",
-		ContextID:  "th-1",
-		FormValues: map[string]any{"cw-tab": 2},
-	}, &sumEvResp); err != nil {
-		t.Fatalf("switch_tab summary failed: %v", err)
+		PluginID:  pluginID,
+		ViewID:    popoverViewID,
+		ActionID:  "select_agent:sub-1",
+		ContextID: "th-1",
+	}, &subEvResp); err != nil {
+		t.Fatalf("select_agent event failed: %v", err)
 	}
-	if err := sdui.ValidateTree(sumEvResp.Root); err != nil {
-		t.Fatalf("invalid summary tree: %v", err)
+	if err := sdui.ValidateTree(subEvResp.Root); err != nil {
+		t.Fatalf("invalid subagent tree: %v", err)
+	}
+	rawSub, _ := json.Marshal(subEvResp.Root)
+	if !strings.Contains(string(rawSub), "94.3%") {
+		t.Fatalf("expected subagent 1 context view to show 94.3%%, got: %s", string(rawSub))
+	}
+
+	// 5. Refreshing popover returns updated context window tree and success toast.
+	var refEvResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID:  pluginID,
+		ViewID:    popoverViewID,
+		ActionID:  "refresh",
+		ContextID: "th-1",
+	}, &refEvResp); err != nil {
+		t.Fatalf("refresh event failed: %v", err)
+	}
+	if err := sdui.ValidateTree(refEvResp.Root); err != nil {
+		t.Fatalf("invalid refresh tree: %v", err)
+	}
+	if refEvResp.Toast == nil || !strings.Contains(refEvResp.Toast.Text, "上下文窗口") {
+		t.Fatalf("expected context window refresh toast, got: %+v", refEvResp.Toast)
 	}
 }
 

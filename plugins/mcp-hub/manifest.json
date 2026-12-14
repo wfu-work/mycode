@@ -1,10 +1,10 @@
 {
   "id": "mycode-mcp-hub",
   "name": {
-    "en": "MCP Hub & Docs Context",
-    "zh-Hans": "MCP 服务中心与文档引用"
+    "en": "MCP Hub",
+    "zh-Hans": "MCP 中心"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": {
     "en": "Discovers local MCP servers across Claude, Cursor, and MyCode configs, provides a native MCP Hub PluginTab, @doc context mentions, and the /mcp composer command.",
     "zh-Hans": "自动发现 Claude、Cursor 与 MyCode 配置中的本地 MCP 服务，提供原生 MCP Hub 标签页、@doc 文档上下文引用与 /mcp 斜杠命令。"

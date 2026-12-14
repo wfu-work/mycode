@@ -11,7 +11,7 @@ import (
 func Modal(pal Palette, open *ui.Signal[bool], width float32, title string, body func()) {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(
-			s.Background(s.RGBA(0, 0, 0, 0.28)),
+			s.Background(s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(0, 0, 0, 0.42))),
 			s.Align(s.Center),
 			s.Justify(s.Center),
 			ModalBackdropTransition,

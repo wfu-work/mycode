@@ -14,6 +14,7 @@ import (
 type taskOverviewState struct {
 	Open             bool
 	PluginsExpanded  bool
+	ShowAllSkills    bool
 	SubagentsOpen    bool
 	ShowAllSubagents bool
 	ShowAllTasks     bool
@@ -28,6 +29,8 @@ func (a *App) ToggleTaskOverview() {
 	a.TaskOverview.Open = !a.TaskOverview.Open
 	if a.TaskOverview.Open {
 		a.ClosePluginPopover()
+		a.closeQuotaPopover()
+		a.closeTopBarMenu()
 		a.closeTabContextMenu()
 		a.closeRightPanelMenus()
 		a.closeRepoMenu()
@@ -200,7 +203,7 @@ func (a *App) collectOverviewBackgroundTasks(th *Thread) (running []overviewTask
 		}
 	}
 
-	// 2. Open native terminal tabs in the right panel host.
+	// 2. Open native terminal tabs in the right panel host and bottom dock.
 	for _, tab := range a.RightPanel.Tabs {
 		if tab == nil || tab.Kind != RightPanelTerminal {
 			continue
@@ -217,6 +220,22 @@ func (a *App) collectOverviewBackgroundTasks(th *Thread) (running []overviewTask
 				a.activateRightPanelTab(tabID)
 				a.CloseTaskOverview()
 				a.markRightPanel()
+			},
+		})
+	}
+	for _, tab := range a.BottomTerminal.Tabs {
+		if tab == nil {
+			continue
+		}
+		tabID := tab.ID
+		title := a.rightPanelTabTitle(tab)
+		running = append(running, overviewTaskItem{
+			key:     "ov-bterm-" + tabID,
+			title:   title,
+			running: true,
+			onClick: func() {
+				a.ActivateBottomTerminalTab(tabID)
+				a.CloseTaskOverview()
 			},
 		})
 	}
@@ -512,7 +531,7 @@ func (a *App) overviewHasActiveWork() bool {
 // toggles the floating Task Overview popover.
 func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
 	active := a.sig.taskOverviewOpen.Get()
-	btn := ui.ButtonBase().
+	btn := ui.ButtonBase().Group().
 		Key(key).
 		Label(a.t("overview.title")).
 		Tooltip(a.t("overview.toggleTooltip")).
@@ -530,7 +549,7 @@ func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
 				}
 				return s.Transparent
 			}),
-			s.Hover(s.Background(pal.SurfaceHover)),
+			s.Hover(s.Background(pal.SurfaceHover), s.Scale(1.04)),
 			components.PressScale(0.92),
 			components.HoverTransition,
 		).OnClick(func() {
@@ -541,13 +560,13 @@ func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
 		if active {
 			icCol = pal.Text
 		}
-		ui.Icon(icons.overview).Style(s.FontSize(15.5), s.TextColor(icCol))
+		ui.Icon(icons.overview).Style(s.FontSize(15.5), s.TextColor(icCol), s.GroupHover(s.TextColor(pal.Text)), components.IconHoverAttr(icons.overview))
 		ui.Show(func() bool {
 			_ = a.sig.chatRev.Get()
 			_ = a.sig.tabsRev.Get()
 			return a.overviewHasActiveWork()
 		}, func() {
-			ui.Box().Key(key + "-dot").PassThrough(true).Style(
+			ui.Box().Key(key+"-dot").PassThrough(true).Style(
 				s.Position(s.Absolute),
 				s.Top(5),
 				s.Right(5),
@@ -555,6 +574,8 @@ func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
 				s.Height(6),
 				s.Radius(components.RadiusPill),
 				s.Background(pal.Success),
+				s.Opacity(components.LivePulseOpacity()),
+				components.ChipTransition,
 			)
 		})
 	})
@@ -655,7 +676,7 @@ func (a *App) renderTaskOverviewPopover(pal components.Palette) {
 						if th != nil {
 							diffCount = len(th.Files)
 						}
-						termCount := 0
+						termCount := len(a.BottomTerminal.Tabs)
 						for _, rt := range a.RightPanel.Tabs {
 							if rt != nil && rt.Kind == RightPanelTerminal {
 								termCount++
@@ -679,17 +700,18 @@ func (a *App) renderTaskOverviewPopover(pal components.Palette) {
 							a.CloseTaskOverview()
 							a.markRightPanel()
 						})
+						sessionExts := a.collectOverviewSessionExtensions(th)
 						plugTrail := icons.chevronR
 						if a.TaskOverview.PluginsExpanded {
 							plugTrail = icons.chevronD
 						}
-						renderOverviewActionRow(pal, "ov-act-plugins", icons.plugin, a.t("overview.plugins"), 0, plugTrail, func() {
+						renderOverviewActionRow(pal, "ov-act-plugins", icons.sparkles, a.t("overview.plugins"), sessionExts.TotalCount(), plugTrail, func() {
 							a.TaskOverview.PluginsExpanded = !a.TaskOverview.PluginsExpanded
 							a.markOverlays()
 						})
 
 						if a.TaskOverview.PluginsExpanded {
-							a.renderOverviewPluginsSubmenu(pal)
+							a.renderOverviewPluginsSubmenu(pal, sessionExts)
 						}
 
 						// Hairline separator between quick actions and live session telemetry
@@ -760,95 +782,205 @@ func renderOverviewActionRow(pal components.Palette, key string, icon *ui.SVG, l
 	})
 }
 
-func (a *App) renderOverviewPluginsSubmenu(pal components.Palette) {
-	panels := a.inspectorPanels()
-	var pages []struct {
-		pluginID string
-		route    string
-		title    string
-	}
-	if b := a.pluginBundle(); b != nil && (a.Plugins == nil || !a.Plugins.SafeMode()) {
-		for _, pg := range b.Pages {
-			pages = append(pages, struct {
-				pluginID string
-				route    string
-				title    string
-			}{pg.PluginID, pg.Route, pg.Title.Resolve(a.lang(), pg.Route)})
-		}
-	}
-
+func (a *App) renderOverviewPluginsSubmenu(pal components.Palette, exts overviewSessionExtensions) {
 	ui.Column().Key("ov-plugins-sub").Style(
 		s.Width(s.Fill),
-		s.Padding(2, 4, 4, 22),
-		s.Gap(1),
+		s.Padding(2, 4, 6, 20),
+		s.Gap(6),
 	).Children(func() {
-		for _, panel := range panels {
-			p := panel
-			title := p.Title.Resolve(a.lang(), p.ID)
-			btn := ui.ButtonBase().Key("ov-plug-insp-"+p.PluginID+"-"+p.ID).Label(title).Style(
-				s.Width(s.Fill),
-				s.Height(26),
-				s.Padding(0, 8),
-				s.Radius(6),
-				s.Gap(7),
-				s.Align(s.Center),
-				s.Justify(s.Start),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(pal.SurfaceHover)),
-				components.HoverTransition,
-			).OnClick(func() {
-				a.OpenPluginInspector(p.PluginID, p.ID)
-				a.CloseTaskOverview()
-				a.Sync()
-			})
-			btn.Children(func() {
-				ui.Icon(icons.sparkles).Style(s.FontSize(12), s.TextColor(pal.IconMuted), s.NoShrink(true))
-				ui.Text(title).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.SingleLine(true), s.MinWidth(0))
+		if exts.TotalCount() == 0 {
+			ui.Text(a.t("overview.noAIExtensions")).Style(
+				s.Padding(4, 6),
+				s.FontSize(11.5),
+				s.TextColor(pal.TextMuted),
+			)
+			return
+		}
+
+		renderGroupHeader := func(title string, count int) {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(2, 6, 1, 6), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(title).Style(
+					s.FontSize(10.5),
+					s.FontWeight(components.WeightMedium),
+					s.TextColor(pal.TextMuted),
+					s.SingleLine(true),
+				)
+				if count > 0 {
+					ui.Text(fmt.Sprintf("%d", count)).Style(
+						s.FontSize(10),
+						s.FontFeatures(components.TabularNums),
+						s.TextColor(pal.TextMuted),
+						s.Opacity(0.8),
+						s.SingleLine(true),
+					)
+				}
 			})
 		}
-		for _, pg := range pages {
-			page := pg
-			btn := ui.ButtonBase().Key("ov-plug-page-"+page.pluginID+"-"+page.route).Label(page.title).Style(
+
+		renderExtRow := func(item overviewAIExtension, icon *ui.SVG, iconColor s.Color, trailing string, clickable bool, onClick func()) {
+			rowStyle := []s.Attr{
 				s.Width(s.Fill),
-				s.Height(26),
-				s.Padding(0, 8),
+				s.Height(25),
+				s.Padding(0, 6),
 				s.Radius(6),
-				s.Gap(7),
+				s.Gap(6),
 				s.Align(s.Center),
-				s.Justify(s.Start),
-				s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(pal.SurfaceHover)),
-				components.HoverTransition,
-			).OnClick(func() {
-				a.OpenPluginTab(page.pluginID, page.route)
-				a.CloseTaskOverview()
-				a.Sync()
-			})
-			btn.Children(func() {
-				ui.Icon(icons.external).Style(s.FontSize(12), s.TextColor(pal.IconMuted), s.NoShrink(true))
-				ui.Text(page.title).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.SingleLine(true), s.MinWidth(0))
+				s.Justify(s.SpaceBetween),
+			}
+			renderBody := func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
+					if item.Running {
+						ui.Spinner().Style(s.FontSize(10.5), s.TextColor(pal.TextMuted), s.NoShrink(true))
+					} else if item.CallCount > 0 {
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(components.RadiusPill), s.Background(pal.Success), s.NoShrink(true))
+					} else if icon != nil {
+						ui.Icon(icon).Style(s.FontSize(11.5), s.TextColor(iconColor), s.NoShrink(true))
+					}
+					ui.Text(item.Name).Style(
+						s.FontSize(12),
+						s.TextColor(pal.TextSecondary),
+						s.SingleLine(true),
+						s.MinWidth(0),
+					)
+				})
+				if trailing != "" {
+					ui.Text(trailing).Style(
+						s.Font(pal.EffectiveMonoFont()),
+						s.FontSize(10.5),
+						s.FontFeatures(components.TabularNums),
+						s.TextColor(pal.TextMuted),
+						s.Opacity(0.85),
+						s.SingleLine(true),
+						s.NoShrink(true),
+					)
+				}
+			}
+			if clickable && onClick != nil {
+				rowStyle = append(rowStyle, s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.SurfaceHover)), components.HoverTransition)
+				btn := ui.ButtonBase().Key("ov-ext-" + item.Key).Label(item.Name).Style(rowStyle...).OnClick(onClick)
+				if item.Detail != "" {
+					btn.Tooltip(item.Detail)
+				}
+				btn.Children(renderBody)
+				return
+			}
+			row := ui.Row().Key("ov-ext-" + item.Key).Style(rowStyle...)
+			if item.Detail != "" {
+				row.Tooltip(item.Detail)
+			}
+			row.Children(renderBody)
+		}
+
+		// 1. Invoked in this session (MCP tools, read skills, triggered hooks).
+		if len(exts.Used) > 0 {
+			ui.Column().Key("ov-ext-grp-used").Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+				renderGroupHeader(a.t("overview.aiUsed"), len(exts.Used))
+				for _, item := range exts.Used {
+					it := item
+					trail := overviewCountLabel(it.CallCount)
+					if trail == "" {
+						trail = it.Detail
+					} else if it.Detail != "" {
+						trail = it.Detail + " " + trail
+					}
+					onClick := it.OnClick
+					if onClick == nil && it.SkillPath != "" {
+						p := it.SkillPath
+						onClick = func() {
+							a.CloseTaskOverview()
+							a.openPluginPreviewPath(p)
+						}
+					}
+					renderExtRow(it, icons.sparkles, pal.Success, trail, onClick != nil, onClick)
+				}
 			})
 		}
-		centerBtn := ui.ButtonBase().Key("ov-plug-open-center").Label(a.t("overview.openPluginCenter")).Style(
-			s.Width(s.Fill),
-			s.Height(26),
-			s.Padding(0, 8),
-			s.Radius(6),
-			s.Gap(7),
-			s.Align(s.Center),
-			s.Justify(s.Start),
-			s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(pal.SurfaceHover)),
-			components.HoverTransition,
-		).OnClick(func() {
-			a.CloseTaskOverview()
-			a.OpenPluginCenter()
-			a.Sync()
-		})
-		centerBtn.Children(func() {
-			ui.Icon(icons.plugin).Style(s.FontSize(12), s.TextColor(pal.Link), s.NoShrink(true))
-			ui.Text(a.t("overview.openPluginCenter")).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Link), s.SingleLine(true))
-		})
+
+		// 2. Active AI provider plugins (e.g. Antigravity / Claude / Codex plugins).
+		if len(exts.Plugins) > 0 {
+			ui.Column().Key("ov-ext-grp-plugins").Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+				hdr := a.t("overview.aiPlugins")
+				if exts.ProviderName != "" {
+					hdr = exts.ProviderName + " · " + hdr
+				}
+				renderGroupHeader(hdr, len(exts.Plugins))
+				const maxPlugins = 5
+				visible := exts.Plugins
+				if !a.TaskOverview.ShowAllSkills && len(visible) > maxPlugins {
+					visible = visible[:maxPlugins]
+				}
+				for _, item := range visible {
+					renderExtRow(item, icons.plugin, pal.IconMuted, item.Detail, false, nil)
+				}
+			})
+		}
+
+		// 3. Available AI skills & session slash commands (collapsible when large).
+		if len(exts.Skills) > 0 {
+			ui.Column().Key("ov-ext-grp-skills").Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+				renderGroupHeader(a.t("overview.aiSkills"), len(exts.Skills))
+				const maxSkills = 4
+				visible := exts.Skills
+				if !a.TaskOverview.ShowAllSkills && len(visible) > maxSkills {
+					visible = visible[:maxSkills]
+				}
+				for _, item := range visible {
+					it := item
+					var onClick func()
+					if it.SkillPath != "" {
+						p := it.SkillPath
+						onClick = func() {
+							a.CloseTaskOverview()
+							a.openPluginPreviewPath(p)
+						}
+					} else if it.SlashCmd != "" {
+						cmd := it.SlashCmd
+						onClick = func() {
+							a.CloseTaskOverview()
+							if tab := a.activeTab(); tab != nil && !tab.isPluginTab() {
+								next := cmd + " "
+								tab.ComposerInput = next
+								tab.ensureComposerSig().Set(next)
+								a.markChat()
+							}
+						}
+					}
+					trail := ""
+					if it.SlashCmd != "" {
+						trail = it.SlashCmd
+					} else if it.Detail != "" {
+						trail = it.Detail
+					}
+					renderExtRow(it, icons.sparkles, pal.IconMuted, trail, onClick != nil, onClick)
+				}
+			})
+		}
+
+		// 4. Configured AI MCP servers for this provider/project.
+		if len(exts.MCPServers) > 0 {
+			ui.Column().Key("ov-ext-grp-mcp").Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+				renderGroupHeader(a.t("overview.aiMCP"), len(exts.MCPServers))
+				const maxMCP = 4
+				visible := exts.MCPServers
+				if !a.TaskOverview.ShowAllSkills && len(visible) > maxMCP {
+					visible = visible[:maxMCP]
+				}
+				for _, item := range visible {
+					renderExtRow(item, icons.server, pal.IconMuted, item.Detail, false, nil)
+				}
+			})
+		}
+
+		if len(exts.Plugins) > 5 || len(exts.Skills) > 4 || len(exts.MCPServers) > 4 {
+			toggleLbl := fmt.Sprintf("%s (%d)", a.t("overview.showAll"), exts.TotalCount())
+			if a.TaskOverview.ShowAllSkills {
+				toggleLbl = a.t("overview.showLess")
+			}
+			renderOverviewShowAllLink(pal, "ov-skills-more", toggleLbl, func() {
+				a.TaskOverview.ShowAllSkills = !a.TaskOverview.ShowAllSkills
+				a.markOverlays()
+			})
+		}
 	})
 }
 
@@ -1021,7 +1153,7 @@ func (a *App) renderOverviewTasksSection(pal components.Palette, running, histor
 					)
 				})
 				if it.onStop != nil {
-					stopBtn := ui.ButtonBase().Key(it.key + "-stop").Label(a.t("chat.stopTask")).Tooltip(a.t("chat.stopTask")).Style(
+					stopBtn := ui.ButtonBase().Key(it.key+"-stop").Label(a.t("chat.stopTask")).Tooltip(a.t("chat.stopTask")).Style(
 						s.Width(22),
 						s.Height(22),
 						s.Radius(5),

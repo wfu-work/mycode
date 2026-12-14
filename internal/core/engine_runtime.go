@@ -283,6 +283,10 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 		"status":    thSnap.Status,
 		"snippet":   thSnap.Snippet,
 	})
+	replyText := strings.TrimSpace(message.Text)
+	if replyText == "" {
+		replyText = strings.TrimSpace(thSnap.Snippet)
+	}
 	e.firePluginHookAsync(plugin.HookRequest{
 		Stage:        plugin.HookOnTurnCompleted,
 		RepoID:       thSnap.RepoID,
@@ -292,7 +296,10 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 		WorktreePath: thSnap.WorktreePath,
 		Branch:       thSnap.Branch,
 		Provider:     thSnap.Provider,
-		Meta:         map[string]any{"status": thSnap.Status},
+		Meta: map[string]any{
+			"status": thSnap.Status,
+			"reply":  replyText,
+		},
 	})
 	if notifier != nil {
 		notifier.OnThreadStatusChanged(thSnap, runCount, pendCount)
@@ -380,6 +387,8 @@ func (e *Engine) hydrateFromPreferences(p config.Preferences) {
 				ID:                sm.ID,
 				Role:              role,
 				Text:              sm.Text,
+				SentAt:            sm.SentAt,
+				FinishedAt:        sm.FinishedAt,
 				ChangedFiles:      changedFiles,
 				savedQuestions:    sm.Questions,
 				ReasoningDuration: sm.ReasoningDuration,
@@ -552,10 +561,19 @@ func (e *Engine) persistThreadMessagesLocked(th *Thread) {
 				Added: file.Added, Deleted: file.Deleted,
 			})
 		}
+		var sentAt, finishedAt time.Time
+		if !m.SentAt.IsZero() {
+			sentAt = m.SentAt.UTC()
+		}
+		if !m.FinishedAt.IsZero() {
+			finishedAt = m.FinishedAt.UTC()
+		}
 		saved = append(saved, config.SavedMessage{
 			ID:                m.ID,
 			IsUser:            m.Role == "user",
 			Text:              m.Text,
+			SentAt:            sentAt,
+			FinishedAt:        finishedAt,
 			ChangedFiles:      changedFiles,
 			Questions:         m.savedQuestions,
 			ReasoningDuration: m.ReasoningDuration,

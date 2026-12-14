@@ -126,7 +126,7 @@ func builtinDefaultModels(p Provider) []ModelChoice {
 				},
 			},
 			{
-				ID: "claude-opus-5-5-high", Label: "Claude Opus 5.5", IconKind: "claude", DefaultEffort: "high",
+				ID: "claude-opus-5-5-medium", Label: "Claude Opus 5.5", IconKind: "claude", DefaultEffort: "medium",
 				Efforts: []EffortOption{
 					{Level: "low", Label: "Low", ModelID: "claude-opus-5-5-low"},
 					{Level: "medium", Label: "Medium", ModelID: "claude-opus-5-5-medium"},
@@ -386,7 +386,7 @@ func FetchAntigravityModels(ctx context.Context) ([]ModelChoice, error) {
 	if err != nil {
 		return nil, err
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, bin, "models")
 	process.HideConsoleWindow(cmd)
@@ -495,6 +495,19 @@ func ParseTabModels(raw string) []ModelChoice {
 			sort.SliceStable(g.Efforts, func(i, j int) bool {
 				return effortRank(g.Efforts[i].Level) < effortRank(g.Efforts[j].Level)
 			})
+			// Some CLIs (e.g. `agy models` for Claude Opus/Sonnet) emit `-low` first;
+			// prefer `medium` over `low` as the inline default tier when available.
+			if strings.EqualFold(g.DefaultEffort, "low") {
+				for _, opt := range g.Efforts {
+					if strings.EqualFold(opt.Level, "medium") {
+						g.DefaultEffort = opt.Level
+						if opt.ModelID != "" {
+							g.ID = opt.ModelID
+						}
+						break
+					}
+				}
+			}
 		}
 		out = append(out, *g)
 	}

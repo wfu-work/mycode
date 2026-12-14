@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -35,6 +36,7 @@ type InProcessHandler struct {
 	ResolveMention    func(ctx context.Context, req plugin.MentionResolveRequest) (*plugin.MentionResolveResponse, error)
 	RenderToolOutput  func(ctx context.Context, req plugin.ToolOutputRenderRequest) (*plugin.ToolOutputRenderResponse, error)
 	InvokeComposerCmd func(ctx context.Context, req plugin.ComposerCommandInvokeRequest) (*plugin.ComposerCommandInvokeResponse, error)
+	CallRPC           func(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error)
 }
 
 // RegisterInProcessPlugin installs and activates an L0 in-process plugin directly in Manager.

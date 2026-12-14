@@ -76,7 +76,6 @@ func TestTerminologyConsistencyZhHans(t *testing.T) {
 	zh := readLocaleMap(t, "zh-Hans")
 	forbidden := []string{
 		"工作树",
-		"智能体",
 		"折叠侧边栏",
 		"暂无未合并改动",
 		"(EN / 中文)",
@@ -91,6 +90,12 @@ func TestTerminologyConsistencyZhHans(t *testing.T) {
 				t.Errorf("zh-Hans.json key %q contains deprecated/inconsistent term %q: %q", k, bad, v)
 			}
 		}
+	}
+	if zh["settings.nav.agents"] != "智能体" {
+		t.Errorf("expected settings.nav.agents to be %q, got %q", "智能体", zh["settings.nav.agents"])
+	}
+	if zh["settings.group.workspace"] != "开发与智能体" {
+		t.Errorf("expected settings.group.workspace to be %q, got %q", "开发与智能体", zh["settings.group.workspace"])
 	}
 	if zh["newWorktree.agentLabel"] != "Agent" {
 		t.Errorf("expected newWorktree.agentLabel to be %q, got %q", "Agent", zh["newWorktree.agentLabel"])

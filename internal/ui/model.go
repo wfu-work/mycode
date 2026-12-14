@@ -258,6 +258,26 @@ type MessageUsage struct {
 	TokensPerSec   float64
 }
 
+// UsageStep records one individual LLM API call step inside an assistant turn.
+// Field layout must remain identical to config.SavedUsageStep.
+type UsageStep struct {
+	StepID         string
+	Model          string
+	StartedAtUnix  int64
+	DurationMs     int64
+	TTFTMs         int64
+	TokensPerSec   float64
+	InputTokens    int
+	OutputTokens   int
+	CachedTokens   int
+	ThinkingTokens int
+	TotalTokens    int
+	ContextUsed    int
+	ContextWindow  int
+	CostUSD        float64
+	IsCompact      bool
+}
+
 // PRBadge summarizes a newly created pull request detected from a turn's tool output.
 type PRBadge struct {
 	Repo   string
@@ -338,6 +358,7 @@ type Message struct {
 	ID                 string
 	IsUser             bool
 	Text               string
+	SentAt             time.Time
 	Attachments        []Attachment
 	ThinkingLive       bool
 	WorkOpen           bool   // Expands the outer "Worked for Xs" work-log section after completion
@@ -352,9 +373,12 @@ type Message struct {
 	Questions          *QuestionCardState
 	LiveQuestions      []*QuestionCardState
 	Usage              *MessageUsage
+	UsageSteps         []UsageStep
 	startedAt          time.Time
 	firstTokenAt       time.Time
 	finishedAt         time.Time
+	stepStartedAt      time.Time
+	stepFirstTokenAt   time.Time
 	Suggestions        []string
 	InlineDiff         *InlineDiffBlock
 	CreatedPR          *PRBadge
@@ -364,6 +388,8 @@ type Message struct {
 	outcome            agent.TurnOutcome
 	lastError          string
 	backgroundRun      *config.SavedAgentRun
+	recovery           *config.SavedTurnRecovery
+	reconciling        bool
 	textStream         agent.TextStream
 	timelineRecorded   bool
 	textBlocks         agent.TextBlocks

@@ -164,7 +164,9 @@ func (a *App) openAttachmentPickerForTab(tab *ChatTab) {
 	if a.pickFilesFunc != nil {
 		paths, err := a.pickFilesFunc()
 		if err == nil && len(paths) > 0 {
-			a.addAttachmentPathsToTab(tab, paths)
+			if a.addAttachmentPathsToTab(tab, paths) > 0 {
+				a.markChat()
+			}
 		}
 		return
 	}
@@ -179,7 +181,41 @@ func (a *App) openAttachmentPickerForTab(tab *ChatTab) {
 			return
 		}
 		a.runOnUI(func() {
-			a.addAttachmentPathsToTab(tab, paths)
+			if a.addAttachmentPathsToTab(tab, paths) > 0 {
+				a.markChat()
+			}
+		})
+	}()
+}
+
+func (a *App) openFolderAttachmentPickerForTab(tab *ChatTab) {
+	if tab == nil {
+		return
+	}
+	if a.pickFolderAttachmentsFunc != nil {
+		paths, err := a.pickFolderAttachmentsFunc()
+		if err == nil && len(paths) > 0 {
+			if a.addAttachmentPathsToTab(tab, paths) > 0 {
+				a.markChat()
+			}
+		}
+		return
+	}
+	title := a.t("chat.attachFolders")
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:    a.Win,
+			Title:     title,
+			Directory: true,
+			Multiple:  true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.runOnUI(func() {
+			if a.addAttachmentPathsToTab(tab, paths) > 0 {
+				a.markChat()
+			}
 		})
 	}()
 }

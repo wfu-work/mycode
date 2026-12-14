@@ -69,6 +69,7 @@ type Config struct {
 	Callbacks        plugin.HostCallbacks
 	OnStateChange    func(pluginID string, state plugin.PluginState, lastErr string)
 	OnUIDelta        func(pluginID string, delta sdui.NodeDelta)
+	HostEnvTransform func([]string) []string
 }
 
 func (c Config) withDefaults() Config {
@@ -134,6 +135,9 @@ type Process struct {
 	crashTimes   []time.Time
 	avgLatencyMs float64
 	latencyCount int64
+	rssBytes     int64
+	rssPID       int
+	rssSampledAt time.Time
 	sampledAt    time.Time
 
 	stopping    bool
@@ -304,6 +308,9 @@ func (p *Process) Stop(ctx context.Context) error {
 
 	p.mu.Lock()
 	p.pid = 0
+	p.rssBytes = 0
+	p.rssPID = 0
+	p.rssSampledAt = time.Time{}
 	p.proc = nil
 	p.conn = nil
 	p.doneCh = nil
@@ -409,20 +416,51 @@ func (p *Process) State() plugin.PluginState {
 	return p.state
 }
 
-// Metrics returns the latest sampled telemetry snapshot.
+const rssSampleTTL = 2 * time.Second
+
+// Metrics returns the latest sampled telemetry snapshot, refreshing live
+// process RSS at most once per rssSampleTTL without holding the process lock.
 func (p *Process) Metrics() plugin.PluginMetrics {
 	p.mu.RLock()
-	defer p.mu.RUnlock()
+	pid := p.pid
+	state := p.state
+	rssBytes := p.rssBytes
+	needSample := pid > 0 && state == plugin.StateRunning &&
+		(p.rssPID != pid || time.Since(p.rssSampledAt) >= rssSampleTTL)
+	avgLat := p.avgLatencyMs
+	leases := p.activeLeases
+	restarts := p.restarts
+	lastErr := p.lastError
 	sampled := p.sampledAt
+	p.mu.RUnlock()
+
+	if needSample {
+		measured := sampleProcessRSS(pid)
+		now := time.Now().UTC()
+		p.mu.Lock()
+		if p.pid == pid && p.state == plugin.StateRunning {
+			p.rssBytes = measured
+			p.rssPID = pid
+			p.rssSampledAt = now
+			p.sampledAt = now
+			rssBytes = measured
+			sampled = now
+		}
+		p.mu.Unlock()
+	} else if pid <= 0 || state != plugin.StateRunning {
+		rssBytes = 0
+	}
+
 	if sampled.IsZero() {
 		sampled = time.Now().UTC()
 	}
 	return plugin.PluginMetrics{
-		PID:          p.pid,
-		AvgLatencyMs: p.avgLatencyMs,
-		ActiveLeases: p.activeLeases,
-		Restarts:     p.restarts,
-		LastError:    p.lastError,
+		PID:          pid,
+		RSSBytes:     rssBytes,
+		AvgLatencyMs: avgLat,
+		ActiveLeases: leases,
+		Restarts:     restarts,
+		LastError:    lastErr,
 		SampledAt:    sampled,
 	}
 }
@@ -563,7 +601,11 @@ func (p *Process) spawnAndHandshake(ctx context.Context) (*managedProc, *rpcConn
 	if p.spec.WorkDir != "" {
 		cmd.Dir = p.spec.WorkDir
 	}
-	cmd.Env = BuildSanitizedEnv(os.Environ(), p.spec)
+	hostEnv := os.Environ()
+	if p.cfg.HostEnvTransform != nil {
+		hostEnv = p.cfg.HostEnvTransform(hostEnv)
+	}
+	cmd.Env = BuildSanitizedEnv(hostEnv, p.spec)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -665,6 +707,9 @@ func (p *Process) superviseLoop(proc *managedProc, conn *rpcConn, waitCh <-chan 
 			p.mu.Lock()
 			stopping := p.stopping
 			p.pid = 0
+			p.rssBytes = 0
+			p.rssPID = 0
+			p.rssSampledAt = time.Time{}
 			p.proc = nil
 			p.conn = nil
 			if stopping {
@@ -911,6 +956,19 @@ func (p *Process) handleReverse(ctx context.Context, method string, params json.
 		}
 		return snap, nil
 
+	case "host.sessions.list":
+		if !hasPerm(plugin.PermSessionRead) {
+			return nil, &RPCError{Code: CodePermissionDenied, Message: "missing permission session.read"}
+		}
+		if p.cfg.Callbacks == nil {
+			return nil, &RPCError{Code: CodeInternalError, Message: "host callbacks unavailable"}
+		}
+		snap, err := p.cfg.Callbacks.ListLiveSessions(ctx, p.spec.PluginID)
+		if err != nil {
+			return nil, mapCallbackErr(err)
+		}
+		return snap, nil
+
 	case "host.workspace.read_file":
 		if !hasPerm(plugin.PermWorkspaceRead) {
 			return nil, &RPCError{Code: CodePermissionDenied, Message: "missing permission workspace.read"}
@@ -964,6 +1022,23 @@ func (p *Process) handleReverse(ctx context.Context, method string, params json.
 			return nil, mapCallbackErr(err)
 		}
 		return ep, nil
+
+	case "host.task.dispatch":
+		if !hasPerm(plugin.PermCronTask) {
+			return nil, &RPCError{Code: CodePermissionDenied, Message: "missing permission task.cron"}
+		}
+		if p.cfg.Callbacks == nil {
+			return nil, &RPCError{Code: CodeInternalError, Message: "host callbacks unavailable"}
+		}
+		var req plugin.TaskDispatchRequest
+		if err := json.Unmarshal(params, &req); err != nil || strings.TrimSpace(req.Prompt) == "" {
+			return nil, &RPCError{Code: CodeInvalidParams, Message: "prompt is required"}
+		}
+		res, err := p.cfg.Callbacks.TaskDispatch(ctx, p.spec.PluginID, req)
+		if err != nil {
+			return nil, mapCallbackErr(err)
+		}
+		return res, nil
 
 	default:
 		return nil, &RPCError{Code: CodeMethodNotFound, Message: "unknown host callback: " + method}
@@ -1020,17 +1095,43 @@ func truncate(s string, maxLen int) string {
 
 // Supervisor manages all out-of-process Sidecar plugin instances.
 type Supervisor struct {
-	cfg   Config
-	mu    sync.RWMutex
-	procs map[string]*Process
+	cfg       Config
+	mu        sync.RWMutex
+	procs     map[string]*Process
+	hostEnvMu sync.RWMutex
+	hostEnvFn func([]string) []string
 }
 
 // NewSupervisor constructs a Sidecar Supervisor.
 func NewSupervisor(cfg Config) *Supervisor {
-	return &Supervisor{
-		cfg:   cfg.withDefaults(),
-		procs: make(map[string]*Process),
+	s := &Supervisor{
+		cfg:       cfg.withDefaults(),
+		procs:     make(map[string]*Process),
+		hostEnvFn: cfg.HostEnvTransform,
 	}
+	s.cfg.HostEnvTransform = s.transformHostEnv
+	return s
+}
+
+// SetHostEnvTransform updates the host environment transformer applied to
+// subsequent sidecar spawns (e.g. when network proxy settings change).
+func (s *Supervisor) SetHostEnvTransform(fn func([]string) []string) {
+	if s == nil {
+		return
+	}
+	s.hostEnvMu.Lock()
+	s.hostEnvFn = fn
+	s.hostEnvMu.Unlock()
+}
+
+func (s *Supervisor) transformHostEnv(base []string) []string {
+	s.hostEnvMu.RLock()
+	fn := s.hostEnvFn
+	s.hostEnvMu.RUnlock()
+	if fn != nil {
+		return fn(base)
+	}
+	return base
 }
 
 // Start registers and immediately launches a sidecar plugin process.

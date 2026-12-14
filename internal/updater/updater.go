@@ -109,6 +109,13 @@ func (c *Client) apiHTTPClient() *http.Client {
 	return &http.Client{Timeout: 20 * time.Second}
 }
 
+var defaultDownloadHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ResponseHeaderTimeout: 30 * time.Second,
+	},
+}
+
 func (c *Client) downloadHTTPClient() *http.Client {
 	if c.HTTPClient != nil {
 		// Clone with no fixed total request timeout so large binaries don't fail
@@ -117,7 +124,7 @@ func (c *Client) downloadHTTPClient() *http.Client {
 		cp.Timeout = 0
 		return &cp
 	}
-	return &http.Client{}
+	return defaultDownloadHTTPClient
 }
 
 // ReleasesPageURL returns the GitHub Releases webpage URL for this repository.

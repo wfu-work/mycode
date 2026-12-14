@@ -22,7 +22,7 @@ func TestAgentQuotaPopover(t *testing.T) {
 	}{
 		{"light", "en", "Agent usage", "Account usage", "64% used", false},
 		{"dark", "en", "Agent usage", "Account usage", "64% used", true},
-		{"compact-zh", "zh-Hans", "Agent 额度", "账户额度", "已用 64%", false},
+		{"compact-zh", "zh-Hans", "智能体额度", "账户额度", "已用 64%", false},
 	} {
 		t.Run(theme.name, func(t *testing.T) {
 			app, tester := newHeadlessApp(theme.dark, theme.locale)
@@ -62,8 +62,8 @@ func TestAgentQuotaPopover(t *testing.T) {
 			}
 			open()
 			heading, ok := tester.Find(theme.title)
-			if !ok || heading.Y >= trigger.Y || heading.X < 0 || heading.Y < 0 {
-				t.Fatalf("popover heading %+v is not above the quota button %+v", heading, trigger)
+			if !ok || heading.Y <= trigger.Y || heading.X < 0 || heading.Y < 0 {
+				t.Fatalf("popover heading %+v is not below the top-right quota button %+v", heading, trigger)
 			}
 			for _, label := range []string{theme.usage, "Example Plus", "Example credits remaining"} {
 				if !tester.HasText(label) {
@@ -94,7 +94,7 @@ func TestAgentQuotaPopover(t *testing.T) {
 				t.Error("Escape did not dismiss the quota popover")
 			}
 			open()
-			tester.ClickAt(ui.Point{X: 780, Y: 100})
+			tester.ClickAt(ui.Point{X: 120, Y: 420})
 			if tester.HasExactText(theme.title) {
 				t.Error("clicking outside did not dismiss the quota popover")
 			}
@@ -400,5 +400,97 @@ func TestQuotaSummaryKeepsLongLabelsOnOneLine(t *testing.T) {
 	longName, longStatus := height("Example plan with a very long name that exceeds the width of the quota popover")
 	if longName > name+1 || longStatus > status+1 {
 		t.Errorf("summary heights grew from %v/%v to %v/%v", name, status, longName, longStatus)
+	}
+}
+
+func TestQuotaWindowVisualTiers(t *testing.T) {
+	cases := []struct {
+		used       float64
+		wantTier   quotaTier
+		wantStatus string
+		wantClamp  float64
+		wantPct    int
+	}{
+		{0, quotaTierHealthy, "", 0, 0},
+		{27, quotaTierHealthy, "", 27, 27},
+		{79.4, quotaTierHealthy, "", 79.4, 79},
+		{79.6, quotaTierLow, "quota.statusLow", 79.6, 80},
+		{80, quotaTierLow, "quota.statusLow", 80, 80},
+		{83, quotaTierLow, "quota.statusLow", 83, 83},
+		{99.4, quotaTierLow, "quota.statusLow", 99.4, 99},
+		{99.6, quotaTierExhausted, "quota.statusExhausted", 100, 100},
+		{100, quotaTierExhausted, "quota.statusExhausted", 100, 100},
+		{120, quotaTierExhausted, "quota.statusExhausted", 100, 120},
+	}
+	for _, tc := range cases {
+		got := resolveQuotaWindowVisual(tc.used)
+		if got.Tier != tc.wantTier || got.StatusKey != tc.wantStatus || got.ClampedUsed != tc.wantClamp || got.Percent != tc.wantPct {
+			t.Errorf("resolveQuotaWindowVisual(%v) = %+v, want tier=%v status=%q clamp=%v pct=%d",
+				tc.used, got, tc.wantTier, tc.wantStatus, tc.wantClamp, tc.wantPct)
+		}
+	}
+	healthy := resolveQuotaWindowVisual(27)
+	low := resolveQuotaWindowVisual(85)
+	exhausted := resolveQuotaWindowVisual(100)
+	if healthy.Fill == low.Fill || low.Fill == exhausted.Fill || healthy.Fill == exhausted.Fill {
+		t.Fatalf("expected distinct fill colors across healthy/low/exhausted tiers: %v / %v / %v",
+			healthy.Fill, low.Fill, exhausted.Fill)
+	}
+	if healthy.Text == low.Text || low.Text == exhausted.Text || healthy.Text == exhausted.Text {
+		t.Fatalf("expected distinct text colors across healthy/low/exhausted tiers: %v / %v / %v",
+			healthy.Text, low.Text, exhausted.Text)
+	}
+}
+
+func TestAgentQuotaTierBadgesRender(t *testing.T) {
+	for _, tc := range []struct {
+		name, locale, lowBadge, exhaustedBadge string
+		dark                                   bool
+	}{
+		{"zh-light", "zh-Hans", "额度不足", "已用完", false},
+		{"zh-dark", "zh-Hans", "额度不足", "已用完", true},
+		{"en-light", "en", "Low", "Exhausted", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, tester := newHeadlessApp(tc.dark, tc.locale)
+			t.Cleanup(app.Close)
+			app.CLIStatus = agentQuotaTestCLIs()
+			app.quota.tracked = map[Provider]bool{ProviderAntigravity: true}
+			reset := time.Date(2026, 12, 20, 7, 24, 0, 0, time.UTC)
+			app.quota.entries = map[Provider]*quotaEntry{
+				ProviderAntigravity: {checkedAt: reset.Add(-2 * time.Hour), reading: agent.Quota{
+					Windows: []agent.QuotaWindow{
+						{Name: "Gemini Models", Minutes: 10080, UsedPercent: 27, ResetsAt: reset},
+						{Name: "Gemini Models", Minutes: 300, UsedPercent: 0},
+						{Name: "Claude and GPT models", Minutes: 10080, UsedPercent: 86, ResetsAt: reset.Add(-15 * time.Hour)},
+						{Name: "Claude and GPT models", Minutes: 300, UsedPercent: 100, ResetsAt: reset.Add(-58 * time.Hour)},
+					},
+				}},
+			}
+			app.Sync()
+			tester.Frame()
+			if err := tester.Click(app.t("quota.shortcut")); err != nil {
+				t.Fatal(err)
+			}
+			tester.Advance(260 * time.Millisecond)
+			if !tester.HasExactText(tc.lowBadge) {
+				t.Errorf("popover missing low quota badge %q", tc.lowBadge)
+			}
+			if !tester.HasExactText(tc.exhaustedBadge) {
+				t.Errorf("popover missing exhausted quota badge %q", tc.exhaustedBadge)
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "mycode-quota-tiers-popover-"+tc.name+".png"), tester.Image())
+			}
+			app.SettingsSection = settingsSecAgents
+			app.OpenSettings()
+			tester.Advance(260 * time.Millisecond)
+			if !tester.HasExactText(tc.lowBadge) || !tester.HasExactText(tc.exhaustedBadge) {
+				t.Errorf("settings missing quota status badges %q / %q", tc.lowBadge, tc.exhaustedBadge)
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "mycode-quota-tiers-settings-"+tc.name+".png"), tester.Image())
+			}
+		})
 	}
 }

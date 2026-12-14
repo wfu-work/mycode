@@ -1,13 +1,13 @@
 {
   "id": "mycode-prompt-library",
   "name": {
-    "en": "Prompt Template Library",
-    "zh-Hans": "提示词模板库"
+    "en": "Prompt Library",
+    "zh-Hans": "提示词模板"
   },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": {
-    "en": "Reusable engineering prompt templates with one-click insert into the active chat composer, clipboard copy, and custom templates persisted in isolated plugin KV storage.",
-    "zh-Hans": "内置代码评审、根因排查、重构规划与单测生成等高频工程提示词，支持一键插入对话输入框、复制及本地自定义模板持久化。"
+    "en": "Reusable engineering prompt templates with Card/List view switching, category filters, favorites, one-click composer insert, fork/edit customization, and isolated KV persistence.",
+    "zh-Hans": "工程提示词模板库：支持卡片与列表双视图切换、分类筛选与关键词搜索、常用收藏置顶、编辑与派生自定义模板，一键插入对话输入框。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
@@ -32,6 +32,8 @@
         "en": "Prompt Templates",
         "zh-Hans": "提示词模板"
       },
+      "icon": "file",
+      "keywords": "prompt templates library snippet 提示词 模板 话术",
       "priority": 15
     }
   ],

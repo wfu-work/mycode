@@ -95,12 +95,12 @@ make test-plugins
 
 ## 🧩 插件平台与官方插件
 
-`plugins/` 内置 **25 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **30 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
+`plugins/` 内置 **26 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **30 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
 
 | 分类 | 插件 | 运行时 | 能力说明 |
 | :--- | :--- | :---: | :--- |
 | **安全守卫** | `tool-guard-wasm` | `wasm` (`fail_closed`) | 在 `pre_tool_use` / `pre_prompt` 拦截高危 Shell/Git/SQL 与密钥泄露 |
-| **工作流扩展** | `context-window`, `mcp-hub`, `prompt-library`, `quota-monitor`, `workspace-insights`, `notify-bots`, `linear-tracker` | `sidecar` | 顶部状态栏上下文窗口 10 类拆解与每步 Token 耗时看板、MCP 配置扫描、提示词库、配额检查、仓库技术栈洞察、IM Webhook 告警、`@issue:` 扩展与工具输出渲染 |
+| **工作流扩展** | `step-usage`, `context-window`, `mcp-hub`, `prompt-library`, `quota-monitor`, `workspace-insights`, `notify-bots`, `linear-tracker` | `sidecar` | 顶部状态栏独立每步 Token/速度/首字/缓存/费用明细看板、上下文窗口 10 类拆解、MCP 配置扫描、提示词库、配额检查、仓库技术栈洞察、IM Webhook 告警、`@issue:` 扩展与工具输出渲染 |
 | **界面定制** | `ui-customize` | `ui_patch` | 零代码侧栏项定制与主题覆写示例 |
 | **Agent 生态** | 14 个 `agent-*` (`cursor`, `copilot`, `cline`, `opencode`, `hermes`, `grok`, `kimi`, `qwen`, `kiro`, `droid`, `dsh`, `ohmypi`, `codebuddy`, `mimocode`) + `agent-pi`, `agent-zcode` | `acp_spec` / `sidecar` | 按需安装长尾 AI Coding Agent |
 

@@ -3,6 +3,7 @@ package mycodeui
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
@@ -94,29 +95,137 @@ func (a *App) editHistory(t *Thread, target *Message, text string) *handoffInput
 	return &handoffInput{context: "[MyCode] " + a.t("handoff.reference") + "\n" + history + "\n[/MyCode]\n\n"}
 }
 
+// userMessageSentAt returns the best known send timestamp for a user message.
+// Newly sent messages persist SentAt directly; older persisted transcripts
+// without SentAt fall back to the immediately following assistant turn's
+// recorded start time so historical conversations still display an accurate time.
+func userMessageSentAt(t *Thread, m *Message) time.Time {
+	if m == nil {
+		return time.Time{}
+	}
+	if !m.SentAt.IsZero() {
+		return m.SentAt
+	}
+	if t == nil {
+		return time.Time{}
+	}
+	idx := slices.Index(t.Messages, m)
+	if idx < 0 || idx+1 >= len(t.Messages) {
+		return time.Time{}
+	}
+	next := t.Messages[idx+1]
+	if next == nil || next.IsUser {
+		return time.Time{}
+	}
+	if !next.startedAt.IsZero() {
+		return next.startedAt
+	}
+	var earliestUnix int64
+	for _, st := range next.UsageSteps {
+		if st.StartedAtUnix > 0 && (earliestUnix == 0 || st.StartedAtUnix < earliestUnix) {
+			earliestUnix = st.StartedAtUnix
+		}
+	}
+	if earliestUnix > 0 {
+		return time.Unix(earliestUnix, 0)
+	}
+	if next.backgroundRun != nil && !next.backgroundRun.StartedAt.IsZero() {
+		return next.backgroundRun.StartedAt
+	}
+	if next.recovery != nil && !next.recovery.StartedAt.IsZero() {
+		return next.recovery.StartedAt
+	}
+	return time.Time{}
+}
+
+// formatUserMessageSentAt formats a user message's send time for the hover
+// action row alongside a full local date-time string for its tooltip.
+func (a *App) formatUserMessageSentAt(ts, now time.Time) (short, full string) {
+	if ts.IsZero() {
+		return "", ""
+	}
+	if now.IsZero() {
+		now = a.sidebarNow()
+	}
+	loc := now.Location()
+	lt := ts.In(loc)
+	ln := now.In(loc)
+	full = lt.Format("2006-01-02 15:04:05")
+	clock := lt.Format("15:04")
+	daysAgo := calendarDaysAgo(lt, ln)
+	switch {
+	case daysAgo == 0:
+		return clock, full
+	case daysAgo == 1:
+		return a.t("sidebar.timeGroupYesterday") + " " + clock, full
+	case lt.Year() == ln.Year():
+		if isSidebarCJKLocale(a.lang()) {
+			return lt.Format("01-02 15:04"), full
+		}
+		return formatSidebarDateMonthDay(a.lang(), lt) + " " + clock, full
+	default:
+		return lt.Format("2006-01-02 15:04"), full
+	}
+}
+
 func (a *App) renderUserActions(pal components.Palette, pane *ChatPane, tab *ChatTab, t *Thread, m *Message) {
 	c := ui.Current()
 	ui.Dynamic(func() {
 		a.trackChat(&t.turnRev)
 		_ = a.sig.locale.Get()
-		if tab.edit != nil || a.editableMessage(tab, t) != m {
+		if t != nil {
+			_ = t.watchStatus()
+		}
+		canCopy := strings.TrimSpace(m.Text) != ""
+		canEdit := tab.edit == nil && a.editableMessage(tab, t) == m
+		sentAt := userMessageSentAt(t, m)
+		sentLabel, sentFull := a.formatUserMessageSentAt(sentAt, a.sidebarNow())
+		if !canCopy && !canEdit && sentLabel == "" {
 			return
 		}
 		key := pane.ID + "-" + tab.ID + "-" + m.ID
-		ui.Row().Key("user-actions-"+key).Style(
+		copyKey := "copy-user-" + key
+		copied := canCopy && a.isCopied(copyKey)
+		rowAttrs := []style.Attr{
 			style.Padding(4, 0, 0, 0),
 			style.Gap(2),
 			style.Align(style.Center),
 			style.NoShrink(true),
-			style.Opacity(0),
 			style.GroupHover(style.Opacity(1)),
+			style.GroupFocusWithin(style.Opacity(1)),
 			style.Hover(style.Opacity(1)),
 			components.HoverTransition,
-		).Children(func() {
-			if m.Text != "" {
-				copyKey := "copy-user-" + key
+		}
+		if !canCopy && !canEdit {
+			rowAttrs = append(rowAttrs, style.MinHeight(28))
+		}
+		if copied {
+			rowAttrs = append(rowAttrs, style.Opacity(1))
+		} else {
+			rowAttrs = append(rowAttrs, style.Opacity(0))
+		}
+		ui.Row().Key("user-actions-" + key).Style(rowAttrs...).Children(func() {
+			if sentLabel != "" {
+				timeAttrs := []style.Attr{
+					style.FontSize(11),
+					style.FontFeatures(components.TabularNums),
+					style.TextColor(pal.TextMuted),
+					style.SingleLine(true),
+					style.NoShrink(true),
+				}
+				if canCopy || canEdit {
+					timeAttrs = append(timeAttrs, style.Padding(0, 4, 0, 0))
+				} else {
+					timeAttrs = append(timeAttrs, style.Padding(0, 4, 0, 4))
+				}
+				txt := ui.Text(sentLabel).Key("user-sent-at-" + key).Style(timeAttrs...)
+				if sentFull != "" && sentFull != sentLabel {
+					txt.Tooltip(sentFull)
+				}
+			}
+			if canCopy {
 				icon, label := icons.copyIcon, a.t("chat.copyMessage")
-				if a.isCopied(copyKey) {
+				if copied {
 					icon, label = icons.check, a.t("common.copied")
 				}
 				components.IconButton(pal, label, icon, false).Key(copyKey).OnClick(func() {
@@ -124,9 +233,11 @@ func (a *App) renderUserActions(pal components.Palette, pane *ChatPane, tab *Cha
 					a.markCopied(copyKey)
 				})
 			}
-			components.IconButton(pal, a.t("chat.editLast"), icons.edit, false).Key("edit-user-" + key).OnClick(func() {
-				a.beginMessageEdit(pane, tab, t, m)
-			})
+			if canEdit {
+				components.IconButton(pal, a.t("chat.editLast"), icons.edit, false).Key("edit-user-" + key).OnClick(func() {
+					a.beginMessageEdit(pane, tab, t, m)
+				})
+			}
 		})
 	})
 }

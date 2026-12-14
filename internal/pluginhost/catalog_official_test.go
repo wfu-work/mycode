@@ -307,6 +307,31 @@ func TestOfficialContextWindowPluginInstallAndRender(t *testing.T) {
 				},
 			}, nil
 		},
+		LiveSessionsProvider: func(_ context.Context) (*plugin.LiveSessionsSnapshot, error) {
+			return &plugin.LiveSessionsSnapshot{
+				ActiveThreadID:   "th-official-cw",
+				RunningThreads:   2,
+				RunningSubagents: 1,
+				TotalSubagents:   1,
+				Sessions: []plugin.LiveSessionSummary{
+					{
+						ThreadID:        "th-official-cw",
+						RepoName:        "mycode",
+						Title:           "Official CW Test",
+						IsActive:        true,
+						Status:          "running",
+						ElapsedSec:      42,
+						ActivityKind:    "command",
+						ActivitySummary: "go test ./...",
+						TokensPerSec:    47.9,
+						ContextPct:      30,
+						Subagents: []plugin.LiveSubagentSummary{
+							{ID: "sub-1", Index: 1, Label: "Researcher", Status: "running", ElapsedSec: 12},
+						},
+					},
+				},
+			}, nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -329,5 +354,35 @@ func TestOfficialContextWindowPluginInstallAndRender(t *testing.T) {
 	pop, err := mgr.RenderPopover(ctx, "mycode-context-window", "popover:context", "th-official-cw")
 	if err != nil || pop == nil || pop.Root == nil {
 		t.Fatalf("RenderPopover failed: pop=%+v err=%v", pop, err)
+	}
+
+	// Verify standalone official step-usage plugin mounts side-by-side in topbar.right.actions.
+	rawStep, _, _ := packOfficialPluginDir(t, "step-usage", priv)
+	plStep, err := mgr.InstallFromArchive(ctx, bytes.NewReader(rawStep), InstallOptions{Source: "official", Enable: true})
+	if err != nil || !plStep.Verified {
+		t.Fatalf("install step-usage failed: pl=%+v err=%v", plStep, err)
+	}
+	stepSlot, err := mgr.RenderSlot(ctx, "mycode-step-usage", "topbar.right.actions", "th-official-cw")
+	if err != nil || stepSlot == nil || !stepSlot.Enabled {
+		t.Fatalf("RenderSlot step-usage failed: slot=%+v err=%v", stepSlot, err)
+	}
+	stepPop, err := mgr.RenderPopover(ctx, "mycode-step-usage", "popover:steps", "th-official-cw")
+	if err != nil || stepPop == nil || stepPop.Root == nil {
+		t.Fatalf("RenderPopover step-usage failed: pop=%+v err=%v", stepPop, err)
+	}
+
+	// Verify official mycode-live-tasks plugin mounts alongside step-usage and context-window.
+	rawLive, _, _ := packOfficialPluginDir(t, "live-tasks", priv)
+	plLive, err := mgr.InstallFromArchive(ctx, bytes.NewReader(rawLive), InstallOptions{Source: "official", Enable: true})
+	if err != nil || !plLive.Verified {
+		t.Fatalf("install live-tasks failed: pl=%+v err=%v", plLive, err)
+	}
+	liveSlot, err := mgr.RenderSlot(ctx, "mycode-live-tasks", "topbar.right.actions", "th-official-cw")
+	if err != nil || liveSlot == nil || !liveSlot.Enabled {
+		t.Fatalf("RenderSlot live-tasks failed: slot=%+v err=%v", liveSlot, err)
+	}
+	livePop, err := mgr.RenderPopover(ctx, "mycode-live-tasks", "popover:live_tasks", "th-official-cw")
+	if err != nil || livePop == nil || livePop.Root == nil {
+		t.Fatalf("RenderPopover live-tasks failed: pop=%+v err=%v", livePop, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"sync/atomic"
 
@@ -29,16 +30,17 @@ type backgroundRuntime struct {
 }
 
 type backgroundRun struct {
-	id       string
-	ctx      context.Context
-	done     chan struct{}
-	ready    chan struct{}
-	stop     atomic.Bool
-	started  atomic.Bool
-	restart  *QueuedMessage
-	steering map[string]QueuedMessage
-	actions  map[string]bool
-	request  agent.RunRequest
+	id           string
+	ctx          context.Context
+	done         chan struct{}
+	ready        chan struct{}
+	stop         atomic.Bool
+	started      atomic.Bool
+	reconnecting atomic.Bool
+	restart      *QueuedMessage
+	steering     map[string]QueuedMessage
+	actions      map[string]bool
+	request      agent.RunRequest
 }
 
 // EnableBackgroundRuns connects eligible desktop chat turns to the local serve process.
@@ -74,6 +76,7 @@ func (a *App) ResumeBackgroundRuns() {
 			}
 			th.StartedAt = msg.backgroundRun.StartedAt
 			run := a.attachBackgroundRun(th, msg)
+			run.reconnecting.Store(true)
 			_ = json.Unmarshal(msg.backgroundRun.Request, &run.request)
 			run.started.Store(true)
 			close(run.ready)
@@ -143,9 +146,15 @@ func (a *App) launchBackgroundRun(th *Thread, msg *Message, req agent.RunRequest
 		if err == nil && !run.stop.Load() && run.ctx.Err() == nil {
 			baseline = capture(run.ctx)
 			if !run.stop.Load() && run.ctx.Err() == nil {
+				dispatchReq := req
+				if dispatchReq.SessionMCP == nil {
+					dispatchReq.SessionMCP = a.buildSessionMCPConfig(run.ctx, th.IsDemo, dispatchReq.ThreadID, dispatchReq.Provider)
+				}
 				wireBaseline := remote.DesktopDiffBaseline(baseline)
 				err = a.background.client.Start(run.ctx, run.id, remote.DesktopRunRequest{
-					RunRequest: req, Baseline: &wireBaseline,
+					RunRequest:  dispatchReq,
+					Baseline:    &wireBaseline,
+					Environment: dispatchReq.Environment,
 				})
 				run.started.Store(err == nil || errors.Is(err, remote.ErrDesktopStartUnknown))
 			}
@@ -168,10 +177,14 @@ func (a *App) launchBackgroundRun(th *Thread, msg *Message, req agent.RunRequest
 
 func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, baseline turnDiffBaseline, replay bool, startErr error) {
 	defer close(run.done)
+	wasReconnect := replay
 	emit := func(ev remote.DesktopEvent) {
 		a.postOnUI(func() {
 			if th.background != run || run.ctx.Err() != nil || a.threadByID(th.ID) != th {
 				return
+			}
+			if run.reconnecting.Swap(false) && a.canSyncSignals() {
+				bumpSig(th.outputRev)
 			}
 			// Journal operations can change the message list and waiting state
 			// independently of the agent event carried by this entry.
@@ -189,7 +202,8 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 				// including messages added by mid-turn steering.
 				*msg = Message{
 					ID: msg.ID, ThinkingLive: true, backgroundRun: msg.backgroundRun,
-					textSig: msg.textSig, doneSig: msg.doneSig, activityRev: msg.activityRev,
+					recovery: msg.recovery,
+					textSig:  msg.textSig, doneSig: msg.doneSig, activityRev: msg.activityRev,
 				}
 				if index := slices.Index(th.Messages, msg); index >= 0 {
 					th.Messages = slices.Delete(th.Messages, index+1, len(th.Messages))
@@ -214,7 +228,8 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 			}
 			event := *ev.Agent
 			if event.Kind == agent.EventDone {
-				a.finishBackgroundRun(th, msg, run, baseline, event)
+				daemonLost := ev.DaemonLost || (wasReconnect && event.Outcome == agent.TurnInterrupted && !run.stop.Load() && event.Text == "")
+				a.finishBackgroundRunWithRecovery(th, msg, run, baseline, event, daemonLost)
 				return
 			}
 			if ev.StructuredQuestion {
@@ -233,7 +248,11 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 	if errors.Is(err, remote.ErrDesktopRunMissing) && run.request.ThreadID != "" && !run.stop.Load() {
 		// The service releases its journal only after the final transcript commits.
 		// A missing journal with a pending request is safe to submit under its old ID.
-		startErr = a.background.client.Start(run.ctx, run.id, remote.DesktopRunRequest{RunRequest: run.request})
+		retryReq := remote.DesktopRunRequest{RunRequest: run.request}
+		if a.ProxyMode != config.ProxyModeSystem {
+			retryReq.Environment = config.ApplyProxyEnv(os.Environ(), a.ProxyMode, a.ProxyURL, a.NoProxy)
+		}
+		startErr = a.background.client.Start(run.ctx, run.id, retryReq)
 		err = startErr
 		if startErr == nil || errors.Is(startErr, remote.ErrDesktopStartUnknown) {
 			if run.stop.Load() {
@@ -259,17 +278,26 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 			err = startErr
 		}
 		a.applyAgentEventWithBaseline(th, th.runningMessage, agent.Event{Kind: agent.EventError, Err: err.Error(), Outcome: outcome}, baseline)
-		a.finishBackgroundRun(th, msg, run, baseline, agent.Event{Kind: agent.EventDone, Outcome: outcome})
+		a.finishBackgroundRunWithRecovery(th, msg, run, baseline, agent.Event{Kind: agent.EventDone, Outcome: outcome}, outcome == agent.TurnInterrupted && !run.stop.Load())
 	})
 }
 
 func (a *App) finishBackgroundRun(th *Thread, msg *Message, run *backgroundRun, baseline turnDiffBaseline, event agent.Event) {
+	a.finishBackgroundRunWithRecovery(th, msg, run, baseline, event, false)
+}
+
+func (a *App) finishBackgroundRunWithRecovery(th *Thread, msg *Message, run *backgroundRun, baseline turnDiffBaseline, event agent.Event, daemonLost bool) {
+	run.reconnecting.Store(false)
 	msg.backgroundRun = nil
 	th.background = nil
+	target := th.runningMessage
+	if target == nil {
+		target = msg
+	}
 	for _, reply := range backgroundReplies(th, msg) {
 		reply.clearAgentRequests()
 	}
-	a.applyAgentEventWithBaseline(th, th.runningMessage, event, baseline)
+	a.applyAgentEventWithBaseline(th, target, event, baseline)
 	// Retain the journal until the completed reply and cleared run ID are on disk.
 	th.savedMsgFP = ""
 	a.savePreferencesAfter(func(err error) {
@@ -277,6 +305,10 @@ func (a *App) finishBackgroundRun(th *Thread, msg *Message, run *backgroundRun, 
 			go a.background.client.Acknowledge(run.id)
 		}
 	})
+	if daemonLost && !th.IsDemo && th.Status != StatusRunning && run.restart == nil {
+		a.handleBackgroundDaemonLost(th, target, run)
+		return
+	}
 	if run.restart != nil && th.RunHandle == nil {
 		a.dispatchQueuedMessage(nil, th, *run.restart)
 	}
@@ -395,7 +427,7 @@ func (a *App) applyBackgroundSteer(th *Thread, run *backgroundRun, steer remote.
 	th.runningMessage.finishOutput()
 	prompt := run.steering[steer.ID]
 	delete(run.steering, steer.ID)
-	user := &Message{ID: "msg-u-" + steer.ID, IsUser: true, Text: steer.Text, Attachments: prompt.Attachments}
+	user := &Message{ID: "msg-u-" + steer.ID, IsUser: true, Text: steer.Text, SentAt: a.sidebarNow(), Attachments: prompt.Attachments}
 	reply := &Message{ID: "msg-a-" + steer.ID, ThinkingLive: true}
 	th.Messages = append(th.Messages, user, reply)
 	th.runningMessage = reply

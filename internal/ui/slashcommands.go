@@ -54,6 +54,12 @@ func (a *App) slashCommandsForThread(pane *ChatPane, tab *ChatTab, t *Thread) []
 		case ProviderClaude, ProviderCodex, ProviderPi:
 			add(slashCommandOption{Name: "compact", Description: a.t("chat.slashCompactDesc")})
 		}
+	} else if tab != nil && tab.NewProvider != "" {
+		description := a.t("goal.description")
+		if tab.NewProvider == ProviderDroid {
+			description = a.t("goal.missions")
+		}
+		add(slashCommandOption{Name: goalPrefix(tab.NewProvider, nil), Description: description})
 	}
 
 	add(slashCommandOption{
@@ -69,7 +75,7 @@ func (a *App) slashCommandsForThread(pane *ChatPane, tab *ChatTab, t *Thread) []
 			})
 		}
 	}
-	if t.canFork() {
+	if t != nil && t.canFork() {
 		add(slashCommandOption{
 			Name:        "fork",
 			Description: a.t("chat.slashForkDesc"),
@@ -124,23 +130,35 @@ func (a *App) renderSlashCommandMenu(pal components.Palette, pane *ChatPane, tab
 	if tab == nil || composerSig == nil {
 		return
 	}
+	_ = a.sig.chatRev.Get()
 	cur := composerSig.Get()
-	if !strings.HasPrefix(strings.TrimLeft(cur, " \t"), "/") {
+	trimmed := strings.TrimLeft(cur, " \t")
+	forced := tab.slashMenuForced
+	if forced && (strings.TrimSpace(cur) == "" || strings.HasPrefix(trimmed, "/")) {
+		tab.slashMenuForced = false
+		forced = false
+	}
+	if !forced && !strings.HasPrefix(trimmed, "/") {
 		return
 	}
-	_ = a.sig.chatRev.Get()
 	if t != nil {
 		trackRev(&t.sessionRev)
-		if tab.pendingSwitch == nil && tab.edit == nil && agent.IsGoalCommand(agent.Provider(t.Provider), cur) {
+		if !forced && tab.pendingSwitch == nil && tab.edit == nil && agent.IsGoalCommand(agent.Provider(t.Provider), cur) {
 			return
 		}
+	} else if !forced && agent.IsGoalCommand(agent.Provider(tab.NewProvider), cur) {
+		return
 	}
-	matches := filterSlashCommands(a.slashCommandsForThread(pane, tab, t), cur)
+	filterInput := cur
+	if forced {
+		filterInput = "/"
+	}
+	matches := filterSlashCommands(a.slashCommandsForThread(pane, tab, t), filterInput)
 	if len(matches) == 0 {
 		return
 	}
 
-	components.Card(pal).Key("slash-menu-"+tab.ID).Style(style.Width(style.Fill), style.Padding(6), style.Gap(2)).Children(func() {
+	components.Card(pal).Key("slash-menu-"+tab.ID).Style(style.Width(style.Fill), style.Padding(6), style.Gap(2), components.PopoverUpTransition).Children(func() {
 		ui.Text(a.t("chat.slashCommands")).
 			Style(style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.Padding(2, 8))
 
@@ -161,12 +179,20 @@ func (a *App) renderSlashCommandMenu(pal components.Palette, pane *ChatPane, tab
 				).
 				OnClick(func() {
 					a.focusPane(pane)
+					tab.slashMenuForced = false
 					if opt.LocalAction != nil {
 						opt.LocalAction()
 						return
 					}
 					next := "/" + opt.Name + " "
-					tab.ComposerInput = next
+					if forced && strings.TrimSpace(cur) != "" {
+						next = "/" + opt.Name + " " + trimmed
+					}
+					if t == nil {
+						tab.NewPrompt = next
+					} else {
+						tab.ComposerInput = next
+					}
 					composerSig.Set(next)
 					a.markChat()
 				})

@@ -61,8 +61,9 @@ func TestLocalCoreBridgeLoopbackOnlyAndMobileSyncPluginCard(t *testing.T) {
 		t.Fatalf("expected 200 on authed loopback snapshot, got %d", okResp.StatusCode)
 	}
 
-	// 2. With PluginManager attached and mycode-mobile-sync not installed,
-	// Settings -> Remote shows the optional plugin install prompt instead of embedded LAN controls.
+	// 2. With PluginManager attached and neither legacy mobile sync nor SSH Remote plugin installed,
+	// hardcoded Settings -> SSH Remote and the standalone Connectivity group are removed;
+	// Chat now lives inside Workspace & Agents, and SSH Remote is provided as a plugin.
 	mgr, err := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
 		DataDir:              t.TempDir(),
 		Role:                 plugin.RoleDesktop,
@@ -79,8 +80,17 @@ func TestLocalCoreBridgeLoopbackOnlyAndMobileSyncPluginCard(t *testing.T) {
 	app.SettingsSection = settingsSecRemote
 
 	tester := ui.NewTester(app.View, 1100, 760)
-	if _, ok := tester.Find("Install Mobile Sync Plugin"); !ok {
-		t.Fatalf("expected optional Mobile Sync plugin install button in Settings -> Remote")
+	if tester.HasText(app.t("settings.group.connectivity")) {
+		t.Fatalf("expected removed Connectivity group to be hidden, got %v", tester.Texts())
+	}
+	if tester.HasText(app.t("settings.nav.remote")) {
+		t.Fatalf("expected hardcoded SSH Remote nav entry to be removed, got %v", tester.Texts())
+	}
+	if !tester.HasText(app.t("settings.group.workspace")) || !tester.HasText(app.t("settings.nav.chat")) {
+		t.Fatalf("expected Chat moved under Workspace & Agents group, got %v", tester.Texts())
+	}
+	if _, ok := tester.Find("Install Mobile Sync Plugin"); ok {
+		t.Fatalf("expected redundant Mobile Sync plugin card to be removed from settings")
 	}
 
 	// 3. HostCallbacks enforces remote.bridge permission strictly.

@@ -215,8 +215,11 @@ func TestUIContextWindowSuggestionsSlashCommandsAndFork(t *testing.T) {
 
 	lastMsg := th.Messages[len(th.Messages)-1]
 	summary := app.formatUsageSummary(lastMsg.Usage)
-	if !strings.Contains(summary, "10.0k/200.0k (5%)") {
-		t.Fatalf("expected context window percentage in usage summary, got %q", summary)
+	if !strings.Contains(summary, "Total 10.0k") || !strings.Contains(summary, "In 8.0k") || !strings.Contains(summary, "Out 2.0k") || !strings.Contains(summary, "Cache 0 (0% hit)") {
+		t.Fatalf("expected total/input/output/cache breakdown in usage summary, got %q", summary)
+	}
+	if tip := app.formatUsageTooltip(lastMsg.Usage); !strings.Contains(tip, "Context 10.0k/200.0k (5%)") {
+		t.Fatalf("expected context window detail in usage tooltip, got %q", tip)
 	}
 	if len(lastMsg.Suggestions) != 1 || lastMsg.Suggestions[0] != "Add tests next" {
 		t.Fatalf("expected prompt suggestions on message, got %+v", lastMsg.Suggestions)

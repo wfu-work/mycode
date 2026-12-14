@@ -80,6 +80,15 @@ func (a *App) resetChatPanes() {
 	a.setPaneLayout(&paneLayout{pane: pane}, pane)
 }
 
+func (a *App) resetChatPanesFresh() {
+	pane := &ChatPane{
+		ID:   a.nextID("pane"),
+		Tabs: []*ChatTab{a.newBlankTab()},
+	}
+	a.ActiveThreadID = ""
+	a.setPaneLayout(&paneLayout{pane: pane}, pane)
+}
+
 func (a *App) splitPane(dst, newPane *ChatPane, dir SplitDirection) {
 	first, second := &paneLayout{pane: dst}, &paneLayout{pane: newPane}
 	if dir == SplitLeft || dir == SplitUp {
@@ -92,8 +101,12 @@ func (a *App) splitPane(dst, newPane *ChatPane, dir SplitDirection) {
 }
 
 func (a *App) splitFocusedPane() {
+	a.splitFocusedPaneDir(SplitRight)
+}
+
+func (a *App) splitFocusedPaneDir(dir SplitDirection) {
 	pane := a.focusedPane()
-	a.splitPane(pane, &ChatPane{ID: a.nextID("pane"), Tabs: []*ChatTab{a.newBlankTab()}}, SplitRight)
+	a.splitPane(pane, &ChatPane{ID: a.nextID("pane"), Tabs: []*ChatTab{a.newBlankTab()}}, dir)
 }
 
 func (a *App) adjacentPane(pane *ChatPane) *ChatPane {

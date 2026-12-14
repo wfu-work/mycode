@@ -29,6 +29,7 @@ const (
 
 type mirrorEngine struct {
 	runner   deviceRunner
+	ctrl     *mobileController
 	notify   func(delta sdui.NodeDelta) error
 	frameDir string
 
@@ -425,7 +426,8 @@ func (e *mirrorEngine) buildScreenNodeLocked(dev *Device) sdui.UINode {
 	}
 
 	captionParts := []string{}
-	if dev.Platform == platformAndroid {
+	iosInteractive := dev.Platform == platformIOS && e.ctrl != nil && (e.ctrl.CurrentToolchain(context.Background()).IDB || e.ctrl.CurrentToolchain(context.Background()).MobileCLI)
+	if dev.Platform == platformAndroid || iosInteractive {
 		captionParts = append(captionParts, "支持点击与滑动操控")
 	} else {
 		captionParts = append(captionParts, "iOS 实时镜像（纯原生只读）")
@@ -441,16 +443,15 @@ func (e *mirrorEngine) buildScreenNodeLocked(dev *Device) sdui.UINode {
 	}
 
 	props := map[string]any{
-		"fit":        "contain",
-		"height":     460,
-		"radius":     14,
-		"dark_stage": true,
-		"rev":        e.frameRev,
-		"alt":        sdui.LocalizedText{"en": "Capturing live screen…", "zh-Hans": "正在捕获设备画面…"},
-		"caption":    strings.Join(captionParts, " · "),
+		"fit":          "contain",
+		"height":       472,
+		"device_frame": dev.Platform,
+		"rev":          e.frameRev,
+		"alt":          sdui.LocalizedText{"en": "Capturing live screen…", "zh-Hans": "正在捕获设备画面…"},
+		"caption":      strings.Join(captionParts, " · "),
 	}
 	actionID := ""
-	if dev.Platform == platformAndroid {
+	if dev.Platform == platformAndroid || iosInteractive {
 		props["interactive"] = true
 		actionID = "screen_pointer"
 	}
@@ -458,14 +459,18 @@ func (e *mirrorEngine) buildScreenNodeLocked(dev *Device) sdui.UINode {
 }
 
 func (e *mirrorEngine) buildTree() sdui.UINode {
+	return e.buildTreeWithOptions(true)
+}
+
+func (e *mirrorEngine) buildTreeWithOptions(showWorkbenchCTA bool) sdui.UINode {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	dev := e.selectedDeviceLocked()
 
 	// 1. Top Header Bar: device name + platform badge + live status pill + quick buttons.
-	headerTitle := "手机镜像"
-	platformBadge := "Device"
+	var headerTitle any = sdui.Bi("手机镜像", "Device Mirror")
+	var platformBadge any = sdui.Bi("设备", "Device")
 	platformTone := sdui.ToneNeutral
 	if dev != nil {
 		headerTitle = dev.Name
@@ -478,10 +483,21 @@ func (e *mirrorEngine) buildTree() sdui.UINode {
 		}
 	}
 
-	pauseLabel := "⏸ 暂停"
+	pauseLabel := sdui.Bi("⏸ 暂停", "⏸ Pause")
 	if e.paused {
-		pauseLabel = "▶ 继续"
+		pauseLabel = sdui.Bi("▶ 继续", "▶ Resume")
 	}
+
+	headerChildren := []sdui.UINode{
+		sdui.TextL("mirror-dev-name", headerTitle, 13.5, "semibold", false, ""),
+		sdui.BadgeL("mirror-platform-badge", platformBadge, platformTone),
+		e.buildStatusPillLocked(dev),
+		{ID: "mirror-hdr-spacer", Kind: sdui.NodeSpacer},
+	}
+	if showWorkbenchCTA {
+		headerChildren = append(headerChildren, sdui.ButtonL("btn-workbench", sdui.Bi("操控台", "Mobile Use"), "ghost", "open_workbench"))
+	}
+	headerChildren = append(headerChildren, sdui.ButtonL("btn-refresh", sdui.Bi("↻ 刷新", "↻ Refresh"), "ghost", "refresh_devices"))
 
 	header := sdui.UINode{
 		ID:   "mirror-header",
@@ -492,13 +508,7 @@ func (e *mirrorEngine) buildTree() sdui.UINode {
 			"align":   "center",
 			"wrap":    true,
 		},
-		Children: []sdui.UINode{
-			sdui.Text("mirror-dev-name", headerTitle, 13, false),
-			sdui.Badge("mirror-platform-badge", platformBadge, platformTone),
-			e.buildStatusPillLocked(dev),
-			{ID: "mirror-hdr-spacer", Kind: sdui.NodeSpacer},
-			sdui.Button("btn-refresh", "↻ 刷新", "ghost", "refresh_devices"),
-		},
+		Children: headerChildren,
 	}
 
 	children := []sdui.UINode{
@@ -523,7 +533,7 @@ func (e *mirrorEngine) buildTree() sdui.UINode {
 					sdui.Button("key-home", "● 主页", "secondary", "key_home"),
 					sdui.Button("key-recents", "▢ 多任务", "secondary", "key_recents"),
 					sdui.Button("key-power", "⏻ 电源", "secondary", "key_power"),
-					sdui.Button("btn-pause", pauseLabel, "ghost", "toggle_pause"),
+					sdui.ButtonL("btn-pause", pauseLabel, "ghost", "toggle_pause"),
 					sdui.Button("btn-shot", "截屏", "ghost", "save_screenshot"),
 				},
 			}
@@ -554,9 +564,9 @@ func (e *mirrorEngine) buildTree() sdui.UINode {
 				},
 				Children: []sdui.UINode{
 					sdui.Button("ios-open-app", "打开 Simulator", "secondary", "open_simulator"),
-					sdui.Button("btn-pause", pauseLabel, "ghost", "toggle_pause"),
+					sdui.ButtonL("btn-pause", pauseLabel, "ghost", "toggle_pause"),
 					sdui.Button("ios-shot", "截屏", "ghost", "save_screenshot"),
-					sdui.UINode{
+					{
 						ID:       "ios-shutdown",
 						Kind:     sdui.NodeButton,
 						ActionID: "shutdown_device",
@@ -634,7 +644,10 @@ func (e *mirrorEngine) buildTree() sdui.UINode {
 	return sdui.Column("device-mirror-root", 10, children...)
 }
 
-func (e *mirrorEngine) handleRender(ctx context.Context, _ sdui.ViewRequest) (*sdui.UIResponse, error) {
+func (e *mirrorEngine) handleRender(ctx context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
+	isSettings := req.Kind == "settings" || strings.HasPrefix(req.ViewID, "settings:")
+	isPage := req.Kind == "page" || req.Route == "mobile-use" || strings.HasPrefix(req.ViewID, "page:")
+
 	e.mu.Lock()
 	e.visible = true
 	hasDevices := len(e.devices) > 0
@@ -655,12 +668,49 @@ func (e *mirrorEngine) handleRender(ctx context.Context, _ sdui.ViewRequest) (*s
 	}
 	e.syncLoopLockedOuter()
 
+	if (isSettings || isPage) && e.ctrl != nil {
+		return renderMobileUseView(ctx, req, e, e.ctrl), nil
+	}
+
 	root := e.buildTree()
 	return &sdui.UIResponse{Root: &root}, nil
 }
 
 func (e *mirrorEngine) handleEvent(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
 	action := strings.TrimSpace(ev.ActionID)
+
+	if action == "open_workbench" {
+		return &sdui.UIResponse{
+			OpenPluginTab: &sdui.PluginTabTarget{PluginID: pluginID, Route: "mobile-use"},
+		}, nil
+	}
+
+	isSettingsOrPage := strings.HasPrefix(ev.ViewID, "settings:") || strings.HasPrefix(ev.ViewID, "page:") || ev.ViewID == "mobile-use"
+	if isSettingsOrPage && e.ctrl != nil {
+		if resp, handled, err := e.handleMobileUseEvent(ctx, ev); handled || err != nil {
+			return resp, err
+		}
+		// Mirror controls triggered from Settings/Workbench run the shared mirror action,
+		// then re-render the Mobile Use view when a full tree redraw is returned.
+		mirrorEv := ev
+		mirrorEv.ViewID = "inspector:device"
+		resp, err := e.handleEvent(ctx, mirrorEv)
+		if err != nil {
+			return nil, err
+		}
+		if resp != nil && resp.Root != nil {
+			viewReq := sdui.ViewRequest{ViewID: ev.ViewID, Kind: "page", Route: "mobile-use"}
+			if strings.HasPrefix(ev.ViewID, "settings:") {
+				viewReq.Kind = "settings"
+				viewReq.Route = ""
+			}
+			full := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+			full.Toast = resp.Toast
+			full.OpenFilePreview = resp.OpenFilePreview
+			return full, nil
+		}
+		return resp, nil
+	}
 
 	if action == "__host.visibility" {
 		vis, _ := ev.FormValues["visible"].(bool)
@@ -972,14 +1022,238 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
+func (e *mirrorEngine) handleMobileUseEvent(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, bool, error) {
+	e.ctrl.LoadPersisted(ctx)
+	viewReq := sdui.ViewRequest{ViewID: ev.ViewID, Kind: "page", Route: "mobile-use"}
+	if strings.HasPrefix(ev.ViewID, "settings:") {
+		viewReq.Kind = "settings"
+		viewReq.Route = ""
+	}
+	action := strings.TrimSpace(ev.ActionID)
+
+	switch {
+	case action == "toggle_agent_control":
+		e.ctrl.mu.RLock()
+		cur := e.ctrl.agentControlEnabled
+		e.ctrl.mu.RUnlock()
+		next := !cur
+		if v, ok := ev.FormValues["agent_control_enabled"].(bool); ok {
+			next = v
+		}
+		e.ctrl.SetAgentControlEnabled(next)
+		_ = e.ctrl.savePersisted(ctx)
+		resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+		if next {
+			resp.Toast = sdui.ToastBi("已恢复 Agent 手机操控", "Agent Mobile Control enabled", sdui.ToneSuccess)
+		} else {
+			resp.Toast = sdui.ToastBi("已触发全局急停，暂停 Agent 手机操控", "Kill switch active — Agent Mobile Control paused", sdui.ToneWarning)
+		}
+		return resp, true, nil
+
+	case action == "toggle_auto_allow_apps":
+		e.ctrl.mu.RLock()
+		cur := e.ctrl.autoAllowApps
+		e.ctrl.mu.RUnlock()
+		next := !cur
+		if v, ok := ev.FormValues["auto_allow_apps"].(bool); ok {
+			next = v
+		}
+		e.ctrl.SetAutoAllowApps(next)
+		_ = e.ctrl.savePersisted(ctx)
+		return renderMobileUseView(ctx, viewReq, e, e.ctrl), true, nil
+
+	case action == "toggle_unsafe_urls":
+		e.ctrl.mu.RLock()
+		cur := e.ctrl.allowUnsafeURLs
+		e.ctrl.mu.RUnlock()
+		next := !cur
+		if v, ok := ev.FormValues["allow_unsafe_urls"].(bool); ok {
+			next = v
+		}
+		e.ctrl.SetAllowUnsafeURLs(next)
+		_ = e.ctrl.savePersisted(ctx)
+		return renderMobileUseView(ctx, viewReq, e, e.ctrl), true, nil
+
+	case action == "toggle_allow_sensitive":
+		e.ctrl.mu.RLock()
+		cur := e.ctrl.allowSensitiveApps
+		e.ctrl.mu.RUnlock()
+		next := !cur
+		if v, ok := ev.FormValues["allow_sensitive_apps"].(bool); ok {
+			next = v
+		}
+		e.ctrl.SetAllowSensitiveApps(next)
+		_ = e.ctrl.savePersisted(ctx)
+		return renderMobileUseView(ctx, viewReq, e, e.ctrl), true, nil
+
+	case action == "probe_toolchain":
+		e.ctrl.ProbeToolchain(ctx)
+		e.discoverAndSelect(ctx, false)
+		resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+		resp.Toast = sdui.ToastBi("已重新探测本地移动端驱动与设备", "Re-probed local mobile toolchain and devices", sdui.ToneAccent)
+		return resp, true, nil
+
+	case action == "run_self_test":
+		ok, summary := e.ctrl.RunSelfTest(ctx)
+		e.discoverAndSelect(ctx, false)
+		resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+		tone := sdui.ToneWarning
+		if ok {
+			tone = sdui.ToneSuccess
+		}
+		resp.Toast = &sdui.ToastMessage{Text: summary, Tone: tone}
+		return resp, true, nil
+
+	case action == "scan_device_apps":
+		_, err := e.ctrl.Execute(ctx, "apps", map[string]any{})
+		resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+		if err != nil {
+			resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneDanger}
+		} else {
+			resp.Toast = sdui.ToastBi("已扫描当前在线设备应用列表", "Scanned installed apps on active device", sdui.ToneSuccess)
+		}
+		return resp, true, nil
+
+	case action == "allow_app" || strings.HasPrefix(action, "allow_app:"):
+		pkg := strings.TrimPrefix(action, "allow_app:")
+		if action == "allow_app" {
+			pkg, _ = ev.FormValues["package_name"].(string)
+		}
+		if _, err := e.ctrl.SetAppPolicy(pkg, appPolicyAllow); err != nil {
+			resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+			resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneWarning}
+			return resp, true, nil
+		}
+		_ = e.ctrl.savePersisted(ctx)
+		resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+		resp.Toast = sdui.ToastBi("已允许控制应用："+strings.TrimSpace(pkg), "Allowed app: "+strings.TrimSpace(pkg), sdui.ToneSuccess)
+		return resp, true, nil
+
+	case action == "deny_app" || strings.HasPrefix(action, "deny_app:"):
+		pkg := strings.TrimPrefix(action, "deny_app:")
+		if action == "deny_app" {
+			pkg, _ = ev.FormValues["package_name"].(string)
+		}
+		if _, err := e.ctrl.SetAppPolicy(pkg, appPolicyDeny); err != nil {
+			resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+			resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneWarning}
+			return resp, true, nil
+		}
+		_ = e.ctrl.savePersisted(ctx)
+		resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+		resp.Toast = sdui.ToastBi("已禁止控制应用："+strings.TrimSpace(pkg), "Denied app: "+strings.TrimSpace(pkg), sdui.ToneWarning)
+		return resp, true, nil
+
+	case strings.HasPrefix(action, "revoke_app:"):
+		pkg := strings.TrimPrefix(action, "revoke_app:")
+		_, _ = e.ctrl.SetAppPolicy(pkg, appPolicyAsk)
+		_ = e.ctrl.savePersisted(ctx)
+		resp := renderMobileUseView(ctx, viewReq, e, e.ctrl)
+		resp.Toast = sdui.ToastBi("已移除应用规则："+pkg, "Removed app rule: "+pkg, sdui.ToneNeutral)
+		return resp, true, nil
+	}
+
+	return nil, false, nil
+}
+
+// runnerOpsAdapter bridges minimal deviceRunner test doubles onto mobileOps so
+// existing mirror-only tests continue to work without implementing every op.
+type runnerOpsAdapter struct {
+	base deviceRunner
+}
+
+func (a runnerOpsAdapter) ProbeToolchain(_ context.Context) ToolchainStatus {
+	return ToolchainStatus{ADB: true, Simctl: true, Platform: "test"}
+}
+func (a runnerOpsAdapter) Discover(ctx context.Context) ([]Device, error) {
+	return a.base.Discover(ctx)
+}
+func (a runnerOpsAdapter) CapturePNG(ctx context.Context, dev Device) ([]byte, int, int, error) {
+	return a.base.CapturePNG(ctx, dev)
+}
+func (a runnerOpsAdapter) ScreenSize(ctx context.Context, dev Device) (int, int, float64, error) {
+	w, h, err := a.base.PhysicalSize(ctx, dev)
+	return w, h, 1.0, err
+}
+func (a runnerOpsAdapter) DumpUI(_ context.Context, _ Device) (*UIDumpResult, error) {
+	return nil, fmt.Errorf("UI dump not supported by test stub")
+}
+func (a runnerOpsAdapter) Tap(ctx context.Context, dev Device, x, y int) error {
+	return a.base.AndroidTap(ctx, dev.ID, x, y)
+}
+func (a runnerOpsAdapter) DoubleTap(ctx context.Context, dev Device, x, y int) error {
+	if err := a.base.AndroidTap(ctx, dev.ID, x, y); err != nil {
+		return err
+	}
+	return a.base.AndroidTap(ctx, dev.ID, x, y)
+}
+func (a runnerOpsAdapter) LongPress(ctx context.Context, dev Device, x, y, dur int) error {
+	return a.base.AndroidSwipe(ctx, dev.ID, x, y, x, y, dur)
+}
+func (a runnerOpsAdapter) Swipe(ctx context.Context, dev Device, x1, y1, x2, y2, dur int) error {
+	return a.base.AndroidSwipe(ctx, dev.ID, x1, y1, x2, y2, dur)
+}
+func (a runnerOpsAdapter) Drag(ctx context.Context, dev Device, x1, y1, x2, y2, hold int) error {
+	return a.base.AndroidSwipe(ctx, dev.ID, x1, y1, x2, y2, 300+hold)
+}
+func (a runnerOpsAdapter) TypeText(ctx context.Context, dev Device, text string) error {
+	return a.base.AndroidInputText(ctx, dev.ID, text)
+}
+func (a runnerOpsAdapter) FillText(ctx context.Context, dev Device, text string) error {
+	return a.base.AndroidInputText(ctx, dev.ID, text)
+}
+func (a runnerOpsAdapter) PressButton(ctx context.Context, dev Device, button string) error {
+	code, ok := androidButtonKeycodes[strings.ToUpper(strings.TrimSpace(button))]
+	if !ok {
+		return fmt.Errorf("unsupported button %q", button)
+	}
+	return a.base.AndroidKeyEvent(ctx, dev.ID, code)
+}
+func (a runnerOpsAdapter) ListApps(_ context.Context, _ Device) ([]InstalledApp, error) {
+	return nil, nil
+}
+func (a runnerOpsAdapter) GetForegroundApp(_ context.Context, _ Device) (ForegroundApp, error) {
+	return ForegroundApp{}, nil
+}
+func (a runnerOpsAdapter) LaunchApp(_ context.Context, _ Device, _ string, _ string, _ []string) error {
+	return nil
+}
+func (a runnerOpsAdapter) TerminateApp(_ context.Context, _ Device, _ string) error { return nil }
+func (a runnerOpsAdapter) ClearAppData(_ context.Context, _ Device, _ string) error { return nil }
+func (a runnerOpsAdapter) InstallApp(_ context.Context, _ Device, _ string) error   { return nil }
+func (a runnerOpsAdapter) UninstallApp(_ context.Context, _ Device, _ string) error { return nil }
+func (a runnerOpsAdapter) OpenURL(ctx context.Context, dev Device, rawURL string) error {
+	return a.base.OpenIOSURL(ctx, dev.ID, rawURL)
+}
+func (a runnerOpsAdapter) GetOrientation(_ context.Context, _ Device) (string, error) {
+	return "portrait", nil
+}
+func (a runnerOpsAdapter) SetOrientation(_ context.Context, _ Device, _ string) error { return nil }
+func (a runnerOpsAdapter) GetLogs(_ context.Context, _ Device, _ int, _ []string) ([]string, error) {
+	return nil, nil
+}
+
 func buildServer(in io.Reader, out io.Writer, runner deviceRunner) (*sidecar.Server, *mirrorEngine, error) {
 	srv := sidecar.NewServer(in, out)
 	eng, err := newMirrorEngine(runner, srv.NotifyUIDelta)
 	if err != nil {
 		return nil, nil, err
 	}
-	srv.OnInit(func(_ context.Context, init sidecar.InitParams) error {
+	var ops mobileOps
+	if mo, ok := eng.runner.(mobileOps); ok {
+		ops = mo
+	} else {
+		ops = runnerOpsAdapter{base: eng.runner}
+	}
+	ctrl := newMobileController(ops, func(_ string) {
+		eng.pokeCapture()
+	})
+	ctrl.AttachKV(srv.Host())
+	eng.ctrl = ctrl
+
+	srv.OnInit(func(ctx context.Context, init sidecar.InitParams) error {
 		eng.applyConfig(init.Config)
+		ctrl.LoadPersisted(ctx)
 		return nil
 	})
 	srv.Handle("plugin.config_updated", func(_ context.Context, params json.RawMessage) (any, error) {
@@ -991,6 +1265,92 @@ func buildServer(in io.Reader, out io.Writer, runner deviceRunner) (*sidecar.Ser
 		}
 		return map[string]any{"ok": true}, nil
 	})
+
+	for _, action := range []string{
+		"status", "devices", "screen_size", "elements", "screenshot",
+		"tap", "double_tap", "long_press", "swipe", "drag",
+		"type", "fill", "button",
+		"apps", "foreground_app", "launch_app", "terminate_app", "clear_app_data", "install_app", "uninstall_app",
+		"open_url", "orientation", "logs", "batch",
+	} {
+		act := action
+		srv.Handle("mobile."+act, func(ctx context.Context, params json.RawMessage) (any, error) {
+			var p map[string]any
+			if len(params) > 0 {
+				_ = json.Unmarshal(params, &p)
+			}
+			return ctrl.Execute(ctx, act, p)
+		})
+	}
+
+	srv.Handle("mobile.policy.set", func(ctx context.Context, params json.RawMessage) (any, error) {
+		var p struct {
+			PackageName string    `json:"package_name"`
+			App         string    `json:"app"`
+			Policy      appPolicy `json:"policy"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &sidecar.RPCError{Code: sidecar.CodeInvalidParams, Message: err.Error()}
+		}
+		target := firstNonEmptyStr(p.PackageName, p.App)
+		norm, err := ctrl.SetAppPolicy(target, p.Policy)
+		if err != nil {
+			return nil, err
+		}
+		_ = ctrl.savePersisted(ctx)
+		return map[string]any{"package_name": norm, "policy": p.Policy}, nil
+	})
+
+	srv.Handle("mobile.policy.list", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{"policies": ctrl.ListPolicies()}, nil
+	})
+
+	srv.Handle("mobile.settings.set", func(ctx context.Context, params json.RawMessage) (any, error) {
+		var p struct {
+			AgentControlEnabled *bool  `json:"agent_control_enabled,omitempty"`
+			AutoAllowApps       *bool  `json:"auto_allow_apps,omitempty"`
+			AllowSensitiveApps  *bool  `json:"allow_sensitive_apps,omitempty"`
+			AllowUnsafeURLs     *bool  `json:"allow_unsafe_urls,omitempty"`
+			RevokeApp           string `json:"revoke_app,omitempty"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &sidecar.RPCError{Code: sidecar.CodeInvalidParams, Message: err.Error()}
+		}
+		if p.AgentControlEnabled != nil {
+			ctrl.SetAgentControlEnabled(*p.AgentControlEnabled)
+		}
+		if p.AutoAllowApps != nil {
+			ctrl.SetAutoAllowApps(*p.AutoAllowApps)
+		}
+		if p.AllowSensitiveApps != nil {
+			ctrl.SetAllowSensitiveApps(*p.AllowSensitiveApps)
+		}
+		if p.AllowUnsafeURLs != nil {
+			ctrl.SetAllowUnsafeURLs(*p.AllowUnsafeURLs)
+		}
+		if strings.TrimSpace(p.RevokeApp) != "" {
+			_, _ = ctrl.SetAppPolicy(p.RevokeApp, appPolicyAsk)
+		}
+		_ = ctrl.savePersisted(ctx)
+		return ctrl.Execute(ctx, "status", nil)
+	})
+
+	srv.Handle("mobile.self_test", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		ok, summary := ctrl.RunSelfTest(ctx)
+		return map[string]any{"ok": ok, "summary": summary}, nil
+	})
+
+	srv.HandleComposerCommand(func(_ context.Context, req sidecar.ComposerCommandInvokeRequest) (*sidecar.ComposerCommandInvokeResponse, error) {
+		if req.Name != "mobile" && req.Name != "device" {
+			return &sidecar.ComposerCommandInvokeResponse{Handled: false}, nil
+		}
+		return &sidecar.ComposerCommandInvokeResponse{
+			Handled:       true,
+			OpenPluginTab: &sdui.PluginTabTarget{PluginID: pluginID, Route: "mobile-use"},
+			Toast:         sdui.ToastBi("已打开手机操控工作台", "Opened Mobile Use workbench", sdui.ToneAccent),
+		}, nil
+	})
+
 	srv.OnShutdown(func() {
 		eng.close()
 	})

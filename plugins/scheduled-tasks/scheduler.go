@@ -9,14 +9,14 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/wfu/mycode/sdk/plugin-go/sdui"
+	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 )
 
 const (
@@ -25,6 +25,10 @@ const (
 	// MissedGraceWindow marks runs older than 10 minutes as missed rather than storm-firing after sleep.
 	MissedGraceWindow = 10 * time.Minute
 	staleLockTTL      = 2 * time.Hour
+
+	defaultServerURL = "http://127.0.0.1:9420"
+	kvCollection     = "scheduled_tasks"
+	kvStateKey       = "state_v1"
 )
 
 // ScheduleKind identifies the recurrence strategy of a ScheduledTask.
@@ -40,6 +44,7 @@ const (
 type ScheduledTask struct {
 	ID              string       `json:"id"`
 	Name            string       `json:"name"`
+	Description     string       `json:"description,omitempty"`
 	Owner           string       `json:"owner,omitempty"` // "user" or "bot:<id>"
 	Kind            ScheduleKind `json:"kind"`
 	CronExpr        string       `json:"cron_expr,omitempty"`
@@ -54,36 +59,65 @@ type ScheduledTask struct {
 	NextRunAt       *time.Time   `json:"next_run_at,omitempty"`
 	LastRunAt       *time.Time   `json:"last_run_at,omitempty"`
 	LastStatus      string       `json:"last_status,omitempty"`
+	LastDetail      string       `json:"last_detail,omitempty"`
+	LastThreadID    string       `json:"last_thread_id,omitempty"`
+	LastDurationMs  int64        `json:"last_duration_ms,omitempty"`
+	RunCount        int          `json:"run_count,omitempty"`
+	SuccessCount    int          `json:"success_count,omitempty"`
+	ErrorCount      int          `json:"error_count,omitempty"`
 	CreatedAt       time.Time    `json:"created_at"`
+	UpdatedAt       time.Time    `json:"updated_at,omitempty"`
 }
 
 // RunRecord captures one scheduled execution attempt (executed, missed, locked, or failed).
 type RunRecord struct {
-	TaskID   string    `json:"task_id"`
-	TaskName string    `json:"task_name"`
-	Status   string    `json:"status"` // "ok", "missed", "error", "skipped_locked"
-	ThreadID string    `json:"thread_id,omitempty"`
-	Detail   string    `json:"detail,omitempty"`
-	RanAt    time.Time `json:"ran_at"`
+	ID         string    `json:"id,omitempty"`
+	TaskID     string    `json:"task_id"`
+	TaskName   string    `json:"task_name"`
+	Trigger    string    `json:"trigger,omitempty"` // "cron" | "manual"
+	Status     string    `json:"status"`            // "ok", "missed", "error", "skipped_locked"
+	ThreadID   string    `json:"thread_id,omitempty"`
+	Agent      string    `json:"agent,omitempty"`
+	Project    string    `json:"project,omitempty"`
+	DurationMs int64     `json:"duration_ms,omitempty"`
+	Detail     string    `json:"detail,omitempty"`
+	RanAt      time.Time `json:"ran_at"`
+}
+
+type persistedSchedulerState struct {
+	Tasks   []*ScheduledTask `json:"tasks"`
+	History []RunRecord      `json:"history"`
+	Seq     int              `json:"seq"`
+}
+
+type kvBackend interface {
+	KVGet(ctx context.Context, collection, key string) ([]byte, int64, bool, error)
+	KVPut(ctx context.Context, collection, key string, value []byte, expectedVer *int64, ttlSeconds int64) (int64, error)
 }
 
 type schedulerConfig struct {
-	ServerURL    string
-	Token        string
-	DefaultAgent string
-	PreventSleep bool
+	ServerURL       string
+	CustomServerURL bool
+	Token           string
+	DefaultAgent    string
+	PreventSleep    bool
 }
 
 type taskScheduler struct {
-	mu         sync.Mutex
-	cfg        schedulerConfig
-	tasks      map[string]*ScheduledTask
-	history    []RunRecord
-	lockDir    string
-	nowFn      func() time.Time
-	client     *http.Client
-	wakeLockFn func() func()
-	seq        int
+	mu              sync.Mutex
+	cfg             schedulerConfig
+	tasks           map[string]*ScheduledTask
+	history         []RunRecord
+	lockDir         string
+	nowFn           func() time.Time
+	client          *http.Client
+	wakeLockFn      func() func()
+	kv              kvBackend
+	hostDispatchFn  func(ctx context.Context, req sidecar.TaskDispatchRequest) (*sidecar.TaskDispatchResult, error)
+	notifyFn        func(ctx context.Context, title, body string, tone sdui.Tone) error
+	workspaceInfoFn func(ctx context.Context) (*sidecar.WorkspaceSnapshot, error)
+	kvLoaded        bool
+	seq             int
 }
 
 func newTaskScheduler(lockDir string) *taskScheduler {
@@ -92,7 +126,7 @@ func newTaskScheduler(lockDir string) *taskScheduler {
 	}
 	return &taskScheduler{
 		cfg: schedulerConfig{
-			ServerURL:    "http://127.0.0.1:9420",
+			ServerURL:    defaultServerURL,
 			DefaultAgent: "claude",
 			PreventSleep: true,
 		},
@@ -110,8 +144,15 @@ func (s *taskScheduler) applyConfig(raw map[string]any) {
 	if raw == nil {
 		return
 	}
-	if v, ok := raw["mycode_server_url"].(string); ok && strings.TrimSpace(v) != "" {
-		s.cfg.ServerURL = strings.TrimRight(strings.TrimSpace(v), "/")
+	if v, ok := raw["mycode_server_url"].(string); ok {
+		trimmed := strings.TrimRight(strings.TrimSpace(v), "/")
+		if trimmed != "" {
+			s.cfg.ServerURL = trimmed
+			s.cfg.CustomServerURL = !strings.EqualFold(trimmed, defaultServerURL)
+		} else {
+			s.cfg.ServerURL = defaultServerURL
+			s.cfg.CustomServerURL = false
+		}
 	}
 	if v, ok := raw["mycode_token"].(string); ok {
 		s.cfg.Token = strings.TrimSpace(v)
@@ -124,6 +165,96 @@ func (s *taskScheduler) applyConfig(raw map[string]any) {
 	}
 }
 
+func (s *taskScheduler) Config() schedulerConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg
+}
+
+func (s *taskScheduler) EnsureLoaded(ctx context.Context) {
+	s.mu.Lock()
+	if s.kvLoaded || s.kv == nil {
+		s.mu.Unlock()
+		return
+	}
+	s.kvLoaded = true
+	s.mu.Unlock()
+	_ = s.LoadFromKV(ctx)
+}
+
+func (s *taskScheduler) LoadFromKV(ctx context.Context) error {
+	s.mu.Lock()
+	kv := s.kv
+	s.mu.Unlock()
+	if kv == nil {
+		return nil
+	}
+	raw, _, found, err := kv.KVGet(ctx, kvCollection, kvStateKey)
+	if err != nil || !found || len(raw) == 0 {
+		return err
+	}
+	var st persistedSchedulerState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st.Seq > s.seq {
+		s.seq = st.Seq
+	}
+	for _, t := range st.Tasks {
+		if t == nil || strings.TrimSpace(t.ID) == "" {
+			continue
+		}
+		if t.Enabled && t.NextRunAt == nil && t.Kind != ScheduleAt {
+			if next, err := computeNextSchedule(*t, now); err == nil && next != nil {
+				t.NextRunAt = next
+			}
+		}
+		cp := *t
+		s.tasks[cp.ID] = &cp
+	}
+	if len(st.History) > 0 {
+		s.history = append([]RunRecord(nil), st.History...)
+		if len(s.history) > 200 {
+			s.history = s.history[len(s.history)-200:]
+		}
+	}
+	return nil
+}
+
+func (s *taskScheduler) snapshotStateLocked() ([]byte, kvBackend) {
+	if s.kv == nil {
+		return nil, nil
+	}
+	tasks := make([]*ScheduledTask, 0, len(s.tasks))
+	for _, t := range s.tasks {
+		cp := *t
+		tasks = append(tasks, &cp)
+	}
+	sort.Slice(tasks, func(i, j int) bool { return tasks[i].CreatedAt.Before(tasks[j].CreatedAt) })
+	st := persistedSchedulerState{
+		Tasks:   tasks,
+		History: append([]RunRecord(nil), s.history...),
+		Seq:     s.seq,
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return nil, nil
+	}
+	return raw, s.kv
+}
+
+func (s *taskScheduler) persist(raw []byte, kv kvBackend) {
+	if kv == nil || len(raw) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	_, _ = kv.KVPut(ctx, kvCollection, kvStateKey, raw, nil, 0)
+}
+
 func (s *taskScheduler) now() time.Time {
 	if s.nowFn != nil {
 		return s.nowFn()
@@ -131,22 +262,25 @@ func (s *taskScheduler) now() time.Time {
 	return time.Now()
 }
 
-// CreateTask validates, normalizes (enforcing MinEveryInterval >= 5m), computes NextRunAt, and saves task.
-func (s *taskScheduler) CreateTask(in ScheduledTask) (ScheduledTask, error) {
+func (s *taskScheduler) normalizeAndComputeNext(in *ScheduledTask, now time.Time) error {
 	in.Prompt = strings.TrimSpace(in.Prompt)
 	if in.Prompt == "" {
-		return ScheduledTask{}, errors.New("prompt is required")
+		return errors.New("请填写任务执行提示词 (prompt is required)")
 	}
+	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		in.Name = truncateText(in.Prompt, 42)
+		in.Name = truncateText(in.Prompt, 36)
+	}
+	in.Description = strings.TrimSpace(in.Description)
+	in.Project = strings.TrimSpace(in.Project)
+	in.Agent = strings.TrimSpace(in.Agent)
+	in.Timezone = strings.TrimSpace(in.Timezone)
+	if in.Timezone == "" {
+		in.Timezone = defaultTimezone()
 	}
 	if in.Owner == "" {
 		in.Owner = "user"
 	}
-
-	now := s.now().UTC()
-	in.CreatedAt = now
-	in.Enabled = true
 
 	switch in.Kind {
 	case ScheduleEvery:
@@ -156,25 +290,43 @@ func (s *taskScheduler) CreateTask(in ScheduledTask) (ScheduledTask, error) {
 		}
 		next := now.Add(time.Duration(in.IntervalSeconds) * time.Second)
 		in.NextRunAt = &next
+		in.CronExpr = ""
+		in.RunAt = nil
 	case ScheduleCron:
+		in.CronExpr = strings.TrimSpace(in.CronExpr)
 		next, err := nextCronTime(in.CronExpr, in.Timezone, now)
 		if err != nil {
-			return ScheduledTask{}, err
+			return err
 		}
 		in.NextRunAt = &next
+		in.IntervalSeconds = 0
+		in.RunAt = nil
 	case ScheduleAt:
 		if in.RunAt == nil || in.RunAt.IsZero() {
-			return ScheduledTask{}, errors.New("run_at timestamp is required for 'at' schedule")
+			return errors.New("单次定时需提供有效触发时间，例如 +30m 或 2026-12-15 09:00")
 		}
 		t := in.RunAt.UTC()
 		in.RunAt = &t
 		in.NextRunAt = &t
+		in.CronExpr = ""
+		in.IntervalSeconds = 0
 	default:
-		return ScheduledTask{}, fmt.Errorf("unsupported schedule kind %q", in.Kind)
+		return fmt.Errorf("unsupported schedule kind %q", in.Kind)
 	}
+	return nil
+}
+
+// CreateTask validates, normalizes (enforcing MinEveryInterval >= 5m), computes NextRunAt, and saves task.
+func (s *taskScheduler) CreateTask(in ScheduledTask) (ScheduledTask, error) {
+	now := s.now().UTC()
+	if err := s.normalizeAndComputeNext(&in, now); err != nil {
+		return ScheduledTask{}, err
+	}
+	in.CreatedAt = now
+	in.UpdatedAt = now
+	in.Enabled = true
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if strings.TrimSpace(in.ID) == "" {
 		s.seq++
 		in.ID = fmt.Sprintf("task-%d-%d", now.Unix(), s.seq)
@@ -184,7 +336,66 @@ func (s *taskScheduler) CreateTask(in ScheduledTask) (ScheduledTask, error) {
 	}
 	cp := in
 	s.tasks[cp.ID] = &cp
+	raw, kv := s.snapshotStateLocked()
+	s.mu.Unlock()
+
+	s.persist(raw, kv)
 	return cp, nil
+}
+
+// UpdateTask updates an existing scheduled task's metadata, schedule, agent, project, and prompt.
+func (s *taskScheduler) UpdateTask(id string, patch ScheduledTask) (ScheduledTask, error) {
+	now := s.now().UTC()
+	s.mu.Lock()
+	existing, ok := s.tasks[id]
+	if !ok {
+		s.mu.Unlock()
+		return ScheduledTask{}, errors.New("未找到要编辑的定时任务 (task not found)")
+	}
+	merged := *existing
+	s.mu.Unlock()
+
+	merged.Name = patch.Name
+	merged.Description = patch.Description
+	merged.Kind = patch.Kind
+	merged.CronExpr = patch.CronExpr
+	merged.Timezone = patch.Timezone
+	merged.IntervalSeconds = patch.IntervalSeconds
+	merged.RunAt = patch.RunAt
+	merged.Project = patch.Project
+	merged.Agent = patch.Agent
+	merged.Prompt = patch.Prompt
+	if merged.Agent == "" {
+		merged.Agent = s.Config().DefaultAgent
+	}
+
+	if err := s.normalizeAndComputeNext(&merged, now); err != nil {
+		return ScheduledTask{}, err
+	}
+	merged.UpdatedAt = now
+
+	s.mu.Lock()
+	if _, stillExists := s.tasks[id]; !stillExists {
+		s.mu.Unlock()
+		return ScheduledTask{}, errors.New("task not found")
+	}
+	cp := merged
+	s.tasks[id] = &cp
+	raw, kv := s.snapshotStateLocked()
+	s.mu.Unlock()
+
+	s.persist(raw, kv)
+	return cp, nil
+}
+
+func (s *taskScheduler) GetTask(id string) (ScheduledTask, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	if !ok {
+		return ScheduledTask{}, false
+	}
+	return *t, true
 }
 
 func (s *taskScheduler) ListTasks() []ScheduledTask {
@@ -195,6 +406,9 @@ func (s *taskScheduler) ListTasks() []ScheduledTask {
 		out = append(out, *t)
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID < out[j].ID
+		}
 		return out[i].CreatedAt.Before(out[j].CreatedAt)
 	})
 	return out
@@ -213,29 +427,64 @@ func (s *taskScheduler) RecentHistory(limit int) []RunRecord {
 	return out
 }
 
+func (s *taskScheduler) ClearHistory(taskID string) int {
+	s.mu.Lock()
+	removed := 0
+	if strings.TrimSpace(taskID) == "" {
+		removed = len(s.history)
+		s.history = nil
+	} else {
+		kept := s.history[:0]
+		for _, rec := range s.history {
+			if rec.TaskID == taskID {
+				removed++
+				continue
+			}
+			kept = append(kept, rec)
+		}
+		s.history = kept
+	}
+	raw, kv := s.snapshotStateLocked()
+	s.mu.Unlock()
+	if removed > 0 {
+		s.persist(raw, kv)
+	}
+	return removed
+}
+
 func (s *taskScheduler) ToggleTask(id string) (ScheduledTask, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	t, ok := s.tasks[id]
 	if !ok {
+		s.mu.Unlock()
 		return ScheduledTask{}, false
 	}
 	t.Enabled = !t.Enabled
-	if t.Enabled && t.NextRunAt == nil {
-		if next, err := computeNextSchedule(*t, s.now().UTC()); err == nil && next != nil {
+	t.UpdatedAt = s.now().UTC()
+	if t.Enabled && (t.NextRunAt == nil || t.NextRunAt.Before(t.UpdatedAt)) {
+		if next, err := computeNextSchedule(*t, t.UpdatedAt); err == nil && next != nil {
 			t.NextRunAt = next
 		}
 	}
-	return *t, true
+	cp := *t
+	raw, kv := s.snapshotStateLocked()
+	s.mu.Unlock()
+
+	s.persist(raw, kv)
+	return cp, true
 }
 
 func (s *taskScheduler) DeleteTask(id string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, ok := s.tasks[id]; !ok {
+		s.mu.Unlock()
 		return false
 	}
 	delete(s.tasks, id)
+	raw, kv := s.snapshotStateLocked()
+	s.mu.Unlock()
+
+	s.persist(raw, kv)
 	return true
 }
 
@@ -263,9 +512,13 @@ func (s *taskScheduler) Tick(ctx context.Context) []RunRecord {
 		delay := now.Sub(*task.NextRunAt)
 		if delay > MissedGraceWindow {
 			rec := RunRecord{
+				ID:       fmt.Sprintf("run-%d-%s", now.UnixNano(), task.ID),
 				TaskID:   task.ID,
 				TaskName: task.Name,
+				Trigger:  "cron",
 				Status:   "missed",
+				Agent:    task.Agent,
+				Project:  task.Project,
 				Detail:   fmt.Sprintf("missed by %s (>%s grace)", delay.Round(time.Second), MissedGraceWindow),
 				RanAt:    now,
 			}
@@ -273,8 +526,9 @@ func (s *taskScheduler) Tick(ctx context.Context) []RunRecord {
 			executed = append(executed, rec)
 			continue
 		}
-		rec := s.executeTask(ctx, *task, now)
+		rec := s.executeTask(ctx, *task, now, "cron")
 		s.advanceTaskAfterRun(task.ID, rec, now)
+		s.notifyRunOutcome(ctx, rec)
 		executed = append(executed, rec)
 	}
 	return executed
@@ -292,24 +546,31 @@ func (s *taskScheduler) RunNow(ctx context.Context, id string) (RunRecord, error
 	s.mu.Unlock()
 
 	now := s.now().UTC()
-	rec := s.executeTask(ctx, cp, now)
+	rec := s.executeTask(ctx, cp, now, "manual")
 	s.mu.Lock()
 	if cur, ok := s.tasks[id]; ok {
-		cur.LastRunAt = &now
-		cur.LastStatus = rec.Status
+		s.recordTaskMetricsLocked(cur, rec, now)
 	}
 	s.appendHistoryLocked(rec)
+	raw, kv := s.snapshotStateLocked()
 	s.mu.Unlock()
+
+	s.persist(raw, kv)
 	return rec, nil
 }
 
-func (s *taskScheduler) executeTask(ctx context.Context, task ScheduledTask, now time.Time) RunRecord {
+func (s *taskScheduler) executeTask(ctx context.Context, task ScheduledTask, now time.Time, trigger string) RunRecord {
+	started := time.Now()
 	unlock, locked := s.acquireCrossProcessLock(task.ID, now)
 	if !locked {
 		return RunRecord{
+			ID:       fmt.Sprintf("run-%d-%s", now.UnixNano(), task.ID),
 			TaskID:   task.ID,
 			TaskName: task.Name,
+			Trigger:  trigger,
 			Status:   "skipped_locked",
+			Agent:    task.Agent,
+			Project:  task.Project,
 			Detail:   "another process holds the task execution lock",
 			RanAt:    now,
 		}
@@ -327,34 +588,80 @@ func (s *taskScheduler) executeTask(ctx context.Context, task ScheduledTask, now
 	}
 
 	threadID, err := s.dispatchPrompt(ctx, task)
+	elapsedMs := time.Since(started).Milliseconds()
 	if err != nil {
 		return RunRecord{
-			TaskID:   task.ID,
-			TaskName: task.Name,
-			Status:   "error",
-			Detail:   err.Error(),
-			RanAt:    now,
+			ID:         fmt.Sprintf("run-%d-%s", now.UnixNano(), task.ID),
+			TaskID:     task.ID,
+			TaskName:   task.Name,
+			Trigger:    trigger,
+			Status:     "error",
+			Agent:      task.Agent,
+			Project:    task.Project,
+			DurationMs: elapsedMs,
+			Detail:     err.Error(),
+			RanAt:      now,
 		}
 	}
+	detail := "已派发至 " + task.Agent
+	if task.Project != "" {
+		detail += " · " + task.Project
+	}
 	return RunRecord{
-		TaskID:   task.ID,
-		TaskName: task.Name,
-		Status:   "ok",
-		ThreadID: threadID,
-		Detail:   "dispatched to " + task.Agent,
-		RanAt:    now,
+		ID:         fmt.Sprintf("run-%d-%s", now.UnixNano(), task.ID),
+		TaskID:     task.ID,
+		TaskName:   task.Name,
+		Trigger:    trigger,
+		Status:     "ok",
+		ThreadID:   threadID,
+		Agent:      task.Agent,
+		Project:    task.Project,
+		DurationMs: elapsedMs,
+		Detail:     detail,
+		RanAt:      now,
+	}
+}
+
+func (s *taskScheduler) notifyRunOutcome(ctx context.Context, rec RunRecord) {
+	s.mu.Lock()
+	fn := s.notifyFn
+	s.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	switch rec.Status {
+	case "ok":
+		_ = fn(ctx, "定时任务已触发："+rec.TaskName, rec.Detail, sdui.ToneSuccess)
+	case "error":
+		_ = fn(ctx, "定时任务执行失败："+rec.TaskName, rec.Detail, sdui.ToneDanger)
+	}
+}
+
+func (s *taskScheduler) recordTaskMetricsLocked(t *ScheduledTask, rec RunRecord, now time.Time) {
+	t.LastRunAt = &now
+	t.LastStatus = rec.Status
+	t.LastDetail = rec.Detail
+	t.LastDurationMs = rec.DurationMs
+	if rec.ThreadID != "" {
+		t.LastThreadID = rec.ThreadID
+	}
+	t.RunCount++
+	switch rec.Status {
+	case "ok":
+		t.SuccessCount++
+	case "error":
+		t.ErrorCount++
 	}
 }
 
 func (s *taskScheduler) advanceTaskAfterRun(id string, rec RunRecord, now time.Time) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	t, ok := s.tasks[id]
 	if !ok {
+		s.mu.Unlock()
 		return
 	}
-	t.LastRunAt = &now
-	t.LastStatus = rec.Status
+	s.recordTaskMetricsLocked(t, rec, now)
 	if t.Kind == ScheduleAt {
 		t.Enabled = false
 		t.NextRunAt = nil
@@ -362,6 +669,10 @@ func (s *taskScheduler) advanceTaskAfterRun(id string, rec RunRecord, now time.T
 		t.NextRunAt = next
 	}
 	s.appendHistoryLocked(rec)
+	raw, kv := s.snapshotStateLocked()
+	s.mu.Unlock()
+
+	s.persist(raw, kv)
 }
 
 func (s *taskScheduler) appendHistoryLocked(rec RunRecord) {
@@ -374,9 +685,32 @@ func (s *taskScheduler) appendHistoryLocked(rec RunRecord) {
 func (s *taskScheduler) dispatchPrompt(ctx context.Context, task ScheduledTask) (string, error) {
 	s.mu.Lock()
 	baseURL := s.cfg.ServerURL
+	customURL := s.cfg.CustomServerURL
 	token := s.cfg.Token
 	client := s.client
+	hostFn := s.hostDispatchFn
 	s.mu.Unlock()
+
+	// Out-of-the-box desktop dispatch: when no external server URL or token is
+	// explicitly configured, dispatch directly through MyCode's permission-gated
+	// `host.task.dispatch` reverse RPC so scheduled runs work with zero setup.
+	if !customURL && token == "" && hostFn != nil {
+		res, err := hostFn(ctx, sidecar.TaskDispatchRequest{
+			Project:  task.Project,
+			ThreadID: task.ThreadID,
+			Agent:    task.Agent,
+			Prompt:   task.Prompt,
+		})
+		if err == nil && res != nil {
+			return res.ThreadID, nil
+		}
+		if err != nil {
+			// Surface clear host dispatch errors directly unless the host simply has no dispatcher wired.
+			if !strings.Contains(strings.ToLower(err.Error()), "unavailable") {
+				return "", err
+			}
+		}
+	}
 
 	var method string
 	var params map[string]any
@@ -395,7 +729,7 @@ func (s *taskScheduler) dispatchPrompt(ctx context.Context, task ScheduledTask) 
 			"prompt":         task.Prompt,
 		}
 		if proj := strings.TrimSpace(task.Project); proj != "" {
-			params["workspace_mode"] = "worktree"
+			params["workspace_mode"] = "main"
 			params["repo_name"] = proj
 		}
 	}
@@ -449,6 +783,22 @@ func (s *taskScheduler) dispatchPrompt(ctx context.Context, task ScheduledTask) 
 	return rpcResp.Result.ID, nil
 }
 
+func (s *taskScheduler) ListWorkspaceRepos(ctx context.Context) []sidecar.RepoSummary {
+	s.mu.Lock()
+	fn := s.workspaceInfoFn
+	s.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	snap, err := fn(cctx)
+	if err != nil || snap == nil {
+		return nil
+	}
+	return snap.Repos
+}
+
 // acquireCrossProcessLock uses O_CREATE|O_EXCL atomic lockfiles with stale-lock recovery.
 func (s *taskScheduler) acquireCrossProcessLock(taskID string, now time.Time) (func(), bool) {
 	if err := os.MkdirAll(s.lockDir, 0o700); err != nil {
@@ -483,172 +833,4 @@ func (s *taskScheduler) acquireCrossProcessLock(taskID string, now time.Time) (f
 		}
 	}
 	return nil, false
-}
-
-func acquireSystemWakeLock() func() {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		if path, err := exec.LookPath("caffeinate"); err == nil {
-			cmd = exec.Command(path, "-i", "-w", strconv.Itoa(os.Getpid()))
-		}
-	case "linux":
-		if path, err := exec.LookPath("systemd-inhibit"); err == nil {
-			cmd = exec.Command(path, "--what=idle", "--who=MyCode", "--why=Scheduled task running", "sleep", "3600")
-		}
-	}
-	if cmd == nil {
-		return nil
-	}
-	if err := cmd.Start(); err != nil {
-		return nil
-	}
-	return func() {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	}
-}
-
-func computeNextSchedule(t ScheduledTask, from time.Time) (*time.Time, error) {
-	switch t.Kind {
-	case ScheduleEvery:
-		secs := t.IntervalSeconds
-		if minSecs := int64(MinEveryInterval / time.Second); secs < minSecs {
-			secs = minSecs
-		}
-		next := from.Add(time.Duration(secs) * time.Second)
-		return &next, nil
-	case ScheduleCron:
-		next, err := nextCronTime(t.CronExpr, t.Timezone, from)
-		if err != nil {
-			return nil, err
-		}
-		return &next, nil
-	case ScheduleAt:
-		return nil, nil
-	default:
-		return nil, fmt.Errorf("unsupported kind %q", t.Kind)
-	}
-}
-
-// nextCronTime computes the next UTC time strictly after `from` matching a
-// standard 5-field cron expression (`min hour dom month dow`) in the given IANA timezone.
-func nextCronTime(expr, tzName string, from time.Time) (time.Time, error) {
-	fields := strings.Fields(strings.TrimSpace(expr))
-	if len(fields) != 5 {
-		return time.Time{}, fmt.Errorf("cron expression must have 5 fields, got %d (%q)", len(fields), expr)
-	}
-	loc := time.Local
-	if strings.TrimSpace(tzName) != "" {
-		loaded, err := time.LoadLocation(strings.TrimSpace(tzName))
-		if err != nil {
-			return time.Time{}, fmt.Errorf("invalid IANA timezone %q: %w", tzName, err)
-		}
-		loc = loaded
-	}
-
-	mins, err := parseCronField(fields[0], 0, 59)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("minute field: %w", err)
-	}
-	hours, err := parseCronField(fields[1], 0, 23)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("hour field: %w", err)
-	}
-	doms, err := parseCronField(fields[2], 1, 31)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("day-of-month field: %w", err)
-	}
-	months, err := parseCronField(fields[3], 1, 12)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("month field: %w", err)
-	}
-	dows, err := parseCronField(fields[4], 0, 6)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("day-of-week field: %w", err)
-	}
-
-	cand := from.In(loc).Truncate(time.Minute).Add(time.Minute)
-	limit := cand.AddDate(1, 0, 0)
-	for cand.Before(limit) {
-		if !months[int(cand.Month())] {
-			cand = time.Date(cand.Year(), cand.Month()+1, 1, 0, 0, 0, 0, loc)
-			continue
-		}
-		if !doms[cand.Day()] || !dows[int(cand.Weekday())] {
-			cand = time.Date(cand.Year(), cand.Month(), cand.Day()+1, 0, 0, 0, 0, loc)
-			continue
-		}
-		if !hours[cand.Hour()] {
-			cand = time.Date(cand.Year(), cand.Month(), cand.Day(), cand.Hour()+1, 0, 0, 0, loc)
-			continue
-		}
-		if !mins[cand.Minute()] {
-			cand = cand.Add(time.Minute)
-			continue
-		}
-		return cand.UTC(), nil
-	}
-	return time.Time{}, errors.New("cron expression has no match within 1 year")
-}
-
-func parseCronField(spec string, minVal, maxVal int) (map[int]bool, error) {
-	allowed := make(map[int]bool)
-	for _, part := range strings.Split(spec, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			return nil, errors.New("empty cron element")
-		}
-		step := 1
-		rangePart := part
-		if base, stepStr, ok := strings.Cut(part, "/"); ok {
-			rangePart = base
-			st, err := strconv.Atoi(stepStr)
-			if err != nil || st <= 0 {
-				return nil, fmt.Errorf("invalid step %q", stepStr)
-			}
-			step = st
-		}
-		var lo, hi int
-		if rangePart == "*" {
-			lo, hi = minVal, maxVal
-		} else if a, b, ok := strings.Cut(rangePart, "-"); ok {
-			var err error
-			lo, err = strconv.Atoi(a)
-			if err != nil {
-				return nil, fmt.Errorf("invalid range start %q", a)
-			}
-			hi, err = strconv.Atoi(b)
-			if err != nil {
-				return nil, fmt.Errorf("invalid range end %q", b)
-			}
-		} else {
-			v, err := strconv.Atoi(rangePart)
-			if err != nil {
-				return nil, fmt.Errorf("invalid value %q", rangePart)
-			}
-			// Allow Sunday as 7 in dow field.
-			if maxVal == 6 && v == 7 {
-				v = 0
-			}
-			lo, hi = v, v
-		}
-		if lo < minVal || hi > maxVal || lo > hi {
-			return nil, fmt.Errorf("value out of bounds [%d..%d]: %q", minVal, maxVal, part)
-		}
-		for v := lo; v <= hi; v += step {
-			allowed[v] = true
-		}
-	}
-	return allowed, nil
-}
-
-func truncateText(s string, maxRunes int) string {
-	r := []rune(strings.TrimSpace(s))
-	if len(r) <= maxRunes {
-		return string(r)
-	}
-	return string(r[:maxRunes-1]) + "…"
 }

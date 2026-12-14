@@ -149,9 +149,11 @@ type claudeEnvelope struct {
 }
 
 type claudeMessage struct {
+	ID         string        `json:"id"`
 	StopReason string        `json:"stop_reason"`
 	Model      string        `json:"model"`
 	Content    []claudeBlock `json:"content"`
+	Usage      *claudeUsage  `json:"usage"`
 }
 
 type claudeBlock struct {
@@ -172,9 +174,12 @@ func newClaudeParser() func(string, func(Event)) {
 
 func claudeParserForSession(req RunRequest) func(string, func(Event)) {
 	type stream struct {
-		text, thought bool
-		transcript    string
-		tasks         []PlanStep
+		text, thought    bool
+		transcript       string
+		tasks            []PlanStep
+		stepStartedAt    time.Time
+		stepFirstTokenAt time.Time
+		nextCompact      bool
 	}
 	streams := map[string]*stream{}
 	var (
@@ -262,6 +267,7 @@ func claudeParserForSession(req RunRequest) func(string, func(Event)) {
 				}
 				emit(Event{Kind: EventStatus, StatusKey: key, StatusArgs: map[string]any{"attempt": env.Attempt, "max": env.MaxRetries, "delay": (time.Duration(env.RetryDelay) * time.Millisecond).String()}})
 			case "compact_boundary", "compaction":
+				state.nextCompact = true
 				emit(Event{Kind: EventStatus, Text: "Context compacted"})
 			case "hook_started", "hook_progress", "hook_response":
 				ev := Event{
@@ -378,9 +384,63 @@ func claudeParserForSession(req RunRequest) func(string, func(Event)) {
 					emit(Event{Kind: EventLog, Text: "$ " + sem.Label})
 				}
 			}
+			// Emit per-step LLM usage when present on the primary assistant turn snapshot.
+			if parent == "" && env.Message.Usage != nil {
+				u := env.Message.Usage
+				ctxUsed := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+				total := ctxUsed + u.OutputTokens
+				if total > 0 {
+					now := time.Now()
+					var durMs, ttftMs int64
+					var tps float64
+					if !state.stepStartedAt.IsZero() && now.After(state.stepStartedAt) {
+						durMs = now.Sub(state.stepStartedAt).Milliseconds()
+						if !state.stepFirstTokenAt.IsZero() && state.stepFirstTokenAt.After(state.stepStartedAt) {
+							ttftMs = state.stepFirstTokenAt.Sub(state.stepStartedAt).Milliseconds()
+						}
+						if u.OutputTokens > 0 {
+							genDur := now.Sub(state.stepStartedAt)
+							if !state.stepFirstTokenAt.IsZero() && now.After(state.stepFirstTokenAt) {
+								genDur = now.Sub(state.stepFirstTokenAt)
+							}
+							if genDur >= 50*time.Millisecond {
+								tps = float64(u.OutputTokens) / genDur.Seconds()
+							}
+						}
+					}
+					step := &StepUsage{
+						StepID:       strings.TrimSpace(env.Message.ID),
+						Model:        strings.TrimSpace(env.Message.Model),
+						InputTokens:  u.InputTokens + u.CacheCreationInputTokens,
+						OutputTokens: u.OutputTokens,
+						CachedTokens: u.CacheReadInputTokens,
+						TotalTokens:  total,
+						ContextUsed:  ctxUsed,
+						DurationMs:   durMs,
+						TTFTMs:       ttftMs,
+						TokensPerSec: tps,
+						IsCompact:    state.nextCompact,
+					}
+					emit(Event{
+						Kind: EventUsage,
+						Usage: &UsageStats{
+							InputTokens:  step.InputTokens,
+							OutputTokens: step.OutputTokens,
+							CachedTokens: step.CachedTokens,
+							TotalTokens:  step.TotalTokens,
+							ContextUsed:  step.ContextUsed,
+							Step:         step,
+							StepOnly:     true,
+						},
+					})
+					state.nextCompact = false
+				}
+			}
 			// Reset per-message dedupe guards after consuming the complete assistant snapshot.
 			state.text = false
 			state.thought = false
+			state.stepStartedAt = time.Time{}
+			state.stepFirstTokenAt = time.Time{}
 
 		case "user":
 			state.text = false
@@ -432,14 +492,22 @@ func claudeParserForSession(req RunRequest) func(string, func(Event)) {
 			case "message_start":
 				state.text = false
 				state.thought = false
+				state.stepStartedAt = time.Now()
+				state.stepFirstTokenAt = time.Time{}
 			case "content_block_delta":
 				if se.Delta.Type == "text_delta" && se.Delta.Text != "" {
+					if state.stepFirstTokenAt.IsZero() {
+						state.stepFirstTokenAt = time.Now()
+					}
 					if parent == "" {
 						streamedTextAny = true
 					}
 					state.text = true
 					emit(Event{Kind: EventText, Text: se.Delta.Text})
 				} else if se.Delta.Type == "thinking_delta" && se.Delta.Thinking != "" {
+					if state.stepFirstTokenAt.IsZero() {
+						state.stepFirstTokenAt = time.Now()
+					}
 					state.thought = true
 					emit(Event{Kind: EventThinking, Text: se.Delta.Thinking})
 				}

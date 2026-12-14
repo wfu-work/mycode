@@ -22,14 +22,15 @@ func Segmented(pal Palette, selected *ui.Signal[int], stretch bool, labels ...st
 
 // SegmentedOnChange is like Segmented and invokes onChange strictly on user
 // click when the selected index changes (never during initial mount/re-render).
+// Uses concentric radii (10px track / 3px inset / 7px elevated thumb), tactile
+// 0.97 press scale, and MyMail-matched ui.Snappy Magic Move spring sliding.
 func SegmentedOnChange(pal Palette, selected *ui.Signal[int], stretch bool, onChange func(int), labels ...string) {
+	tok := MesoSettingsTokens()
 	rowAttrs := []s.Attr{
 		s.Padding(3),
 		s.Gap(2),
-		s.Radius(11),
-		s.Background(pal.SurfaceMuted),
-		s.BorderWidth(1),
-		s.BorderColor(pal.BorderSubtle),
+		s.Radius(10),
+		s.Background(tok.ControlBg),
 		s.Align(s.Center),
 		s.NoShrink(true),
 	}
@@ -43,7 +44,7 @@ func SegmentedOnChange(pal Palette, selected *ui.Signal[int], stretch bool, onCh
 			isActive := func() bool { return selected.Get() == i }
 			btnAttrs := []s.Attr{
 				s.Padding(4, 10),
-				s.Radius(8),
+				s.Radius(7),
 				s.Justify(s.Center),
 				s.Align(s.Center),
 				s.Cursor(s.CursorPointer),
@@ -60,9 +61,10 @@ func SegmentedOnChange(pal Palette, selected *ui.Signal[int], stretch bool, onCh
 					if isActive() {
 						return pal.Text
 					}
-					return pal.TextMuted
+					return pal.TextSecondary
 				}),
-				s.Hover(s.Background(pal.SurfaceHover.Alpha(0.55)), s.TextColor(pal.Text)),
+				s.Hover(s.Background(pal.SurfaceHover.Alpha(0.45)), s.TextColor(pal.Text)),
+				PressScale(0.97),
 				HoverTransition,
 			}
 			if stretch {
@@ -78,26 +80,19 @@ func SegmentedOnChange(pal Palette, selected *ui.Signal[int], stretch bool, onCh
 			btn.Children(func() {
 				ui.Show(isActive, func() {
 					// Sliding raised thumb matched across siblings via the selected signal.
-					// PassThrough prevents pointer interception; ZIndex(-1) guarantees it
-					// always paints under the label text (still above the track background).
+					// Concentric 7px radius inside 10px track (3px inset), borderless elevated
+					// surface with soft shadow, and ui.Snappy spring glide matching MyMail.
 					ui.Box().Key("seg-thumb").PassThrough(true).Style(
 						s.Position(s.Absolute),
 						s.Left(0),
 						s.Top(0),
-						s.Width(s.Fill),
-						s.Height(s.Fill),
+						s.Right(0),
+						s.Bottom(0),
 						s.ZIndex(-1),
-						s.Radius(8),
-						s.Background(pal.Surface),
-						s.BorderWidth(1),
-						s.BorderColor(pal.BorderSubtle),
-						s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: pal.ShadowThumb}),
-						ui.Animate(&ui.Transition{
-							Animation: AnimSpring,
-							Position:  true,
-							Size:      true,
-							Match:     segmentedMatch{sig: selected},
-						}),
+						s.Radius(7),
+						s.Background(tok.SegThumbBg),
+						s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Color: pal.ShadowThumb}),
+						MatchPillTransition(segmentedMatch{sig: selected}),
 					)
 				})
 				// Keep weight constant across active/inactive segments per Arc UI so
@@ -150,24 +145,71 @@ func Badge(bg, fg s.Color, label string) {
 	})
 }
 
-// Keycap renders a tiny tactile keyboard hint matching Arc UI's Approvals and Composer.
+// Keycap renders a tactile Retina keyboard hint matching macOS desktop keycaps.
 func Keycap(pal Palette, text string, inverted bool) {
-	bg := pal.Surface
+	bg := s.LightDark(pal.Background, pal.SurfaceHover)
 	fg := pal.TextMuted
 	bd := pal.Border
+	shadow := s.BoxShadow{X: 0, Y: 0.75, Blur: 1.5, Color: pal.ShadowSoft}
 	if inverted {
 		bg = pal.PrimaryText.Alpha(0.14)
 		fg = pal.PrimaryText
 		bd = pal.PrimaryText.Alpha(0.24)
+		shadow = s.BoxShadow{}
 	}
 	ui.Box().Style(
-		s.Padding(2, 5),
+		s.Padding(2, 5.5),
 		s.Radius(5),
 		s.Background(bg),
-		s.BorderWidth(1),
+		s.BorderWidth(0.5),
 		s.BorderColor(bd),
+		s.Shadow(shadow),
 	).Children(func() {
-		ui.Text(text).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.TextColor(fg), s.SingleLine(true))
+		ui.Text(text).Style(
+			s.FontSize(10.5),
+			s.FontWeight(WeightMedium),
+			s.LetterSpacing(0.4),
+			s.TextColor(fg),
+			s.SingleLine(true),
+		)
+	})
+}
+
+// KeycapCompact renders a sleek macOS-style tactile shortcut badge for sidebar
+// navigation rows and compact search inputs (e.g. "New Chat" ⌘ N, Settings ⌘ K),
+// keeping modifier glyphs optically spaced and crisp against Stage/SearchBg.
+func KeycapCompact(pal Palette, caps []string) {
+	if len(caps) == 0 {
+		return
+	}
+	bg := s.LightDark(pal.Background, pal.SurfaceHover)
+	bd := s.LightDark(pal.Border, pal.Border.Alpha(0.85))
+	ui.Row().Style(
+		s.Height(19),
+		s.MinWidth(24),
+		s.Padding(0, 5.5),
+		s.Radius(5),
+		s.Background(bg),
+		s.BorderWidth(0.5),
+		s.BorderColor(bd),
+		s.Shadow(s.BoxShadow{X: 0, Y: 0.75, Blur: 1.5, Color: pal.ShadowSoft}),
+		s.Gap(2),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.NoShrink(true),
+		s.GroupHover(s.BorderColor(pal.BorderStrong)),
+		HoverTransition,
+	).Children(func() {
+		for _, capText := range caps {
+			ui.Text(capText).Style(
+				s.FontSize(10.5),
+				s.FontWeight(WeightMedium),
+				s.TextColor(pal.TextMuted),
+				s.GroupHover(s.TextColor(pal.TextSecondary)),
+				s.SingleLine(true),
+				HoverTransition,
+			)
+		}
 	})
 }
 
@@ -203,13 +245,8 @@ func SearchInput(pal Palette, value *ui.Signal[string], placeholder string, sear
 		s.Padding(6, 10),
 		s.Gap(7),
 		s.Radius(RadiusControl),
-		s.Background(pal.Surface),
-		s.BorderWidth(1),
-		s.BorderColor(pal.Border),
+		SearchFieldSurface(pal),
 		s.Align(s.Center),
-		s.Hover(s.BorderColor(pal.BorderStrong)),
-		s.FocusWithin(s.BorderColor(pal.BorderStrong)),
-		HoverTransition,
 	)
 	box.Children(func() {
 		if searchIcon != nil {
@@ -269,29 +306,33 @@ func textFieldStyle(pal Palette) s.Attr {
 		s.PlaceholderColor(pal.TextMuted),
 		s.Padding(8, 11),
 		s.Radius(RadiusControl),
-		s.Background(pal.Background),
-		s.BorderWidth(1),
-		s.BorderColor(pal.Border),
+		InputFieldSurface(pal),
 		s.FontSize(13),
 		s.TextColor(pal.Text),
 		s.Width(s.Fill),
-		s.Hover(s.BorderColor(pal.BorderStrong)),
-		s.Focused(s.BorderColor(pal.BorderStrong)),
-		HoverTransition,
 	)
 }
 
-// Switch renders a calm monochrome pill toggle switch with a spring-animated
-// sliding thumb and smooth track color interpolation.
+// Switch renders a macOS-native Meso pill toggle switch (#007AFF light / #3D8BFF dark ON)
+// with a compact desktop proportion and Arc-style press-stretch thumb:
+// 32x18 track, 14x14 thumb stretching to 18x14 while pressed, anchored to its active
+// edge, dual soft shadow, and zero idle CPU once settled.
 func Switch(pal Palette, key string, value *ui.Signal[bool], label string, onToggle ...func(bool)) ui.Element {
+	onBg := MesoSettingsTokens().AccentSolid
+	trackHoverOff := s.LightDark(s.Hex("#C5C5CA"), s.Hex("#4B4B50"))
+	pressed := ui.NewSignal(false)
+	hovered := ui.NewSignal(false)
 	btn := ui.ButtonBase().Key(key).Label(label).Style(
-		s.Width(40),
-		s.Height(22),
-		s.Padding(3),
+		s.Width(32),
+		s.Height(18),
+		s.Padding(2),
 		s.Radius(RadiusPill),
 		s.Background(func() s.Color {
 			if value.Get() {
-				return pal.PrimaryBg
+				return onBg
+			}
+			if hovered.Get() {
+				return trackHoverOff
 			}
 			return pal.ControlTrack
 		}),
@@ -300,9 +341,21 @@ func Switch(pal Palette, key string, value *ui.Signal[bool], label string, onTog
 		s.NoShrink(true),
 		s.Cursor(s.CursorPointer),
 		s.Disabled(s.Cursor(s.CursorDefault)),
-		PressScale(0.95),
-		HoverTransition,
-	).OnClick(func() {
+		SwitchTransition,
+	).OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			pressed.Set(true)
+		case ui.PointerRelease, ui.PointerCancel:
+			pressed.Set(false)
+		}
+	}).OnHover(func(in bool) {
+		hovered.Set(in)
+		if !in && pressed.Peek() {
+			pressed.Set(false)
+		}
+	}).OnClick(func() {
+		pressed.Set(false)
 		next := !value.Peek()
 		value.Set(next)
 		for _, fn := range onToggle {
@@ -313,8 +366,13 @@ func Switch(pal Palette, key string, value *ui.Signal[bool], label string, onTog
 	})
 	btn.Children(func() {
 		ui.Box().Style(
-			s.Width(16),
-			s.Height(16),
+			s.Width(func() s.Length {
+				if pressed.Get() {
+					return s.Px(18)
+				}
+				return s.Px(14)
+			}),
+			s.Height(14),
 			s.Radius(RadiusPill),
 			s.Background(func() s.Color {
 				if value.Get() {
@@ -322,14 +380,27 @@ func Switch(pal Palette, key string, value *ui.Signal[bool], label string, onTog
 				}
 				return pal.ControlThumb
 			}),
-			s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: pal.ShadowThumb}),
+			s.Shadow(
+				s.BoxShadow{X: 0, Y: 1, Blur: 1.5, Color: pal.ShadowThumb},
+				s.BoxShadow{X: 0, Y: 1.5, Blur: 4, Color: pal.ShadowSoft},
+			),
 			s.X(func() float32 {
-				if value.Get() {
-					return 18
+				on := value.Get()
+				if pressed.Get() {
+					if on {
+						// ON + pressed: anchor right edge, stretch 4px leftward (32 - 4 - 18 = 10).
+						return 10
+					}
+					// OFF + pressed: anchor left edge, stretch 4px rightward.
+					return 0
+				}
+				if on {
+					// ON + rest: 32 - 4 - 14 = 14.
+					return 14
 				}
 				return 0
 			}),
-			ui.Animate(&ui.Transition{Animation: AnimSpring, Colors: true, Pose: true}),
+			SwitchTransition,
 		)
 	})
 	return btn
@@ -373,7 +444,7 @@ func NavItem[B ui.BoolValue](pal Palette, key string, icon *ui.SVG, label string
 			if isActive() {
 				return pal.Text
 			}
-			return pal.TextSecondary
+			return pal.Text.Alpha(0.86)
 		}),
 		s.Hover(s.Background(pal.SurfaceHover), s.TextColor(pal.Text)),
 		PressScale(0.985),
@@ -385,24 +456,20 @@ func NavItem[B ui.BoolValue](pal Palette, key string, icon *ui.SVG, label string
 				s.Position(s.Absolute),
 				s.Left(0),
 				s.Top(0),
-				s.Width(s.Fill),
-				s.Height(s.Fill),
+				s.Right(0),
+				s.Bottom(0),
 				s.ZIndex(-1),
 				s.Radius(8),
 				s.Background(activePillBg),
-				ui.Animate(&ui.Transition{
-					Animation: AnimSpring,
-					Position:  true,
-					Size:      true,
-					Match:     navItemMatch{},
-				}),
+				MatchPillTransition(navItemMatch{}),
 			)
 		})
 		if icon != nil {
+			activeIconCol := MesoSettingsTokens().ActiveIcon
 			ui.Box().Style(s.ZIndex(1), s.Width(20), s.Height(20), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Icon(icon).Style(s.FontSize(16), s.TextColor(func() s.Color {
 					if isActive() {
-						return pal.Text
+						return activeIconCol
 					}
 					if pal.IconMuted.IsSet() {
 						return pal.IconMuted
@@ -430,55 +497,156 @@ func NavItem[B ui.BoolValue](pal Palette, key string, icon *ui.SVG, label string
 // surfaces so light/dark theme transitions repaint every surface immediately
 // without remounting the Settings tree.
 type SettingsTokens struct {
-	ShellBg      s.Color
-	NavActiveBg  s.Color
-	SearchBg     s.Color
-	GroupBg      s.Color
-	ControlBg    s.Color
-	NestedCardBg s.Color
-	AccentTint   s.Color
-	RadioIdleRim s.Color
-	FrameRim     s.Color
-	Indigo       s.Color
-	IndigoBg     s.Color
+	ShellBg          s.Color
+	NavActiveBg      s.Color
+	ActiveIcon       s.Color
+	SearchBg         s.Color
+	InputBg          s.Color
+	InputHoverBg     s.Color
+	InputFocusBg     s.Color
+	InputBorder      s.Color
+	InputHoverBorder s.Color
+	InputFocusBorder s.Color
+	GroupBg          s.Color
+	GroupRim         s.Color
+	SectionLabel     s.Color
+	ControlBg        s.Color
+	SegThumbBg       s.Color
+	NestedCardBg     s.Color
+	AccentSolid      s.Color
+	AccentTint       s.Color
+	RadioIdleRim     s.Color
+	FrameRim         s.Color
+	Indigo           s.Color
+	IndigoBg         s.Color
 }
 
 var (
 	settingsTokensOnce sync.Once
 	settingsTokensVal  SettingsTokens
+
+	accentOverrideMu    sync.RWMutex
+	accentOverrideLight string
+	accentOverrideDark  string
 )
 
-// MesoSettingsTokens returns the singleton adaptive Light/Dark token set used
-// across Meso-styled Settings shells, grouped cards, inputs, and previews.
-func MesoSettingsTokens() SettingsTokens {
-	settingsTokensOnce.Do(func() {
-		darkPal := NewPalette(true)
-		settingsTokensVal = SettingsTokens{
-			ShellBg:      s.LightDark(s.Hex("#F5F5F7"), darkPal.Stage),
-			NavActiveBg:  s.LightDark(s.Hex("#E5E5EA"), s.RGBA(255, 255, 255, 0.11)),
-			SearchBg:     s.LightDark(s.RGBA(0, 0, 0, 0.055), s.RGBA(255, 255, 255, 0.075)),
-			GroupBg:      s.LightDark(s.Hex("#F7F7F8"), s.Oklch(0.228, 0, 0)),
-			ControlBg:    s.LightDark(s.RGBA(0, 0, 0, 0.048), s.RGBA(255, 255, 255, 0.075)),
-			NestedCardBg: s.LightDark(s.Hex("#FFFFFF"), s.Oklch(0.195, 0, 0)),
-			AccentTint:   s.LightDark(s.RGBA(0, 122, 255, 0.09), s.RGBA(110, 168, 254, 0.16)),
-			RadioIdleRim: s.LightDark(s.RGBA(0, 0, 0, 0.22), s.RGBA(255, 255, 255, 0.30)),
-			FrameRim:     s.LightDark(s.RGBA(0, 0, 0, 0.08), s.RGBA(255, 255, 255, 0.11)),
-			Indigo:       s.LightDark(s.Hex("#5E5CE6"), s.Hex("#8086F7")),
-			IndigoBg:     s.LightDark(s.RGBA(94, 92, 230, 0.12), s.RGBA(128, 134, 247, 0.18)),
+func parseHexRGB(raw string) (uint8, uint8, uint8, bool) {
+	if len(raw) != 7 || raw[0] != '#' {
+		return 0, 0, 0, false
+	}
+	hexNib := func(c byte) (uint8, bool) {
+		switch {
+		case c >= '0' && c <= '9':
+			return c - '0', true
+		case c >= 'a' && c <= 'f':
+			return 10 + (c - 'a'), true
+		case c >= 'A' && c <= 'F':
+			return 10 + (c - 'A'), true
+		default:
+			return 0, false
 		}
-	})
-	return settingsTokensVal
+	}
+	pair := func(hi, lo byte) (uint8, bool) {
+		a, ok1 := hexNib(hi)
+		b, ok2 := hexNib(lo)
+		return (a << 4) | b, ok1 && ok2
+	}
+	r, okR := pair(raw[1], raw[2])
+	g, okG := pair(raw[3], raw[4])
+	b, okB := pair(raw[5], raw[6])
+	return r, g, b, okR && okG && okB
 }
 
-// SettingsGroupBg returns the soft adaptive tonal fill for Meso grouped settings cards.
+// SetAccentOverride installs or clears a plugin-provided brand accent override
+// (empty strings restore MyCode's default Apple-blue accent tokens).
+func SetAccentOverride(lightHex, darkHex string) {
+	accentOverrideMu.Lock()
+	if _, _, _, ok := parseHexRGB(lightHex); ok {
+		accentOverrideLight = lightHex
+	} else {
+		accentOverrideLight = ""
+	}
+	if _, _, _, ok := parseHexRGB(darkHex); ok {
+		accentOverrideDark = darkHex
+	} else {
+		accentOverrideDark = ""
+	}
+	accentOverrideMu.Unlock()
+}
+
+// MesoSettingsTokens returns the adaptive Light/Dark token set aligned
+// 1-to-1 with mgso's Meso Studio chrome, grouped cards, controls, and surfaces,
+// applying any active plugin accent override while preserving contrast guardrails.
+func MesoSettingsTokens() SettingsTokens {
+	settingsTokensOnce.Do(func() {
+		settingsTokensVal = SettingsTokens{
+			ShellBg:          s.LightDark(s.Hex("#F1F1F4"), s.Hex("#252627")),
+			NavActiveBg:      s.LightDark(s.Hex("#E4E4E9"), s.Hex("#3B3C3D")),
+			ActiveIcon:       s.LightDark(s.Hex("#36363A"), s.Hex("#F2F2F5")),
+			SearchBg:         s.LightDark(s.RGBA(0, 0, 0, 0.042), s.Hex("#2E2E30")),
+			InputBg:          s.LightDark(s.Hex("#FAFAFC"), s.Hex("#242426")),
+			InputHoverBg:     s.LightDark(s.Hex("#FFFFFF"), s.Hex("#28282B")),
+			InputFocusBg:     s.LightDark(s.Hex("#FFFFFF"), s.Hex("#222224")),
+			InputBorder:      s.LightDark(s.RGBA(0, 0, 0, 0.095), s.RGBA(255, 255, 255, 0.095)),
+			InputHoverBorder: s.LightDark(s.RGBA(0, 0, 0, 0.17), s.RGBA(255, 255, 255, 0.17)),
+			InputFocusBorder: s.LightDark(s.RGBA(0, 122, 255, 0.55), s.RGBA(61, 139, 255, 0.62)),
+			GroupBg:          s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2A2A2C")),
+			GroupRim:         s.LightDark(s.RGBA(0, 0, 0, 0.052), s.RGBA(255, 255, 255, 0.062)),
+			SectionLabel:     s.LightDark(s.Hex("#636366"), s.Hex("#A1A1A6")),
+			ControlBg:        s.LightDark(s.Hex("#ECECF0"), s.Hex("#303032")),
+			SegThumbBg:       s.LightDark(s.Hex("#FFFFFF"), s.Hex("#45464B")),
+			NestedCardBg:     s.LightDark(s.Hex("#FFFFFF"), s.Hex("#232325")),
+			AccentSolid:      s.LightDark(s.Hex("#007AFF"), s.Hex("#3D8BFF")),
+			AccentTint:       s.LightDark(s.RGBA(0, 122, 255, 0.10), s.Hex("#202A3E")),
+			RadioIdleRim:     s.LightDark(s.RGBA(0, 0, 0, 0.22), s.RGBA(255, 255, 255, 0.30)),
+			FrameRim:         s.LightDark(s.RGBA(0, 0, 0, 0.052), s.RGBA(255, 255, 255, 0.072)),
+			Indigo:           s.LightDark(s.Hex("#5E5CE6"), s.Hex("#8086F7")),
+			IndigoBg:         s.LightDark(s.RGBA(94, 92, 230, 0.12), s.RGBA(128, 134, 247, 0.18)),
+		}
+	})
+	tok := settingsTokensVal
+	accentOverrideMu.RLock()
+	lHex, dHex := accentOverrideLight, accentOverrideDark
+	accentOverrideMu.RUnlock()
+	if lHex != "" || dHex != "" {
+		if lHex == "" {
+			lHex = "#007AFF"
+		}
+		if dHex == "" {
+			dHex = lHex
+		}
+		lr, lg, lb, okL := parseHexRGB(lHex)
+		dr, dg, db, okD := parseHexRGB(dHex)
+		if okL && okD {
+			tok.AccentSolid = s.LightDark(s.Hex(lHex), s.Hex(dHex))
+			tok.AccentTint = s.LightDark(s.RGBA(lr, lg, lb, 0.11), s.RGBA(dr, dg, db, 0.22))
+			tok.InputFocusBorder = s.LightDark(s.RGBA(lr, lg, lb, 0.55), s.RGBA(dr, dg, db, 0.62))
+		}
+	}
+	return tok
+}
+
+// SettingsGroupBg returns the adaptive fill for Meso grouped settings cards.
 func SettingsGroupBg(_ Palette) s.Color {
 	return MesoSettingsTokens().GroupBg
 }
 
+// SettingsGroupSurface applies the unified pure-white (light) / elevated-graphite (dark)
+// card background paired with a crisp 1px hairline border.
+func SettingsGroupSurface(_ Palette) s.Attr {
+	tok := MesoSettingsTokens()
+	return s.Of(
+		s.Background(tok.GroupBg),
+		s.BorderWidth(0.5),
+		s.BorderColor(tok.GroupRim),
+	)
+}
+
 // GroupedSection renders a Meso-style grouped settings card with an optional
-// header title and bottom caption on a calm borderless tonal surface.
+// header title and bottom caption on a calm tonal surface with subtle rim.
 func GroupedSection(pal Palette, key, title, footer string, fn func()) {
-	col := ui.Column().Style(s.Width(s.Fill), s.Gap(5))
+	tok := MesoSettingsTokens()
+	col := ui.Column().Style(s.Width(s.Fill), s.Gap(6))
 	if key != "" {
 		col.Key(key)
 	}
@@ -486,9 +654,9 @@ func GroupedSection(pal Palette, key, title, footer string, fn func()) {
 		if title != "" {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 4)).Children(func() {
 				ui.Text(title).Style(
-					s.FontSize(12.5),
+					s.FontSize(12),
 					s.FontWeight(WeightSemibold),
-					s.TextColor(pal.Text),
+					s.TextColor(tok.SectionLabel),
 					s.SingleLine(true),
 				)
 			})
@@ -497,7 +665,9 @@ func GroupedSection(pal Palette, key, title, footer string, fn func()) {
 			s.Width(s.Fill),
 			s.Padding(2, 16),
 			s.Radius(13),
-			s.Background(SettingsGroupBg(pal)),
+			s.Background(tok.GroupBg),
+			s.BorderWidth(0.5),
+			s.BorderColor(tok.GroupRim),
 		).Children(fn)
 		if footer != "" {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(2, 4, 4, 4)).Children(func() {
@@ -516,7 +686,7 @@ func InsetSettingRow(pal Palette, dividerAbove bool, title, description string, 
 	if dividerAbove {
 		ui.Box().Style(
 			s.Width(s.Fill),
-			s.Height(1),
+			s.Height(0.5),
 			s.Background(pal.BorderSubtle),
 			s.NoShrink(true),
 		)
@@ -562,20 +732,45 @@ func AppIconTile(icon *ui.SVG, bg, fg s.Color, size float32) {
 	})
 }
 
-// ImmersiveTextField renders a calm borderless tonal single-line input for Settings cards.
+// InputFieldSurface applies the unified light-pearl (light) / recessed-graphite (dark)
+// input background and crisp hairline border with hover lift and accent focus ring.
+func InputFieldSurface(_ Palette) s.Attr {
+	tok := MesoSettingsTokens()
+	return s.Of(
+		s.Background(tok.InputBg),
+		s.BorderWidth(1),
+		s.BorderColor(tok.InputBorder),
+		s.Hover(s.Background(tok.InputHoverBg), s.BorderColor(tok.InputHoverBorder)),
+		s.Focused(s.Background(tok.InputFocusBg), s.BorderColor(tok.InputFocusBorder)),
+		HoverTransition,
+	)
+}
+
+// SearchFieldSurface applies the same unified input surface to composite search
+// container rows (using FocusWithin so child TextInput focus elevates the whole pill).
+func SearchFieldSurface(_ Palette) s.Attr {
+	tok := MesoSettingsTokens()
+	return s.Of(
+		s.Background(tok.InputBg),
+		s.BorderWidth(1),
+		s.BorderColor(tok.InputBorder),
+		s.Hover(s.Background(tok.InputHoverBg), s.BorderColor(tok.InputHoverBorder)),
+		s.FocusWithin(s.Background(tok.InputFocusBg), s.BorderColor(tok.InputFocusBorder)),
+		HoverTransition,
+	)
+}
+
+// ImmersiveTextField renders a clean unified single-line input for Settings and Plugin cards.
 func ImmersiveTextField(pal Palette, key string, value *ui.Signal[string], placeholder string) *ui.TextInputElement {
 	in := ui.TextInputBase(value).Placeholder(placeholder)
 	in.Key(key).Style(
 		s.PlaceholderColor(pal.TextMuted),
 		s.Padding(7, 10),
 		s.Radius(8),
-		s.Background(MesoSettingsTokens().ControlBg),
+		InputFieldSurface(pal),
 		s.FontSize(12.5),
 		s.TextColor(pal.Text),
 		s.Width(s.Fill),
-		s.Hover(s.Background(pal.SurfaceActive)),
-		s.Focused(s.Background(pal.SurfaceActive)),
-		HoverTransition,
 	)
 	return in
 }
@@ -587,7 +782,7 @@ func SettingRow(pal Palette, title, description string, control func()) {
 		s.Width(s.Fill),
 		s.Padding(16, 0),
 		s.Gap(24),
-		s.BorderWidth(0, 0, 1, 0),
+		s.BorderWidth(0, 0, 0.5, 0),
 		s.BorderColor(pal.BorderSubtle),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),

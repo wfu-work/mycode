@@ -67,6 +67,22 @@ func TestBuildSanitizedEnvAllowlistAndBlockedSecrets(t *testing.T) {
 		t.Fatalf("unexpected plugin identity env: %+v", stdEnv)
 	}
 
+	// 1b. ssh.remote sidecar: explicitly allowlisted SSH_AUTH_SOCK passes through while
+	// unrelated developer API keys and MyCode internal secrets remain strictly stripped.
+	sshEnv := toMap(BuildSanitizedEnv(hostEnv, ProcessSpec{
+		PluginID:   "mycode-ssh-remote",
+		Manifest:   plugin.Manifest{Version: "1.0.0"},
+		AllowedEnv: []string{"SSH_AUTH_SOCK", "SSH_ASKPASS"},
+	}))
+	if sshEnv["SSH_AUTH_SOCK"] != "/tmp/ssh-agent.sock" {
+		t.Fatalf("expected allowlisted SSH_AUTH_SOCK for ssh.remote sidecar, got %q", sshEnv["SSH_AUTH_SOCK"])
+	}
+	for _, forbidden := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "MYCODE_PLUGIN_SECRETS_KEY", "MYCODE_RELAY_SECRET"} {
+		if v, leaked := sshEnv[forbidden]; leaked {
+			t.Fatalf("unrelated secret %q leaked into ssh.remote sidecar (val=%q)", forbidden, v)
+		}
+	}
+
 	// 2. agent.provider sidecar: inherits user shell keys, STILL strips MyCode's own internal secrets.
 	agentEnv := toMap(BuildSanitizedEnv(hostEnv, ProcessSpec{
 		PluginID:       "agent-custom",

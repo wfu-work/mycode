@@ -237,6 +237,10 @@ func RunServeCLI(args []string, version string) error {
 	fmt.Printf("Pairing URI: %s\n\n", pairURI)
 
 	apiHandler := NewServer(eng, auth)
+	if listenPort != "" {
+		mcpToken := auth.MintEphemeralToken("mycode-session-mcp")
+		eng.SetSessionMCPTarget("http://127.0.0.1:"+listenPort, mcpToken)
+	}
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           apiHandler,

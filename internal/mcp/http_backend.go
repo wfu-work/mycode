@@ -10,8 +10,36 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	defaultHTTPMu     sync.RWMutex
+	defaultHTTPClient = &http.Client{Timeout: 30 * time.Second}
+)
+
+// SetDefaultHTTPClient configures the fallback HTTP client used by HTTPBackend
+// instances that do not supply an explicit Client (e.g. to apply proxy settings).
+func SetDefaultHTTPClient(client *http.Client) {
+	defaultHTTPMu.Lock()
+	if client == nil {
+		defaultHTTPClient = &http.Client{Timeout: 30 * time.Second}
+	} else {
+		defaultHTTPClient = client
+	}
+	defaultHTTPMu.Unlock()
+}
+
+func resolveMCPHTTPClient(explicit *http.Client) *http.Client {
+	if explicit != nil {
+		return explicit
+	}
+	defaultHTTPMu.RLock()
+	c := defaultHTTPClient
+	defaultHTTPMu.RUnlock()
+	return c
+}
 
 // HTTPBackend implements Backend against a running MyCode HTTP API
 // (`mycode serve` or desktop remote bridge).
@@ -32,7 +60,6 @@ func NewHTTPBackend(baseURL, token string) *HTTPBackend {
 	return &HTTPBackend{
 		BaseURL:      base,
 		Token:        strings.TrimSpace(token),
-		Client:       &http.Client{Timeout: 30 * time.Second},
 		PollInterval: 350 * time.Millisecond,
 		WaitTimeout:  5 * time.Minute,
 	}
@@ -130,10 +157,7 @@ func (b *HTTPBackend) doJSON(ctx context.Context, method, path string, body any,
 	if b.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+b.Token)
 	}
-	client := b.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := resolveMCPHTTPClient(b.Client)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -228,7 +252,7 @@ func (b *HTTPBackend) RunThread(ctx context.Context, req RunThreadRequest) (Thre
 		}
 	} else {
 		if mode == "" {
-			mode = "worktree"
+			mode = "main"
 		}
 		if filepath.IsAbs(project) || strings.HasPrefix(project, "~") || strings.Contains(project, string(filepath.Separator)) {
 			// Ensure repo is registered; ignore harmless errors if already known.
@@ -318,6 +342,25 @@ func (b *HTTPBackend) AskPeer(ctx context.Context, req AskPeerRequest) (AskPeerR
 		}
 	}
 	return AskPeerResponse{Thread: detail.ThreadSummary, Reply: reply}, nil
+}
+
+// CallPluginRPC forwards a domain RPC invocation (e.g. mobile.*) to an active plugin
+// managed by the target MyCode host over POST /api/v1/plugins/{id}/rpc.
+func (b *HTTPBackend) CallPluginRPC(ctx context.Context, pluginID, method string, params any) (json.RawMessage, error) {
+	path := "/api/v1/plugins/" + url.PathEscape(strings.TrimSpace(pluginID)) + "/rpc"
+	var resp struct {
+		Result json.RawMessage `json:"result"`
+	}
+	body := map[string]any{
+		"method": strings.TrimSpace(method),
+	}
+	if params != nil {
+		body["params"] = params
+	}
+	if err := b.doJSON(ctx, http.MethodPost, path, body, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Result, nil
 }
 
 func (b *HTTPBackend) waitForThread(ctx context.Context, threadID string) (ThreadDetail, error) {

@@ -54,19 +54,21 @@ type pairingTicket struct {
 // AuthStore manages short-lived one-time pairing codes and persistent paired
 // device tokens with atomic 0600 file storage.
 type AuthStore struct {
-	mu      sync.RWMutex
-	path    string
-	devices map[string]*PairedDevice
-	tickets map[string]pairingTicket
+	mu        sync.RWMutex
+	path      string
+	devices   map[string]*PairedDevice
+	ephemeral map[string]*PairedDevice
+	tickets   map[string]pairingTicket
 }
 
 // NewAuthStore loads paired devices from path (if it exists) and returns a
 // ready AuthStore. Empty path keeps storage in memory (useful for unit tests).
 func NewAuthStore(path string) (*AuthStore, error) {
 	s := &AuthStore{
-		path:    path,
-		devices: map[string]*PairedDevice{},
-		tickets: map[string]pairingTicket{},
+		path:      path,
+		devices:   map[string]*PairedDevice{},
+		ephemeral: map[string]*PairedDevice{},
+		tickets:   map[string]pairingTicket{},
 	}
 	if path != "" {
 		raw, err := os.ReadFile(path)
@@ -120,6 +122,28 @@ func (s *AuthStore) CreatePairingCode(ttl time.Duration) string {
 	s.tickets[code] = pairingTicket{code: code, expiresAt: time.Now().Add(ttl)}
 	s.mu.Unlock()
 	return code
+}
+
+// MintEphemeralToken creates an in-memory bearer token for internal loopback
+// clients (such as scoped `mycode mcp` sessions). It is never written to disk
+// and never exposed in ListDevices.
+func (s *AuthStore) MintEphemeralToken(name string) string {
+	tok := randomTokenBase64(32)
+	now := time.Now().UTC()
+	dev := &PairedDevice{
+		ID:         "ephemeral-" + randomTokenHex(6),
+		Name:       strings.TrimSpace(name),
+		TokenHash:  hashToken(tok),
+		PairedAt:   now,
+		LastSeenAt: now,
+	}
+	s.mu.Lock()
+	if s.ephemeral == nil {
+		s.ephemeral = map[string]*PairedDevice{}
+	}
+	s.ephemeral[dev.ID] = dev
+	s.mu.Unlock()
+	return tok
 }
 
 // ExchangePairingCode validates and consumes code, issuing a new long-lived
@@ -186,6 +210,12 @@ func (s *AuthStore) Authenticate(rawToken string) (PairedDevice, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, dev := range s.devices {
+		if subtle.ConstantTimeCompare([]byte(dev.TokenHash), []byte(sum)) == 1 {
+			dev.LastSeenAt = time.Now().UTC()
+			return *dev, nil
+		}
+	}
+	for _, dev := range s.ephemeral {
 		if subtle.ConstantTimeCompare([]byte(dev.TokenHash), []byte(sum)) == 1 {
 			dev.LastSeenAt = time.Now().UTC()
 			return *dev, nil

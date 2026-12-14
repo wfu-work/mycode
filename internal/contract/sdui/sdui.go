@@ -243,14 +243,18 @@ type UINode struct {
 }
 
 // PageDeclaration registers a full-pane plugin view mountable as a first-class ChatTab
-// (supporting pinning, tab color swatches, and 4-way split panes).
+// (supporting pinning, tab color swatches, and 4-way split panes). When SidebarNav is
+// true, MyCode also mounts a primary navigation entry directly below "New Chat" in the
+// main workspace sidebar while the plugin is enabled.
 type PageDeclaration struct {
-	ID       string        `json:"id"`
-	PluginID string        `json:"plugin_id,omitempty"`
-	Route    string        `json:"route"`
-	Title    LocalizedText `json:"title"`
-	IconSVG  string        `json:"icon_svg,omitempty"`
-	Priority int           `json:"priority,omitempty"`
+	ID         string        `json:"id"`
+	PluginID   string        `json:"plugin_id,omitempty"`
+	Route      string        `json:"route"`
+	Title      LocalizedText `json:"title"`
+	Icon       string        `json:"icon,omitempty"`
+	IconSVG    string        `json:"icon_svg,omitempty"`
+	SidebarNav bool          `json:"sidebar_nav,omitempty"`
+	Priority   int           `json:"priority,omitempty"`
 }
 
 // InspectorPanelDeclaration registers a panel tab inside the collapsible right-hand Inspector.
@@ -262,11 +266,12 @@ type InspectorPanelDeclaration struct {
 	Priority int           `json:"priority,omitempty"`
 }
 
-// SettingsTabDeclaration registers a plugin section inside MyCode's 240px Settings nav rail.
+// SettingsTabDeclaration registers a plugin section inside MyCode's Settings nav rail.
 type SettingsTabDeclaration struct {
 	ID       string        `json:"id"`
 	PluginID string        `json:"plugin_id,omitempty"`
 	Title    LocalizedText `json:"title"`
+	Icon     string        `json:"icon,omitempty"`
 	Keywords string        `json:"keywords,omitempty"`
 	Priority int           `json:"priority,omitempty"`
 }
@@ -355,8 +360,9 @@ type NodeDelta struct {
 
 // ToastMessage triggers a native top-center MyCode toast notification.
 type ToastMessage struct {
-	Text string `json:"text"`
-	Tone Tone   `json:"tone,omitempty"`
+	Text     string        `json:"text"`
+	TextI18n LocalizedText `json:"text_i18n,omitempty"`
+	Tone     Tone          `json:"tone,omitempty"`
 }
 
 // FilePreviewTarget opens a workspace file at an optional 1-based line inside the host previewer.
@@ -395,9 +401,12 @@ type UIResponse struct {
 	QuoteFile       string             `json:"quote_file,omitempty"`
 	OpenFilePreview *FilePreviewTarget `json:"open_file_preview,omitempty"`
 	OpenPluginTab   *PluginTabTarget   `json:"open_plugin_tab,omitempty"`
+	OpenThreadID    string             `json:"open_thread_id,omitempty"`
+	StopThreadID    string             `json:"stop_thread_id,omitempty"`
 	OpenInspector   *InspectorTarget   `json:"open_inspector,omitempty"`
 	OpenPopover     *PopoverTarget     `json:"open_popover,omitempty"`
 	ClosePopover    bool               `json:"close_popover,omitempty"`
+	OpenModal       string             `json:"open_modal,omitempty"`
 	OpenExternalURL string             `json:"open_external_url,omitempty"`
 	RefreshHost     []string           `json:"refresh_host,omitempty"`
 }

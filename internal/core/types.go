@@ -73,6 +73,8 @@ type Message struct {
 	ID                string          `json:"id"`
 	Role              string          `json:"role"` // "user", "assistant"
 	Text              string          `json:"text"`
+	SentAt            time.Time       `json:"sent_at,omitzero"`
+	FinishedAt        time.Time       `json:"finished_at,omitzero"`
 	AttachedSummary   string          `json:"attached_summary,omitempty"`
 	ReasoningDuration string          `json:"reasoning_duration,omitempty"`
 	ReasoningSteps    []string        `json:"reasoning_steps,omitempty"`

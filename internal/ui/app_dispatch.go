@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/i18n"
@@ -43,6 +44,10 @@ func formatPromptDisplay(text string, refs []string) string {
 }
 
 func (a *App) sendMessageInTab(pane *ChatPane, tab *ChatTab) {
+	if tab != nil && a.isVoiceActiveForTab(tab.ID) {
+		a.commitVoiceSessionNow()
+	}
+	tab.slashMenuForced = false
 	text := strings.TrimSpace(tab.ComposerInput)
 	atts := cloneAttachments(tab.Attachments)
 	refs := append([]string(nil), tab.QuotedRefs...)
@@ -154,6 +159,7 @@ func (a *App) steerMessageInTab(pane *ChatPane, tab *ChatTab) {
 		return
 	}
 	a.setThreadUnread(t, false)
+	tab.slashMenuForced = false
 	tab.ComposerInput = ""
 	tab.QuotedRefs = nil
 	tab.Attachments = nil
@@ -273,6 +279,7 @@ func (a *App) trySteerActiveRun(tab *ChatTab, t *Thread, liveMsg *Message, promp
 			ID:          id,
 			IsUser:      true,
 			Text:        displayText,
+			SentAt:      a.sidebarNow(),
 			Attachments: atts,
 		}
 		if t.RunHandle == expectedHandle {
@@ -428,6 +435,7 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 		ID:          msg.ID,
 		IsUser:      true,
 		Text:        displayText,
+		SentAt:      a.sidebarNow(),
 		Attachments: atts,
 	}
 	if h := msg.handoff; h != nil {
@@ -439,6 +447,8 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 		}
 	}
 	t.Messages = append(t.Messages, user)
+	t.LastActiveAt = time.Now()
+	a.markSidebar()
 	if tab != nil {
 		tab.ForceScrollBottom = true
 	} else {

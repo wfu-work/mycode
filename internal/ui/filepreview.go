@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"mycode/internal/git"
 )
 
 const maxPreviewFileBytes = 512 * 1024
@@ -144,7 +142,7 @@ func (a *App) openLocalFileInEditor(path string, line, col int) {
 		a.openEditorFileFunc(a.ExternalEditor, path, line, col)
 		return
 	}
-	if err := git.OpenFileInEditor(a.ExternalEditor, path, line, col); err != nil {
+	if err := a.openFileInConfiguredEditor(path, line, col); err != nil {
 		a.openExternalURL(path)
 	}
 }

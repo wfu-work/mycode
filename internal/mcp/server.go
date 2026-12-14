@@ -30,6 +30,7 @@ type Options struct {
 	Version         string
 	TasksOnly       bool
 	WithPeers       bool
+	WithMobile      bool
 	ThreadID        string
 	FromAgent       string
 	AccessMode      string
@@ -39,6 +40,11 @@ type Options struct {
 
 // OptionsFromEnv populates unset Options fields from MYCODE_* environment variables.
 func OptionsFromEnv(opts Options) Options {
+	if !opts.WithMobile {
+		if raw := strings.ToLower(strings.TrimSpace(os.Getenv("MYCODE_WITH_MOBILE"))); raw == "1" || raw == "true" || raw == "yes" {
+			opts.WithMobile = true
+		}
+	}
 	if opts.ThreadID == "" {
 		opts.ThreadID = strings.TrimSpace(os.Getenv("MYCODE_THREAD"))
 	}
@@ -165,6 +171,12 @@ type Backend interface {
 	AskPeer(ctx context.Context, req AskPeerRequest) (AskPeerResponse, error)
 }
 
+// PluginRPCBackend is an optional Backend extension that forwards domain RPC calls
+// to active MyCode plugins (e.g. mycode-device-mirror) over the authenticated host API.
+type PluginRPCBackend interface {
+	CallPluginRPC(ctx context.Context, pluginID, method string, params any) (json.RawMessage, error)
+}
+
 // Server serves MCP JSON-RPC 2.0 requests over stdio streams.
 type Server struct {
 	backend Backend
@@ -216,8 +228,10 @@ type toolCallResult struct {
 }
 
 type toolContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 // ServeStdio reads newline-delimited JSON-RPC 2.0 requests from in and writes
@@ -264,19 +278,23 @@ func (s *Server) handleRequest(ctx context.Context, req rpcRequest) (rpcResponse
 
 	switch req.Method {
 	case "initialize":
+		initResult := map[string]any{
+			"protocolVersion": ProtocolVersion,
+			"capabilities": map[string]any{
+				"tools": map[string]any{},
+			},
+			"serverInfo": map[string]any{
+				"name":    "mycode-mcp",
+				"version": s.opts.Version,
+			},
+		}
+		if s.opts.WithMobile && !s.opts.TasksOnly {
+			initResult["instructions"] = mobileMCPInstructions
+		}
 		return rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Result: map[string]any{
-				"protocolVersion": ProtocolVersion,
-				"capabilities": map[string]any{
-					"tools": map[string]any{},
-				},
-				"serverInfo": map[string]any{
-					"name":    "mycode-mcp",
-					"version": s.opts.Version,
-				},
-			},
+			Result:  initResult,
 		}, true
 
 	case "notifications/initialized", "notifications/cancelled":
@@ -426,6 +444,9 @@ func (s *Server) toolDefinitions() []toolDefinition {
 			},
 		)
 	}
+	if s.opts.WithMobile && !s.opts.TasksOnly {
+		tools = append(tools, mobileToolDefinitions()...)
+	}
 	return tools
 }
 
@@ -563,6 +584,9 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		return toolJSON(res)
 
 	default:
+		if strings.HasPrefix(name, "mobile_") {
+			return s.dispatchMobileTool(ctx, name, rawArgs)
+		}
 		return toolError(fmt.Sprintf("unknown tool: %s", name))
 	}
 }

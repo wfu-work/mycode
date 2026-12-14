@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
@@ -300,13 +301,24 @@ func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread
 				ui.Text(label).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
 			}
 			if toggle != nil {
-				components.AnimatedChevron(icons.chevronR, expanded, 11, pal.TextMuted)
+				ui.Box().Key("work-hdr-chevron-"+m.ID).Style(
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.NoShrink(true),
+					style.Opacity(0),
+					style.GroupHover(style.Opacity(1)),
+					style.GroupFocusWithin(style.Opacity(1)),
+					style.Hover(style.Opacity(1)),
+					components.HoverTransition,
+				).Children(func() {
+					components.AnimatedChevron(icons.chevronR, expanded, 11, pal.TextMuted)
+				})
 			}
 		}
 		if toggle == nil {
 			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Padding(3, 6, 3, 2)).Children(content)
 		} else {
-			button := ui.ButtonBase().Key("work-hdr-"+m.ID).Style(
+			button := ui.ButtonBase().Group().Key("work-hdr-"+m.ID).Style(
 				style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Padding(3, 6, 3, 2),
 				style.Radius(6), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer),
 				style.Hover(style.Background(pal.SurfaceHover)), components.HoverTransition,
@@ -1031,9 +1043,251 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 	}
 }
 
+func parseWorkDuration(s string) (time.Duration, bool) {
+	compact := strings.ReplaceAll(strings.TrimSpace(s), " ", "")
+	if compact == "" {
+		return 0, false
+	}
+	d, err := time.ParseDuration(compact)
+	if err != nil || d <= 0 {
+		return 0, false
+	}
+	return d, true
+}
+
+// assistantMessageFinishedAt returns the best known completion timestamp for a
+// completed assistant message, falling back to persisted step/turn timing for
+// historical transcripts created before FinishedAt was persisted.
+func assistantMessageFinishedAt(t *Thread, m *Message) time.Time {
+	if m == nil || m.IsUser {
+		return time.Time{}
+	}
+	if !m.finishedAt.IsZero() {
+		return m.finishedAt
+	}
+	var latestEnd time.Time
+	for _, st := range m.UsageSteps {
+		if st.StartedAtUnix <= 0 {
+			continue
+		}
+		end := time.Unix(st.StartedAtUnix, 0)
+		if st.DurationMs > 0 {
+			end = end.Add(time.Duration(st.DurationMs) * time.Millisecond)
+		}
+		if end.After(latestEnd) {
+			latestEnd = end
+		}
+	}
+	if !latestEnd.IsZero() {
+		return latestEnd
+	}
+	addDuration := func(base time.Time) time.Time {
+		if base.IsZero() {
+			return time.Time{}
+		}
+		if m.Usage != nil && m.Usage.DurationMs > 0 {
+			return base.Add(time.Duration(m.Usage.DurationMs) * time.Millisecond)
+		}
+		if d, ok := parseWorkDuration(m.WorkDuration); ok {
+			return base.Add(d)
+		}
+		return base
+	}
+	if !m.startedAt.IsZero() {
+		return addDuration(m.startedAt)
+	}
+	if m.recovery != nil && !m.recovery.InterruptedAt.IsZero() {
+		return m.recovery.InterruptedAt
+	}
+	if m.backgroundRun != nil && !m.backgroundRun.StartedAt.IsZero() {
+		return addDuration(m.backgroundRun.StartedAt)
+	}
+	if t != nil {
+		if idx := slices.Index(t.Messages, m); idx > 0 {
+			if prev := t.Messages[idx-1]; prev != nil && prev.IsUser && !prev.SentAt.IsZero() {
+				return addDuration(prev.SentAt)
+			}
+		}
+	}
+	return time.Time{}
+}
+
+// effectiveMessageUsage returns m.Usage, synthesizing per-bucket token counts
+// from UsageSteps if m.Usage only recorded an aggregate total.
+func effectiveMessageUsage(m *Message) *MessageUsage {
+	if m == nil {
+		return nil
+	}
+	if m.Usage != nil && (m.Usage.InputTokens > 0 || m.Usage.OutputTokens > 0 || m.Usage.CachedTokens > 0) {
+		return m.Usage
+	}
+	if len(m.UsageSteps) == 0 {
+		return m.Usage
+	}
+	var agg MessageUsage
+	if m.Usage != nil {
+		agg = *m.Usage
+	}
+	var sumIn, sumOut, sumCached, sumThink, sumTotal int
+	var sumCost float64
+	for _, st := range m.UsageSteps {
+		sumIn += max(0, st.InputTokens)
+		sumOut += max(0, st.OutputTokens)
+		sumCached += max(0, st.CachedTokens)
+		sumThink += max(0, st.ThinkingTokens)
+		sumTotal += max(0, st.TotalTokens)
+		sumCost += max(0, st.CostUSD)
+		if st.ContextUsed > agg.ContextUsed {
+			agg.ContextUsed = st.ContextUsed
+		}
+		if st.ContextWindow > agg.ContextWindow {
+			agg.ContextWindow = st.ContextWindow
+		}
+	}
+	if sumIn > 0 || sumOut > 0 || sumCached > 0 {
+		agg.InputTokens = sumIn
+		agg.OutputTokens = sumOut
+		agg.CachedTokens = sumCached
+		if agg.ThinkingTokens == 0 {
+			agg.ThinkingTokens = sumThink
+		}
+		if agg.TotalTokens == 0 {
+			agg.TotalTokens = sumTotal
+		}
+		if agg.CostUSD == 0 {
+			agg.CostUSD = sumCost
+		}
+		return &agg
+	}
+	return m.Usage
+}
+
+type usageBreakdown struct {
+	TotalInput    int
+	UncachedInput int
+	CachedInput   int
+	Output        int
+	Thinking      int
+	Total         int
+	CacheHitPct   int
+	HasBreakdown  bool
+	HasCacheRate  bool
+}
+
+func computeUsageBreakdown(u *MessageUsage) usageBreakdown {
+	if u == nil {
+		return usageBreakdown{}
+	}
+	inTok := max(0, u.InputTokens)
+	outTok := max(0, u.OutputTokens)
+	cachedTok := max(0, u.CachedTokens)
+	thinkTok := max(0, u.ThinkingTokens)
+	totalTok := max(0, u.TotalTokens)
+
+	// OpenAI/Codex and Gemini/ACP report InputTokens inclusive of CachedTokens,
+	// whereas Claude and some stream-json payloads report uncached input separately.
+	inputIncludesCache := false
+	if cachedTok > 0 && inTok >= cachedTok {
+		switch {
+		case totalTok > 0 && (inTok+outTok == totalTok || inTok+outTok+thinkTok == totalTok):
+			inputIncludesCache = true
+		case u.ContextUsed > 0 && inTok == u.ContextUsed:
+			inputIncludesCache = true
+		}
+	}
+
+	uncachedIn := inTok
+	totalIn := inTok + cachedTok
+	if inputIncludesCache {
+		uncachedIn = inTok - cachedTok
+		totalIn = inTok
+	}
+
+	if totalTok == 0 {
+		totalTok = totalIn + outTok + thinkTok
+	}
+
+	b := usageBreakdown{
+		TotalInput:    totalIn,
+		UncachedInput: uncachedIn,
+		CachedInput:   cachedTok,
+		Output:        outTok,
+		Thinking:      thinkTok,
+		Total:         totalTok,
+		HasBreakdown:  totalIn > 0 || outTok > 0 || cachedTok > 0,
+		HasCacheRate:  totalIn > 0,
+	}
+	if totalIn > 0 && cachedTok > 0 {
+		pct := (cachedTok*100 + totalIn/2) / totalIn
+		b.CacheHitPct = min(100, max(0, pct))
+	}
+	return b
+}
+
+func (a *App) renderAssistantFooterMeta(pal components.Palette, t *Thread, m *Message, inline bool) {
+	if m == nil {
+		return
+	}
+	finishedAt := assistantMessageFinishedAt(t, m)
+	doneShort, doneFull := a.formatUserMessageSentAt(finishedAt, a.sidebarNow())
+	usage := effectiveMessageUsage(m)
+	summary := a.formatUsageSummary(usage)
+	if doneShort == "" && summary == "" {
+		return
+	}
+	usageTip := a.formatUsageTooltip(usage)
+
+	rowAttrs := []style.Attr{
+		style.Gap(3),
+		style.Align(style.Center),
+		style.Wrap(true),
+	}
+	if inline {
+		rowAttrs = append(rowAttrs, style.Padding(0, 0, 0, 4))
+	} else {
+		rowAttrs = append(rowAttrs, style.Opacity(0.68))
+	}
+	ui.Row().Key("msg-meta-" + m.ID).Style(rowAttrs...).Children(func() {
+		if doneShort != "" {
+			timeTxt := ui.Text(doneShort).Key("msg-done-at-"+m.ID).Style(
+				style.FontSize(11),
+				style.FontFeatures(components.TabularNums),
+				style.TextColor(pal.TextMuted),
+				style.SingleLine(true),
+				style.NoShrink(true),
+			)
+			if doneFull != "" {
+				timeTxt.Tooltip(a.tf("chat.completedAt", map[string]any{"time": doneFull}))
+			}
+		}
+		if doneShort != "" && summary != "" {
+			ui.Text("·").Style(style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+		}
+		if summary != "" {
+			txt := ui.Text(summary).Key("msg-usage-"+m.ID).Style(
+				style.FontSize(11),
+				style.FontFeatures(components.TabularNums),
+				style.TextColor(pal.TextMuted),
+				style.SingleLine(true),
+			)
+			if usageTip != "" {
+				txt.Tooltip(usageTip)
+			}
+		}
+	})
+}
+
 func (a *App) renderUsage(pal components.Palette, usage *MessageUsage) {
 	if summary := a.formatUsageSummary(usage); summary != "" {
-		ui.Text(summary).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true))
+		txt := ui.Text(summary).Style(
+			style.FontSize(11),
+			style.FontFeatures(components.TabularNums),
+			style.TextColor(pal.TextMuted),
+			style.SingleLine(true),
+		)
+		if tip := a.formatUsageTooltip(usage); tip != "" {
+			txt.Tooltip(tip)
+		}
 	}
 }
 
@@ -1049,24 +1303,62 @@ func formatCompactTokens(n int) string {
 }
 
 func (a *App) formatUsageSummary(u *MessageUsage) string {
-	if u == nil || (u.TotalTokens <= 0 && u.CostUSD <= 0 && u.ContextWindow <= 0) {
+	if u == nil || (u.InputTokens <= 0 && u.OutputTokens <= 0 && u.CachedTokens <= 0 && u.ThinkingTokens <= 0 && u.TotalTokens <= 0 && u.CostUSD <= 0) {
 		return ""
 	}
+	b := computeUsageBreakdown(u)
 	var parts []string
-	if u.TotalTokens > 0 {
-		parts = append(parts, a.tf("chat.tokensUsed", map[string]any{"count": formatCompactTokens(u.TotalTokens)}))
+	if b.Total > 0 {
+		parts = append(parts, a.tf("chat.usageTotal", map[string]any{"count": formatCompactTokens(b.Total)}))
 	}
-	if u.ThinkingTokens > 0 {
-		parts = append(parts, a.tf("chat.thinkingTokensUsed", map[string]any{"count": u.ThinkingTokens}))
-	}
-	if u.ContextWindow > 0 && u.ContextUsed > 0 {
-		pct := min(100, (u.ContextUsed*100)/u.ContextWindow)
-		parts = append(parts, fmt.Sprintf("%s/%s (%d%%)", formatCompactTokens(u.ContextUsed), formatCompactTokens(u.ContextWindow), pct))
+	if b.HasBreakdown {
+		if b.TotalInput > 0 {
+			parts = append(parts, a.tf("chat.usageInput", map[string]any{"count": formatCompactTokens(b.TotalInput)}))
+		}
+		if b.Output > 0 {
+			parts = append(parts, a.tf("chat.usageOutput", map[string]any{"count": formatCompactTokens(b.Output)}))
+		}
+		if b.Thinking > 0 {
+			parts = append(parts, a.tf("chat.usageThinking", map[string]any{"count": formatCompactTokens(b.Thinking)}))
+		}
+		if b.HasCacheRate {
+			parts = append(parts, a.tf("chat.usageCacheWithRate", map[string]any{
+				"count": formatCompactTokens(b.CachedInput),
+				"pct":   b.CacheHitPct,
+			}))
+		} else if b.CachedInput > 0 {
+			parts = append(parts, a.tf("chat.usageCacheOnly", map[string]any{"count": formatCompactTokens(b.CachedInput)}))
+		}
+	} else if b.Thinking > 0 {
+		parts = append(parts, a.tf("chat.usageThinking", map[string]any{"count": formatCompactTokens(b.Thinking)}))
 	}
 	if u.CostUSD >= 0.005 {
 		parts = append(parts, fmt.Sprintf("$%.2f", u.CostUSD))
 	} else if u.CostUSD > 0 {
 		parts = append(parts, fmt.Sprintf("$%.4f", u.CostUSD))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (a *App) formatUsageTooltip(u *MessageUsage) string {
+	if u == nil {
+		return ""
+	}
+	b := computeUsageBreakdown(u)
+	var parts []string
+	if b.Total > 0 {
+		parts = append(parts, a.tf("chat.usageTotal", map[string]any{"count": formatCompactTokens(b.Total)}))
+	}
+	if b.HasBreakdown && b.CachedInput > 0 {
+		parts = append(parts, a.tf("chat.usageUncachedInput", map[string]any{"count": formatCompactTokens(b.UncachedInput)}))
+	}
+	if u.ContextWindow > 0 && u.ContextUsed > 0 {
+		pct := min(100, (u.ContextUsed*100)/u.ContextWindow)
+		parts = append(parts, a.tf("chat.usageContextWindow", map[string]any{
+			"used":   formatCompactTokens(u.ContextUsed),
+			"window": formatCompactTokens(u.ContextWindow),
+			"pct":    pct,
+		}))
 	}
 	return strings.Join(parts, " · ")
 }
