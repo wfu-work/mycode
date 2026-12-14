@@ -15,11 +15,90 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type pluginDetailTabKind string
+
+const (
+	pluginDetailTabOverview    pluginDetailTabKind = "overview"
+	pluginDetailTabConfig      pluginDetailTabKind = "config"
+	pluginDetailTabUI          pluginDetailTabKind = "ui"
+	pluginDetailTabPermissions pluginDetailTabKind = "permissions"
+	pluginDetailTabLogs        pluginDetailTabKind = "logs"
+)
+
+func pluginSupportsLogs(rt plugin.RuntimeKind) bool {
+	switch rt {
+	case plugin.RuntimeSidecar, plugin.RuntimeWasm, plugin.RuntimeInProcess:
+		return true
+	default:
+		return false
+	}
+}
+
+func pluginHasConfig(pl plugin.InstalledPlugin) bool {
+	return len(pl.Manifest.ConfigSchema) > 0
+}
+
+func pluginHasUICustomizations(pl plugin.InstalledPlugin) bool {
+	return len(pl.Manifest.Slots) > 0 || len(pl.Manifest.Patches) > 0
+}
+
+func (a *App) pluginLogCount(pluginID string) int {
+	if a == nil || a.Plugins == nil || strings.TrimSpace(pluginID) == "" {
+		return 0
+	}
+	return len(a.Plugins.Logs(pluginID, 120))
+}
+
+func (a *App) pluginShouldShowCardLogs(pl plugin.InstalledPlugin, logCount int) bool {
+	if !pluginSupportsLogs(pl.Manifest.Runtime) {
+		return false
+	}
+	if logCount > 0 {
+		return true
+	}
+	switch pl.State {
+	case plugin.StateRunning, plugin.StateError, plugin.StateCrashloop:
+		return true
+	default:
+		return false
+	}
+}
+
+func installedDetailTabs(pl plugin.InstalledPlugin) []pluginDetailTabKind {
+	tabs := []pluginDetailTabKind{pluginDetailTabOverview}
+	if pluginHasConfig(pl) {
+		tabs = append(tabs, pluginDetailTabConfig)
+	}
+	if pluginHasUICustomizations(pl) {
+		tabs = append(tabs, pluginDetailTabUI)
+	}
+	tabs = append(tabs, pluginDetailTabPermissions)
+	if pluginSupportsLogs(pl.Manifest.Runtime) {
+		tabs = append(tabs, pluginDetailTabLogs)
+	}
+	return tabs
+}
+
 func (a *App) openInstalledPluginDetail(pluginID string) {
+	a.openInstalledPluginDetailTab(pluginID, pluginDetailTabOverview)
+}
+
+func (a *App) openInstalledPluginDetailTab(pluginID string, target pluginDetailTabKind) {
 	st := a.ensurePluginCenterState()
 	st.detailCatalogEntry = nil
-	st.detailTabSig.Set(0)
-	st.detailModeSig.Set("installed:" + strings.TrimSpace(pluginID))
+	id := strings.TrimSpace(pluginID)
+	tabIdx := 0
+	for _, pl := range a.cachedInstalledPlugins() {
+		if pl.ID == id {
+			tabs := installedDetailTabs(pl)
+			if i := slices.Index(tabs, target); i >= 0 {
+				tabIdx = i
+			}
+			break
+		}
+	}
+	st.detailTabSig.Set(tabIdx)
+	st.detailModeSig.Set("installed:" + id)
 	a.markChat()
 }
 
@@ -302,27 +381,46 @@ func (a *App) renderPluginDetailPage(pal components.Palette, st *pluginCenterSta
 					// 4. Detail Sub-Navigation Tabs + Sub-Tab Body
 					if installed != nil {
 						pl := *installed
+						tabs := installedDetailTabs(pl)
+						if st.detailTabSig.Peek() < 0 || st.detailTabSig.Peek() >= len(tabs) {
+							st.detailTabSig.Set(0)
+						}
+						tabLabels := make([]string, len(tabs))
+						for i, kind := range tabs {
+							switch kind {
+							case pluginDetailTabConfig:
+								tabLabels[i] = a.t("plugins.detailTabConfig")
+							case pluginDetailTabUI:
+								tabLabels[i] = a.t("plugins.detailTabUI")
+							case pluginDetailTabPermissions:
+								tabLabels[i] = a.t("plugins.detailTabPermissions")
+							case pluginDetailTabLogs:
+								tabLabels[i] = a.t("plugins.detailTabLogs")
+							default:
+								tabLabels[i] = a.t("plugins.detailTabOverview")
+							}
+						}
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-							components.Segmented(pal, st.detailTabSig, false,
-								a.t("plugins.detailTabOverview"),
-								a.t("plugins.detailTabUI"),
-								a.t("plugins.detailTabPermissions"),
-								a.t("plugins.detailTabLogs"),
-							)
+							components.Segmented(pal, st.detailTabSig, false, tabLabels...)
 						})
 
 						ui.Dynamic(func() {
 							_ = a.sig.chatRev.Get()
 							_ = a.sig.settingsRev.Get()
 							_ = a.sig.locale.Get()
-							subTab := st.detailTabSig.Get()
-							switch subTab {
-							case 1:
+							idx := st.detailTabSig.Get()
+							if idx < 0 || idx >= len(tabs) {
+								idx = 0
+							}
+							switch tabs[idx] {
+							case pluginDetailTabConfig:
+								a.renderPluginDetailConfigTab(pal, st, pl)
+							case pluginDetailTabUI:
 								a.renderPluginDetailUITab(pal, pl)
-							case 2:
+							case pluginDetailTabPermissions:
 								a.renderPluginDetailPermissionsTab(pal, mf, verified, digest, pl.GrantedPermissions, nil)
-							case 3:
-								a.renderPluginDetailLogsTab(pal, pl.ID)
+							case pluginDetailTabLogs:
+								a.renderPluginDetailLogsTab(pal, pl)
 							default:
 								a.renderPluginDetailOverviewTab(pal, st, &pl, nil, mf, version, source, digest)
 							}
@@ -684,14 +782,14 @@ func (a *App) renderPluginDetailOverviewTab(pal components.Palette, st *pluginCe
 			})
 		})
 
-		// Installed Plugin Configuration Form (when plugin declares ConfigSchema)
-		if installed != nil && len(installed.Manifest.ConfigSchema) > 0 {
-			components.GroupedSection(pal, "plug-detail-cfg-"+installed.ID, a.t("plugins.detailConfigTitle"), "", func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(10, 0)).Children(func() {
-					a.renderPluginConfigFormBody(pal, st, *installed)
-				})
-			})
-		}
+	})
+}
+
+func (a *App) renderPluginDetailConfigTab(pal components.Palette, st *pluginCenterState, pl plugin.InstalledPlugin) {
+	components.GroupedSection(pal, "plug-detail-cfg-"+pl.ID, a.t("plugins.detailConfigTitle"), "", func() {
+		ui.Box().Style(s.Width(s.Fill), s.Padding(12, 0)).Children(func() {
+			a.renderPluginConfigFormBody(pal, st, pl)
+		})
 	})
 }
 
@@ -806,7 +904,8 @@ func (a *App) renderPluginDetailPermissionsTab(pal components.Palette, mf plugin
 	})
 }
 
-func (a *App) renderPluginDetailLogsTab(pal components.Palette, pluginID string) {
+func (a *App) renderPluginDetailLogsTab(pal components.Palette, pl plugin.InstalledPlugin) {
+	pluginID := pl.ID
 	entries := a.Plugins.Logs(pluginID, 120)
 	components.GroupedSection(pal, "plug-detail-logs-"+pluginID, a.t("plugins.detailTabLogs"), "", func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(10, 0), s.Gap(8)).Children(func() {
@@ -823,7 +922,13 @@ func (a *App) renderPluginDetailLogsTab(pal components.Palette, pluginID string)
 				s.Gap(3),
 			).Children(func() {
 				if len(entries) == 0 {
-					ui.Text(a.t("plugins.noLogs")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+					emptyKey := "plugins.noLogs"
+					if !pl.Enabled {
+						emptyKey = "plugins.logsDisabledHint"
+					} else if pl.State == plugin.StateSleeping {
+						emptyKey = "plugins.logsSleepingHint"
+					}
+					ui.Text(a.t(emptyKey)).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 					return
 				}
 				ui.ScrollView().Key("plug-detail-logs-scroll-"+pluginID).Style(s.Width(s.Fill), s.MaxHeight(340)).Children(func() {

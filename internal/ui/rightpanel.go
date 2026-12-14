@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"mycode/internal/components"
+	"mycode/internal/contract/sdui"
 	"mycode/internal/git"
 
 	s "github.com/egoist/mygo/style"
@@ -1055,6 +1056,7 @@ func (a *App) renderRightPanelHeader(pal components.Palette, showLauncher bool) 
 				})
 
 			hideLabel := a.t("rightPanel.hide")
+			a.renderPluginSlotInline(pal, sdui.SlotTopBarRightActions, "topbar-right", a.ActiveThreadID)
 			a.renderTaskOverviewTrigger(pal, "rp-task-overview-btn")
 			components.IconButton(pal, hideLabel, icons.panelRight, true).
 				Key("rp-hide-btn").

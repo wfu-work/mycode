@@ -133,6 +133,34 @@ func (h *hostCallbacks) WorkspaceInfo(ctx context.Context, pluginID string) (*pl
 	return h.mgr.cfg.WorkspaceProvider(ctx)
 }
 
+func (h *hostCallbacks) SessionInfo(ctx context.Context, pluginID, threadID string) (*plugin.SessionSnapshot, error) {
+	pl, err := h.lookupPlugin(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPermission(pl, plugin.PermSessionRead) {
+		return nil, fmt.Errorf("%w: plugin %q lacks %s", plugin.ErrPermissionDenied, pluginID, plugin.PermSessionRead)
+	}
+	if h.mgr.cfg.SessionProvider == nil {
+		return &plugin.SessionSnapshot{}, nil
+	}
+	return h.mgr.cfg.SessionProvider(ctx, strings.TrimSpace(threadID))
+}
+
+func (h *hostCallbacks) RemoteBridgeEndpoint(ctx context.Context, pluginID string) (*plugin.RemoteBridgeEndpoint, error) {
+	pl, err := h.lookupPlugin(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPermission(pl, plugin.PermRemoteBridge) {
+		return nil, fmt.Errorf("%w: plugin %q lacks %s", plugin.ErrPermissionDenied, pluginID, plugin.PermRemoteBridge)
+	}
+	if h.mgr.cfg.RemoteBridgeProvider == nil {
+		return nil, fmt.Errorf("%w: host remote bridge unavailable", plugin.ErrNotFound)
+	}
+	return h.mgr.cfg.RemoteBridgeProvider(ctx)
+}
+
 // ReadWorkspaceFile reads a relative file path strictly confined within a registered
 // workspace repo/worktree root, resolving all symlinks to defeat traversal escapes.
 func (h *hostCallbacks) ReadWorkspaceFile(ctx context.Context, pluginID, repoOrWorktreeRoot, relPath string, maxBytes int64) ([]byte, error) {

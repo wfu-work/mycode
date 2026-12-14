@@ -142,6 +142,13 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	th.TerminalLogs = append(th.TerminalLogs, fmt.Sprintf("$ %s %q", a.providerRegistry().BinaryName(req.Provider), prompt))
 
 	startedAt := th.StartedAt
+	if msg != nil && msg.startedAt.IsZero() {
+		if !startedAt.IsZero() {
+			msg.startedAt = startedAt
+		} else {
+			msg.startedAt = time.Now()
+		}
+	}
 	captureBaseline := func(ctx context.Context) turnDiffBaseline {
 		if isDemo || !hasGitDiffs || wtPath == "" {
 			return turnDiffBaseline{StartedAt: startedAt}
@@ -407,6 +414,9 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		}
 
 	case agent.EventThinking:
+		if msg.firstTokenAt.IsZero() && strings.TrimSpace(ev.Text) != "" {
+			msg.firstTokenAt = time.Now()
+		}
 		if ev.BlockID != "" {
 			a.applyThinkingBlock(th, msg, ev)
 			return
@@ -455,6 +465,9 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		}
 
 	case agent.EventText:
+		if msg.firstTokenAt.IsZero() && ev.Text != "" {
+			msg.firstTokenAt = time.Now()
+		}
 		if ev.BlockID != "" {
 			msg.applyTextBlock(ev)
 			return
@@ -669,11 +682,15 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				ContextWindow:  ctxWin,
 				CostUSD:        ev.Usage.CostUSD,
 			}
+			populateUsageTiming(msg, th, time.Now())
 			if ctxUsed > 0 {
 				th.ContextUsed = ctxUsed
 			}
 			if ctxWin > 0 {
 				th.ContextWindow = ctxWin
+			}
+			if th.ID == a.ActiveThreadID {
+				a.scheduleTopBarPluginRefresh()
 			}
 		}
 
@@ -793,6 +810,11 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			msg.handoff = nil
 		}
 		msg.finishStream()
+		now := time.Now()
+		msg.finishedAt = now
+		if msg.Usage != nil {
+			populateUsageTiming(msg, th, now)
+		}
 		if len(msg.PlanSteps) > 0 {
 			allDone := true
 			for _, st := range msg.PlanSteps {
@@ -848,6 +870,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			}))
 		}
 		// A queued follow-up keeps the session running until its final turn settles.
+		a.scheduleTopBarPluginRefresh()
 		// Explicitly cancelled turns should not trigger a new unread indicator.
 		if msg.outcome != agent.TurnCancelled &&
 			(len(th.Queue) == 0 || msg.outcome != "" || th.pendingApproval() != nil) {

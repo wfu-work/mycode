@@ -31,10 +31,8 @@ type pluginCenterState struct {
 	detailTabSig       *ui.Signal[int]    // Sub-tab inside dedicated Plugin Detail page
 	detailCatalogEntry *plugin.CatalogEntry
 
-	expandedConfig map[string]bool
-	expandedLogs   map[string]bool
-	configDrafts   map[string]map[string]*ui.Signal[string]
-	configBools    map[string]map[string]*ui.Signal[bool]
+	configDrafts map[string]map[string]*ui.Signal[string]
+	configBools  map[string]map[string]*ui.Signal[bool]
 
 	// Immutable security review & confirmation modals (ProtectedSurfaceIDs).
 	permModalOpen *ui.Signal[bool]
@@ -59,8 +57,6 @@ func (a *App) ensurePluginCenterState() *pluginCenterState {
 			searchSig:        ui.NewSignal(""),
 			detailModeSig:    ui.NewSignal(""),
 			detailTabSig:     ui.NewSignal(0),
-			expandedConfig:   make(map[string]bool),
-			expandedLogs:     make(map[string]bool),
 			configDrafts:     make(map[string]map[string]*ui.Signal[string]),
 			configBools:      make(map[string]map[string]*ui.Signal[bool]),
 			permModalOpen:    ui.NewSignal(false),
@@ -975,43 +971,23 @@ func (a *App) renderPluginCenterInstalledTab(pal components.Palette, st *pluginC
 			return
 		}
 
-		// Card Grid View Mode (balanced 2-column Meso rows; expanded drawers span full width)
-		var pairBuf []plugin.InstalledPlugin
-		flushPair := func(rowIdx int) {
-			if len(pairBuf) == 0 {
-				return
-			}
-			items := append([]plugin.InstalledPlugin(nil), pairBuf...)
-			pairBuf = pairBuf[:0]
+		// Card Grid View Mode (uniform balanced 2-column Meso rows; Config/Logs navigate cleanly to Detail tabs)
+		for i := 0; i < len(filtered); i += 2 {
+			end := min(i+2, len(filtered))
+			pair := filtered[i:end]
+			rowIdx := i / 2
 			ui.Row().Key(fmt.Sprintf("plug-inst-row-%d", rowIdx)).Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
-				for _, it := range items {
+				for _, it := range pair {
 					pl := it
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 						a.renderInstalledPluginCard(pal, st, pl)
 					})
 				}
-				if len(items) == 1 {
+				if len(pair) == 1 {
 					ui.Box().Style(s.Grow(1), s.MinWidth(0))
 				}
 			})
 		}
-
-		rowIdx := 0
-		for _, pl := range filtered {
-			expanded := st.expandedConfig[pl.ID] || st.expandedLogs[pl.ID]
-			if expanded {
-				flushPair(rowIdx)
-				rowIdx++
-				a.renderInstalledPluginCard(pal, st, pl)
-				continue
-			}
-			pairBuf = append(pairBuf, pl)
-			if len(pairBuf) == 2 {
-				flushPair(rowIdx)
-				rowIdx++
-			}
-		}
-		flushPair(rowIdx)
 	})
 }
 
@@ -1021,6 +997,7 @@ func (a *App) renderInstalledPluginListRow(pal components.Palette, st *pluginCen
 	icon, iconBg, iconFg := pluginVisualStyle(pl.ID, pl.Manifest.Runtime)
 	stateBg, stateFg := pluginStateColors(pal, pl.State)
 	enSig := ui.NewSignal(pl.Enabled)
+	logCount := a.pluginLogCount(pl.ID)
 
 	ui.Column().Key("plugin-list-row-"+pl.ID).Style(s.Width(s.Fill), s.Padding(11, 0), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
@@ -1044,7 +1021,25 @@ func (a *App) renderInstalledPluginListRow(pal components.Palette, st *pluginCen
 				})
 			})
 
-			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				if pluginHasConfig(pl) {
+					components.GhostButton(pal, a.t("plugins.configure"), icons.sliders, pal.TextSecondary, false).
+						Key("plugin-list-cfg-btn-" + pl.ID).
+						OnClick(func() {
+							a.openInstalledPluginDetailTab(pl.ID, pluginDetailTabConfig)
+						})
+				}
+				if a.pluginShouldShowCardLogs(pl, logCount) {
+					logLbl := a.t("plugins.logs")
+					if logCount > 0 {
+						logLbl = fmt.Sprintf("%s (%d)", logLbl, logCount)
+					}
+					components.GhostButton(pal, logLbl, icons.terminal, pal.TextSecondary, false).
+						Key("plugin-list-logs-btn-" + pl.ID).
+						OnClick(func() {
+							a.openInstalledPluginDetailTab(pl.ID, pluginDetailTabLogs)
+						})
+				}
 				a.renderPluginDetailsLink(pal, "plugin-detail-btn-"+pl.ID, a.t("plugins.details")+" "+name, func() {
 					a.openInstalledPluginDetail(pl.ID)
 				})
@@ -1062,13 +1057,6 @@ func (a *App) renderInstalledPluginListRow(pal components.Palette, st *pluginCen
 				})
 			})
 		})
-
-		if st.expandedConfig[pl.ID] {
-			a.renderPluginConfigDrawer(pal, st, pl)
-		}
-		if st.expandedLogs[pl.ID] {
-			a.renderPluginLogsDrawer(pal, pl.ID)
-		}
 	})
 }
 
@@ -1147,11 +1135,10 @@ func (a *App) renderInstalledPluginCard(pal components.Palette, st *pluginCenter
 		}
 
 		// Spacer keeps 2-column card footers pinned to the exact same baseline.
-		if !st.expandedConfig[pl.ID] && !st.expandedLogs[pl.ID] {
-			ui.Box().Style(s.Grow(1))
-		}
+		ui.Box().Style(s.Grow(1))
 
 		// Row 4: Inset Hairline + Telemetry & Quick Actions Footer
+		logCount := a.pluginLogCount(pl.ID)
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.BorderSubtle), s.NoShrink(true))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Wrap(true)).Children(func() {
 			rssStr := "—"
@@ -1182,22 +1169,24 @@ func (a *App) renderInstalledPluginCard(pal components.Palette, st *pluginCenter
 						break
 					}
 				}
-				if len(pl.Manifest.ConfigSchema) > 0 || len(pl.Manifest.Slots) > 0 || len(pl.Manifest.Patches) > 0 {
-					components.GhostButton(pal, a.t("plugins.configure"), icons.sliders, pal.TextSecondary, st.expandedConfig[pl.ID]).
+				if pluginHasConfig(pl) {
+					components.GhostButton(pal, a.t("plugins.configure"), icons.sliders, pal.TextSecondary, false).
 						Key("plugin-cfg-btn-" + pl.ID).
 						OnClick(func() {
-							st.expandedConfig[pl.ID] = !st.expandedConfig[pl.ID]
-							a.markChat()
-							a.markSettings()
+							a.openInstalledPluginDetailTab(pl.ID, pluginDetailTabConfig)
 						})
 				}
-				components.GhostButton(pal, a.t("plugins.logs"), icons.terminal, pal.TextSecondary, st.expandedLogs[pl.ID]).
-					Key("plugin-logs-btn-" + pl.ID).
-					OnClick(func() {
-						st.expandedLogs[pl.ID] = !st.expandedLogs[pl.ID]
-						a.markChat()
-						a.markSettings()
-					})
+				if a.pluginShouldShowCardLogs(pl, logCount) {
+					logLbl := a.t("plugins.logs")
+					if logCount > 0 {
+						logLbl = fmt.Sprintf("%s (%d)", logLbl, logCount)
+					}
+					components.GhostButton(pal, logLbl, icons.terminal, pal.TextSecondary, false).
+						Key("plugin-logs-btn-" + pl.ID).
+						OnClick(func() {
+							a.openInstalledPluginDetailTab(pl.ID, pluginDetailTabLogs)
+						})
+				}
 				if pl.PreviousVersion != "" {
 					components.GhostButton(pal, a.t("plugins.rollback"), icons.refresh, pal.Warning, false).
 						Key("plugin-rollback-" + pl.ID).
@@ -1222,16 +1211,6 @@ func (a *App) renderInstalledPluginCard(pal components.Palette, st *pluginCenter
 				})
 			})
 		})
-
-		// Expandable Configuration + Slot/Patch fine-grained controls
-		if st.expandedConfig[pl.ID] {
-			a.renderPluginConfigDrawer(pal, st, pl)
-		}
-
-		// Expandable Ring-Buffered Logs viewer
-		if st.expandedLogs[pl.ID] {
-			a.renderPluginLogsDrawer(pal, pl.ID)
-		}
 	})
 }
 
@@ -1715,7 +1694,7 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 				})
 			}
 		}
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 0, 2, 0), s.Justify(s.End)).Children(func() {
 			components.PrimaryButton(pal, a.t("plugins.saveConfig"), icons.check).
 				Key("pcfg-save-" + pl.ID).
 				OnClick(func() {
@@ -1727,7 +1706,13 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 							}
 						} else if sig := st.configDrafts[pl.ID][f.Key]; sig != nil {
 							raw := sig.Peek()
-							if strings.EqualFold(f.Type, "number") {
+							if strings.EqualFold(f.Type, "int") {
+								if num, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil {
+									nextCfg[f.Key] = num
+								} else {
+									nextCfg[f.Key] = raw
+								}
+							} else if strings.EqualFold(f.Type, "number") {
 								if num, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
 									nextCfg[f.Key] = num
 								} else {
@@ -1748,85 +1733,6 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 					a.toast(a.t("plugins.configSaved"))
 					a.RefreshPluginUI()
 				})
-		})
-	})
-}
-
-func (a *App) renderPluginConfigDrawer(pal components.Palette, st *pluginCenterState, pl plugin.InstalledPlugin) {
-	ui.Column().Key("plugin-cfg-drawer-"+pl.ID).Style(
-		s.Width(s.Fill),
-		s.Padding(12, 14),
-		s.Radius(10),
-		s.Background(components.MesoSettingsTokens().NestedCardBg),
-		s.Gap(10),
-	).Children(func() {
-		a.renderPluginConfigFormBody(pal, st, pl)
-
-		// Fine-grained Slot & Patch toggles
-		if len(pl.Manifest.Slots) > 0 || len(pl.Manifest.Patches) > 0 {
-			if len(pl.Manifest.ConfigSchema) > 0 {
-				components.Divider(pal)
-			}
-			ui.Text(a.t("plugins.uiControls")).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextSecondary))
-			for _, sl := range pl.Manifest.Slots {
-				slot := sl
-				on := !slices.Contains(pl.DisabledSlotIDs, slot.SlotID)
-				swSig := ui.NewSignal(on)
-				ui.Row().Key("pslot-row-"+pl.ID+"-"+string(slot.SlotID)).Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-					ui.Text("slot: "+string(slot.SlotID)).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.TextColor(pal.Text))
-					components.Switch(pal, "pslot-sw-"+pl.ID+"-"+string(slot.SlotID), swSig, string(slot.SlotID), func(next bool) {
-						ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-						_ = a.Plugins.ToggleUI(ctx, pl.ID, "slot", string(slot.SlotID), next)
-						cancel()
-						a.RefreshPluginUI()
-					})
-				})
-			}
-			for _, pt := range pl.Manifest.Patches {
-				patch := pt
-				on := !slices.Contains(pl.DisabledPatchIDs, patch.ID)
-				swSig := ui.NewSignal(on)
-				ui.Row().Key("ppatch-row-"+pl.ID+"-"+patch.ID).Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-					label := fmt.Sprintf("patch: %s (%s)", patch.ID, patch.Target)
-					ui.Text(label).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.TextColor(pal.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-					components.Switch(pal, "ppatch-sw-"+pl.ID+"-"+patch.ID, swSig, patch.ID, func(next bool) {
-						ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-						_ = a.Plugins.ToggleUI(ctx, pl.ID, "patch", patch.ID, next)
-						cancel()
-						a.RefreshPluginUI()
-					})
-				})
-			}
-		}
-	})
-}
-
-func (a *App) renderPluginLogsDrawer(pal components.Palette, pluginID string) {
-	entries := a.Plugins.Logs(pluginID, 50)
-	ui.Column().Key("plugin-logs-drawer-"+pluginID).Style(
-		s.Width(s.Fill),
-		s.Padding(10, 12),
-		s.Radius(10),
-		s.Background(components.MesoSettingsTokens().NestedCardBg),
-		s.Gap(4),
-	).Children(func() {
-		if len(entries) == 0 {
-			ui.Text(a.t("plugins.noLogs")).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
-			return
-		}
-		ui.ScrollView().Key("plugin-logs-scroll-"+pluginID).Style(s.Width(s.Fill), s.MaxHeight(160)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-				for i, entry := range entries {
-					col := pal.TextSecondary
-					if entry.Level == "error" {
-						col = pal.Danger
-					} else if entry.Level == "warn" {
-						col = pal.Warning
-					}
-					line := fmt.Sprintf("[%s] %s: %s", entry.Timestamp.Format("15:04:05"), entry.Level, entry.Message)
-					ui.Text(line).Key(fmt.Sprintf("plog-%s-%d", pluginID, i)).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.TextColor(col))
-				}
-			})
 		})
 	})
 }

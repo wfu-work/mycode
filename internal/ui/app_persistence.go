@@ -182,8 +182,10 @@ func threadMessagesFingerprint(th *Thread) string {
 			writeSep(m.backgroundRun.ID)
 		}
 		if m.Usage != nil {
-			writeSep(fmt.Sprintf("%d:%d:%d:%d:%d:%.6f",
-				m.Usage.InputTokens, m.Usage.OutputTokens, m.Usage.CachedTokens, m.Usage.ThinkingTokens, m.Usage.TotalTokens, m.Usage.CostUSD))
+			writeSep(fmt.Sprintf("%d:%d:%d:%d:%d:%d:%d:%.6f:%d:%d:%.2f",
+				m.Usage.InputTokens, m.Usage.OutputTokens, m.Usage.CachedTokens, m.Usage.ThinkingTokens, m.Usage.TotalTokens,
+				m.Usage.ContextUsed, m.Usage.ContextWindow, m.Usage.CostUSD,
+				m.Usage.DurationMs, m.Usage.TTFTMs, m.Usage.TokensPerSec))
 		}
 		for _, check := range m.CI {
 			writeSep(strconv.FormatInt(check.Started, 10))
@@ -892,6 +894,10 @@ func (a *App) Close() {
 		a.background.disconnect()
 	}
 	a.StopRemoteServer()
+	a.StopLocalCoreBridge()
+	if a.sshTunnels != nil {
+		a.sshTunnels.StopAll()
+	}
 	if a.Update.cancel != nil {
 		a.Update.cancel()
 		a.Update.cancel = nil

@@ -129,7 +129,7 @@ const (
 	NodeDivider   NodeKind = "divider"
 	NodeSpacer    NodeKind = "spacer"
 
-	// Data display primitives (11)
+	// Data display primitives (12)
 	NodeText        NodeKind = "text"
 	NodeKpiMetric   NodeKind = "kpi_metric"
 	NodeStatusPill  NodeKind = "status_pill"
@@ -138,6 +138,8 @@ const (
 	NodeListItem    NodeKind = "list_item"
 	NodeDataTable   NodeKind = "data_table"
 	NodeProgress    NodeKind = "progress"
+	NodeStackedBar  NodeKind = "stacked_bar"
+	NodeBarChart    NodeKind = "bar_chart"
 	NodeMarkdown    NodeKind = "markdown"
 	NodeEmptyState  NodeKind = "empty_state"
 	NodeImage       NodeKind = "image"
@@ -175,6 +177,8 @@ var validNodeKinds = map[NodeKind]bool{
 	NodeListItem:    true,
 	NodeDataTable:   true,
 	NodeProgress:    true,
+	NodeStackedBar:  true,
+	NodeBarChart:    true,
 	NodeMarkdown:    true,
 	NodeEmptyState:  true,
 	NodeImage:       true,
@@ -210,6 +214,8 @@ const (
 type SlotID string
 
 const (
+	SlotTopBarRightActions SlotID = "topbar.right.actions"
+
 	SlotSidebarTopWidget     SlotID = "sidebar.top_widget"
 	SlotSidebarRepoBadges    SlotID = "sidebar.repo.badges"
 	SlotSidebarWorktreeBadge SlotID = "sidebar.worktree.badges"
@@ -371,6 +377,14 @@ type InspectorTarget struct {
 	PanelID  string `json:"panel_id"`
 }
 
+// PopoverTarget opens, updates, or toggles a floating top-right plugin popover card.
+type PopoverTarget struct {
+	PluginID string `json:"plugin_id,omitempty"`
+	ViewID   string `json:"view_id"`
+	Title    string `json:"title,omitempty"`
+	Width    int    `json:"width,omitempty"`
+}
+
 // UIResponse is returned by a plugin after rendering a view or handling a UIEvent.
 type UIResponse struct {
 	Root            *UINode            `json:"root,omitempty"`
@@ -382,6 +396,8 @@ type UIResponse struct {
 	OpenFilePreview *FilePreviewTarget `json:"open_file_preview,omitempty"`
 	OpenPluginTab   *PluginTabTarget   `json:"open_plugin_tab,omitempty"`
 	OpenInspector   *InspectorTarget   `json:"open_inspector,omitempty"`
+	OpenPopover     *PopoverTarget     `json:"open_popover,omitempty"`
+	ClosePopover    bool               `json:"close_popover,omitempty"`
 	OpenExternalURL string             `json:"open_external_url,omitempty"`
 	RefreshHost     []string           `json:"refresh_host,omitempty"`
 }

@@ -70,27 +70,29 @@ func DefaultDBPath() string {
 
 // ManagerConfig configures the unified PluginHost Manager.
 type ManagerConfig struct {
-	Store              plugin.Store
-	DataDir            string
-	Role               plugin.HostRole
-	SafeMode           bool
-	TrustedKeys        []ed25519.PublicKey
-	RequireSignature   bool
-	ReadinessTimeout   time.Duration
-	HookTimeout        time.Duration
-	AllowPrivateHosts  bool
-	DisableOSKeyring   bool // Force local file fallback instead of OS Keychain / DPAPI / Secret Service
-	CatalogDirs        []string
-	CatalogIndexURL    string       // Optional remote official/custom catalog.json URL
-	HTTPClient         *http.Client // Optional HTTP client for remote catalog fetches & downloads
-	WasmConfig         wasm.Config
-	SidecarConfig      sidecar.Config
-	SidecarCmdOverride func(pl plugin.InstalledPlugin, entrypointPath string) (command string, args []string, env []string)
-	WorkspaceProvider  func(ctx context.Context) (*plugin.WorkspaceSnapshot, error)
-	OnNotify           func(pluginID, title, body string, tone sdui.Tone)
-	OnUIDelta          func(pluginID string, delta sdui.NodeDelta)
-	OnPluginsChanged   func()
-	OnUIManifestChange func(revision int64)
+	Store                plugin.Store
+	DataDir              string
+	Role                 plugin.HostRole
+	SafeMode             bool
+	TrustedKeys          []ed25519.PublicKey
+	RequireSignature     bool
+	ReadinessTimeout     time.Duration
+	HookTimeout          time.Duration
+	AllowPrivateHosts    bool
+	DisableOSKeyring     bool // Force local file fallback instead of OS Keychain / DPAPI / Secret Service
+	CatalogDirs          []string
+	CatalogIndexURL      string       // Optional remote official/custom catalog.json URL
+	HTTPClient           *http.Client // Optional HTTP client for remote catalog fetches & downloads
+	WasmConfig           wasm.Config
+	SidecarConfig        sidecar.Config
+	SidecarCmdOverride   func(pl plugin.InstalledPlugin, entrypointPath string) (command string, args []string, env []string)
+	WorkspaceProvider    func(ctx context.Context) (*plugin.WorkspaceSnapshot, error)
+	SessionProvider      func(ctx context.Context, threadID string) (*plugin.SessionSnapshot, error)
+	RemoteBridgeProvider func(ctx context.Context) (*plugin.RemoteBridgeEndpoint, error)
+	OnNotify             func(pluginID, title, body string, tone sdui.Tone)
+	OnUIDelta            func(pluginID string, delta sdui.NodeDelta)
+	OnPluginsChanged     func()
+	OnUIManifestChange   func(revision int64)
 }
 
 // InstallOptions controls permissions and initial activation during Install or Upgrade.

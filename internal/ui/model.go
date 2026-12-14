@@ -243,6 +243,7 @@ type PlanStep struct {
 }
 
 // MessageUsage stores token accounting and optional USD cost for an assistant turn.
+// Field layout must remain identical to config.SavedUsage.
 type MessageUsage struct {
 	InputTokens    int
 	OutputTokens   int
@@ -252,6 +253,9 @@ type MessageUsage struct {
 	ContextUsed    int
 	ContextWindow  int
 	CostUSD        float64
+	DurationMs     int64
+	TTFTMs         int64
+	TokensPerSec   float64
 }
 
 // PRBadge summarizes a newly created pull request detected from a turn's tool output.
@@ -348,6 +352,9 @@ type Message struct {
 	Questions          *QuestionCardState
 	LiveQuestions      []*QuestionCardState
 	Usage              *MessageUsage
+	startedAt          time.Time
+	firstTokenAt       time.Time
+	finishedAt         time.Time
 	Suggestions        []string
 	InlineDiff         *InlineDiffBlock
 	CreatedPR          *PRBadge

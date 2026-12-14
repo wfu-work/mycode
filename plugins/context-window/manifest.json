@@ -1,0 +1,48 @@
+{
+  "id": "mycode-context-window",
+  "name": {
+    "en": "Context Window & Step Usage Monitor",
+    "zh-Hans": "上下文窗口与每步用量监控"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Top-right status bar capsule and floating popover displaying 10-category context window breakdown, main/subagent switching, and per-step token, TPS, TTFT, cache, and cost telemetry.",
+    "zh-Hans": "顶部状态栏右上角常驻胶囊与悬浮看板：拆解 10 类上下文窗口构成、支持主/子代理切换，并记录每步模型的输出速度、首字耗时、上下文/思考/正文 Token、缓存命中率与费用。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-context-window",
+  "lazy_activation": true,
+  "permissions": ["ui.slot", "session.read", "kv.storage"],
+  "pages": [
+    {
+      "id": "context",
+      "route": "context",
+      "title": {
+        "en": "Context & Steps",
+        "zh-Hans": "上下文与每步明细"
+      },
+      "priority": 25
+    }
+  ],
+  "inspector_panels": [
+    {
+      "id": "context_panel",
+      "title": {
+        "en": "Context",
+        "zh-Hans": "上下文"
+      },
+      "priority": 25
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "topbar.right.actions",
+      "title": {
+        "en": "Context Window Capsule",
+        "zh-Hans": "上下文窗口胶囊"
+      },
+      "priority": 20
+    }
+  ]
+}

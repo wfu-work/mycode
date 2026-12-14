@@ -27,6 +27,7 @@ func (a *App) ToggleTaskOverview() {
 	}
 	a.TaskOverview.Open = !a.TaskOverview.Open
 	if a.TaskOverview.Open {
+		a.ClosePluginPopover()
 		a.closeTabContextMenu()
 		a.closeRightPanelMenus()
 		a.closeRepoMenu()

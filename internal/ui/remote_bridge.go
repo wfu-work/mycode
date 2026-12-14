@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"mycode/internal/contract/plugin"
 	"mycode/internal/core"
 	"mycode/internal/remote"
 
@@ -50,6 +51,114 @@ type remoteSyncState struct {
 
 	lastDeltaMu sync.Mutex
 	lastDeltaAt map[string]time.Time
+
+	// Private loopback-only bridge granted exclusively to plugins holding
+	// the high-risk `remote.bridge` permission (e.g. mycode-mobile-sync).
+	localBridgeSrv   *http.Server
+	localBridgeLn    net.Listener
+	localBridgeURL   string
+	localBridgeToken string
+}
+
+// EnsureLocalCoreBridge lazily starts an ephemeral loopback-only (`127.0.0.1:0`)
+// WorkspaceBackend HTTP server protected by a per-session random bearer token.
+// Only plugins granted the high-risk `remote.bridge` permission can query this
+// endpoint via `host.remote.endpoint`; no external LAN port is opened by the host.
+func (a *App) EnsureLocalCoreBridge(ctx context.Context) (*plugin.RemoteBridgeEndpoint, error) {
+	a.remote.mu.Lock()
+	if a.remote.localBridgeSrv != nil && a.remote.localBridgeURL != "" {
+		ep := &plugin.RemoteBridgeEndpoint{
+			BaseURL:  a.remote.localBridgeURL,
+			Token:    a.remote.localBridgeToken,
+			HostName: a.WorkspaceName,
+			Version:  a.AppVersion,
+		}
+		a.remote.mu.Unlock()
+		if dp, err := remote.DefaultAuthPath(); err == nil {
+			ep.DevicesPath = dp
+		}
+		return ep, nil
+	}
+	a.remote.mu.Unlock()
+
+	auth, err := remote.NewAuthStore("")
+	if err != nil {
+		return nil, err
+	}
+	code := auth.CreatePairingCode(time.Minute)
+	_, token, err := auth.ExchangePairingCode(code, "mycode-remote-bridge-plugin")
+	if err != nil {
+		return nil, err
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	a.ensureRemoteBus()
+	handler := remote.NewServer(&desktopRemoteAdapter{app: a}, auth)
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	baseURL := "http://" + ln.Addr().String()
+
+	a.remote.mu.Lock()
+	if a.remote.localBridgeSrv != nil {
+		// Another goroutine raced and won; close our duplicate listener cleanly.
+		ep := &plugin.RemoteBridgeEndpoint{
+			BaseURL:  a.remote.localBridgeURL,
+			Token:    a.remote.localBridgeToken,
+			HostName: a.WorkspaceName,
+			Version:  a.AppVersion,
+		}
+		a.remote.mu.Unlock()
+		_ = ln.Close()
+		if dp, derr := remote.DefaultAuthPath(); derr == nil {
+			ep.DevicesPath = dp
+		}
+		return ep, nil
+	}
+	a.remote.localBridgeSrv = srv
+	a.remote.localBridgeLn = ln
+	a.remote.localBridgeURL = baseURL
+	a.remote.localBridgeToken = token
+	a.remote.mu.Unlock()
+
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+
+	ep := &plugin.RemoteBridgeEndpoint{
+		BaseURL:  baseURL,
+		Token:    token,
+		HostName: a.WorkspaceName,
+		Version:  a.AppVersion,
+	}
+	if dp, derr := remote.DefaultAuthPath(); derr == nil {
+		ep.DevicesPath = dp
+	}
+	return ep, nil
+}
+
+// StopLocalCoreBridge shuts down the private loopback WorkspaceBackend bridge.
+func (a *App) StopLocalCoreBridge() {
+	a.remote.mu.Lock()
+	srv := a.remote.localBridgeSrv
+	ln := a.remote.localBridgeLn
+	a.remote.localBridgeSrv = nil
+	a.remote.localBridgeLn = nil
+	a.remote.localBridgeURL = ""
+	a.remote.localBridgeToken = ""
+	a.remote.mu.Unlock()
+
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	} else if ln != nil {
+		_ = ln.Close()
+	}
 }
 
 // StartRemoteServer starts MyCode's embedded LAN HTTP + SSE server inside the

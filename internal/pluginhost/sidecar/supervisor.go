@@ -892,6 +892,25 @@ func (p *Process) handleReverse(ctx context.Context, method string, params json.
 		}
 		return snap, nil
 
+	case "host.session.info":
+		if !hasPerm(plugin.PermSessionRead) {
+			return nil, &RPCError{Code: CodePermissionDenied, Message: "missing permission session.read"}
+		}
+		if p.cfg.Callbacks == nil {
+			return nil, &RPCError{Code: CodeInternalError, Message: "host callbacks unavailable"}
+		}
+		var req struct {
+			ThreadID string `json:"thread_id,omitempty"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &req)
+		}
+		snap, err := p.cfg.Callbacks.SessionInfo(ctx, p.spec.PluginID, req.ThreadID)
+		if err != nil {
+			return nil, mapCallbackErr(err)
+		}
+		return snap, nil
+
 	case "host.workspace.read_file":
 		if !hasPerm(plugin.PermWorkspaceRead) {
 			return nil, &RPCError{Code: CodePermissionDenied, Message: "missing permission workspace.read"}
@@ -932,6 +951,19 @@ func (p *Process) handleReverse(ctx context.Context, method string, params json.
 			return nil, mapCallbackErr(err)
 		}
 		return map[string]any{"entries": entries}, nil
+
+	case "host.remote.endpoint":
+		if !hasPerm(plugin.PermRemoteBridge) {
+			return nil, &RPCError{Code: CodePermissionDenied, Message: "missing permission remote.bridge"}
+		}
+		if p.cfg.Callbacks == nil {
+			return nil, &RPCError{Code: CodeInternalError, Message: "host callbacks unavailable"}
+		}
+		ep, err := p.cfg.Callbacks.RemoteBridgeEndpoint(ctx, p.spec.PluginID)
+		if err != nil {
+			return nil, mapCallbackErr(err)
+		}
+		return ep, nil
 
 	default:
 		return nil, &RPCError{Code: CodeMethodNotFound, Message: "unknown host callback: " + method}

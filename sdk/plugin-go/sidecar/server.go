@@ -687,6 +687,75 @@ func (c *HostClient) WorkspaceInfo(ctx context.Context) (*WorkspaceSnapshot, err
 	return &out, nil
 }
 
+// SessionUsageStep mirrors MyCode's plugin.SessionUsageStep JSON ABI.
+type SessionUsageStep struct {
+	Index          int     `json:"index"`
+	MessageID      string  `json:"message_id,omitempty"`
+	Role           string  `json:"role"`
+	Model          string  `json:"model,omitempty"`
+	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
+	DurationMs     int64   `json:"duration_ms,omitempty"`
+	TTFTMs         int64   `json:"ttft_ms,omitempty"`
+	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
+	InputTokens    int     `json:"input_tokens,omitempty"`
+	OutputTokens   int     `json:"output_tokens,omitempty"`
+	CachedTokens   int     `json:"cached_tokens,omitempty"`
+	ThinkingTokens int     `json:"thinking_tokens,omitempty"`
+	TotalTokens    int     `json:"total_tokens,omitempty"`
+	ContextUsed    int     `json:"context_used,omitempty"`
+	ContextWindow  int     `json:"context_window,omitempty"`
+	CostUSD        float64 `json:"cost_usd,omitempty"`
+	TextBytes      int     `json:"text_bytes,omitempty"`
+	ThinkingBytes  int     `json:"thinking_bytes,omitempty"`
+	ToolBytes      int     `json:"tool_bytes,omitempty"`
+	ToolCount      int     `json:"tool_count,omitempty"`
+	MCPToolCount   int     `json:"mcp_tool_count,omitempty"`
+	SubagentCount  int     `json:"subagent_count,omitempty"`
+	SubagentBytes  int     `json:"subagent_bytes,omitempty"`
+	IsCompact      bool    `json:"is_compact,omitempty"`
+}
+
+// SessionSubagentSummary mirrors MyCode's plugin.SessionSubagentSummary JSON ABI.
+type SessionSubagentSummary struct {
+	ID            string `json:"id"`
+	Label         string `json:"label"`
+	Status        string `json:"status"`
+	Meta          string `json:"meta,omitempty"`
+	OutputBytes   int    `json:"output_bytes,omitempty"`
+	ContextUsed   int    `json:"context_used,omitempty"`
+	ContextWindow int    `json:"context_window,omitempty"`
+}
+
+// SessionSnapshot mirrors MyCode's plugin.SessionSnapshot JSON ABI.
+type SessionSnapshot struct {
+	ThreadID       string                   `json:"thread_id,omitempty"`
+	Title          string                   `json:"title,omitempty"`
+	Provider       string                   `json:"provider,omitempty"`
+	SessionID      string                   `json:"session_id,omitempty"`
+	ModelID        string                   `json:"model_id,omitempty"`
+	ModelLabel     string                   `json:"model_label,omitempty"`
+	WorktreePath   string                   `json:"worktree_path,omitempty"`
+	Status         string                   `json:"status,omitempty"`
+	ContextUsed    int                      `json:"context_used,omitempty"`
+	ContextWindow  int                      `json:"context_window,omitempty"`
+	RunningThreads int                      `json:"running_threads,omitempty"`
+	Steps          []SessionUsageStep       `json:"steps,omitempty"`
+	Subagents      []SessionSubagentSummary `json:"subagents,omitempty"`
+}
+
+// SessionInfo queries read-only telemetry for the active or requested thread (requires session.read).
+func (c *HostClient) SessionInfo(ctx context.Context, threadID string) (*SessionSnapshot, error) {
+	req := map[string]any{}
+	if strings.TrimSpace(threadID) != "" {
+		req["thread_id"] = strings.TrimSpace(threadID)
+	}
+	var out SessionSnapshot
+	if err := c.Call(ctx, "host.session.info", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // ListWorkspaceDir lists immediate entries inside a registered repo/worktree dir (requires workspace.read).
 func (c *HostClient) ListWorkspaceDir(ctx context.Context, root, relDir string) ([]WorkspaceDirEntry, error) {
 	var resp struct {
@@ -700,6 +769,25 @@ func (c *HostClient) ListWorkspaceDir(ctx context.Context, root, relDir string) 
 		return nil, err
 	}
 	return resp.Entries, nil
+}
+
+// RemoteBridgeEndpoint mirrors MyCode's plugin.RemoteBridgeEndpoint JSON ABI.
+type RemoteBridgeEndpoint struct {
+	BaseURL     string `json:"base_url"`
+	Token       string `json:"token"`
+	HostName    string `json:"host_name,omitempty"`
+	Version     string `json:"version,omitempty"`
+	DevicesPath string `json:"devices_path,omitempty"`
+}
+
+// RemoteBridgeEndpoint retrieves the host's private loopback WorkspaceBackend endpoint
+// (requires the high-risk remote.bridge permission).
+func (c *HostClient) RemoteBridgeEndpoint(ctx context.Context) (*RemoteBridgeEndpoint, error) {
+	var out RemoteBridgeEndpoint
+	if err := c.Call(ctx, "host.remote.endpoint", map[string]any{}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ReadWorkspaceFile reads a relative file inside a registered repo/worktree root (requires workspace.read).

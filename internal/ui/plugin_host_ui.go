@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type pluginPopoverState struct {
+	Open      bool
+	PluginID  string
+	ViewID    string
+	Title     string
+	Width     int
+	ContextID string
+}
+
 type pluginUIState struct {
 	bundle             *sdui.UIManifestBundle
 	patches            *uisdui.PatchEngine
@@ -28,6 +38,12 @@ type pluginUIState struct {
 	refreshQueued      bool
 	views              map[string]*uisdui.ViewState
 	loadedRev          map[string]int64
+	slotCtxKey         map[string]string
+	slotInFlight       map[string]bool
+	slotQueued         map[string]bool
+	slotEpoch          int64
+	popover            pluginPopoverState
+	popoverOpenSig     *ui.Signal[bool]
 	activeInspectorKey string // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
 	activeSettingsKey  string // "" = built-in Settings section, else "plugin:<pluginID>:<tabID>"
 	center             *pluginCenterState
@@ -107,8 +123,21 @@ func (a *App) RefreshPluginUI() {
 		a.pluginUI.safeMode = safe
 		a.pluginUI.snapshotLoaded = true
 		a.pluginUI.loadedRev = make(map[string]int64)
+		a.pluginUI.slotCtxKey = make(map[string]string)
 		a.pluginUI.toolViews = nil
 		a.pluginUI.mentions = nil
+		if a.pluginUI.popover.Open {
+			stillEnabled := false
+			for _, pl := range installed {
+				if pl.ID == a.pluginUI.popover.PluginID && pl.Enabled {
+					stillEnabled = true
+					break
+				}
+			}
+			if !stillEnabled {
+				a.ClosePluginPopover()
+			}
+		}
 		// Reset active plugin inspector/settings keys if the plugin was disabled/uninstalled.
 		if a.pluginUI.activeInspectorKey != "" && a.findInspectorPanelByKey(a.pluginUI.activeInspectorKey) == nil {
 			a.pluginUI.activeInspectorKey = ""
@@ -217,7 +246,7 @@ func (a *App) ensurePluginViewLoaded(scopeKey, pluginID, viewID string, fetch fu
 		}
 		if resp != nil {
 			_ = vs.ApplyResponse(resp)
-			a.applyPluginUIHostActions(resp)
+			a.applyPluginUIHostActions(pluginID, viewID, "", resp)
 		}
 	}
 
@@ -291,7 +320,7 @@ func (a *App) dispatchPluginUIEvent(vs *uisdui.ViewState, pluginID, viewID, acti
 		if vs != nil {
 			_ = vs.ApplyResponse(resp)
 		}
-		a.applyPluginUIHostActions(resp)
+		a.applyPluginUIHostActions(pluginID, viewID, contextID, resp)
 	}
 
 	if a.Win != nil {
@@ -312,7 +341,7 @@ func (a *App) dispatchPluginUIEvent(vs *uisdui.ViewState, pluginID, viewID, acti
 	handleResult(resp, err)
 }
 
-func (a *App) applyPluginUIHostActions(resp *sdui.UIResponse) {
+func (a *App) applyPluginUIHostActions(sourcePluginID, sourceViewID, contextID string, resp *sdui.UIResponse) {
 	if resp == nil {
 		return
 	}
@@ -326,20 +355,20 @@ func (a *App) applyPluginUIHostActions(resp *sdui.UIResponse) {
 	if txt := strings.TrimSpace(resp.InsertPrompt); txt != "" {
 		if !a.ShowPluginCenter {
 			if tab := a.activeTab(); tab != nil && !tab.isPluginTab() {
-			if tab.ThreadID == "" {
-				if tab.NewPrompt != "" {
-					tab.NewPrompt += "\n"
+				if tab.ThreadID == "" {
+					if tab.NewPrompt != "" {
+						tab.NewPrompt += "\n"
+					}
+					tab.NewPrompt += txt
+				} else {
+					if tab.ComposerInput != "" {
+						tab.ComposerInput += "\n"
+					}
+					tab.ComposerInput += txt
 				}
-				tab.NewPrompt += txt
-			} else {
-				if tab.ComposerInput != "" {
-					tab.ComposerInput += "\n"
-				}
-				tab.ComposerInput += txt
+				tab.syncSignals()
+				a.markChat()
 			}
-			tab.syncSignals()
-			a.markChat()
-		}
 		}
 	}
 	if qf := strings.TrimSpace(resp.QuoteFile); qf != "" {
@@ -359,6 +388,19 @@ func (a *App) applyPluginUIHostActions(resp *sdui.UIResponse) {
 	if insp := resp.OpenInspector; insp != nil && strings.TrimSpace(insp.PanelID) != "" {
 		a.OpenPluginInspector(insp.PluginID, insp.PanelID)
 	}
+	if resp.ClosePopover {
+		a.ClosePluginPopover()
+	}
+	if pop := resp.OpenPopover; pop != nil && strings.TrimSpace(pop.ViewID) != "" {
+		pid := strings.TrimSpace(pop.PluginID)
+		if pid == "" {
+			pid = strings.TrimSpace(sourcePluginID)
+		}
+		if pid != "" {
+			toggle := strings.HasPrefix(sourceViewID, "slot:")
+			a.openOrTogglePluginPopover(pid, strings.TrimSpace(pop.ViewID), strings.TrimSpace(pop.Title), pop.Width, contextID, toggle)
+		}
+	}
 	if rawURL := strings.TrimSpace(resp.OpenExternalURL); strings.HasPrefix(rawURL, "http://") || strings.HasPrefix(rawURL, "https://") {
 		if a.openURLFunc != nil {
 			a.openURLFunc(rawURL)
@@ -367,6 +409,259 @@ func (a *App) applyPluginUIHostActions(resp *sdui.UIResponse) {
 	if len(resp.RefreshHost) > 0 {
 		a.RefreshPluginUI()
 	}
+}
+
+func (a *App) ensurePluginPopoverOpenSig() *ui.Signal[bool] {
+	if a.pluginUI.popoverOpenSig == nil {
+		a.pluginUI.popoverOpenSig = ui.NewSignal(a.pluginUI.popover.Open)
+	}
+	return a.pluginUI.popoverOpenSig
+}
+
+// ClosePluginPopover dismisses any active floating top-right plugin popover.
+func (a *App) ClosePluginPopover() {
+	if !a.pluginUI.popover.Open {
+		return
+	}
+	a.pluginUI.popover.Open = false
+	a.ensurePluginPopoverOpenSig().Set(false)
+	a.markOverlays()
+}
+
+func (a *App) openOrTogglePluginPopover(pluginID, viewID, title string, width int, contextID string, toggle bool) {
+	if a.ShowOnboarding || a.ShowSettings || sdui.IsProtectedSurface(viewID) {
+		return
+	}
+	if toggle && a.pluginUI.popover.Open && a.pluginUI.popover.PluginID == pluginID && a.pluginUI.popover.ViewID == viewID {
+		a.ClosePluginPopover()
+		return
+	}
+	a.CloseTaskOverview()
+	a.closeTabContextMenu()
+	a.closeRightPanelMenus()
+	a.closeRepoMenu()
+	a.closeSessionMenu()
+	a.closeModelPicker()
+	a.closeFontPicker()
+	a.LangPicker.Open = false
+
+	if width <= 0 {
+		width = 460
+	}
+	if width < 320 {
+		width = 320
+	}
+	if width > 680 {
+		width = 680
+	}
+	ctxID := strings.TrimSpace(contextID)
+	if ctxID == "" {
+		ctxID = a.ActiveThreadID
+	}
+	a.pluginUI.popover = pluginPopoverState{
+		Open:      true,
+		PluginID:  pluginID,
+		ViewID:    viewID,
+		Title:     title,
+		Width:     width,
+		ContextID: ctxID,
+	}
+	scope := "popover:" + pluginID + ":" + viewID
+	if a.pluginUI.loadedRev != nil {
+		delete(a.pluginUI.loadedRev, scope)
+	}
+	a.ensurePluginPopoverOpenSig().Set(true)
+	a.markOverlays()
+}
+
+// renderPluginPopover mounts the floating top-right plugin popover card overlay.
+func (a *App) renderPluginPopover(pal components.Palette) {
+	openSig := a.ensurePluginPopoverOpenSig()
+	ui.Show(openSig, func() {
+		components.MenuBackdrop("plugin-popover-backdrop", 59, func() {
+			a.ClosePluginPopover()
+		})
+
+		ui.Dynamic(func() {
+			_ = a.sig.overlayRev.Get()
+			_ = a.sig.locale.Get()
+			if !a.pluginUI.popover.Open || a.Plugins == nil {
+				return
+			}
+			pop := a.pluginUI.popover
+			ctxID := a.ActiveThreadID
+			if ctxID == "" {
+				ctxID = pop.ContextID
+			}
+			scope := "popover:" + pop.PluginID + ":" + pop.ViewID
+			vs := a.ensurePluginViewLoaded(scope, pop.PluginID, pop.ViewID, func(ctx context.Context) (*sdui.UIResponse, error) {
+				return a.Plugins.RenderPopover(ctx, pop.PluginID, pop.ViewID, ctxID)
+			})
+			maxH := float32(620)
+			if wb := a.currentWinBounds(); wb.H > 180 {
+				maxH = min(float32(640), wb.H-64)
+			}
+			popW := float32(pop.Width)
+			if wb := a.currentWinBounds(); wb.W > 120 && popW > wb.W-24 {
+				popW = max(320, wb.W-24)
+			}
+
+			ui.Column().Key("plugin-popover-"+pop.PluginID+"-"+pop.ViewID).Style(
+				components.MenuSurface(pal),
+				components.PopoverDownTransition,
+				s.Position(s.Absolute),
+				s.Top(44),
+				s.Right(12),
+				s.Width(popW),
+				s.MaxHeight(maxH),
+				s.ZIndex(60),
+				s.Radius(12),
+				s.Padding(0),
+				s.Overflow(s.Clip),
+			).Children(func() {
+				if pop.Title != "" {
+					ui.Row().Style(
+						s.Width(s.Fill),
+						s.Padding(9, 10, 7, 14),
+						s.Align(s.Center),
+						s.Justify(s.SpaceBetween),
+						s.Gap(8),
+						s.BorderWidth(0, 0, 1, 0),
+						s.BorderColor(pal.BorderSubtle),
+						s.NoShrink(true),
+					).Children(func() {
+						ui.Text(pop.Title).Style(
+							s.FontSize(12.5),
+							s.FontWeight(components.WeightSemibold),
+							s.TextColor(pal.Text),
+							s.SingleLine(true),
+							s.MinWidth(0),
+						)
+						closeBtn := ui.ButtonBase().Key("plugin-popover-close").Label(a.t("rightPanel.hide")).Style(
+							s.Width(22),
+							s.Height(22),
+							s.Radius(6),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(pal.SurfaceHover)),
+							components.HoverTransition,
+						).OnClick(func() {
+							a.ClosePluginPopover()
+						})
+						closeBtn.Children(func() {
+							ui.Icon(icons.closeX).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
+						})
+					})
+				}
+
+				ui.ScrollView().Key("plugin-popover-scroll").Style(
+					s.Width(s.Fill),
+					s.Grow(1),
+					s.MinHeight(0),
+				).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14), s.Gap(8)).Children(func() {
+						ui.Dynamic(func() {
+							root := vs.Root.Get()
+							loading := vs.Loading.Get()
+							errText := vs.LastErr.Get()
+							if loading && root == nil {
+								ui.Text("Loading…").Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+								return
+							}
+							if errText != "" && root == nil {
+								ui.Text(errText).Style(s.FontSize(12), s.TextColor(pal.Danger))
+								return
+							}
+							if root != nil {
+								opts := a.buildSDUIRenderOptions(pal, scope, pop.PluginID, pop.ViewID, ctxID, vs)
+								uisdui.RenderNode(opts, root)
+							}
+						})
+					})
+				})
+			})
+		})
+	})
+}
+
+// scheduleTopBarPluginRefresh bumps dynamic top-bar slot epoch and refreshes any
+// active SlotTopBarRightActions contributions (and open plugin popover).
+func (a *App) scheduleTopBarPluginRefresh() {
+	if a == nil || a.Plugins == nil || a.Plugins.SafeMode() {
+		return
+	}
+	a.pluginUI.slotEpoch++
+	bundle := a.pluginBundle()
+	if bundle != nil {
+		for _, contrib := range bundle.Slots {
+			if contrib.Enabled && contrib.SlotID == sdui.SlotTopBarRightActions {
+				scope := "topbar-right:" + contrib.PluginID + ":" + string(contrib.SlotID)
+				vs := a.pluginViewState(scope, contrib.PluginID, "slot:"+string(contrib.SlotID))
+				a.refreshDynamicSlot(scope, contrib.PluginID, contrib.SlotID, a.ActiveThreadID, vs)
+			}
+		}
+	}
+	if a.pluginUI.popover.Open {
+		pop := a.pluginUI.popover
+		scope := "popover:" + pop.PluginID + ":" + pop.ViewID
+		if a.pluginUI.loadedRev != nil {
+			delete(a.pluginUI.loadedRev, scope)
+		}
+		a.markOverlays()
+	}
+}
+
+func (a *App) refreshDynamicSlot(scope, pluginID string, slotID sdui.SlotID, contextID string, vs *uisdui.ViewState) {
+	mgr := a.Plugins
+	if mgr == nil || vs == nil {
+		return
+	}
+	key := contextID + ":" + strconv.FormatInt(a.pluginUI.slotEpoch, 10)
+	if a.pluginUI.slotCtxKey == nil {
+		a.pluginUI.slotCtxKey = make(map[string]string)
+	}
+	if a.pluginUI.slotCtxKey[scope] == key {
+		return
+	}
+	if a.Win == nil {
+		a.pluginUI.slotCtxKey[scope] = key
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		if contrib, err := mgr.RenderSlot(ctx, pluginID, slotID, contextID); err == nil && contrib != nil && contrib.Enabled {
+			root := contrib.Root
+			vs.Root.Set(&root)
+		}
+		return
+	}
+	if a.pluginUI.slotInFlight == nil {
+		a.pluginUI.slotInFlight = make(map[string]bool)
+	}
+	if a.pluginUI.slotQueued == nil {
+		a.pluginUI.slotQueued = make(map[string]bool)
+	}
+	if a.pluginUI.slotInFlight[scope] {
+		a.pluginUI.slotQueued[scope] = true
+		return
+	}
+	a.pluginUI.slotCtxKey[scope] = key
+	a.pluginUI.slotInFlight[scope] = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		contrib, err := mgr.RenderSlot(ctx, pluginID, slotID, contextID)
+		a.runOnUI(func() {
+			a.pluginUI.slotInFlight[scope] = false
+			if err == nil && contrib != nil && contrib.Enabled {
+				root := contrib.Root
+				vs.Root.Set(&root)
+			}
+			if a.pluginUI.slotQueued[scope] {
+				a.pluginUI.slotQueued[scope] = false
+				a.refreshDynamicSlot(scope, pluginID, slotID, a.ActiveThreadID, vs)
+			}
+		})
+	}()
 }
 
 func (a *App) buildSDUIRenderOptions(pal components.Palette, scopeKey, pluginID, viewID, contextID string, vs *uisdui.ViewState) uisdui.RenderOptions {
@@ -511,10 +806,23 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 		c := contrib
 		scope := scopePrefix + ":" + c.PluginID + ":" + string(slotID)
 		vs := a.pluginViewState(scope, c.PluginID, "slot:"+string(slotID))
-		root := c.Root
+		if vs.Root.Peek() == nil {
+			root := c.Root
+			vs.Root.Set(&root)
+		}
+		if slotID == sdui.SlotTopBarRightActions {
+			a.refreshDynamicSlot(scope, c.PluginID, slotID, contextID, vs)
+		}
 		opts := a.buildSDUIRenderOptions(pal, scope, c.PluginID, "slot:"+string(slotID), contextID, vs)
 		ui.Row().Key("slot-inline-"+scope).Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
-			uisdui.RenderNode(opts, &root)
+			ui.Dynamic(func() {
+				root := vs.Root.Get()
+				if root == nil {
+					fallback := c.Root
+					root = &fallback
+				}
+				uisdui.RenderNode(opts, root)
+			})
 		})
 	}
 }

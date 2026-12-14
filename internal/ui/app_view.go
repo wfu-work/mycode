@@ -212,6 +212,10 @@ func (a *App) View() {
 			a.CloseTaskOverview()
 			return
 		}
+		if a.pluginUI.popover.Open {
+			a.ClosePluginPopover()
+			return
+		}
 		if a.ShowPluginCenter {
 			st := a.ensurePluginCenterState()
 			if a.CommandPalette.Open || a.Update.ModalOpen || st.permModalOpen.Peek() || st.uninstallOpen.Peek() || st.rollbackOpen.Peek() {
@@ -433,6 +437,7 @@ func (a *App) View() {
 			a.renderRightPanelAddMenu(activePal)
 			a.renderRightPanelTabMenu(activePal)
 			a.renderTaskOverviewPopover(activePal)
+			a.renderPluginPopover(activePal)
 			a.renderRepoMenu(activePal)
 			a.renderSessionMenu(activePal)
 			a.renderModelPickerPopover(activePal)

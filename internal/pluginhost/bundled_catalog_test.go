@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -96,5 +97,85 @@ func TestAllFirstPartyPluginManifestsValidAndCatalogOrder(t *testing.T) {
 	}
 	if utilityCount < 8 {
 		t.Fatalf("expected at least 8 desktop utility plugins, got %d", utilityCount)
+	}
+}
+
+func TestUpgradeOfficialBundledPluginsRespectsHighRiskGuard(t *testing.T) {
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+	catalogDir := t.TempDir()
+	ctx := context.Background()
+
+	packSigned := func(ver string, perms []plugin.Permission) []byte {
+		mf := plugin.Manifest{
+			ID:          "demo-official-ui",
+			Name:        map[string]string{"en": "Official UI"},
+			Version:     ver,
+			Author:      "MyCode Official",
+			Runtime:     plugin.RuntimeUIPatch,
+			Permissions: perms,
+		}
+		if err := signing.SignManifest(&mf, priv); err != nil {
+			t.Fatalf("SignManifest(%s): %v", ver, err)
+		}
+		data, _, err := signing.BuildArchiveBytes(mf, nil)
+		if err != nil {
+			t.Fatalf("BuildArchiveBytes(%s): %v", ver, err)
+		}
+		return data
+	}
+
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir:     t.TempDir(),
+		Role:        plugin.RoleDesktop,
+		CatalogDirs: []string{catalogDir},
+		TrustedKeys: []ed25519.PublicKey{pub},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	// Install v1.0.0 with ui.patch only.
+	v1Path := filepath.Join(catalogDir, "demo-official-ui.mcpkg")
+	if err := os.WriteFile(v1Path, packSigned("1.0.0", []plugin.Permission{plugin.PermUIPatch}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.InstallFromFile(ctx, v1Path, InstallOptions{
+		Source:             "official",
+		GrantedPermissions: []plugin.Permission{plugin.PermUIPatch},
+		HasGrantedOverride: true,
+		Enable:             true,
+		RequireSignature:   true,
+	}); err != nil {
+		t.Fatalf("install v1.0.0: %v", err)
+	}
+
+	// Replace catalog archive with v1.2.0 adding low-risk task.cron -> must auto-upgrade!
+	if err := os.WriteFile(v1Path, packSigned("1.2.0", []plugin.Permission{plugin.PermUIPatch, plugin.PermCronTask}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, err := mgr.UpgradeOfficialBundledPlugins(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("expected 1 auto-upgrade, got n=%d err=%v", n, err)
+	}
+	got, err := mgr.Get(ctx, "demo-official-ui")
+	if err != nil || got.CurrentVersion != "1.2.0" {
+		t.Fatalf("expected upgraded version 1.2.0, got %+v err=%v", got, err)
+	}
+
+	// Replace catalog archive with v2.0.0 adding high-risk net.http_outbound -> must NOT auto-upgrade!
+	if err := os.WriteFile(v1Path, packSigned("2.0.0", []plugin.Permission{plugin.PermUIPatch, plugin.PermCronTask, plugin.PermHTTPOutbound}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n2, err := mgr.UpgradeOfficialBundledPlugins(ctx)
+	if err != nil || n2 != 0 {
+		t.Fatalf("expected high-risk escalation to skip auto-upgrade, got n=%d err=%v", n2, err)
+	}
+	got2, _ := mgr.Get(ctx, "demo-official-ui")
+	if got2.CurrentVersion != "1.2.0" {
+		t.Fatalf("expected version to stay 1.2.0 on high-risk escalation, got %s", got2.CurrentVersion)
 	}
 }

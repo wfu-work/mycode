@@ -1,0 +1,114 @@
+{
+  "id": "mycode-mobile-sync",
+  "name": {
+    "en": "Mobile Sync & Remote Gateway",
+    "zh-Hans": "手机远程同步与穿透网关",
+    "zh-Hant": "手機遠端同步與穿透閘道",
+    "ja": "モバイル同期・リモートゲートウェイ",
+    "ko": "모바일 동기화 및 원격 게이트웨이",
+    "de": "Mobile-Sync & Remote-Gateway",
+    "es": "Sincronización móvil y pasarela remota",
+    "fr": "Synchronisation mobile et passerelle distante"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Official L2 Sidecar plugin exposing MyCode Mobile LAN sync (0.0.0.0:8420), QR code pairing, Tailscale detection, custom port forwarding, and self-hosted Relay reverse proxy over the host's private loopback workspace bridge.",
+    "zh-Hans": "官方手机远程同步插件：提供局域网实时同步（0.0.0.0:8420）、二维码配对、已配对设备管理、Tailscale 检测、自定义转发地址与自建中转服务器接入；未安装或停用时主程序零对外端口监听。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-mobile-sync",
+  "lazy_activation": false,
+  "permissions": [
+    "remote.bridge",
+    "ui.slot",
+    "kv.storage",
+    "net.http_outbound"
+  ],
+  "config_schema": [
+    {
+      "key": "enabled",
+      "label": { "en": "Enable Mobile LAN Sync Server", "zh-Hans": "启用手机端局域网实时同步" },
+      "type": "bool",
+      "default_val": true
+    },
+    {
+      "key": "listen_addr",
+      "label": { "en": "Listen Address", "zh-Hans": "监听地址与端口" },
+      "type": "string",
+      "default_val": "0.0.0.0:8420"
+    },
+    {
+      "key": "preferred_network",
+      "label": { "en": "Preferred Pairing Route", "zh-Hans": "二维码优先连接通道" },
+      "type": "select",
+      "options": ["auto", "lan", "tailscale", "custom", "relay"],
+      "default_val": "auto"
+    },
+    {
+      "key": "custom_sync_url",
+      "label": { "en": "Custom Address / Port Forwarding URL", "zh-Hans": "自定义地址 / 端口转发地址" },
+      "type": "string"
+    },
+    {
+      "key": "relay_enabled",
+      "label": { "en": "Enable Self-Hosted Relay", "zh-Hans": "启用自建中转服务器" },
+      "type": "bool",
+      "default_val": false
+    },
+    {
+      "key": "relay_url",
+      "label": { "en": "Relay Server URL", "zh-Hans": "中转服务器地址" },
+      "type": "string"
+    },
+    {
+      "key": "relay_secret",
+      "label": { "en": "Relay Shared Secret", "zh-Hans": "中转服务器密钥" },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "relay_host_id",
+      "label": { "en": "Relay Host ID", "zh-Hans": "中转主机标识" },
+      "type": "string"
+    }
+  ],
+  "settings_tabs": [
+    {
+      "id": "mobile",
+      "title": {
+        "en": "Mobile Sync",
+        "zh-Hans": "手机远程同步",
+        "zh-Hant": "手機遠端同步",
+        "ja": "モバイル同期",
+        "ko": "모바일 동기화",
+        "de": "Mobile-Sync",
+        "es": "Sincronización móvil",
+        "fr": "Synchronisation mobile"
+      },
+      "keywords": "mobile iphone android lan qr pair tailscale relay custom forward remote 手机 同步 局域网 配对 二维码 中转",
+      "priority": 10
+    }
+  ],
+  "pages": [
+    {
+      "id": "mobile",
+      "route": "mobile",
+      "title": {
+        "en": "Mobile Sync",
+        "zh-Hans": "手机同步"
+      },
+      "priority": 25
+    }
+  ],
+  "slots": [
+    {
+      "slot_id": "sidebar.footer.widgets",
+      "title": {
+        "en": "Mobile Sync Status",
+        "zh-Hans": "手机同步状态"
+      },
+      "priority": 35
+    }
+  ]
+}

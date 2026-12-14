@@ -135,11 +135,17 @@ func (f *fakeCallbacks) Notify(context.Context, string, string, string, sdui.Ton
 func (f *fakeCallbacks) WorkspaceInfo(context.Context, string) (*plugin.WorkspaceSnapshot, error) {
 	return &plugin.WorkspaceSnapshot{}, nil
 }
+func (f *fakeCallbacks) SessionInfo(context.Context, string, string) (*plugin.SessionSnapshot, error) {
+	return &plugin.SessionSnapshot{}, nil
+}
 func (f *fakeCallbacks) ReadWorkspaceFile(context.Context, string, string, string, int64) ([]byte, error) {
 	return nil, plugin.ErrNotFound
 }
 func (f *fakeCallbacks) ListWorkspaceDir(context.Context, string, string, string) ([]plugin.WorkspaceDirEntry, error) {
 	return nil, nil
+}
+func (f *fakeCallbacks) RemoteBridgeEndpoint(context.Context, string) (*plugin.RemoteBridgeEndpoint, error) {
+	return &plugin.RemoteBridgeEndpoint{BaseURL: "http://127.0.0.1:19999", Token: "test-internal"}, nil
 }
 
 func helperSpec(id string, mode string, perms []plugin.Permission) ProcessSpec {

@@ -276,15 +276,19 @@ func main() {
 	app.Registry = agent.NewCoreRegistry()
 	agent.SetDefaultRegistry(app.Registry)
 	app.Updater = updater.NewClient()
-	if pluginMgr, err := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
-		Role:              plugin.RoleDesktop,
-		SafeMode:          safeMode,
-		CatalogDirs:       pluginhost.DefaultCatalogDirs(),
-		CatalogIndexURL:   os.Getenv("MYCODE_PLUGIN_CATALOG_URL"),
-		WorkspaceProvider: app.WorkspaceSnapshot,
+	var pluginMgr *pluginhost.Manager
+	if pm, err := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
+		Role:                 plugin.RoleDesktop,
+		SafeMode:             safeMode,
+		CatalogDirs:          pluginhost.DefaultCatalogDirs(),
+		CatalogIndexURL:      os.Getenv("MYCODE_PLUGIN_CATALOG_URL"),
+		WorkspaceProvider:    app.WorkspaceSnapshot,
+		SessionProvider:      app.SessionSnapshot,
+		RemoteBridgeProvider: app.EnsureLocalCoreBridge,
 	}); err != nil {
 		log.Printf("plugin host disabled: %v", err)
 	} else {
+		pluginMgr = pm
 		app.AttachPluginManager(pluginMgr)
 		if err := pluginMgr.Start(context.Background()); err != nil {
 			log.Printf("plugin host start warning: %v", err)
@@ -297,6 +301,11 @@ func main() {
 				} else {
 					bundledChanged = true
 				}
+			}
+			if n, err := pluginMgr.UpgradeOfficialBundledPlugins(context.Background()); err != nil {
+				log.Printf("bundled plugin upgrade warning: %v", err)
+			} else if n > 0 {
+				bundledChanged = true
 			}
 			if bundledChanged {
 				app.RefreshPluginUI()
@@ -315,7 +324,11 @@ func main() {
 		}
 	}
 	app.EnableLiveRuntime()
-	if app.MobileSyncEnabled {
+	// Mobile LAN sync (0.0.0.0:8420) is now provided by the optional official
+	// `mycode-mobile-sync` L2 Sidecar plugin so zero external ports open by default.
+	// Fall back to the embedded LAN server only if PluginHost is unavailable or
+	// MYCODE_LEGACY_MOBILE_SYNC=1 is explicitly requested.
+	if (pluginMgr == nil || os.Getenv("MYCODE_LEGACY_MOBILE_SYNC") == "1") && app.MobileSyncEnabled {
 		if err := app.StartRemoteServer("0.0.0.0:8420", ""); err != nil {
 			log.Printf("mobile LAN sync disabled: %v", err)
 		} else {

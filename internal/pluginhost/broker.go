@@ -200,6 +200,26 @@ func (m *Manager) RenderInspectorPanel(ctx context.Context, pluginID, panelID, c
 	return m.renderGuardedView(ctx, pl, req)
 }
 
+// RenderPopover renders a floating top-right plugin popover view with isolated error fallback.
+func (m *Manager) RenderPopover(ctx context.Context, pluginID, viewID, contextID string) (*sdui.UIResponse, error) {
+	norm := strings.TrimSpace(viewID)
+	if norm == "" {
+		norm = "popover:default"
+	}
+	if sdui.IsProtectedSurface(norm) {
+		return nil, fmt.Errorf("%w: popover %q targets protected security surface", plugin.ErrPermissionDenied, norm)
+	}
+	pl, err := m.getActivePlugin(pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPermission(pl, plugin.PermUISlot) {
+		return nil, fmt.Errorf("%w: plugin %q lacks %s", plugin.ErrPermissionDenied, pluginID, plugin.PermUISlot)
+	}
+	req := ViewRequest{ViewID: norm, Kind: "popover", Route: norm, ContextID: contextID}
+	return m.renderGuardedView(ctx, pl, req)
+}
+
 // RenderSettingsTab renders a plugin settings tab inside Settings' right-hand column.
 func (m *Manager) RenderSettingsTab(ctx context.Context, pluginID, tabID string) (*sdui.UIResponse, error) {
 	if sdui.IsProtectedSurface(tabID) {
@@ -432,6 +452,9 @@ func validateUIResponse(resp *sdui.UIResponse) error {
 		if err := sdui.ValidateTree(resp.Root); err != nil {
 			return err
 		}
+	}
+	if resp.OpenPopover != nil && sdui.IsProtectedSurface(resp.OpenPopover.ViewID) {
+		return fmt.Errorf("sdui: open_popover targets protected surface %q", resp.OpenPopover.ViewID)
 	}
 	for _, d := range resp.Deltas {
 		if sdui.IsProtectedSurface(d.TargetNodeID) {

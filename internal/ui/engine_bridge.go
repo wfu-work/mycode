@@ -2,8 +2,11 @@ package mycodeui
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
+	"time"
 
 	"mycode/internal/contract/plugin"
 	"mycode/internal/core"
@@ -132,6 +135,196 @@ func (a *App) WorkspaceSnapshot(ctx context.Context) (*plugin.WorkspaceSnapshot,
 	}
 	build()
 	return snap, nil
+}
+
+// SessionSnapshot returns a sanitized read-only telemetry snapshot of the active
+// (or requested) thread for plugins holding the session.read permission.
+func (a *App) SessionSnapshot(ctx context.Context, threadID string) (*plugin.SessionSnapshot, error) {
+	var snap *plugin.SessionSnapshot
+	build := func() {
+		snap = a.buildSessionSnapshot(threadID)
+	}
+	if a.Win != nil {
+		if err := a.runOnUISync(ctx, false, build); err != nil {
+			return nil, err
+		}
+		return snap, nil
+	}
+	build()
+	return snap, nil
+}
+
+func (a *App) buildSessionSnapshot(threadID string) *plugin.SessionSnapshot {
+	snap := &plugin.SessionSnapshot{}
+	for _, t := range a.Threads {
+		if t != nil && t.Status == StatusRunning {
+			snap.RunningThreads++
+		}
+	}
+	var th *Thread
+	if id := strings.TrimSpace(threadID); id != "" {
+		th = a.threadByID(id)
+	}
+	if th == nil {
+		th = a.activeThread()
+	}
+	if th == nil {
+		return snap
+	}
+
+	snap.ThreadID = th.ID
+	snap.Title = th.displayTitle()
+	snap.Provider = string(th.Provider)
+	snap.SessionID = th.SessionID
+	snap.ModelID = th.ModelID
+	snap.ModelLabel = th.ModelLabel
+	snap.WorktreePath = th.WorktreePath
+	switch th.Status {
+	case StatusRunning:
+		snap.Status = "running"
+	case StatusWaiting:
+		snap.Status = "waiting"
+	default:
+		snap.Status = "ready"
+	}
+	snap.ContextUsed = th.ContextUsed
+	snap.ContextWindow = th.ContextWindow
+
+	subIdx := 0
+	for i, m := range th.Messages {
+		if m == nil {
+			continue
+		}
+		step := plugin.SessionUsageStep{
+			Index:     i + 1,
+			MessageID: m.ID,
+			Role:      "assistant",
+			Model:     firstNonEmptyStr(th.ModelID, th.ModelLabel),
+			TextBytes: len(m.Text),
+		}
+		if m.IsUser {
+			step.Role = "user"
+			if strings.Contains(m.Text, "<CONTEXT_SUMMARY>") || strings.HasPrefix(strings.TrimSpace(m.Text), "/compact") {
+				step.IsCompact = true
+			}
+		}
+		if !m.startedAt.IsZero() {
+			step.StartedAtUnix = m.startedAt.Unix()
+		}
+		if m.Reasoning != nil {
+			for _, rs := range m.Reasoning.Steps {
+				step.ThinkingBytes += len(rs)
+			}
+		}
+		if m.Tools != nil {
+			for _, it := range m.Tools.Items {
+				if it == nil {
+					continue
+				}
+				if it.Kind == "reasoning" {
+					if step.ThinkingBytes == 0 {
+						step.ThinkingBytes += len(it.Detail)
+					}
+					continue
+				}
+				step.ToolCount++
+				detailLen := len(it.Detail) + len(it.command) + len(it.Target)
+				if it.Kind == "mcp" || strings.HasPrefix(strings.ToLower(it.Label), "mcp") {
+					step.MCPToolCount++
+				}
+				if it.Kind == "subagent" {
+					step.SubagentCount++
+					step.SubagentBytes += detailLen
+					subIdx++
+					st := "done"
+					if it.Failed {
+						st = "error"
+					} else if m.ThinkingLive && it.Meta == "" {
+						st = "running"
+					}
+					id := it.ID
+					if id == "" {
+						id = fmt.Sprintf("sub-%d", subIdx)
+					}
+					lbl := strings.TrimSpace(firstNonEmptyStr(it.Target, it.Summary, it.Label))
+					if lbl == "" {
+						lbl = fmt.Sprintf("Subagent %d", subIdx)
+					}
+					snap.Subagents = append(snap.Subagents, plugin.SessionSubagentSummary{
+						ID:          id,
+						Label:       lbl,
+						Status:      st,
+						Meta:        it.Meta,
+						OutputBytes: detailLen,
+					})
+				} else {
+					step.ToolBytes += detailLen
+				}
+			}
+		}
+		if m.Usage != nil {
+			step.InputTokens = m.Usage.InputTokens
+			step.OutputTokens = m.Usage.OutputTokens
+			step.CachedTokens = m.Usage.CachedTokens
+			step.ThinkingTokens = m.Usage.ThinkingTokens
+			step.TotalTokens = m.Usage.TotalTokens
+			step.ContextUsed = m.Usage.ContextUsed
+			step.ContextWindow = m.Usage.ContextWindow
+			step.CostUSD = m.Usage.CostUSD
+			step.DurationMs = m.Usage.DurationMs
+			step.TTFTMs = m.Usage.TTFTMs
+			step.TokensPerSec = m.Usage.TokensPerSec
+			if snap.ContextUsed == 0 && m.Usage.ContextUsed > 0 {
+				snap.ContextUsed = m.Usage.ContextUsed
+			}
+			if snap.ContextWindow == 0 && m.Usage.ContextWindow > 0 {
+				snap.ContextWindow = m.Usage.ContextWindow
+			}
+		}
+		snap.Steps = append(snap.Steps, step)
+	}
+	return snap
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func populateUsageTiming(msg *Message, th *Thread, now time.Time) {
+	if msg == nil || msg.Usage == nil {
+		return
+	}
+	start := msg.startedAt
+	if start.IsZero() && th != nil {
+		start = th.StartedAt
+	}
+	if start.IsZero() {
+		return
+	}
+	if now.After(start) {
+		msg.Usage.DurationMs = now.Sub(start).Milliseconds()
+	}
+	if !msg.firstTokenAt.IsZero() && msg.firstTokenAt.After(start) {
+		msg.Usage.TTFTMs = msg.firstTokenAt.Sub(start).Milliseconds()
+	}
+	outTok := msg.Usage.OutputTokens + msg.Usage.ThinkingTokens
+	if outTok <= 0 {
+		return
+	}
+	var genDur time.Duration
+	if !msg.firstTokenAt.IsZero() && now.After(msg.firstTokenAt) {
+		genDur = now.Sub(msg.firstTokenAt)
+	} else if now.After(start) {
+		genDur = now.Sub(start)
+	}
+	if genDur >= 50*time.Millisecond {
+		msg.Usage.TokensPerSec = float64(outTok) / genDur.Seconds()
+	}
 }
 
 func (a *App) evaluatePluginHook(ctx context.Context, req plugin.HookRequest) (*plugin.HookDecision, error) {

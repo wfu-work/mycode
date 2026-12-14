@@ -13,7 +13,9 @@ type modelPrice struct {
 
 var modelPricingTable = []modelPrice{
 	// Anthropic Claude
+	{Match: "claude-opus-5", InputPer1M: 15.0, OutputPer1M: 75.0, CacheReadPer1M: 1.5, CacheWrite1M: 18.75},
 	{Match: "claude-opus-4", InputPer1M: 15.0, OutputPer1M: 75.0, CacheReadPer1M: 1.5, CacheWrite1M: 18.75},
+	{Match: "claude-fable", InputPer1M: 3.0, OutputPer1M: 15.0, CacheReadPer1M: 0.3, CacheWrite1M: 3.75},
 	{Match: "claude-sonnet-4", InputPer1M: 3.0, OutputPer1M: 15.0, CacheReadPer1M: 0.3, CacheWrite1M: 3.75},
 	{Match: "claude-3-7-sonnet", InputPer1M: 3.0, OutputPer1M: 15.0, CacheReadPer1M: 0.3, CacheWrite1M: 3.75},
 	{Match: "claude-3-5-sonnet", InputPer1M: 3.0, OutputPer1M: 15.0, CacheReadPer1M: 0.3, CacheWrite1M: 3.75},
@@ -24,6 +26,8 @@ var modelPricingTable = []modelPrice{
 	{Match: "haiku", InputPer1M: 0.8, OutputPer1M: 4.0, CacheReadPer1M: 0.08, CacheWrite1M: 1.0},
 	// OpenAI / Codex
 	{Match: "gpt-5-mini", InputPer1M: 0.25, OutputPer1M: 2.0, CacheReadPer1M: 0.025, CacheWrite1M: 0.25},
+	{Match: "gpt-5.3-codex", InputPer1M: 1.75, OutputPer1M: 14.0, CacheReadPer1M: 0.175, CacheWrite1M: 1.75},
+	{Match: "gpt-5.2-codex", InputPer1M: 1.75, OutputPer1M: 14.0, CacheReadPer1M: 0.175, CacheWrite1M: 1.75},
 	{Match: "gpt-5", InputPer1M: 1.25, OutputPer1M: 10.0, CacheReadPer1M: 0.125, CacheWrite1M: 1.25},
 	{Match: "codex-mini", InputPer1M: 1.5, OutputPer1M: 6.0, CacheReadPer1M: 0.375, CacheWrite1M: 1.5},
 	{Match: "codex", InputPer1M: 2.0, OutputPer1M: 8.0, CacheReadPer1M: 0.5, CacheWrite1M: 2.0},
@@ -33,8 +37,10 @@ var modelPricingTable = []modelPrice{
 	{Match: "gpt-4.1", InputPer1M: 2.0, OutputPer1M: 8.0, CacheReadPer1M: 0.5, CacheWrite1M: 2.0},
 	// Google Gemini / Antigravity
 	{Match: "gemini-4-neon", InputPer1M: 2.5, OutputPer1M: 12.0, CacheReadPer1M: 0.25, CacheWrite1M: 2.5},
+	{Match: "gemini-4", InputPer1M: 2.5, OutputPer1M: 12.0, CacheReadPer1M: 0.25, CacheWrite1M: 2.5},
 	{Match: "gemini-2.5-pro", InputPer1M: 1.25, OutputPer1M: 10.0, CacheReadPer1M: 0.31, CacheWrite1M: 1.25},
 	{Match: "gemini-2.5-flash", InputPer1M: 0.15, OutputPer1M: 0.6, CacheReadPer1M: 0.0375, CacheWrite1M: 0.15},
+	{Match: "gemini-3-flash", InputPer1M: 0.25, OutputPer1M: 1.0, CacheReadPer1M: 0.06, CacheWrite1M: 0.25},
 	{Match: "gemini-3", InputPer1M: 1.25, OutputPer1M: 10.0, CacheReadPer1M: 0.31, CacheWrite1M: 1.25},
 	{Match: "gemini", InputPer1M: 0.5, OutputPer1M: 2.5, CacheReadPer1M: 0.1, CacheWrite1M: 0.5},
 	// DeepSeek / Kimi / GLM
@@ -65,4 +71,17 @@ func estimateCostUSD(model string, inTok, outTok, cacheRead, cacheWrite int64) f
 		return 0
 	}
 	return cost
+}
+
+// estimateCacheSavingsUSD estimates USD saved compared to paying full input price for cached reads.
+func estimateCacheSavingsUSD(model string, cacheRead int64) float64 {
+	if cacheRead <= 0 {
+		return 0
+	}
+	p := lookupModelPrice(model)
+	diff := p.InputPer1M - p.CacheReadPer1M
+	if diff <= 0 {
+		return 0
+	}
+	return float64(cacheRead) * diff / 1_000_000
 }

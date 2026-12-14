@@ -59,6 +59,7 @@ const (
 	PermCronTask     Permission = "task.cron"
 	PermNotifySend   Permission = "notify.send"
 	PermDeviceBridge Permission = "device.bridge"
+	PermRemoteBridge Permission = "remote.bridge"
 
 	// Native Arc SDUI extensions
 	PermUISlot  Permission = "ui.slot"
@@ -79,6 +80,7 @@ var validPermissions = map[Permission]bool{
 	PermCronTask:       true,
 	PermNotifySend:     true,
 	PermDeviceBridge:   true,
+	PermRemoteBridge:   true,
 	PermUISlot:         true,
 	PermUIPatch:        true,
 	PermUITheme:        true,
@@ -90,6 +92,7 @@ var highRiskPermissions = map[Permission]bool{
 	PermWorkspaceWrite: true,
 	PermHTTPOutbound:   true,
 	PermDeviceBridge:   true,
+	PermRemoteBridge:   true,
 }
 
 // ValidPermission reports whether p is a recognized MyCode plugin permission.
@@ -405,6 +408,73 @@ type RepoSummary struct {
 	NonGit     bool   `json:"non_git,omitempty"`
 }
 
+// SessionUsageStep captures sanitized per-turn token, latency, cost, and payload metrics.
+type SessionUsageStep struct {
+	Index          int     `json:"index"`
+	MessageID      string  `json:"message_id,omitempty"`
+	Role           string  `json:"role"` // "user" | "assistant"
+	Model          string  `json:"model,omitempty"`
+	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
+	DurationMs     int64   `json:"duration_ms,omitempty"`
+	TTFTMs         int64   `json:"ttft_ms,omitempty"`
+	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
+	InputTokens    int     `json:"input_tokens,omitempty"`
+	OutputTokens   int     `json:"output_tokens,omitempty"`
+	CachedTokens   int     `json:"cached_tokens,omitempty"`
+	ThinkingTokens int     `json:"thinking_tokens,omitempty"`
+	TotalTokens    int     `json:"total_tokens,omitempty"`
+	ContextUsed    int     `json:"context_used,omitempty"`
+	ContextWindow  int     `json:"context_window,omitempty"`
+	CostUSD        float64 `json:"cost_usd,omitempty"`
+	TextBytes      int     `json:"text_bytes,omitempty"`
+	ThinkingBytes  int     `json:"thinking_bytes,omitempty"`
+	ToolBytes      int     `json:"tool_bytes,omitempty"`
+	ToolCount      int     `json:"tool_count,omitempty"`
+	MCPToolCount   int     `json:"mcp_tool_count,omitempty"`
+	SubagentCount  int     `json:"subagent_count,omitempty"`
+	SubagentBytes  int     `json:"subagent_bytes,omitempty"`
+	IsCompact      bool    `json:"is_compact,omitempty"`
+}
+
+// SessionSubagentSummary summarizes one subagent run observed inside a thread.
+type SessionSubagentSummary struct {
+	ID            string `json:"id"`
+	Label         string `json:"label"`
+	Status        string `json:"status"` // "running" | "done" | "error"
+	Meta          string `json:"meta,omitempty"`
+	OutputBytes   int    `json:"output_bytes,omitempty"`
+	ContextUsed   int    `json:"context_used,omitempty"`
+	ContextWindow int    `json:"context_window,omitempty"`
+}
+
+// SessionSnapshot gives session.read plugins a read-only telemetry snapshot of the
+// active (or requested) thread's context window, per-turn token usage, and subagents.
+type SessionSnapshot struct {
+	ThreadID       string                   `json:"thread_id,omitempty"`
+	Title          string                   `json:"title,omitempty"`
+	Provider       string                   `json:"provider,omitempty"`
+	SessionID      string                   `json:"session_id,omitempty"`
+	ModelID        string                   `json:"model_id,omitempty"`
+	ModelLabel     string                   `json:"model_label,omitempty"`
+	WorktreePath   string                   `json:"worktree_path,omitempty"`
+	Status         string                   `json:"status,omitempty"` // "ready" | "running" | "waiting"
+	ContextUsed    int                      `json:"context_used,omitempty"`
+	ContextWindow  int                      `json:"context_window,omitempty"`
+	RunningThreads int                      `json:"running_threads,omitempty"`
+	Steps          []SessionUsageStep       `json:"steps,omitempty"`
+	Subagents      []SessionSubagentSummary `json:"subagents,omitempty"`
+}
+
+// RemoteBridgeEndpoint describes the host's private loopback WorkspaceBackend
+// endpoint granted exclusively to plugins holding the high-risk remote.bridge permission.
+type RemoteBridgeEndpoint struct {
+	BaseURL     string `json:"base_url"`
+	Token       string `json:"token"`
+	HostName    string `json:"host_name,omitempty"`
+	Version     string `json:"version,omitempty"`
+	DevicesPath string `json:"devices_path,omitempty"`
+}
+
 // HostCallbacks exposes permission-gated reverse host capabilities to Wasm and Sidecar plugins.
 type HostCallbacks interface {
 	KVGet(ctx context.Context, pluginID, collection, key string) (value []byte, version int64, found bool, err error)
@@ -412,6 +482,8 @@ type HostCallbacks interface {
 	KVDelete(ctx context.Context, pluginID, collection, key string) error
 	Notify(ctx context.Context, pluginID, title, body string, tone sdui.Tone) error
 	WorkspaceInfo(ctx context.Context, pluginID string) (*WorkspaceSnapshot, error)
+	SessionInfo(ctx context.Context, pluginID, threadID string) (*SessionSnapshot, error)
 	ReadWorkspaceFile(ctx context.Context, pluginID, repoOrWorktreeRoot, relPath string, maxBytes int64) ([]byte, error)
 	ListWorkspaceDir(ctx context.Context, pluginID, repoOrWorktreeRoot, relDir string) ([]WorkspaceDirEntry, error)
+	RemoteBridgeEndpoint(ctx context.Context, pluginID string) (*RemoteBridgeEndpoint, error)
 }

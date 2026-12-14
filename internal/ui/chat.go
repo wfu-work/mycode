@@ -374,6 +374,15 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 		})
 
 		ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			if activeTab := pane.currentTab(); activeTab != nil && activeTab.isPluginTab() {
+				scopeKey := pane.ID + ":" + activeTab.ID + ":page:" + activeTab.PluginID + ":" + activeTab.PluginRoute
+				components.IconButton(pal, a.t("diff.refresh"), icons.refresh, false).
+					Key("plugin-tab-refresh-" + pane.ID + "-" + activeTab.ID).
+					Tooltip(a.t("diff.refresh")).
+					OnClick(func() {
+						a.reloadPluginView(scopeKey)
+					})
+			}
 			if len(a.Panes) > 1 {
 				components.IconButton(pal, a.t("tab.closeSplitLabel"), icons.closeX, false).
 					Key("close-split-" + pane.ID).
@@ -409,6 +418,7 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 				})
 
 				ui.Show(func() bool { return !a.sig.rightPanelVisible.Get() }, func() {
+					a.renderPluginSlotInline(pal, sdui.SlotTopBarRightActions, "topbar-right", a.ActiveThreadID)
 					a.renderTaskOverviewTrigger(pal, "task-overview-btn")
 					components.IconButton(pal, a.t("rightPanel.toggle"), icons.panelRight, false).
 						Key("toggle-right-panel-btn").

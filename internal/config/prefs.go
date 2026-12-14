@@ -58,6 +58,9 @@ type SavedUsage struct {
 	ContextUsed    int     `json:"context_used,omitempty"`
 	ContextWindow  int     `json:"context_window,omitempty"`
 	CostUSD        float64 `json:"cost_usd,omitempty"`
+	DurationMs     int64   `json:"duration_ms,omitempty"`
+	TTFTMs         int64   `json:"ttft_ms,omitempty"`
+	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
 }
 
 type SavedApproval struct {

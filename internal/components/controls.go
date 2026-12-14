@@ -17,6 +17,12 @@ type navItemMatch struct{}
 // raised thumb (via MyGo's Match layoutId transition). Set stretch=true to fill
 // the available width evenly, or stretch=false to hug labels without truncating.
 func Segmented(pal Palette, selected *ui.Signal[int], stretch bool, labels ...string) {
+	SegmentedOnChange(pal, selected, stretch, nil, labels...)
+}
+
+// SegmentedOnChange is like Segmented and invokes onChange strictly on user
+// click when the selected index changes (never during initial mount/re-render).
+func SegmentedOnChange(pal Palette, selected *ui.Signal[int], stretch bool, onChange func(int), labels ...string) {
 	rowAttrs := []s.Attr{
 		s.Padding(3),
 		s.Gap(2),
@@ -63,7 +69,11 @@ func Segmented(pal Palette, selected *ui.Signal[int], stretch bool, labels ...st
 				btnAttrs = append(btnAttrs, s.Grow(1))
 			}
 			btn := ui.ButtonBase().Key(label).Label(label).Style(btnAttrs...).OnClick(func() {
+				prev := selected.Peek()
 				selected.Set(i)
+				if onChange != nil && i != prev {
+					onChange(i)
+				}
 			})
 			btn.Children(func() {
 				ui.Show(isActive, func() {

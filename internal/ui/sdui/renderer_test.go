@@ -44,10 +44,29 @@ func allPrimitivesTree() *contractsdui.UINode {
 					{ID: "div-1", Kind: contractsdui.NodeDivider},
 					{ID: "kv-1", Kind: contractsdui.NodeKeyValueRow, Props: map[string]any{"label": "Runtime", "value": "wazero", "mono": true}},
 					{ID: "li-1", Kind: contractsdui.NodeListItem, ActionID: "open_item", Props: map[string]any{"title": "Rule #1", "subtitle": "Block rm -rf", "meta": "high"}},
-					{ID: "pr-1", Kind: contractsdui.NodeProgress, Props: map[string]any{"label": "Quota", "value": 65}},
+					{ID: "pr-1", Kind: contractsdui.NodeProgress, Props: map[string]any{"label": "Quota", "value": 65, "value_label": "65 / 100"}},
+					{ID: "bc-v", Kind: contractsdui.NodeBarChart, Props: map[string]any{
+						"orientation": "vertical",
+						"height":      90,
+						"items": []any{
+							map[string]any{"label": "12-12", "value": 1.2, "value_label": "$1.20"},
+							map[string]any{"label": "12-13", "value": 3.5, "value_label": "$3.50", "highlight": true},
+						},
+					}},
+					{ID: "bc-h", Kind: contractsdui.NodeBarChart, Props: map[string]any{
+						"orientation": "horizontal",
+						"items": []any{
+							map[string]any{"label": "Claude", "value": 70, "value_label": "$3.50", "sublabel": "70%", "tone": "accent"},
+						},
+					}},
 					{ID: "dt-1", Kind: contractsdui.NodeDataTable, Props: map[string]any{
-						"columns": []string{"Rule", "Hits"},
-						"rows":    [][]string{{"rm-guard", "4"}, {"secret-scan", "8"}},
+						"columns":        []string{"Rule", "Hits"},
+						"column_weights": []float64{2, 1},
+						"column_aligns":  []string{"left", "right"},
+						"rows": []any{
+							[]any{"rm-guard", map[string]any{"text": "4", "tone": "warning", "badge": true}},
+							[]any{map[string]any{"en": "secret-scan", "zh-Hans": "密钥扫描"}, "8"},
+						},
 					}},
 					{ID: "md-1", Kind: contractsdui.NodeMarkdown, Props: map[string]any{"text": "**Protected** by `tool-guard`."}},
 					{ID: "cb-1", Kind: contractsdui.NodeCodeBlock, Props: map[string]any{"language": "sh", "code": "echo ok"}},
@@ -288,5 +307,104 @@ func TestApplyDeltaAndPatchEngineGuardrails(t *testing.T) {
 	safePE := NewPatchEngine(bundle, true)
 	if safePE.IsHidden("v1:sidebar:sections", "chats") || safePE.ThemeOverride() != nil {
 		t.Fatalf("SafeMode must bypass all UI patches and theme overrides")
+	}
+}
+
+func TestStackedBarCapsulePillAndDetailedKeyValue(t *testing.T) {
+	pal := components.NewPalette(true)
+	var clicked string
+	root := &contractsdui.UINode{
+		ID:   "ctx-root",
+		Kind: contractsdui.NodeColumn,
+		Children: []contractsdui.UINode{
+			{
+				ID:       "cap-btn",
+				Kind:     contractsdui.NodeButton,
+				ActionID: "open_ctx",
+				Tone:     contractsdui.ToneDanger,
+				Props: map[string]any{
+					"label":     "◎ 99%",
+					"variant":   "capsule",
+					"dot_color": "#EF4444",
+					"tooltip":   "507.0k / 512.0k",
+				},
+			},
+			{
+				ID:       "pill-btn",
+				Kind:     contractsdui.NodeButton,
+				ActionID: "sel_main",
+				Tone:     contractsdui.ToneAccent,
+				Props: map[string]any{
+					"label":   "主 99%",
+					"variant": "pill",
+					"active":  true,
+				},
+			},
+			{
+				ID:   "stack-bar",
+				Kind: contractsdui.NodeStackedBar,
+				Props: map[string]any{
+					"total":  512000.0,
+					"height": 8.0,
+					"segments": []any{
+						map[string]any{"label": "模型回复", "value": 236200.0, "color": "#7B93C9", "tooltip": "236.2k"},
+						map[string]any{"label": "工具结果", "value": 198500.0, "color": "#2DD4BF", "tooltip": "198.5k"},
+						map[string]any{"label": "无效颜色兜底", "value": 10000.0, "color": "not-hex", "tone": "warning"},
+					},
+				},
+			},
+			{
+				ID:   "kv-dot",
+				Kind: contractsdui.NodeKeyValueRow,
+				Props: map[string]any{
+					"label":      "系统工具",
+					"value":      "10.6k",
+					"dot_color":  "#FB923C",
+					"dotted":     true,
+					"mono":       true,
+					"bold_value": true,
+					"tooltip":    "read_file (4.2k)",
+				},
+			},
+			{
+				ID:   "compact-tbl",
+				Kind: contractsdui.NodeDataTable,
+				Props: map[string]any{
+					"compact": true,
+					"columns": []string{"步骤", "速度", "缓存"},
+					"rows":    [][]string{{"#75", "47.9 tok/s", "97.1%"}},
+				},
+			},
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().SetTheme(components.UITheme(pal))
+		RenderNode(RenderOptions{
+			Palette:  pal,
+			Locale:   "zh-Hans",
+			ScopeKey: "popover:ctx",
+			PluginID: "mycode-context-window",
+			ViewID:   "popover:context",
+			OnAction: func(actionID string, _ map[string]any) {
+				clicked = actionID
+			},
+		}, root)
+	}, 600, 600)
+
+	if _, ok := tester.Find("◎ 99%"); !ok {
+		t.Fatalf("expected capsule button rendered")
+	}
+	if _, ok := tester.Find("系统工具"); !ok {
+		t.Fatalf("expected detailed key_value_row rendered")
+	}
+	if _, ok := tester.Find("47.9 tok/s"); !ok {
+		t.Fatalf("expected compact data table rendered")
+	}
+	if err := tester.Click("◎ 99%"); err != nil {
+		t.Fatalf("click capsule: %v", err)
+	}
+	if clicked != "open_ctx" {
+		t.Fatalf("expected clicked=open_ctx, got %q", clicked)
 	}
 }

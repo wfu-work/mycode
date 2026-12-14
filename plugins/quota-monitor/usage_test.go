@@ -101,4 +101,34 @@ func TestUsageScannerMultiAgentIncrementalCacheAndPricing(t *testing.T) {
 	if err := json.Unmarshal(rawSnap, &got); err != nil || got.TotalTokens == 0 {
 		t.Fatalf("unexpected usage.summary payload: %s (%v)", string(rawSnap), err)
 	}
+
+	// Verify BuildWindowReport continuous calendar chart buckets, provider filtering, and cache savings.
+	rep7d := snap3.BuildWindowReport("7d", "")
+	if len(rep7d.ChartDays) != 7 || rep7d.ActiveDays != 2 || rep7d.CacheSavingsUSD <= 0 || rep7d.CacheHitPct <= 0 {
+		t.Fatalf("unexpected 7d window report: days=%d active=%d savings=%.4f hit=%.1f",
+			len(rep7d.ChartDays), rep7d.ActiveDays, rep7d.CacheSavingsUSD, rep7d.CacheHitPct)
+	}
+	repClaude := snap3.BuildWindowReport("today", "claude")
+	if len(repClaude.ByProvider) != 1 || repClaude.ByProvider[0].Provider != "claude" || repClaude.Turns != 2 {
+		t.Fatalf("unexpected claude-only today report: %+v", repClaude)
+	}
+}
+
+func TestParseGeminiJSONLSessions(t *testing.T) {
+	home := t.TempDir()
+	p := filepath.Join(home, ".gemini", "tmp", "demo", "chats", "session-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"sessionId":"s1"}` + "\n" +
+		`{"id":"m1","model":"gemini-3-flash","timestamp":"2026-12-13T12:00:00Z","tokens":{"input":4000,"output":1200,"cached":2000}}` + "\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sc := newUsageScanner(home)
+	sc.nowFn = func() time.Time { return time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC) }
+	snap := sc.Scan()
+	if snap.TotalTokens != 7200 || snap.TodayTokens != 7200 || len(snap.ByModel) != 1 {
+		t.Fatalf("expected Gemini JSONL tokens=7200, got %+v", snap)
+	}
 }

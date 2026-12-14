@@ -268,3 +268,66 @@ func TestCoreRegistryLoadsAll16OfficialAgentPluginsAndQuotaMonitor(t *testing.T)
 		t.Fatalf("expected quota-monitor page+inspector+slot, got pages=%d panels=%d slots=%d", len(bundle.Pages), len(bundle.InspectorPanels), len(bundle.Slots))
 	}
 }
+
+func TestOfficialContextWindowPluginInstallAndRender(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir:          t.TempDir(),
+		Role:             plugin.RoleDesktop,
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+		SessionProvider: func(_ context.Context, _ string) (*plugin.SessionSnapshot, error) {
+			return &plugin.SessionSnapshot{
+				ThreadID:      "th-official-cw",
+				Title:         "Official CW Test",
+				Provider:      "antigravity",
+				ModelID:       "gemini-4-neon-xhigh",
+				Status:        "ready",
+				ContextUsed:   153700,
+				ContextWindow: 512000,
+				Steps: []plugin.SessionUsageStep{
+					{
+						Index:          1,
+						Role:           "assistant",
+						Model:          "gemini-4-neon-xhigh",
+						TTFTMs:         6100,
+						TokensPerSec:   47.9,
+						InputTokens:    4500,
+						CachedTokens:   149200,
+						ThinkingTokens: 133,
+						OutputTokens:   217,
+						ContextUsed:    153700,
+						ContextWindow:  512000,
+						CostUSD:        0.041,
+					},
+				},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	raw, _, _ := packOfficialPluginDir(t, "context-window", priv)
+	pl, err := mgr.InstallFromArchive(ctx, bytes.NewReader(raw), InstallOptions{Source: "official", Enable: true})
+	if err != nil || !pl.Verified {
+		t.Fatalf("install context-window failed: pl=%+v err=%v", pl, err)
+	}
+
+	slot, err := mgr.RenderSlot(ctx, "mycode-context-window", "topbar.right.actions", "th-official-cw")
+	if err != nil || slot == nil || !slot.Enabled {
+		t.Fatalf("RenderSlot topbar.right.actions failed: slot=%+v err=%v", slot, err)
+	}
+	pop, err := mgr.RenderPopover(ctx, "mycode-context-window", "popover:context", "th-official-cw")
+	if err != nil || pop == nil || pop.Root == nil {
+		t.Fatalf("RenderPopover failed: pop=%+v err=%v", pop, err)
+	}
+}

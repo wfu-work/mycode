@@ -4,16 +4,57 @@
     "en": "Agent Quota, Auth & Token Cost Analytics",
     "zh-Hans": "Agent 配额、凭证与 Token 成本看板"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": {
-    "en": "Official Sidecar plugin monitoring local CLI installation, offline credentials, and incremental multi-agent Token usage & USD cost analytics across Claude, Codex, and Gemini.",
-    "zh-Hans": "官方配额与成本看板插件：汇总展示本地 CLI 状态与离线登录凭证，并通过 (mtime, size) 增量日志扫描统计 Claude / Codex / Gemini 的日/周 Token 消耗与美元成本分布。"
+    "en": "Official Sidecar plugin for multi-agent token & USD cost analytics, prompt cache savings, budget guardrails, daily trend charts, and zero-network CLI/credential diagnostics.",
+    "zh-Hans": "官方配额与成本看板插件：提供多 Agent Token 与美元费用趋势图、Prompt 缓存省钱统计、日/月预算护栏、模型明细台账与零网络本地 CLI / 凭证健康诊断。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-quota-monitor",
   "lazy_activation": true,
   "permissions": ["ui.slot", "kv.storage", "task.cron"],
+  "config_schema": [
+    {
+      "key": "daily_budget_usd",
+      "label": {
+        "en": "Daily Budget Cap (USD)",
+        "zh-Hans": "每日预算上限 (USD)"
+      },
+      "description": {
+        "en": "Daily estimated spend threshold used for budget progress and warning highlights (0 disables).",
+        "zh-Hans": "每日估算费用告警阈值（美元），用于进度条与超额预警（填 0 表示不限制）。"
+      },
+      "type": "int",
+      "default_val": 20
+    },
+    {
+      "key": "monthly_budget_usd",
+      "label": {
+        "en": "30-Day Budget Cap (USD)",
+        "zh-Hans": "30 天预算上限 (USD)"
+      },
+      "description": {
+        "en": "Rolling 30-day estimated spend budget threshold in USD (0 disables).",
+        "zh-Hans": "滚动 30 天估算费用告警阈值（美元，填 0 表示不限制）。"
+      },
+      "type": "int",
+      "default_val": 300
+    },
+    {
+      "key": "only_installed",
+      "label": {
+        "en": "Filter to Installed Agents by Default",
+        "zh-Hans": "凭证诊断默认仅显示已安装/已认证 Agent"
+      },
+      "description": {
+        "en": "Hide agents that are neither installed on PATH nor authenticated in the Credentials tab by default.",
+        "zh-Hans": "开启后，在「凭证与环境」页签中默认隐藏未安装且未配置凭证的 Agent。"
+      },
+      "type": "bool",
+      "default_val": false
+    }
+  ],
   "cron_tasks": [
     {
       "name": "scan_usage",
@@ -26,7 +67,7 @@
       "id": "quota",
       "route": "quota",
       "title": {
-        "en": "Quota Monitor",
+        "en": "Quota & Cost Center",
         "zh-Hans": "配额监控"
       },
       "priority": 30

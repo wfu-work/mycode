@@ -185,8 +185,23 @@ func TestPhase3PluginCenterInstallPermissionReviewAndSafeMode(t *testing.T) {
 	}
 	tester.Frame()
 
-	// Expand Configure drawer on the installed plugin card and snapshot Plugin Center (Light & Dark + Security tab).
-	app.ensurePluginCenterState().expandedConfig["mycode-ui-customize"] = true
+	// Verify declarative ui_patch plugin never shows a Logs action or Logs detail tab.
+	if _, found := tester.Find(app.t("plugins.logs")); found {
+		t.Fatalf("expected declarative ui_patch plugin to omit Logs button")
+	}
+	if err := tester.Click(app.t("plugins.details") + " Workspace Branding & Layout"); err != nil {
+		t.Fatalf("open Workspace Branding & Layout detail: %v", err)
+	}
+	tester.Frame()
+	if tester.HasText(app.t("plugins.detailTabLogs")) {
+		t.Fatalf("expected declarative ui_patch detail page to omit Logs tab")
+	}
+	if err := tester.Click(app.t("plugins.backToCenter")); err != nil {
+		t.Fatalf("return to Plugin Center: %v", err)
+	}
+	tester.Frame()
+
+	// Snapshot Plugin Center (Light & Dark + Security tab) with uniform 2-column cards.
 	app.markChat()
 	tester.Frame()
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
@@ -804,4 +819,165 @@ func sduiTreeContainsText(n *sdui.UINode, needle string) bool {
 		}
 	}
 	return false
+}
+
+func TestPluginCenterConfigAndLogsNavigationAndVisibility(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	// 1. Sleeping sidecar with ConfigSchema (0 logs) -> shows Configure, hides Logs on card.
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:             "demo-mirror",
+		Enabled:        true,
+		CurrentVersion: "1.0.0",
+		State:          plugin.StateSleeping,
+		Verified:       true,
+		Manifest: plugin.Manifest{
+			ID:      "demo-mirror",
+			Name:    sdui.LocalizedText{"en": "Device Mirror", "zh-Hans": "手机镜像"},
+			Version: "1.0.0",
+			Runtime: plugin.RuntimeSidecar,
+			ConfigSchema: []plugin.ConfigField{
+				{Key: "refresh_interval_ms", Label: sdui.LocalizedText{"en": "Frame Interval (ms)", "zh-Hans": "刷新间隔（毫秒）"}, Type: "int", DefaultVal: 400},
+				{Key: "auto_mirror", Label: sdui.LocalizedText{"en": "Auto-start Mirroring", "zh-Hans": "打开面板自动投屏"}, Type: "bool", DefaultVal: true},
+			},
+		},
+	}, &pluginhost.InProcessHandler{}); err != nil {
+		t.Fatalf("register demo-mirror: %v", err)
+	}
+	// 2. Disabled sidecar with no ConfigSchema and 0 logs -> hides both Configure and Logs on card.
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:             "demo-files",
+		Enabled:        false,
+		CurrentVersion: "1.0.0",
+		State:          plugin.StateDisabled,
+		Verified:       true,
+		Manifest: plugin.Manifest{
+			ID:      "demo-files",
+			Name:    sdui.LocalizedText{"en": "File Explorer", "zh-Hans": "文件浏览器"},
+			Version: "1.0.0",
+			Runtime: plugin.RuntimeSidecar,
+		},
+	}, &pluginhost.InProcessHandler{}); err != nil {
+		t.Fatalf("register demo-files: %v", err)
+	}
+	_ = mgr.SetEnabled(ctx, "demo-files", false)
+	// 3. Running runtime plugin -> shows Logs on card and jumps straight to Logs detail tab.
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:             "demo-runner",
+		Enabled:        true,
+		CurrentVersion: "1.0.0",
+		State:          plugin.StateRunning,
+		Verified:       true,
+		Manifest: plugin.Manifest{
+			ID:      "demo-runner",
+			Name:    sdui.LocalizedText{"en": "Live Runner", "zh-Hans": "实时服务"},
+			Version: "1.0.0",
+			Runtime: plugin.RuntimeSidecar,
+		},
+	}, &pluginhost.InProcessHandler{}); err != nil {
+		t.Fatalf("register demo-runner: %v", err)
+	}
+	// 4. Declarative acp_spec plugin -> never shows Logs button or Logs detail tab.
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:             "demo-acp",
+		Enabled:        true,
+		CurrentVersion: "1.0.0",
+		State:          plugin.StateRunning,
+		Verified:       true,
+		Manifest: plugin.Manifest{
+			ID:      "demo-acp",
+			Name:    sdui.LocalizedText{"en": "ACP Spec Agent", "zh-Hans": "声明式代理"},
+			Version: "1.0.0",
+			Runtime: plugin.RuntimeACPSpec,
+		},
+	}, &pluginhost.InProcessHandler{}); err != nil {
+		t.Fatalf("register demo-acp: %v", err)
+	}
+
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	app.AttachPluginManager(mgr)
+
+	// Verify pure visibility predicate across runtimes & states.
+	if app.pluginShouldShowCardLogs(plugin.InstalledPlugin{State: plugin.StateSleeping, Manifest: plugin.Manifest{Runtime: plugin.RuntimeSidecar}}, 0) {
+		t.Fatal("sleeping sidecar with 0 logs should hide card Logs button")
+	}
+	if !app.pluginShouldShowCardLogs(plugin.InstalledPlugin{State: plugin.StateSleeping, Manifest: plugin.Manifest{Runtime: plugin.RuntimeSidecar}}, 3) {
+		t.Fatal("sleeping sidecar with existing logs should show card Logs button")
+	}
+	if app.pluginShouldShowCardLogs(plugin.InstalledPlugin{State: plugin.StateRunning, Manifest: plugin.Manifest{Runtime: plugin.RuntimeACPSpec}}, 5) {
+		t.Fatal("declarative acp_spec should never show Logs button")
+	}
+	if app.pluginShouldShowCardLogs(plugin.InstalledPlugin{State: plugin.StateRunning, Manifest: plugin.Manifest{Runtime: plugin.RuntimeUIPatch}}, 5) {
+		t.Fatal("declarative ui_patch should never show Logs button")
+	}
+
+	// Put demo-mirror into disabled/sleeping state for card snapshot? No, keep demo-mirror running with ConfigSchema
+	// while demo-files is disabled (no Logs button) and demo-acp is acp_spec (no Logs button).
+	app.OpenPluginCenter()
+	tester.Frame()
+
+	// Snapshot clean uniform 2-column grid (Light zh-Hans).
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		savePNG(t, filepath.Join(dir, "plugin-cards-clean-light.png"), tester.Image())
+	}
+
+	// Verify Configure opens full-page Detail view directly on the Config tab (no inline card expansion!).
+	if err := tester.Click(app.t("plugins.configure")); err != nil {
+		t.Fatalf("click Configure: %v", err)
+	}
+	tester.Frame()
+	if got := app.ensurePluginCenterState().detailModeSig.Peek(); got != "installed:demo-mirror" {
+		t.Fatalf("expected detailModeSig=installed:demo-mirror, got %q", got)
+	}
+	if !tester.HasText("刷新间隔（毫秒）") || !tester.HasText(app.t("plugins.saveConfig")) {
+		t.Fatalf("expected full Config form in detail tab, got %v", tester.Texts())
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		savePNG(t, filepath.Join(dir, "plugin-detail-config-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		savePNG(t, filepath.Join(dir, "plugin-detail-config-dark.png"), tester.Image())
+		app.ThemeMode = 1
+		app.Sync()
+		tester.Frame()
+	}
+
+	// Return to grid and click Logs on demo-runner (via openInstalledPluginDetailTab / card button).
+	if err := tester.Click(app.t("plugins.backToCenter")); err != nil {
+		t.Fatalf("back from config detail: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(app.t("plugins.logs")); err != nil {
+		t.Fatalf("click Logs on running plugin: %v", err)
+	}
+	tester.Frame()
+	if got := app.ensurePluginCenterState().detailModeSig.Peek(); got != "installed:demo-mirror" && got != "installed:demo-runner" {
+		t.Fatalf("expected Logs click to open a running runtime plugin detail, got %q", got)
+	}
+	if !tester.HasText(app.t("plugins.noLogs")) {
+		t.Fatalf("expected Logs tab body rendered, got %v", tester.Texts())
+	}
+
+	// Open disabled demo-files detail -> Logs tab shows helpful disabled hint.
+	app.openInstalledPluginDetailTab("demo-files", pluginDetailTabLogs)
+	tester.Frame()
+	if !tester.HasText(app.t("plugins.logsDisabledHint")) {
+		t.Fatalf("expected disabled logs hint for disabled sidecar, got %v", tester.Texts())
+	}
+
+	// Open declarative acp_spec detail -> Logs tab is completely omitted.
+	app.openInstalledPluginDetail("demo-acp")
+	tester.Frame()
+	if tester.HasText(app.t("plugins.detailTabLogs")) {
+		t.Fatalf("expected acp_spec detail page to omit Logs tab")
+	}
 }

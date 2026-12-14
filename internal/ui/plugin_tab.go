@@ -48,6 +48,9 @@ func (a *App) pluginTabIcon(tab *ChatTab) *ui.SVG {
 				return parsed
 			}
 		}
+		if icon, _, _ := pluginVisualStyle(tab.PluginID, ""); icon != nil {
+			return icon
+		}
 	}
 	return icons.sparkles
 }
@@ -96,39 +99,6 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 	scopeKey := pane.ID + ":" + tab.ID + ":page:" + tab.PluginID + ":" + tab.PluginRoute
 	viewID := "page:" + tab.PluginRoute
 
-	// Header bar matching thread subheader height (44px) for seamless split-pane alignment.
-	ui.Row().Key("plugin-tab-hdr-"+pane.ID+"-"+tab.ID).Style(
-		s.Width(s.Fill),
-		s.Height(44),
-		s.Padding(0, 16),
-		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(pal.BorderSubtle),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-		s.Gap(10),
-		s.NoShrink(true),
-	).Children(func() {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0), s.Grow(1)).Children(func() {
-			ui.Icon(a.pluginTabIcon(tab)).Style(s.FontSize(14), s.TextColor(pal.TextSecondary), s.NoShrink(true))
-			ui.Text(a.tabTitle(a.lang(), tab)).Style(
-				s.FontSize(13),
-				s.FontWeight(components.WeightMedium),
-				s.LetterSpacing(components.TrackingHeading),
-				s.TextColor(pal.Text),
-				s.SingleLine(true),
-				s.MinWidth(0),
-			)
-			components.Badge(pal.SurfaceMuted, pal.TextMuted, tab.PluginID)
-		})
-		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-			components.IconButton(pal, a.t("diff.refresh"), icons.refresh, false).
-				Key("plugin-tab-refresh-" + pane.ID + "-" + tab.ID).
-				OnClick(func() {
-					a.reloadPluginView(scopeKey)
-				})
-		})
-	})
-
 	if a.Plugins == nil || a.Plugins.SafeMode() {
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(24)).Children(func() {
 			ui.Text(a.t("plugins.safeModeBanner")).Style(s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text))
@@ -141,9 +111,14 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 		return a.Plugins.RenderPage(ctx, tab.PluginID, tab.PluginRoute)
 	})
 
-	ui.ScrollView().Key("plugin-tab-scroll-"+pane.ID+"-"+tab.ID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(18, 24)).Children(func() {
+	ui.ScrollView().Key("plugin-tab-scroll-"+pane.ID+"-"+tab.ID).Scrollbars(false).Style(
+		s.Grow(1),
+		s.Width(s.Fill),
+		s.Background(pal.Background),
+		s.Padding(20, 28, 36, 28),
+	).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(820), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040), s.Gap(14)).Children(func() {
 				ui.Dynamic(func() {
 					_ = a.sig.chatRev.Get()
 					_ = a.sig.locale.Get()

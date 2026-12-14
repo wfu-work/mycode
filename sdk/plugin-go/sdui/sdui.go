@@ -87,6 +87,8 @@ const (
 	NodeListItem    NodeKind = "list_item"
 	NodeDataTable   NodeKind = "data_table"
 	NodeProgress    NodeKind = "progress"
+	NodeStackedBar  NodeKind = "stacked_bar"
+	NodeBarChart    NodeKind = "bar_chart"
 	NodeMarkdown    NodeKind = "markdown"
 	NodeEmptyState  NodeKind = "empty_state"
 	NodeImage       NodeKind = "image"
@@ -106,7 +108,7 @@ var validKinds = map[NodeKind]bool{
 	NodeColumn: true, NodeRow: true, NodeGrid: true, NodeSplitPane: true, NodeScroll: true,
 	NodeCard: true, NodeInset: true, NodeDivider: true, NodeSpacer: true,
 	NodeText: true, NodeKpiMetric: true, NodeStatusPill: true, NodeBadge: true,
-	NodeKeyValueRow: true, NodeListItem: true, NodeDataTable: true, NodeProgress: true,
+	NodeKeyValueRow: true, NodeListItem: true, NodeDataTable: true, NodeProgress: true, NodeStackedBar: true, NodeBarChart: true,
 	NodeMarkdown: true, NodeEmptyState: true, NodeImage: true, NodeCodeBlock: true, NodeDiffViewer: true,
 	NodeFileChip: true, NodeCollapsible: true, NodeButton: true, NodeSegmented: true,
 	NodeSwitch: true, NodeInput: true, NodeSecretInput: true, NodeSelect: true,
@@ -127,6 +129,7 @@ const (
 type SlotID string
 
 const (
+	SlotTopBarRightActions   SlotID = "topbar.right.actions"
 	SlotSidebarTopWidget     SlotID = "sidebar.top_widget"
 	SlotSidebarRepoBadges    SlotID = "sidebar.repo.badges"
 	SlotSidebarWorktreeBadge SlotID = "sidebar.worktree.badges"
@@ -194,6 +197,13 @@ type InspectorTarget struct {
 	PanelID  string `json:"panel_id"`
 }
 
+type PopoverTarget struct {
+	PluginID string `json:"plugin_id,omitempty"`
+	ViewID   string `json:"view_id"`
+	Title    string `json:"title,omitempty"`
+	Width    int    `json:"width,omitempty"`
+}
+
 type UIResponse struct {
 	Root            *UINode            `json:"root,omitempty"`
 	Deltas          []NodeDelta        `json:"deltas,omitempty"`
@@ -204,6 +214,8 @@ type UIResponse struct {
 	OpenFilePreview *FilePreviewTarget `json:"open_file_preview,omitempty"`
 	OpenPluginTab   *PluginTabTarget   `json:"open_plugin_tab,omitempty"`
 	OpenInspector   *InspectorTarget   `json:"open_inspector,omitempty"`
+	OpenPopover     *PopoverTarget     `json:"open_popover,omitempty"`
+	ClosePopover    bool               `json:"close_popover,omitempty"`
 	OpenExternalURL string             `json:"open_external_url,omitempty"`
 	RefreshHost     []string           `json:"refresh_host,omitempty"`
 }
@@ -389,4 +401,192 @@ func Image(id, src string, props map[string]any, actionID string) UINode {
 		merged["src"] = src
 	}
 	return UINode{ID: id, Kind: NodeImage, ActionID: actionID, Props: merged}
+}
+
+// BarChartItem represents one bar datum in a NodeBarChart primitive.
+type BarChartItem struct {
+	Label      any     `json:"label"`
+	Value      float64 `json:"value"`
+	ValueLabel any     `json:"value_label,omitempty"`
+	Sublabel   any     `json:"sublabel,omitempty"`
+	Tone       Tone    `json:"tone,omitempty"`
+	Highlight  bool    `json:"highlight,omitempty"`
+}
+
+// BarChart builds a native GPU vertical or horizontal bar chart primitive.
+func BarChart(id, orientation string, height float64, items []BarChartItem, emptyText any) UINode {
+	rawItems := make([]any, 0, len(items))
+	for _, it := range items {
+		m := map[string]any{
+			"label": it.Label,
+			"value": it.Value,
+		}
+		if it.ValueLabel != nil {
+			m["value_label"] = it.ValueLabel
+		}
+		if it.Sublabel != nil {
+			m["sublabel"] = it.Sublabel
+		}
+		if it.Tone != "" {
+			m["tone"] = string(it.Tone)
+		}
+		if it.Highlight {
+			m["highlight"] = true
+		}
+		rawItems = append(rawItems, m)
+	}
+	props := map[string]any{
+		"orientation": orientation,
+		"items":       rawItems,
+	}
+	if height > 0 {
+		props["height"] = height
+	}
+	if emptyText != nil {
+		props["empty_text"] = emptyText
+	}
+	return UINode{ID: id, Kind: NodeBarChart, Props: props}
+}
+
+// Segmented builds a segmented tab/filter control bound to bindKey.
+func Segmented(id, bindKey string, options []any, selected int, actionID string) UINode {
+	return UINode{
+		ID:       id,
+		Kind:     NodeSegmented,
+		BindKey:  bindKey,
+		ActionID: actionID,
+		Props: map[string]any{
+			"options":  options,
+			"selected": selected,
+		},
+	}
+}
+
+// Select builds a chip-style single-select control bound to bindKey.
+func Select(id, bindKey string, label any, options []any, selected int, actionID string) UINode {
+	props := map[string]any{
+		"options":  options,
+		"selected": selected,
+	}
+	if label != nil {
+		props["label"] = label
+	}
+	return UINode{
+		ID:       id,
+		Kind:     NodeSelect,
+		BindKey:  bindKey,
+		ActionID: actionID,
+		Props:    props,
+	}
+}
+
+// Collapsible builds a disclosure container with optional default open state.
+func Collapsible(id string, title any, defaultOpen bool, children ...UINode) UINode {
+	return UINode{
+		ID:       id,
+		Kind:     NodeCollapsible,
+		Props:    map[string]any{"title": title, "default_open": defaultOpen},
+		Children: children,
+	}
+}
+
+// EmptyState builds a calm centered placeholder with optional child actions.
+func EmptyState(id string, title, subtitle any, children ...UINode) UINode {
+	props := map[string]any{"title": title}
+	if subtitle != nil {
+		props["subtitle"] = subtitle
+	}
+	return UINode{ID: id, Kind: NodeEmptyState, Props: props, Children: children}
+}
+
+// Divider builds a subtle hairline horizontal separator.
+func Divider(id string) UINode {
+	return UINode{ID: id, Kind: NodeDivider}
+}
+
+// Scroll builds a vertically scrollable container bounded by maxHeight pixels.
+func Scroll(id string, maxHeight, gap float64, children ...UINode) UINode {
+	props := map[string]any{"gap": gap}
+	if maxHeight > 0 {
+		props["max_height"] = maxHeight
+	}
+	return UINode{ID: id, Kind: NodeScroll, Props: props, Children: children}
+}
+
+// StackedBarSegment represents one colored slice inside a NodeStackedBar.
+type StackedBarSegment struct {
+	Label   any     `json:"label,omitempty"`
+	Value   float64 `json:"value"`
+	Color   string  `json:"color,omitempty"`
+	Tone    Tone    `json:"tone,omitempty"`
+	Tooltip any     `json:"tooltip,omitempty"`
+}
+
+// StackedBar builds a multi-segment horizontal composition bar (e.g. context window breakdown).
+func StackedBar(id string, total, height float64, segments []StackedBarSegment) UINode {
+	raw := make([]any, 0, len(segments))
+	for _, seg := range segments {
+		m := map[string]any{"value": seg.Value}
+		if seg.Label != nil {
+			m["label"] = seg.Label
+		}
+		if seg.Color != "" {
+			m["color"] = seg.Color
+		}
+		if seg.Tone != "" {
+			m["tone"] = string(seg.Tone)
+		}
+		if seg.Tooltip != nil {
+			m["tooltip"] = seg.Tooltip
+		}
+		raw = append(raw, m)
+	}
+	props := map[string]any{"segments": raw}
+	if total > 0 {
+		props["total"] = total
+	}
+	if height > 0 {
+		props["height"] = height
+	}
+	return UINode{ID: id, Kind: NodeStackedBar, Props: props}
+}
+
+// CapsuleButton builds a compact top-bar capsule button with optional dot and tooltip.
+func CapsuleButton(id, label, actionID, dotColor, tooltip string, tone Tone) UINode {
+	props := map[string]any{"label": label, "variant": "capsule"}
+	if dotColor != "" {
+		props["dot_color"] = dotColor
+	}
+	if tooltip != "" {
+		props["tooltip"] = tooltip
+	}
+	return UINode{ID: id, Kind: NodeButton, ActionID: actionID, Tone: tone, Props: props}
+}
+
+// PillButton builds a compact selectable pill chip (e.g. agent/subagent switcher).
+func PillButton(id, label, actionID string, active bool, tone Tone) UINode {
+	props := map[string]any{"label": label, "variant": "pill", "active": active}
+	return UINode{ID: id, Kind: NodeButton, ActionID: actionID, Tone: tone, Props: props}
+}
+
+// KeyValueRowDetailed builds a key-value row with optional color dot, dotted underline, and tooltip.
+func KeyValueRowDetailed(id, label, value, dotColor, tooltip string, dotted, mono, boldValue bool, tone Tone) UINode {
+	props := map[string]any{
+		"label": label,
+		"value": value,
+		"mono":  mono,
+	}
+	if dotColor != "" {
+		props["dot_color"] = dotColor
+	}
+	if tooltip != "" {
+		props["tooltip"] = tooltip
+	}
+	if dotted {
+		props["dotted"] = true
+	}
+	if boldValue {
+		props["bold_value"] = true
+	}
+	return UINode{ID: id, Kind: NodeKeyValueRow, Tone: tone, Props: props}
 }

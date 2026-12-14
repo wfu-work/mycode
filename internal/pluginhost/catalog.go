@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -308,4 +309,99 @@ func (m *Manager) EnsureBundledPlugin(ctx context.Context, pluginID string) erro
 		_ = os.WriteFile(markerPath, raw, 0o600)
 	}
 	return nil
+}
+
+// UpgradeOfficialBundledPlugins automatically upgrades already-installed official
+// plugins when a cryptographically verified newer bundled .mcpkg exists in local
+// CatalogDirs and introduces no newly added high-risk permissions.
+func (m *Manager) UpgradeOfficialBundledPlugins(ctx context.Context) (int, error) {
+	if m == nil || m.SafeMode() {
+		return 0, nil
+	}
+	entries, err := m.ListCatalog(ctx)
+	if err != nil {
+		return 0, err
+	}
+	upgraded := 0
+	for _, entry := range entries {
+		if entry.LocalPath == "" || !entry.Verified || !entry.Installed {
+			continue
+		}
+		inst, err := m.Get(ctx, entry.Manifest.ID)
+		if err != nil {
+			continue
+		}
+		if !inst.Verified && inst.Source != "official" {
+			continue
+		}
+		if compareSemver(entry.Manifest.Version, inst.CurrentVersion) <= 0 {
+			continue
+		}
+		grantedSet := make(map[plugin.Permission]bool, len(inst.GrantedPermissions))
+		for _, p := range inst.GrantedPermissions {
+			grantedSet[p] = true
+		}
+		escalatesHighRisk := false
+		merged := append([]plugin.Permission(nil), inst.GrantedPermissions...)
+		for _, p := range entry.Manifest.Permissions {
+			if grantedSet[p] {
+				continue
+			}
+			if plugin.IsHighRiskPermission(p) {
+				escalatesHighRisk = true
+				break
+			}
+			grantedSet[p] = true
+			merged = append(merged, p)
+		}
+		if escalatesHighRisk {
+			continue
+		}
+		f, err := os.Open(entry.LocalPath)
+		if err != nil {
+			continue
+		}
+		_, upgErr := m.Upgrade(ctx, inst.ID, f, InstallOptions{
+			Source:             "official",
+			GrantedPermissions: merged,
+			HasGrantedOverride: true,
+			RequireSignature:   true,
+		})
+		_ = f.Close()
+		if upgErr != nil {
+			m.appendLog(inst.ID, "warn", fmt.Sprintf("bundled auto-upgrade to %s skipped: %v", entry.Manifest.Version, upgErr))
+			continue
+		}
+		upgraded++
+	}
+	return upgraded, nil
+}
+
+func compareSemver(a, b string) int {
+	pa := parseSemverParts(a)
+	pb := parseSemverParts(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] > pb[i] {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
+
+func parseSemverParts(raw string) [3]int {
+	s := strings.TrimSpace(strings.TrimPrefix(raw, "v"))
+	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	var out [3]int
+	for i := 0; i < len(parts) && i < 3; i++ {
+		if n, err := strconv.Atoi(parts[i]); err == nil && n >= 0 {
+			out[i] = n
+		}
+	}
+	return out
 }

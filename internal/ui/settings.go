@@ -642,112 +642,118 @@ func (a *App) renderSettingsRemote(pal components.Palette, q string) bool {
 	ui.Column().Key("sec-remote").Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
 		renderSettingsSectionHeader(pal, a.t("settings.nav.remote"), a.t("settings.remote.subtitle"))
 
-		if showMobile {
-			components.GroupedSection(pal, "set-grp-remote-lan", mobileTitle, "", func() {
-				components.InsetSettingRow(pal, false, mobileTitle, mobileDesc, func() {
-					mobileSig := ui.NewSignal(a.MobileSyncEnabled && a.RemoteRunning())
-					components.Switch(pal, "set-mobile-sync", mobileSig, "Toggle "+mobileTitle, func(on bool) {
-						_ = a.SetMobileSyncEnabled(on)
+		if a.Plugins != nil && !a.RemoteRunning() {
+			if showMobile || showTailscale || showCustom || showRelay {
+				a.renderMobileSyncPluginCard(pal)
+			}
+		} else {
+			if showMobile {
+				components.GroupedSection(pal, "set-grp-remote-lan", mobileTitle, "", func() {
+					components.InsetSettingRow(pal, false, mobileTitle, mobileDesc, func() {
+						mobileSig := ui.NewSignal(a.MobileSyncEnabled && a.RemoteRunning())
+						components.Switch(pal, "set-mobile-sync", mobileSig, "Toggle "+mobileTitle, func(on bool) {
+							_ = a.SetMobileSyncEnabled(on)
+						})
 					})
-				})
-				if a.RemoteRunning() {
-					ui.Box().Style(
-						s.Width(s.Fill),
-						s.Padding(10, 12),
-						s.Margin(0, 0, 10, 0),
-						s.Radius(10),
-						s.Background(pal.Background),
-					).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-							ui.Row().Style(
-								s.Width(s.Fill),
-								s.Align(s.Center),
-								s.Justify(s.SpaceBetween),
-								s.Gap(12),
-							).Children(func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0), s.Grow(1)).Children(func() {
-									ui.Box().Style(
-										s.Width(7),
-										s.Height(7),
-										s.Radius(components.RadiusPill),
-										s.Background(pal.Success),
-										s.NoShrink(true),
-									)
-									ui.Text(a.RemotePairingURL()).Style(
-										s.Font(pal.EffectiveMonoFont()),
-										s.FontSize(11),
-										s.TextColor(pal.TextSecondary),
-										s.SingleLine(true),
-										s.Grow(1),
-										s.MinWidth(0),
-									)
-									ui.Box().Style(
-										s.Padding(2, 8),
-										s.Radius(components.RadiusPill),
-										s.Background(pal.SurfaceHover),
-										s.NoShrink(true),
-									).Children(func() {
-										ui.Text(a.RemotePairingCode()).Style(
+					if a.RemoteRunning() {
+						ui.Box().Style(
+							s.Width(s.Fill),
+							s.Padding(10, 12),
+							s.Margin(0, 0, 10, 0),
+							s.Radius(10),
+							s.Background(pal.Background),
+						).Children(func() {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+								ui.Row().Style(
+									s.Width(s.Fill),
+									s.Align(s.Center),
+									s.Justify(s.SpaceBetween),
+									s.Gap(12),
+								).Children(func() {
+									ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0), s.Grow(1)).Children(func() {
+										ui.Box().Style(
+											s.Width(7),
+											s.Height(7),
+											s.Radius(components.RadiusPill),
+											s.Background(pal.Success),
+											s.NoShrink(true),
+										)
+										ui.Text(a.RemotePairingURL()).Style(
 											s.Font(pal.EffectiveMonoFont()),
 											s.FontSize(11),
-											s.FontWeight(components.WeightMedium),
-											s.TextColor(pal.Text),
+											s.TextColor(pal.TextSecondary),
 											s.SingleLine(true),
+											s.Grow(1),
+											s.MinWidth(0),
 										)
+										ui.Box().Style(
+											s.Padding(2, 8),
+											s.Radius(components.RadiusPill),
+											s.Background(pal.SurfaceHover),
+											s.NoShrink(true),
+										).Children(func() {
+											ui.Text(a.RemotePairingCode()).Style(
+												s.Font(pal.EffectiveMonoFont()),
+												s.FontSize(11),
+												s.FontWeight(components.WeightMedium),
+												s.TextColor(pal.Text),
+												s.SingleLine(true),
+											)
+										})
+									})
+									ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+										components.SecondaryButton(pal, a.t("settings.general.mobileSyncShowQR"), icons.qrCode).Key("set-mobile-qr").OnClick(func() {
+											a.MobileQRModalOpen = true
+											a.markOverlays()
+											a.refreshTailscaleAsync()
+										})
+										components.SecondaryButton(pal, a.t("settings.general.mobileSyncCopy"), icons.copyIcon).Key("set-mobile-copy").OnClick(func() {
+											c.WriteClipboard(a.RemotePairingURL())
+											c.Toast(a.RemotePairingURL())
+										})
+										components.SecondaryButton(pal, a.t("settings.general.mobileSyncNewCode"), icons.refresh).Key("set-mobile-newcode").OnClick(func() {
+											a.RegenerateRemotePairingCode()
+										})
 									})
 								})
-								ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-									components.SecondaryButton(pal, a.t("settings.general.mobileSyncShowQR"), icons.qrCode).Key("set-mobile-qr").OnClick(func() {
-										a.MobileQRModalOpen = true
-										a.markOverlays()
-										a.refreshTailscaleAsync()
-									})
-									components.SecondaryButton(pal, a.t("settings.general.mobileSyncCopy"), icons.copyIcon).Key("set-mobile-copy").OnClick(func() {
-										c.WriteClipboard(a.RemotePairingURL())
-										c.Toast(a.RemotePairingURL())
-									})
-									components.SecondaryButton(pal, a.t("settings.general.mobileSyncNewCode"), icons.refresh).Key("set-mobile-newcode").OnClick(func() {
-										a.RegenerateRemotePairingCode()
-									})
+								a.renderMobileSyncNetworkRow(pal, "set-mobile-net", false)
+							})
+						})
+					} else if a.MobileSyncEnabled && a.RemoteError() != "" {
+						ui.Box().Style(
+							s.Width(s.Fill),
+							s.Padding(10, 12),
+							s.Margin(0, 0, 10, 0),
+							s.Radius(10),
+							s.Background(pal.Background),
+						).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+								ui.Text(a.RemoteError()).Style(s.FontSize(11), s.TextColor(pal.Danger), s.Grow(1), s.MinWidth(0))
+								components.SecondaryButton(pal, a.t("settings.general.mobileSyncNewCode"), icons.refresh).Key("set-mobile-start").OnClick(func() {
+									_ = a.SetMobileSyncEnabled(true)
 								})
 							})
-							a.renderMobileSyncNetworkRow(pal, "set-mobile-net", false)
 						})
-					})
-				} else if a.MobileSyncEnabled && a.RemoteError() != "" {
-					ui.Box().Style(
-						s.Width(s.Fill),
-						s.Padding(10, 12),
-						s.Margin(0, 0, 10, 0),
-						s.Radius(10),
-						s.Background(pal.Background),
-					).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
-							ui.Text(a.RemoteError()).Style(s.FontSize(11), s.TextColor(pal.Danger), s.Grow(1), s.MinWidth(0))
-							components.SecondaryButton(pal, a.t("settings.general.mobileSyncNewCode"), icons.refresh).Key("set-mobile-start").OnClick(func() {
-								_ = a.SetMobileSyncEnabled(true)
-							})
-						})
-					})
-				}
-			})
-		}
+					}
+				})
+			}
 
-		if showTailscale || showCustom || showRelay {
-			components.GroupedSection(pal, "set-grp-remote-wan", a.t("settings.group.connectivity"), "", func() {
-				first := true
-				if showTailscale {
-					a.renderMobileSyncTailscaleRow(pal, !first)
-					first = false
-				}
-				if showCustom {
-					a.renderMobileSyncCustomRow(pal, !first)
-					first = false
-				}
-				if showRelay {
-					a.renderMobileSyncRelayRow(pal, !first)
-				}
-			})
+			if showTailscale || showCustom || showRelay {
+				components.GroupedSection(pal, "set-grp-remote-wan", a.t("settings.group.connectivity"), "", func() {
+					first := true
+					if showTailscale {
+						a.renderMobileSyncTailscaleRow(pal, !first)
+						first = false
+					}
+					if showCustom {
+						a.renderMobileSyncCustomRow(pal, !first)
+						first = false
+					}
+					if showRelay {
+						a.renderMobileSyncRelayRow(pal, !first)
+					}
+				})
+			}
 		}
 
 		if showSSH {
