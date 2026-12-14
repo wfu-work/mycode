@@ -52,12 +52,12 @@ jobs:
           MYCODE_PLUGIN_SIGNING_KEY_HEX: ${{ secrets.MYCODE_PLUGIN_SIGNING_KEY_HEX }}
         run: |
           mkdir -p dist/release
-          ./scripts/package-plugins.sh --out dist/release --goos darwin  --goarch arm64 --base-url "${{ steps.meta.outputs.base_url }}"
-          ./scripts/package-plugins.sh --out dist/release --goos darwin  --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --only agent-zcode,agent-pi,quota-monitor,notify-bots,linear-tracker,mcp-hub,prompt-library,workspace-insights
-          ./scripts/package-plugins.sh --out dist/release --goos linux   --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --only agent-zcode,agent-pi,quota-monitor,notify-bots,linear-tracker,mcp-hub,prompt-library,workspace-insights
-          ./scripts/package-plugins.sh --out dist/release --goos linux   --goarch arm64 --base-url "${{ steps.meta.outputs.base_url }}" --only agent-zcode,agent-pi,quota-monitor,notify-bots,linear-tracker,mcp-hub,prompt-library,workspace-insights
-          ./scripts/package-plugins.sh --out dist/release --goos windows --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --only agent-zcode,agent-pi,quota-monitor,notify-bots,linear-tracker,mcp-hub,prompt-library,workspace-insights
-          (cd dist/release && sha256sum *.mcpkg | sort -k2 > SHA256SUMS.txt)
+          ./scripts/package-plugins.sh --out dist/release --goos darwin  --goarch arm64 --base-url "${{ steps.meta.outputs.base_url }}" --prune
+          ./scripts/package-plugins.sh --out dist/release --goos darwin  --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --runtime sidecar --merge-catalog
+          ./scripts/package-plugins.sh --out dist/release --goos linux   --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --runtime sidecar --merge-catalog
+          ./scripts/package-plugins.sh --out dist/release --goos linux   --goarch arm64 --base-url "${{ steps.meta.outputs.base_url }}" --runtime sidecar --merge-catalog
+          ./scripts/package-plugins.sh --out dist/release --goos windows --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --runtime sidecar --merge-catalog
+          (cd dist/release && sha256sum -c SHA256SUMS.txt)
 
       - name: Publish GitHub Release (never hijacks desktop /releases/latest)
         uses: softprops/action-gh-release@v2

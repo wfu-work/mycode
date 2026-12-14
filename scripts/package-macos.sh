@@ -24,8 +24,8 @@ RAW_ARCH="${2:-$(uname -m)}"
 OUT_DIR="${3:-${ROOT_DIR}/dist}"
 
 case "${RAW_ARCH}" in
-  arm64|aarch64) ARCH="arm64" ;;
-  amd64|x86_64)  ARCH="amd64" ;;
+  arm64|aarch64) ARCH="arm64"; SWIFT_TARGET="arm64-apple-macos13.0" ;;
+  amd64|x86_64)  ARCH="amd64"; SWIFT_TARGET="x86_64-apple-macos13.0" ;;
   *)
     echo "Unsupported macOS arch: ${RAW_ARCH}" >&2
     exit 1
@@ -49,6 +49,7 @@ APP_NAME="MyCode"
 APP_DIR="${WORK_DIR}/${APP_NAME}.app"
 RESOURCES_DIR="${APP_DIR}/Contents/Resources"
 TERMINAL_DYLIB="${RESOURCES_DIR}/libghostty-vt.dylib"
+SPEECH_HELPER="${APP_DIR}/Contents/MacOS/mycode-speech-helper"
 ENTITLEMENTS="${ROOT_DIR}/scripts/entitlements.plist"
 mkdir -p "${APP_DIR}/Contents/MacOS" "${RESOURCES_DIR}" "${OUT_DIR}"
 cp "${ROOT_DIR}/LICENSE" "${RESOURCES_DIR}/LICENSE"
@@ -101,6 +102,18 @@ echo "==> Building ${APP_NAME} ${VERSION} (darwin/${ARCH})"
 )
 chmod +x "${APP_DIR}/Contents/MacOS/${APP_NAME}"
 
+if [[ -f "${ROOT_DIR}/tools/speech-helper/main.swift" ]]; then
+  if ! command -v swiftc >/dev/null 2>&1; then
+    echo "swiftc is required to build mycode-speech-helper" >&2
+    exit 1
+  fi
+  echo "==> Building mycode-speech-helper (darwin/${ARCH}, target=${SWIFT_TARGET})"
+  swiftc -O -target "${SWIFT_TARGET}" -framework AVFoundation -framework Speech \
+    "${ROOT_DIR}/tools/speech-helper/main.swift" \
+    -o "${SPEECH_HELPER}"
+  chmod +x "${SPEECH_HELPER}"
+fi
+
 # Generate AppIcon.icns from assets/icon.png when present.
 ICON_SRC="${ROOT_DIR}/assets/icon.png"
 if [[ -f "${ICON_SRC}" ]]; then
@@ -147,6 +160,10 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>MyCode uses the microphone for real-time voice input in the chat composer.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>MyCode uses Apple Speech Recognition to transcribe your voice into prompt text.</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key>
   <true/>
 </dict>
@@ -189,6 +206,12 @@ if [[ "${IS_DEVELOPER_ID}" == "true" ]]; then
   echo "==> Signing ${APP_NAME}.app with Developer ID (Hardened Runtime)"
   # codesign --deep leaves code under Resources unsigned.
   codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${TERMINAL_DYLIB}"
+  if [[ -f "${SPEECH_HELPER}" ]]; then
+    codesign --force --options runtime --timestamp \
+      --entitlements "${ENTITLEMENTS}" \
+      --sign "${SIGN_IDENTITY}" \
+      "${SPEECH_HELPER}"
+  fi
   codesign --force --deep --options runtime --timestamp \
     --entitlements "${ENTITLEMENTS}" \
     --sign "${SIGN_IDENTITY}" \
@@ -196,9 +219,15 @@ if [[ "${IS_DEVELOPER_ID}" == "true" ]]; then
 else
   echo "==> Ad-hoc signing ${APP_NAME}.app (no APPLE_SIGNING_IDENTITY configured)"
   codesign --force --sign - "${TERMINAL_DYLIB}"
+  if [[ -f "${SPEECH_HELPER}" ]]; then
+    codesign --force --sign - "${SPEECH_HELPER}"
+  fi
   codesign --force --deep --sign - "${APP_DIR}"
 fi
 codesign --verify --strict "${TERMINAL_DYLIB}"
+if [[ -f "${SPEECH_HELPER}" ]]; then
+  codesign --verify --strict "${SPEECH_HELPER}"
+fi
 codesign --verify --deep --strict "${APP_DIR}"
 
 ZIP_PATH="${OUT_DIR}/${APP_NAME}-${VERSION}-macos-${ARCH}.zip"

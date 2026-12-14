@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,6 +12,17 @@ import (
 	"mycode/internal/pluginhost/sidecar"
 	"mycode/internal/pluginhost/wasm"
 )
+
+const (
+	hostDynamicPatchesCollection = hostReservedCollectionPrefix + "ui_patches"
+	hostDynamicPatchesKey        = "dynamic"
+)
+
+type cachedDynamicPatches struct {
+	Version       string         `json:"version,omitempty"`
+	ArchiveDigest string         `json:"archive_digest,omitempty"`
+	Patches       []sdui.UIPatch `json:"patches"`
+}
 
 // BuildUIManifest aggregates pages, right-hand inspector panels, settings tabs,
 // rendered slots, validated UI patches, and merged theme overrides across all
@@ -315,10 +327,15 @@ func (m *Manager) DispatchUIEvent(ctx context.Context, ev sdui.UIEvent) (*sdui.U
 	if err := validateUIResponse(resp); err != nil {
 		return nil, err
 	}
+	if pl.Manifest.Runtime == plugin.RuntimeSidecar && (hasPermission(pl, plugin.PermUIPatch) || hasPermission(pl, plugin.PermUITheme)) {
+		// Refresh persisted dynamic patches while the sidecar is already awake so
+		// future cold starts can apply them without eagerly waking the sidecar.
+		_, _ = m.fetchDynamicPatches(ctx, pl)
+	}
 	if resp != nil {
 		for _, target := range resp.RefreshHost {
 			switch target {
-			case "ui_manifest", "manifest", "plugins", "all", "*":
+			case "patches", "theme", "ui_manifest", "manifest", "plugins", "all", "*":
 				m.bumpUIRevision()
 				return resp, nil
 			}
@@ -434,14 +451,78 @@ func (m *Manager) fetchDynamicPatches(ctx context.Context, pl *plugin.InstalledP
 		if !ok {
 			return nil, nil
 		}
-		// Never eagerly wake a sleeping sidecar solely to poll dynamic patches.
+		// Never eagerly wake a sleeping sidecar solely to poll dynamic patches;
+		// serve the persisted patch snapshot captured during its last active run.
 		if proc.State() == plugin.StateSleeping {
-			return nil, nil
+			return m.loadCachedDynamicPatches(ctx, pl), nil
 		}
-		return proc.GetPatches(ctx)
+		patches, err := proc.GetPatches(ctx)
+		if err != nil {
+			return nil, err
+		}
+		m.saveCachedDynamicPatches(ctx, pl, patches)
+		return patches, nil
 	default:
 		return nil, nil
 	}
+}
+
+func (m *Manager) saveCachedDynamicPatches(ctx context.Context, pl *plugin.InstalledPlugin, patches []sdui.UIPatch) {
+	if m == nil || m.store == nil || pl == nil || strings.TrimSpace(pl.ID) == "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(patches) == 0 {
+		m.clearCachedDynamicPatches(ctx, pl.ID)
+		return
+	}
+	raw, err := json.Marshal(cachedDynamicPatches{
+		Version:       pl.CurrentVersion,
+		ArchiveDigest: pl.ArchiveDigest,
+		Patches:       patches,
+	})
+	if err != nil {
+		return
+	}
+	_, _ = m.store.KVPut(ctx, &plugin.KVRecord{
+		PluginID:   pl.ID,
+		Collection: hostDynamicPatchesCollection,
+		Key:        hostDynamicPatchesKey,
+		ValueJSON:  raw,
+	}, nil)
+}
+
+func (m *Manager) loadCachedDynamicPatches(ctx context.Context, pl *plugin.InstalledPlugin) []sdui.UIPatch {
+	if m == nil || m.store == nil || pl == nil || strings.TrimSpace(pl.ID) == "" {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rec, err := m.store.KVGet(ctx, pl.ID, hostDynamicPatchesCollection, hostDynamicPatchesKey)
+	if err != nil || rec == nil || len(rec.ValueJSON) == 0 {
+		return nil
+	}
+	var cached cachedDynamicPatches
+	if err := json.Unmarshal(rec.ValueJSON, &cached); err != nil {
+		return nil
+	}
+	if cached.Version != pl.CurrentVersion || cached.ArchiveDigest != pl.ArchiveDigest {
+		return nil
+	}
+	return cached.Patches
+}
+
+func (m *Manager) clearCachedDynamicPatches(ctx context.Context, pluginID string) {
+	if m == nil || m.store == nil || strings.TrimSpace(pluginID) == "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_ = m.store.KVDelete(ctx, pluginID, hostDynamicPatchesCollection, hostDynamicPatchesKey)
 }
 
 func validateUIResponse(resp *sdui.UIResponse) error {

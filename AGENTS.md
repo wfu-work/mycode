@@ -108,10 +108,10 @@ MyCode uses **Semantic Versioning 2.0.0** (`vMAJOR.MINOR.PATCH`) with Git tags a
   - macOS: `MyCode-<tag>-macos-<arm64|amd64>.zip` (in-app updater target, stapled when notarized) and `MyCode-<tag>-macos-<arm64|amd64>.dmg` (manual installer)
   - Linux: `MyCode-<tag>-linux-<amd64|arm64>.tar.gz`
   - Windows: `MyCode-<tag>-windows-amd64.zip` (portable archive & in-app updater target), `MyCode-<tag>-windows-amd64-setup.exe` (Inno Setup installer), and `MyCode-<tag>-windows-amd64.msi` (WiX v5 MSI installer)
-  - Headless daemon (`cmd/mycode-serve`, zero GUI dependencies): `mycode-serve-<tag>-<linux|macos>-<amd64|arm64>.tar.gz` and `mycode-serve-<tag>-windows-<amd64|arm64>.zip` (preferred by `scripts/install-serve.sh` and `scripts/install-serve.ps1`, with automatic fallback to desktop archives on older releases)
+  - Headless daemon (`cmd/mycode-serve`, zero GUI dependencies): `mycode-serve-<tag>-<linux|darwin>-<amd64|arm64>.tar.gz` and `mycode-serve-<tag>-windows-amd64.zip`
   - Android: `MyCode-<tag>-android.apk` (built in `mycode-app/scripts/package-android.sh`, scanned by Android's in-app `MyCodeAppUpdater`)
   - iOS: `MyCode-<tag>-ios.ipa` / `MyCode-<tag>-ios-unsigned.ipa` (built in `mycode-app/scripts/package-ios.sh`)
-  - Mobile-only releases: `.github/workflows/release-mobile.yml` (`ios-v*.*.*`, `android-v*.*.*`, `mobile-v*.*.*`, or manual dispatch) publishes with `make_latest: false` so desktop `/releases/latest` is never hijacked; desktop `v*.*.*` releases in `.github/workflows/release.yml` build desktop targets only.
+  - Desktop `v*.*.*` releases in `.github/workflows/release.yml` build desktop and `mycode-serve` targets only (mobile releases live in the standalone `mycode-app` repository).
   - Checksums: `SHA256SUMS.txt` (required; desktop and Android in-app updaters verify SHA-256 before staging)
 
 ### Cutting a Release
@@ -120,33 +120,20 @@ Before every release, compare the candidate with the previous published version 
 
 If a regression is found, pause the release immediately and try to fix it in a new pull request. Resume the release only after the fix is merged and the regression checks pass on the updated candidate.
 
-Every release across all tracks (`v*.*.*`, `ios-v*.*.*`, `android-v*.*.*`, and `mobile-v*.*.*`) **must** have its own dedicated release commit (`chore(release): <tag>`) that prepends the release notes to `CHANGELOG.md` before tagging. Never attach a release tag directly to a feature, fix, or docs commit.
-
-Use `./scripts/release.sh <tag>` to run verification checks (`gofmt`, `go vet`, `go test`), prepend the release section to `CHANGELOG.md`, create the `chore(release): <tag>` commit, and create the annotated release tag:
+Run the full verification gate (`make gate`) before tagging, then create and push an annotated release tag matching the desired release workflow:
 
 ```sh
-# Preview the CHANGELOG.md entry and release plan without modifying files or git state
-./scripts/release.sh --dry-run v0.25.0
+# 1. Verify archcheck, go vet, unit/UI tests, and all official plugins
+make gate
 
-# 1. Desktop release (.github/workflows/release.yml)
-./scripts/release.sh v0.25.0
+# 2. Desktop & mycode-serve release (.github/workflows/release.yml)
+git tag -a v0.25.0 -m "Release v0.25.0"
 git push origin HEAD v0.25.0
 
-# 2. iOS TestFlight beta or App Store release (.github/workflows/release-mobile.yml)
-#    Multiple -beta.N tags share one marketing version with auto-incremented ASC build numbers.
-./scripts/release.sh ios-v0.6.0-beta.1
-git push origin HEAD ios-v0.6.0-beta.1
-
-# 3. Android APK release (.github/workflows/release-mobile.yml)
-./scripts/release.sh android-v0.6.0
-git push origin HEAD android-v0.6.0
-
-# 4. Combined mobile release (.github/workflows/release-mobile.yml)
-./scripts/release.sh mobile-v0.6.0
-git push origin HEAD mobile-v0.6.0
+# 3. Official plugins catalog release (.github/workflows/release-plugins.yml)
+git tag -a plugins-v1.0.0 -m "Release official plugins plugins-v1.0.0"
+git push origin HEAD plugins-v1.0.0
 ```
-
-When `main` requires pull requests, run `./scripts/release.sh --no-tag <tag>` on a release branch, merge the `chore(release): <tag>` PR into `main`, and then create and push the annotated tag on the merged release commit.
 
 ## Workspace Shortcuts
 

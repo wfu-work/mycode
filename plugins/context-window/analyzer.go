@@ -82,22 +82,7 @@ type AgentContextReport struct {
 }
 
 // StepRecord is one row in the per-step token & latency table ("调用明细").
-type StepRecord struct {
-	StepNumber     int     `json:"step_number"`
-	Model          string  `json:"model"`
-	ShortModel     string  `json:"short_model"`
-	TokensPerSec   float64 `json:"tokens_per_sec"`
-	TTFTMs         int64   `json:"ttft_ms"`
-	DurationMs     int64   `json:"duration_ms"`
-	ContextUsed    int     `json:"context_used"`
-	InputTokens    int     `json:"input_tokens"`
-	CachedTokens   int     `json:"cached_tokens"`
-	ThinkingTokens int     `json:"thinking_tokens"`
-	OutputTokens   int     `json:"output_tokens"`
-	CachePct       float64 `json:"cache_pct"`
-	CostUSD        float64 `json:"cost_usd"`
-	IsCompact      bool    `json:"is_compact,omitempty"`
-}
+type StepRecord = sessionlog.StepRecord
 
 // SessionSummary aggregates totals across all recorded steps in the active thread.
 type SessionSummary struct {

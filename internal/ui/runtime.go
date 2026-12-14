@@ -25,17 +25,19 @@ func (a *App) EnableLiveRuntime() {
 	a.clearDemoData()
 	eng := a.ensureEngine()
 	eng.WatchRegistry()
-	if a.Runner == nil {
-		a.Runner = agent.NewExecRunnerWithRegistry(a.providerRegistry())
+	a.StartEngineBusSync()
+	if a.runner() == nil {
+		a.SetRunner(agent.NewExecRunnerWithRegistry(a.providerRegistry()))
+	} else if eng.Runner() == nil && a.Runner != nil {
+		a.SetRunner(a.Runner)
 	}
-	eng.SetRunner(a.Runner)
 	a.RefreshCLIStatus()
 	if a.tailscaleDetect == nil {
 		a.tailscaleDetect = remote.DetectTailscaleSystem
 	}
-	if a.HookServer == nil {
+	if a.hookServer() == nil {
 		if hs, err := eng.StartHookServer(a.HookPort, a.handleHookEvent); err == nil {
-			a.HookServer = hs
+			a.setHookServer(hs)
 		}
 	}
 	for _, r := range a.Repos {
@@ -120,6 +122,14 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 						a.Repos[i].SubRepos = subRels
 						a.Repos[i].RemoteHost = info.RemoteHost
 						a.Repos[i].RemoteSlug = info.RemoteSlug
+						if !a.Repos[i].IsDemo {
+							upsertInfo := info
+							upsertInfo.Name = a.Repos[i].Name
+							if strings.TrimSpace(upsertInfo.Root) == "" {
+								upsertInfo.Root = a.Repos[i].Path
+							}
+							a.ensureEngine().UpsertRepo(upsertInfo, a.Repos[i].ID)
+						}
 						break
 					}
 				}
@@ -135,7 +145,6 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 				}
 			}
 			if metaChanged {
-				a.syncEngineRepos()
 				a.markChat()
 				a.markSidebar()
 				a.savePreferences()
@@ -329,10 +338,11 @@ func (a *App) applyCLIStatus(status map[agent.Provider]agent.CLIStatus) {
 }
 
 func (a *App) hookPortLabel() string {
-	if a.HookServer == nil {
+	hs := a.hookServer()
+	if hs == nil {
 		return ""
 	}
-	raw := strings.TrimPrefix(a.HookServer.BaseURL(), "http://")
+	raw := strings.TrimPrefix(hs.BaseURL(), "http://")
 	if _, port, err := net.SplitHostPort(raw); err == nil {
 		return port
 	}
@@ -652,8 +662,8 @@ func (a *App) confirmEditProject() {
 			}
 		}
 		repo.Name = trimmedName
-		a.syncEngineRepos()
 		if !repo.IsDemo {
+			a.ensureEngine().UpsertRepo(repoToGitInfo(*repo), repo.ID)
 			a.savePreferences()
 		}
 		a.closeCreateProjectModal()
@@ -696,7 +706,11 @@ func (a *App) confirmEditProject() {
 	repo.RemoteHost = info.RemoteHost
 	repo.RemoteSlug = info.RemoteSlug
 	repo.IsDemo = false
-	a.syncEngineRepos()
+	eng := a.ensureEngine()
+	eng.RemoveRepo(repo.ID)
+	upsertInfo := info
+	upsertInfo.Name = repo.Name
+	eng.UpsertRepo(upsertInfo, repo.ID)
 	a.savePreferences()
 	updated := *repo
 	a.closeCreateProjectModal()
@@ -951,36 +965,30 @@ func (a *App) registerRealRepo(info git.RepoInfo) Repo {
 		a.ActiveThreadID = ""
 	}
 
-	subRels := repoSubRepoRels(info)
+	cleanRoot := filepath.Clean(info.Root)
+	existingIdx := -1
+	idHint := ""
 	for i, existing := range a.Repos {
-		if existing.Path == info.Root {
-			a.Repos[i].Name = info.Name
-			a.Repos[i].BaseBranch = info.BaseBranch
-			a.Repos[i].Branches = info.Branches
-			a.Repos[i].NonGit = !info.IsGit
-			a.Repos[i].SubRepos = subRels
-			a.Repos[i].RemoteHost = info.RemoteHost
-			a.Repos[i].RemoteSlug = info.RemoteSlug
-			a.Repos[i].IsDemo = false
-			a.syncEngineRepos()
-			return a.Repos[i]
+		if filepath.Clean(existing.Path) == cleanRoot {
+			existingIdx = i
+			idHint = existing.ID
+			break
 		}
 	}
-
-	repo := Repo{
-		ID:         a.nextID("repo"),
-		Name:       info.Name,
-		Path:       info.Root,
-		BaseBranch: info.BaseBranch,
-		Branches:   info.Branches,
-		NonGit:     !info.IsGit,
-		SubRepos:   subRels,
-		RemoteHost: info.RemoteHost,
-		RemoteSlug: info.RemoteSlug,
-		IsDemo:     false,
+	if idHint == "" {
+		idHint = a.nextID("repo")
 	}
+	coreRepo, _ := a.ensureEngine().UpsertRepo(info, idHint)
+	repo := fromCoreRepo(coreRepo)
+	if existingIdx >= 0 {
+		if repo.AvatarPath == "" {
+			repo.AvatarPath = a.Repos[existingIdx].AvatarPath
+		}
+		a.Repos[existingIdx] = repo
+		return a.Repos[existingIdx]
+	}
+
 	a.Repos = append([]Repo{repo}, a.Repos...)
-	a.syncEngineRepos()
 	if allDemo {
 		// Create replacement blank tabs after a.Repos is populated so newBlankTab
 		// picks the right default mode and branch for the newly registered project.

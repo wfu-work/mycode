@@ -2,10 +2,43 @@ package core
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"mycode/internal/git"
 )
+
+// BuildDiffFiles converts raw git.FileChange records into structured DiffFiles
+// with sequential IDs and aggregated added/deleted line counts.
+func BuildDiffFiles(idPrefix string, changes []git.FileChange) ([]DiffFile, int, int) {
+	if idPrefix == "" {
+		idPrefix = "df"
+	}
+	diffs := make([]DiffFile, 0, len(changes))
+	totalAdd, totalDel := 0, 0
+	for i, ch := range changes {
+		df := BuildDiffFile(fmt.Sprintf("%s-%d", idPrefix, i+1), ch)
+		totalAdd += df.Added
+		totalDel += df.Deleted
+		diffs = append(diffs, df)
+	}
+	return diffs, totalAdd, totalDel
+}
+
+// FindDiffFile normalizes relPath (rejecting path traversal) and returns the
+// matching DiffFile from diffs.
+func FindDiffFile(diffs []DiffFile, relPath string) (DiffFile, error) {
+	cleaned, err := NormalizeDiffRelPath(relPath)
+	if err != nil {
+		return DiffFile{}, err
+	}
+	for _, d := range diffs {
+		if filepath.ToSlash(filepath.Clean(d.Path)) == cleaned {
+			return d, nil
+		}
+	}
+	return DiffFile{}, fmt.Errorf("file %q not found in thread diffs", cleaned)
+}
 
 // BuildDiffFile converts raw old/new file contents from internal/git into a
 // structured single-column Unified Diff suitable for mobile review.

@@ -102,6 +102,19 @@ func TestUsageScannerMultiAgentIncrementalCacheAndPricing(t *testing.T) {
 		t.Fatalf("unexpected usage.summary payload: %s (%v)", string(rawSnap), err)
 	}
 
+	var scanResp struct {
+		FilesParsed int          `json:"files_parsed"`
+		CacheHits   int          `json:"cache_hits"`
+		TotalFiles  int          `json:"total_files"`
+		Events      []usageEvent `json:"events"`
+	}
+	if err := h.Call("usage.scan", map[string]any{"force": false}, &scanResp); err != nil {
+		t.Fatalf("usage.scan: %v", err)
+	}
+	if scanResp.TotalFiles != 3 || len(scanResp.Events) != 4 {
+		t.Fatalf("unexpected usage.scan payload: total=%d events=%d", scanResp.TotalFiles, len(scanResp.Events))
+	}
+
 	// Verify BuildWindowReport continuous calendar chart buckets, provider filtering, and cache savings.
 	rep7d := snap3.BuildWindowReport("7d", "")
 	if len(rep7d.ChartDays) != 7 || rep7d.ActiveDays != 2 || rep7d.CacheSavingsUSD <= 0 || rep7d.CacheHitPct <= 0 {

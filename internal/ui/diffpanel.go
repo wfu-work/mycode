@@ -133,9 +133,7 @@ func (a *App) renderDiffPanelBody(pal components.Palette) {
 
 					// Changed Files List (shown whenever the working tree has live diffs).
 					if len(t.Files) > 0 {
-						if t.diffScroll == nil {
-							t.diffScroll = ui.NewScrollState()
-						}
+						diffScroll := a.threadDiffScroll(t)
 						list := ui.List(t.Files, diffPath, func(file *DiffFile, r ui.ListRow) {
 							idx := ui.Untrack(r.Index)
 							active := preview == nil && idx == a.ActiveFileIdx
@@ -186,7 +184,7 @@ func (a *App) renderDiffPanelBody(pal components.Palette) {
 								})
 							})
 						}).EstimatedRowHeight(16 + 2*rowPadV)
-						list.Key("diff-files-"+t.ID).TrackScroll(t.diffScroll).Style(
+						list.Key("diff-files-"+t.ID).TrackScroll(diffScroll).Style(
 							s.MaxHeight(136), s.Width(s.Fill), s.Gap(3), s.Padding(8, 10),
 							s.Background(pal.Stage), s.BorderWidth(0, 0, 1, 0),
 							s.BorderColor(pal.BorderSubtle), s.NoShrink(true),

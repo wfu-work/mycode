@@ -3,27 +3,17 @@ package mycodeui
 import (
 	"context"
 	"maps"
-	"net/http"
-	"os"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/contract/sdui"
-	"mycode/internal/core"
-	"mycode/internal/git"
 	"mycode/internal/pluginhost"
-	"mycode/internal/process"
 	"mycode/internal/remote"
-	"mycode/internal/updater"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 const (
@@ -48,20 +38,20 @@ func clampSidebarWidth(w float32) float32 {
 }
 
 // App holds the full UI state of MyCode's pure-Go native workspace.
+// All state is decomposed into cohesive embedded domain sub-structs (see app_state.go)
+// so promoted field access stays flat while ownership boundaries stay explicit.
 type App struct {
-	Win          *mygo.Window
-	windowActive ui.Reader[bool]
+	AppFrameState
+	AppLayoutState
+	AppStoreState
+	AppAgentRuntimeState
+	AppDiffReviewState
+	AppRenderCacheState
+	AppPluginState
+	AppSettingsUIState
+	AppAppearanceState
+	AppUpdaterState
 
-	Repos   []Repo
-	Threads []*Thread
-
-	// Panes is the visual order of the leaves in chatLayout.
-	Panes       []*ChatPane
-	FocusedPane int
-	chatLayout  *paneLayout
-
-	// Floating context menus, pickers, modals, preferences, and host seams are
-	// grouped into cohesive embedded domain sub-structs (see app_state.go).
 	AppModalState
 	AppGeneralPrefs
 	AppNotificationState
@@ -69,171 +59,6 @@ type App struct {
 	AppRemoteSyncState
 	AppSidebarState
 	AppHostHooks
-
-	// Online software updater state and version metadata.
-	AppVersion        string
-	Updater           *updater.Client
-	Update            UpdateState
-	DisableAutoUpdate bool
-	SkippedVersion    string
-	attachmentDir     string
-
-	// OnLocaleChanged notifies the desktop host (e.g. main.go menu bar) when
-	// the active UI locale changes from anywhere in the UI.
-	OnLocaleChanged       func(locale string)
-	OnKeepInMenuBarChange func(bool)
-
-	// Per-provider selectable models (populated with defaults + live `agy models`)
-	// and user's last-picked provider, model, thinking effort, permission mode, and per-repo base branch.
-	ProviderModels   map[Provider][]agent.ModelChoice
-	modelCatalogs    map[modelCatalogKey]*modelCatalog
-	LastProvider     Provider
-	DefaultModels    map[Provider]string
-	DefaultEfforts   map[Provider]string
-	DefaultModes     map[Provider]agent.PermissionMode
-	LastBaseBranches map[string]string
-
-	// ActiveThreadID tracks the thread reflected in the right Diff panel and
-	// highlighted in the sidebar.
-	ActiveThreadID    string
-	NavHistory        []string
-	NavIdx            int
-	navigatingHistory bool
-
-	// Layout state for nested ui.Split dividers.
-	SidebarWidth   float32
-	SidebarHidden  bool
-	DiffWidth      float32
-	RightPanel     RightPanelState
-	BottomTerminal BottomTerminalState
-	TaskOverview   taskOverviewState
-	voice          voiceInputState
-	prs            prState
-	overlaps       overlapState
-	ShowDiff       bool
-	DiffLayout     int // 0 Unified, 1 Split
-
-	// Theme override: 0 follow system, 1 light, 2 dark.
-	ThemeMode int
-
-	// Typography preferences: base body size (11..18, default 13) and optional
-	// custom primary UI / monospace font families ("" = MyCode defaults).
-	FontSize                int
-	UIFont                  string
-	MonoFont                string
-	fontFamiliesMu          sync.Mutex
-	fontFamilies            []ui.FontFamily
-	fontFamiliesLoaded      bool
-	fontFamiliesLoading     bool
-	installedEditorsMu      sync.Mutex
-	installedEditors        []git.InstalledEditor
-	installedEditorsLoaded  bool
-	installedEditorsLoading bool
-	selectedEditorID        string
-	editorIconsMu           sync.Mutex
-	editorIcons             map[string]ui.ImageSource
-
-	// LocaleOverride selects a supported BCP 47 language (see i18n.Supported),
-	// or "" to follow the system/window locale reported by MyGo.
-	LocaleOverride string
-
-	// First-launch onboarding wizard state and enabled local CLI agents.
-	ShowOnboarding bool
-	OnboardingStep int // 0 language, 1 agents
-	EnabledAgents  map[Provider]bool
-	PrefsPath      string
-
-	// Settings & Plugin Center navigation and runtime helper state.
-	ShowSettings              bool
-	ShowPluginCenter          bool
-	SettingsSection           int
-	SettingsSearch            string
-	nextTurnAutoResumeCount   int
-	closing                   atomic.Bool
-	sleepInhibitor            *process.SleepInhibitor
-	cacheSizeBytes            int64
-	cacheSizeLoaded           bool
-	cliStatus                 process.CLIInstallStatus
-	cliStatusLoaded           bool
-	PluginMigrationDismissed  bool
-	legacyMigrationCandidates []LegacyAgentCandidate
-
-	// Third-Party Licenses settings page interactive state (retained signals).
-	licFilterSig   *ui.Signal[int]
-	licSearchSig   *ui.Signal[string]
-	licExpandedSig *ui.Signal[string]
-
-	// Diff panel selection, file previews kept separate from changed files,
-	// image lightbox/cache, and Markdown options.
-	ActiveFileIdx         int
-	PreviewFile           *DiffFile
-	PreviewThreadID       string
-	previewRev            uint64
-	previewRequestSeq     uint64
-	cancelTurnPreview     context.CancelFunc
-	mdPreviewOverride     map[string]bool
-	review                reviewPanelState
-	handoff               *handoffForm
-	handoffOpen           *ui.Signal[bool]
-	LightboxImagePath     string
-	LightboxImages        []string
-	LightboxIndex         int
-	LightboxZoom          float32 // 0 = fit to viewport; >0 = explicit scale factor (0.25..4.0)
-	imageCache            imageCache
-	remoteImageCache      imageCache
-	repoLogoCache         map[string]*repoLogoCacheEntry
-	lightboxImage         *cachedImage
-	remoteImageClient     *http.Client
-	renderingPane         *ChatPane
-	renderingThread       *Thread
-	renderingWorktreePath string
-	renderingMDOpts       *markdown.Options
-	MarkdownOpts          markdown.Options
-	ReasoningMDOpts       markdown.Options
-	UserMDOpts            markdown.Options
-	diagramCache          diagramCacheStore
-
-	// Embedded UI-agnostic domain engine converging desktop & headless runtime
-	// infrastructure (EventBus, ProviderRegistry, PluginHost, HookServer, Git ops).
-	Engine   *core.Engine
-	engineMu sync.Mutex
-
-	// Live local agent runtime & plugin host (nil in deterministic UI-only tests).
-	Runner             agent.Runner
-	Registry           *agent.ProviderRegistry
-	Plugins            *pluginhost.Manager
-	pluginUI           pluginUIState
-	unsubRegistry      func()
-	background         backgroundRuntime
-	HookServer         *agent.HookServer
-	CLIStatus          map[agent.Provider]agent.CLIStatus
-	CLIAuth            map[agent.Provider]agent.AuthStatus
-	AgentUpdater       *agent.CLIUpdater
-	remote             remoteSyncState
-	AgentUpdates       map[Provider]*AgentUpdateEntry
-	agentUpdateChecked bool
-	quota              quotaState
-
-	// ID generator counter (starts above seeded fixture IDs).
-	seq int
-
-	// pendingToast delivers background goroutine feedback on the next frame.
-	pendingToast    string
-	lastLocale      string
-	pendingTabDrop  *tabDropAction
-	chatAreaBounds  ui.Rect
-	rootEl          ui.Element
-	chatWrapEl      ui.Element
-	copiedUntil     map[string]time.Time // Key -> expiry for Arc UI inline Copy -> ✓ Copied morph
-	confirmUntil    map[string]time.Time // Key -> expiry for Arc UI 2-step Confirm morph
-	uiCtx           *ui.Context
-	sig             appSignals
-	testMu          sync.Mutex
-	deferSignalSync atomic.Bool
-	persistMu       sync.Mutex
-	persistWG       sync.WaitGroup
-	diffRefreshWG   sync.WaitGroup
-	persistJobs     []func()
 }
 
 // NewApp initializes MyCode with Arc UI Pro sample worktree data and two open
@@ -241,43 +66,53 @@ type App struct {
 func NewApp() *App {
 	repos, threads := seedData()
 	a := &App{
-		Repos:          repos,
-		Threads:        threads,
-		ActiveThreadID: threads[0].ID,
-		NavHistory:     []string{threads[0].ID},
-		NavIdx:         0,
-		Panes: []*ChatPane{
-			{
-				ID: "pane-1",
-				Tabs: []*ChatTab{
-					{ID: "tab-1", ThreadID: threads[0].ID},
-					{ID: "tab-2", ThreadID: threads[1].ID},
+		AppStoreState: AppStoreState{
+			Repos:   repos,
+			Threads: threads,
+			// Start generated IDs above seeded fixture IDs to avoid key collisions in ui.Context.Key.
+			seq: 100,
+		},
+		AppLayoutState: AppLayoutState{
+			ActiveThreadID: threads[0].ID,
+			NavHistory:     []string{threads[0].ID},
+			NavIdx:         0,
+			Panes: []*ChatPane{
+				{
+					ID: "pane-1",
+					Tabs: []*ChatTab{
+						{ID: "tab-1", ThreadID: threads[0].ID},
+						{ID: "tab-2", ThreadID: threads[1].ID},
+					},
+					ActiveTab: 0,
 				},
-				ActiveTab: 0,
 			},
+			FocusedPane:  0,
+			SidebarWidth: defaultSidebarWidth,
+			DiffWidth:    410,
 		},
-		FocusedPane:  0,
-		SidebarWidth: defaultSidebarWidth,
-		DiffWidth:    410,
-		ShowDiff:     false,
-		// Start generated IDs above seeded fixture IDs to avoid key collisions in ui.Context.Key.
-		seq: 100,
-		EnabledAgents: map[Provider]bool{
-			ProviderClaude:      true,
-			ProviderCodex:       true,
-			ProviderAntigravity: true,
+		AppDiffReviewState: AppDiffReviewState{
+			ShowDiff: false,
 		},
-		ProviderModels: map[Provider][]agent.ModelChoice{
-			ProviderClaude:      agent.DefaultModels(agent.ProviderClaude),
-			ProviderCodex:       agent.DefaultModels(agent.ProviderCodex),
-			ProviderAntigravity: agent.DefaultModels(agent.ProviderAntigravity),
+		AppAgentRuntimeState: AppAgentRuntimeState{
+			EnabledAgents: map[Provider]bool{
+				ProviderClaude:      true,
+				ProviderCodex:       true,
+				ProviderAntigravity: true,
+			},
+			ProviderModels: map[Provider][]agent.ModelChoice{
+				ProviderClaude:      agent.DefaultModels(agent.ProviderClaude),
+				ProviderCodex:       agent.DefaultModels(agent.ProviderCodex),
+				ProviderAntigravity: agent.DefaultModels(agent.ProviderAntigravity),
+			},
+			DefaultModels:    map[Provider]string{},
+			DefaultEfforts:   map[Provider]string{},
+			DefaultModes:     map[Provider]agent.PermissionMode{},
+			LastBaseBranches: map[string]string{},
+			AgentUpdates:     map[Provider]*AgentUpdateEntry{},
 		},
-		DefaultModels:    map[Provider]string{},
-		DefaultEfforts:   map[Provider]string{},
-		DefaultModes:     map[Provider]agent.PermissionMode{},
-		LastBaseBranches: map[string]string{},
-		AgentUpdates:     map[Provider]*AgentUpdateEntry{},
-		FontSize:         config.DefaultFontSize,
+		AppAppearanceState: AppAppearanceState{
+			FontSize: config.DefaultFontSize,
+		},
 		AppSidebarState: AppSidebarState{
 			WorktreeCardCollapsed: map[string]bool{},
 		},
@@ -351,6 +186,7 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.WorktreeRoot = p.WorktreeRoot
 	a.DefaultBaseBranch = p.BaseBranch
 	a.RunSetupScript = p.RunSetupScript
+	a.syncEngineWorktreeConfig()
 	a.TmuxPersist = p.TmuxPersist
 	a.NotifyApproval = p.NotifyApproval
 	a.NotifyComplete = p.NotifyComplete
@@ -400,7 +236,6 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.RelayEnabled = p.RelayEnabled
 	a.RelayURL = strings.TrimSpace(p.RelayURL)
 	a.RelayHostID = strings.TrimSpace(p.RelayHostID)
-	a.SSHServers = slices.Clone(p.SSHServers)
 	a.PluginMigrationDismissed = p.PluginMigrationDismissed
 	if secPath := a.relaySecretPath(); secPath != "" {
 		if sec, err := remote.LoadRelaySecret(secPath); err == nil {
@@ -471,257 +306,36 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 			}
 		}
 
-		a.Repos = make([]Repo, 0, len(p.Repos))
+		coreRepos, coreThreads := a.ensureEngine().HydrateFromPreferences(p)
+		a.Repos = make([]Repo, 0, len(coreRepos))
 		seenRepoIDs := map[string]bool{}
-		for _, sr := range p.Repos {
-			base := sr.BaseBranch
-			var branches []string
-			if !sr.NonGit {
-				if base == "" {
-					base = a.DefaultBaseBranch
+		for _, cr := range coreRepos {
+			r := fromCoreRepo(cr)
+			if !r.NonGit {
+				if r.BaseBranch == "" {
+					r.BaseBranch = a.DefaultBaseBranch
 				}
-				branches = []string{base}
+				r.Branches = []string{r.BaseBranch}
 			}
-			repoID := sr.ID
-			if repoID == "" || seenRepoIDs[repoID] {
-				repoID = a.nextID("repo")
+			if r.ID == "" || seenRepoIDs[r.ID] {
+				r.ID = a.nextID("repo")
 				repairedIDs = true
 			}
-			seenRepoIDs[repoID] = true
-			repoName := normalizeSavedRepoName(sr.Name, sr.Path, sr.RemoteSlug)
-			if repoName != sr.Name {
+			seenRepoIDs[r.ID] = true
+			repoName := normalizeSavedRepoName(r.Name, r.Path, r.RemoteSlug)
+			if repoName != r.Name {
+				r.Name = repoName
 				repairedIDs = true
 			}
-			a.Repos = append(a.Repos, Repo{
-				ID:         repoID,
-				Name:       repoName,
-				Path:       sr.Path,
-				BaseBranch: base,
-				Branches:   branches,
-				NonGit:     sr.NonGit,
-				SubRepos:   slices.Clone(sr.SubRepos),
-				RemoteHost: sr.RemoteHost,
-				RemoteSlug: sr.RemoteSlug,
-				AvatarPath: sr.AvatarPath,
-				IsDemo:     false,
-			})
+			a.Repos = append(a.Repos, r)
 		}
 		a.Threads = nil
+		a.resetViewStates()
 		seenThreadIDs := map[string]bool{}
-		for _, st := range p.Threads {
-			wsMode := WorkspaceMode(st.Workspace)
-			if wsMode == "" {
-				if st.RepoID == "" && strings.TrimSpace(st.WorktreePath) == "" {
-					wsMode = WorkspaceQuick
-				} else {
-					wsMode = WorkspaceWorktree
-				}
+		for i, ct := range coreThreads {
+			if th := a.hydrateUIThreadFromCore(ct, p.Threads[i], path, seenThreadIDs, &repairedIDs); th != nil {
+				a.Threads = append(a.Threads, th)
 			}
-			// Quick chats are not bound to a repository directory on disk; only
-			// verify directory existence for worktree and main-repo sessions.
-			if wsMode != WorkspaceQuick {
-				if fi, err := os.Stat(expandHome(st.WorktreePath)); err != nil || !fi.IsDir() {
-					continue
-				}
-			}
-			prov := Provider(st.Provider)
-			if prov == "" {
-				prov = ProviderClaude
-			}
-			lbl := st.ModelLabel
-			if lbl == "" {
-				lbl = a.modelLabelFor(prov)
-			}
-			var restoredMsgs []*Message
-			seenMsgIDs := map[string]bool{}
-			for _, sm := range st.Messages {
-				msgID := sm.ID
-				if msgID == "" || seenMsgIDs[msgID] {
-					msgID = a.nextID("msg")
-					repairedIDs = true
-				}
-				seenMsgIDs[msgID] = true
-				msg := &Message{
-					ID:               msgID,
-					HandoffFrom:      Provider(sm.HandoffFrom),
-					HandoffTo:        Provider(sm.HandoffTo),
-					autoHandoff:      sm.AutoHandoff,
-					outcome:          agent.TurnOutcome(sm.Outcome),
-					IsUser:           sm.IsUser,
-					Text:             sm.Text,
-					SentAt:           sm.SentAt,
-					finishedAt:       sm.FinishedAt,
-					WorkDuration:     sm.WorkDuration,
-					backgroundRun:    sm.BackgroundRun,
-					recovery:         cloneSavedTurnRecovery(sm.Recovery),
-					Usage:            (*MessageUsage)(sm.Usage),
-					CreatedPR:        (*PRBadge)(sm.CreatedPR),
-					CI:               slices.Clone(sm.CI),
-					timelineRecorded: sm.TimelineRecorded,
-				}
-				if len(sm.UsageSteps) > 0 {
-					msg.UsageSteps = make([]UsageStep, len(sm.UsageSteps))
-					for i, st := range sm.UsageSteps {
-						msg.UsageSteps[i] = UsageStep(st)
-					}
-				}
-				msg.restoreQuestions(sm.Questions)
-				if len(sm.ChangedFiles) > 0 {
-					paths := make([]string, 0, len(sm.ChangedFiles))
-					files := make([]*DiffFile, 0, len(sm.ChangedFiles))
-					for _, cf := range sm.ChangedFiles {
-						paths = append(paths, cf.Path)
-						files = append(files, &DiffFile{
-							Name:       cf.Name,
-							Path:       cf.Path,
-							ChangeKind: cf.ChangeKind,
-							Added:      cf.Added,
-							Deleted:    cf.Deleted,
-						})
-					}
-					msg.InlineDiff = &InlineDiffBlock{Paths: paths, Files: files}
-				}
-				for _, step := range sm.Plan {
-					msg.PlanSteps = append(msg.PlanSteps, PlanStep(step))
-				}
-				for _, saved := range sm.Approvals {
-					var state ApprovalState
-					switch saved.Decision {
-					case "approved":
-						state = ApprovalApproved
-					case "denied":
-						state = ApprovalDenied
-					case "cancelled":
-						state = ApprovalCancelled
-					default:
-						continue
-					}
-					msg.Approvals = append(msg.Approvals, &ApprovalCard{
-						ID: a.nextID("ap"), ToolID: saved.ToolID, Headline: saved.Headline, State: state,
-					})
-				}
-				if len(sm.ReasoningSteps) > 0 {
-					dur := sm.ReasoningDuration
-					if dur == "" {
-						dur = "1s"
-					}
-					msg.Reasoning = &ReasoningBlock{
-						ID:       a.nextID("rs"),
-						Duration: dur,
-						Steps:    append([]string(nil), sm.ReasoningSteps...),
-					}
-				}
-				if len(sm.Tools) > 0 {
-					items := make([]*ToolCallItem, 0, len(sm.Tools))
-					for _, ti := range sm.Tools {
-						tiID := ti.ID
-						if tiID == "" {
-							tiID = a.nextID("tc")
-							repairedIDs = true
-						}
-						items = append(items, &ToolCallItem{
-							ID:         tiID,
-							ParentID:   ti.ParentID,
-							Kind:       ti.Kind,
-							Action:     agent.ToolAction(ti.Action),
-							Target:     ti.Target,
-							Summary:    ti.Summary,
-							command:    ti.Command,
-							Failed:     ti.Failed,
-							Approval:   ti.Approval,
-							Label:      ti.Label,
-							HookName:   ti.HookName,
-							Meta:       ti.Meta,
-							Detail:     ti.Detail,
-							Images:     ti.Images,
-							ExitCode:   ti.ExitCode,
-							textOffset: ti.TextOffset,
-						})
-					}
-					tg := &ToolCallGroup{
-						ID:    a.nextID("tg"),
-						Open:  false,
-						Items: items,
-					}
-					updateToolGroupLabel(tg)
-					msg.Tools = tg
-				}
-				// Migrate persisted Codex messages that still contain raw ::browser-complete
-				// directives in their saved text into work-log status rows.
-				if !msg.IsUser && prov == ProviderCodex && strings.Contains(msg.Text, "::") {
-					if clean, dirs := agent.ExtractCodexDirectives(msg.Text); len(dirs) > 0 {
-						msg.Text = clean
-						for _, d := range dirs {
-							if d.Title == "" {
-								continue
-							}
-							if msg.Tools == nil {
-								msg.Tools = &ToolCallGroup{ID: a.nextID("tg"), Open: false}
-							}
-							msg.Tools.Items = append(msg.Tools.Items, &ToolCallItem{
-								ID:    a.nextID("st"),
-								Kind:  "status",
-								Label: d.Title,
-							})
-						}
-						updateToolGroupLabel(msg.Tools)
-					}
-				}
-				restoredMsgs = append(restoredMsgs, msg)
-			}
-			mode := agent.PermissionMode(st.ModeKey)
-			if mode == "" {
-				mode = agent.PermissionModeFromLegacyInt(agent.Provider(prov), st.Mode)
-			} else {
-				mode = reg.NormalizePermissionMode(agent.Provider(prov), mode)
-			}
-			thID := st.ID
-			if thID == "" || seenThreadIDs[thID] {
-				thID = a.nextID("th")
-				repairedIDs = true
-			}
-			seenThreadIDs[thID] = true
-			th := &Thread{
-				ID:           thID,
-				RepoID:       st.RepoID,
-				Title:        st.Title,
-				CustomTitle:  st.CustomTitle,
-				Branch:       st.Branch,
-				BaseBranch:   st.BaseBranch,
-				WorktreePath: st.WorktreePath,
-				Workspace:    wsMode,
-				Provider:     prov,
-				ModelID:      st.ModelID,
-				Effort:       st.Effort,
-				ServiceTier:  st.ServiceTier,
-				ModelLabel:   lbl,
-				SessionID:    st.SessionID,
-				goal:         (*agent.Goal)(st.Goal),
-				Unread:       st.Unread,
-				Mode:         mode,
-				Status:       StatusReady,
-				ReviewNotes:  st.ReviewNotes,
-				Pinned:       st.Pinned,
-				IsDemo:       false,
-				Messages:     restoredMsgs,
-
-				HandoffSource:   st.HandoffSource,
-				HandoffGoal:     st.HandoffGoal,
-				ContextWindowID: st.ContextWindowID,
-			}
-			if st.LastActiveUnix > 0 {
-				th.LastActiveAt = time.Unix(st.LastActiveUnix, 0)
-			}
-			if len(restoredMsgs) > 0 {
-				if config.HasThreadMessagesFile(path, thID) {
-					th.savedMsgFP = threadMessagesFingerprint(th)
-				} else {
-					// Legacy monolithic preferences.json still held inline messages;
-					// trigger a one-time split migration into threads/<id>.json.
-					repairedIDs = true
-				}
-			}
-			a.Threads = append(a.Threads, th)
 		}
 		if a.StartupBehavior == 1 {
 			a.resetChatPanesFresh()
@@ -767,8 +381,13 @@ func modelLabelFor(p Provider) string {
 }
 
 func (a *App) providerRegistry() *agent.ProviderRegistry {
-	if a != nil && a.Registry != nil {
-		return a.Registry
+	if a != nil {
+		if a.Registry != nil {
+			return a.Registry
+		}
+		if eng := a.engineIfInit(); eng != nil {
+			return eng.Registry()
+		}
 	}
 	return agent.DefaultRegistry()
 }
@@ -847,7 +466,10 @@ func (a *App) AttachPluginManager(mgr *pluginhost.Manager) {
 		a.unsubRegistry()
 		a.unsubRegistry = nil
 	}
-	a.Plugins = mgr
+	if a.Registry != nil {
+		a.SetRegistry(a.Registry)
+	}
+	a.setPlugins(mgr)
 	a.applyProxyConfigToSubsystems()
 	if mgr != nil {
 		mgr.SetOnUIDelta(func(pluginID string, delta sdui.NodeDelta) {
@@ -855,12 +477,7 @@ func (a *App) AttachPluginManager(mgr *pluginhost.Manager) {
 		})
 	}
 	reg := a.providerRegistry()
-	eng := a.ensureEngine()
-	if eng != nil {
-		if a.Registry != nil {
-			eng.SetRegistry(a.Registry)
-		}
-		eng.SetPluginManager(mgr)
+	if eng := a.ensureEngine(); eng != nil {
 		eng.WatchRegistry()
 	} else if mgr != nil {
 		mgr.BindProviderRegistry(reg)

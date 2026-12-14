@@ -137,8 +137,8 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 		req.Prompt = h.prompt(req.Prompt)
 		req.HandoffSnapshot = h.snapshot
 	}
-	if a.HookServer != nil {
-		req.HookURL = a.HookServer.ThreadURL(th.ID)
+	if hs := a.hookServer(); hs != nil {
+		req.HookURL = hs.ThreadURL(th.ID)
 	}
 	if a.ProxyMode != config.ProxyModeSystem {
 		req.Environment = config.ApplyProxyEnv(os.Environ(), a.ProxyMode, a.ProxyURL, a.NoProxy)

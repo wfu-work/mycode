@@ -140,22 +140,42 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 		if title := ev.TitleForSession(th.SessionID); title != "" && title != th.Title {
 			th.Title = title
 			e.persistLocked()
-			if th.customTitle == "" {
+			if th.CustomTitle == "" {
 				pubKind = "thread.updated"
 				pubPayload = map[string]string{"thread_id": threadID}
 			}
 		}
 	case agent.EventThinking:
 		if txt := strings.TrimSpace(ev.Text); txt != "" || ev.ReplaceBlock {
+			now := time.Now().UTC()
+			if msg.FirstTokenAt.IsZero() {
+				msg.FirstTokenAt = now
+			}
+			if msg.StepFirstTokenAt.IsZero() {
+				msg.StepFirstTokenAt = now
+			}
 			run.applyReasoning(msg, ev)
 			pubKind = "message.thinking"
 			pubPayload = map[string]any{"thread_id": threadID, "message_id": assistantID, "text": txt}
 		}
 	case agent.EventText:
+		now := time.Now().UTC()
+		if ev.Text != "" {
+			if msg.FirstTokenAt.IsZero() {
+				msg.FirstTokenAt = now
+			}
+			if msg.StepFirstTokenAt.IsZero() {
+				msg.StepFirstTokenAt = now
+			}
+		}
 		run.applyText(msg, ev)
 		th.Snippet = truncate(strings.TrimSpace(msg.Text), 64)
 		pubKind = "message.delta"
 		pubPayload = map[string]any{"thread_id": threadID, "message_id": assistantID, "delta": ev.Text}
+	case agent.EventUsage:
+		if ev.Usage != nil {
+			ApplyUsageStats(msg, th, ev.Usage, time.Now().UTC())
+		}
 	case agent.EventQuestions:
 		e.applyQuestionLocked(th, msg, ev)
 		if len(ev.Questions) > 0 {
@@ -257,8 +277,12 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 		th.Status = "ready"
 	}
 	message.IsStreaming = false
+	now := time.Now().UTC()
+	message.FinishedAt = now
+	PopulateUsageTiming(message, th, now)
 	message.Questions = slices.DeleteFunc(slices.Clone(message.Questions), func(q Questionnaire) bool { return !q.Async || run.outcome != "" || advance })
-	th.UpdatedAt = time.Now().UTC()
+	th.UpdatedAt = now
+	th.LastActiveUnix = now.Unix()
 	if advance {
 		next := th.queue[0]
 		th.queue = slices.Delete(th.queue, 0, 1)
@@ -311,145 +335,9 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 // =========================================================================
 
 func (e *Engine) hydrateFromPreferences(p config.Preferences) {
-	for _, r := range p.Repos {
-		e.repos = append(e.repos, Repo{
-			ID:         r.ID,
-			Name:       r.Name,
-			Path:       r.Path,
-			BaseBranch: r.BaseBranch,
-			NonGit:     r.NonGit,
-			SubRepos:   slices.Clone(r.SubRepos),
-			RemoteHost: r.RemoteHost,
-			RemoteSlug: r.RemoteSlug,
-			AvatarPath: r.AvatarPath,
-		})
-	}
-	for _, st := range p.Threads {
-		repoName := st.RepoID
-		for _, r := range e.repos {
-			if r.ID == st.RepoID {
-				repoName = r.Name
-				break
-			}
-		}
-		if repoName == "" {
-			if st.Workspace == "quick" {
-				repoName = "快速对话"
-			} else if st.WorktreePath != "" {
-				repoName = filepath.Base(st.WorktreePath)
-			}
-		}
-
-		msgs := make([]Message, 0, len(st.Messages))
-		var savedAdd, savedDel int
-		var prNumber, prURL string
-		for _, sm := range st.Messages {
-			role := "assistant"
-			if sm.IsUser {
-				role = "user"
-			}
-			var plan []PlanStep
-			for i, ps := range sm.Plan {
-				plan = append(plan, PlanStep{ID: fmt.Sprintf("step-%d", i+1), Title: ps.Title, Status: ps.Status})
-			}
-			var tools []ToolCall
-			for _, tl := range sm.Tools {
-				lbl := firstNonEmptyStr(tl.Label, tl.Summary, tl.Target, tl.Command, tl.Kind)
-				tools = append(tools, ToolCall{
-					ID:           tl.ID,
-					parentID:     tl.ParentID,
-					Kind:         tl.Kind,
-					Label:        lbl,
-					DurationText: tl.Meta,
-					Failed:       tl.Failed,
-					Output:       tl.Detail,
-					TextOffset:   tl.TextOffset,
-					Action:       agent.ToolAction(tl.Action),
-				})
-			}
-			var changedFiles []DiffFile
-			if len(sm.ChangedFiles) > 0 {
-				savedAdd, savedDel = 0, 0
-				for _, cf := range sm.ChangedFiles {
-					changedFiles = append(changedFiles, DiffFile{
-						ID: cf.Path, Name: cf.Name, Path: cf.Path, ChangeKind: cf.ChangeKind,
-						Added: cf.Added, Deleted: cf.Deleted,
-					})
-					savedAdd += cf.Added
-					savedDel += cf.Deleted
-				}
-			}
-			if sm.CreatedPR != nil && sm.CreatedPR.Number != "" {
-				prNumber = sm.CreatedPR.Number
-				prURL = sm.CreatedPR.URL
-			}
-			msgs = append(msgs, Message{
-				ID:                sm.ID,
-				Role:              role,
-				Text:              sm.Text,
-				SentAt:            sm.SentAt,
-				FinishedAt:        sm.FinishedAt,
-				ChangedFiles:      changedFiles,
-				savedQuestions:    sm.Questions,
-				ReasoningDuration: sm.ReasoningDuration,
-				ReasoningSteps:    slices.Clone(sm.ReasoningSteps),
-				PlanSteps:         plan,
-				Tools:             tools,
-				timelineRecorded:  sm.TimelineRecorded,
-			})
-		}
-
-		snippet := cleanSnippet(msgs)
-		updatedAt := time.Now().UTC()
-		if fp := config.ThreadFilePath(e.prefsPath, st.ID); fp != "" {
-			if info, statErr := os.Stat(fp); statErr == nil {
-				updatedAt = info.ModTime().UTC()
-			}
-		}
-		modelName := firstNonEmptyStr(st.ModelLabel, st.ModelID)
-		branchName := st.Branch
-		if branchName == "" {
-			if st.Workspace == "quick" {
-				branchName = "quick"
-			} else {
-				branchName = firstNonEmptyStr(st.BaseBranch, "main")
-			}
-		}
-
-		e.threads = append(e.threads, &Thread{
-			ID:              st.ID,
-			RepoID:          st.RepoID,
-			RepoName:        repoName,
-			Title:           st.Title,
-			customTitle:     st.CustomTitle,
-			Snippet:         snippet,
-			Branch:          branchName,
-			BaseBranch:      firstNonEmptyStr(st.BaseBranch, "main"),
-			WorktreePath:    st.WorktreePath,
-			Workspace:       st.Workspace,
-			Provider:        st.Provider,
-			Model:           modelName,
-			ModelID:         st.ModelID,
-			Effort:          st.Effort,
-			serviceTier:     st.ServiceTier,
-			pinned:          st.Pinned,
-			goal:            st.Goal,
-			handoffSource:   st.HandoffSource,
-			handoffGoal:     st.HandoffGoal,
-			contextWindowID: st.ContextWindowID,
-			PermissionMode:  e.savedThreadMode(st),
-			SessionID:       st.SessionID,
-			Unread:          st.Unread,
-			Status:          "ready",
-			UpdatedAt:       updatedAt,
-			Added:           savedAdd,
-			Deleted:         savedDel,
-			PRNumber:        prNumber,
-			PRURL:           prURL,
-			Messages:        msgs,
-			reviewNotes:     st.ReviewNotes,
-		})
-	}
+	repos, threads := HydratePreferences(p, e.prefsPath, e.registryLocked())
+	e.repos = append(e.repos, repos...)
+	e.threads = append(e.threads, threads...)
 }
 
 func firstNonEmptyStr(vals ...string) string {
@@ -485,46 +373,14 @@ func (e *Engine) persistLocked() {
 	if e.disablePersist || e.closed || e.prefsPath == "" {
 		return
 	}
+	reg := e.registryLocked()
 	e.prefs.Repos = make([]config.SavedRepo, 0, len(e.repos))
 	for _, r := range e.repos {
-		e.prefs.Repos = append(e.prefs.Repos, config.SavedRepo{
-			ID:         r.ID,
-			Name:       r.Name,
-			Path:       r.Path,
-			BaseBranch: r.BaseBranch,
-			NonGit:     r.NonGit,
-			SubRepos:   slices.Clone(r.SubRepos),
-			RemoteHost: r.RemoteHost,
-			RemoteSlug: r.RemoteSlug,
-			AvatarPath: r.AvatarPath,
-		})
+		e.prefs.Repos = append(e.prefs.Repos, ExportSavedRepo(r))
 	}
 	e.prefs.Threads = make([]config.SavedThread, 0, len(e.threads))
 	for _, t := range e.threads {
-		e.prefs.Threads = append(e.prefs.Threads, config.SavedThread{
-			ID:              t.ID,
-			RepoID:          t.RepoID,
-			Title:           t.Title,
-			CustomTitle:     t.customTitle,
-			Branch:          t.Branch,
-			BaseBranch:      t.BaseBranch,
-			WorktreePath:    t.WorktreePath,
-			Workspace:       t.Workspace,
-			Provider:        t.Provider,
-			ModelID:         t.ModelID,
-			Effort:          t.Effort,
-			ServiceTier:     t.serviceTier,
-			ModeKey:         string(t.PermissionMode),
-			ModelLabel:      t.Model,
-			SessionID:       t.SessionID,
-			Unread:          t.Unread,
-			Pinned:          t.pinned,
-			Goal:            t.goal,
-			HandoffSource:   t.handoffSource,
-			HandoffGoal:     t.handoffGoal,
-			ContextWindowID: t.contextWindowID,
-			ReviewNotes:     t.reviewNotes,
-		})
+		e.prefs.Threads = append(e.prefs.Threads, ExportSavedThread(t, reg))
 	}
 	_ = config.SaveIndex(e.prefsPath, e.prefs)
 }
@@ -533,57 +389,34 @@ func (e *Engine) persistThreadMessagesLocked(th *Thread) {
 	if e.disablePersist || e.prefsPath == "" || th == nil {
 		return
 	}
-	saved := make([]config.SavedMessage, 0, len(th.Messages))
-	for _, m := range th.Messages {
-		var plan []config.SavedPlanStep
-		for _, ps := range m.PlanSteps {
-			plan = append(plan, config.SavedPlanStep{Title: ps.Title, Status: ps.Status})
-		}
-		var tools []config.SavedToolItem
-		for _, tl := range m.Tools {
-			tools = append(tools, config.SavedToolItem{
-				ID:         tl.ID,
-				ParentID:   tl.parentID,
-				Kind:       tl.Kind,
-				Label:      tl.Label,
-				Meta:       tl.DurationText,
-				Detail:     tl.Output,
-				Failed:     tl.Failed,
-				TextOffset: tl.TextOffset,
-				Action:     string(tl.Action),
-			})
-		}
-		// Headless hosts can load and rewrite transcripts created by the desktop.
-		var changedFiles []config.SavedChangedFile
-		for _, file := range m.ChangedFiles {
-			changedFiles = append(changedFiles, config.SavedChangedFile{
-				Name: file.Name, Path: file.Path, ChangeKind: file.ChangeKind,
-				Added: file.Added, Deleted: file.Deleted,
-			})
-		}
-		var sentAt, finishedAt time.Time
-		if !m.SentAt.IsZero() {
-			sentAt = m.SentAt.UTC()
-		}
-		if !m.FinishedAt.IsZero() {
-			finishedAt = m.FinishedAt.UTC()
-		}
-		saved = append(saved, config.SavedMessage{
-			ID:                m.ID,
-			IsUser:            m.Role == "user",
-			Text:              m.Text,
-			SentAt:            sentAt,
-			FinishedAt:        finishedAt,
-			ChangedFiles:      changedFiles,
-			Questions:         m.savedQuestions,
-			ReasoningDuration: m.ReasoningDuration,
-			ReasoningSteps:    slices.Clone(m.ReasoningSteps),
-			Plan:              plan,
-			Tools:             tools,
-			TimelineRecorded:  m.timelineRecorded,
-		})
+	_ = config.SaveThreadMessages(e.prefsPath, th.ID, ExportSavedMessages(th))
+}
+
+func cloneIntPtr(v *int) *int {
+	if v == nil {
+		return nil
 	}
-	_ = config.SaveThreadMessages(e.prefsPath, th.ID, saved)
+	cp := *v
+	return &cp
+}
+
+func cloneSavedAgentRun(in *config.SavedAgentRun) *config.SavedAgentRun {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	cp.Request = slices.Clone(in.Request)
+	return &cp
+}
+
+func cloneSavedTurnRecovery(in *config.SavedTurnRecovery) *config.SavedTurnRecovery {
+	if in == nil {
+		return nil
+	}
+	cp := *in
+	cp.Images = slices.Clone(in.Images)
+	cp.Files = slices.Clone(in.Files)
+	return &cp
 }
 
 func (e *Engine) findThreadLocked(id string) *Thread {
@@ -619,8 +452,8 @@ func (e *Engine) countsLocked() (running int, pending int) {
 
 func cloneThread(t *Thread, includeFull bool) Thread {
 	cp := *t
-	if t.customTitle != "" {
-		cp.Title = t.customTitle
+	if t.CustomTitle != "" {
+		cp.Title = t.CustomTitle
 	}
 	cp.queue = nil
 	cp.CanManageQueue = true

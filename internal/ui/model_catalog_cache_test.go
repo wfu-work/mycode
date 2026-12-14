@@ -4,25 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/wfu/mycode/sdk/plugin-go/pricing"
 )
 
 func TestHostUsagePricingReadsSharedModelCatalogCache(t *testing.T) {
 	cachePath := filepath.Join(t.TempDir(), sharedModelCatalogCacheFile)
-
-	hostCatalogMu.Lock()
-	prevFn := hostCatalogPathFn
-	hostCatalogPathFn = func() string { return cachePath }
-	hostCatalogLastCheck = hostCatalogLastCheck.Add(-10 * 1e9)
-	hostCatalogCompiled = nil
-	hostCatalogLastPath = ""
-	hostCatalogMu.Unlock()
-	defer func() {
-		hostCatalogMu.Lock()
-		hostCatalogPathFn = prevFn
-		hostCatalogCompiled = nil
-		hostCatalogLastPath = ""
-		hostCatalogMu.Unlock()
-	}()
+	restore := pricing.SetCatalogCachePathForTest(func() string { return cachePath })
+	defer restore()
 
 	payload := `{
 		"schema_version": 1,
@@ -39,7 +28,7 @@ func TestHostUsagePricingReadsSharedModelCatalogCache(t *testing.T) {
 	}
 
 	got := usageLookupPrice("remote-flagship-x-high")
-	if got.inputPer1M != 1.5 || got.outputPer1M != 6.0 || got.cacheReadPer1M != 0.15 {
+	if got.InputPer1M != 1.5 || got.OutputPer1M != 6.0 || got.CacheReadPer1M != 0.15 {
 		t.Fatalf("expected override pricing from shared cache, got %+v", got)
 	}
 }

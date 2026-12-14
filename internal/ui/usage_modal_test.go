@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"mycode/internal/pluginhost"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wfu/mycode/sdk/plugin-go/sessionlog"
 )
 
 func TestSidebarUsageTriggerVisibilityAndModalDashboard(t *testing.T) {
@@ -394,5 +396,78 @@ func TestUsageModalOpenFullLedgerEntry(t *testing.T) {
 	}
 	if got := app.ensurePluginCenterState().searchSig.Get(); got != "quota" {
 		t.Fatalf("expected Plugin Center search query %q, got %q", "quota", got)
+	}
+}
+
+func TestUsageModalDelegatesLocalScanToQuotaMonitorRPC(t *testing.T) {
+	app := NewApp()
+	app.DisableLiveTerminal()
+	defer app.Close()
+
+	ctx := context.Background()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	now := time.Now().UTC()
+	rpcCalls := 0
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 quotaMonitorPluginID,
+		CurrentVersion:     "1.3.0",
+		Enabled:            true,
+		Verified:           true,
+		State:              plugin.StateRunning,
+		Source:             "builtin",
+		GrantedPermissions: []plugin.Permission{plugin.PermUISlot},
+		Manifest: plugin.Manifest{
+			ID:          quotaMonitorPluginID,
+			Version:     "1.3.0",
+			Runtime:     plugin.RuntimeInProcess,
+			Name:        sdui.LocalizedText{"en": "Quota Monitor"},
+			Permissions: []plugin.Permission{plugin.PermUISlot},
+		},
+	}, &pluginhost.InProcessHandler{
+		CallRPC: func(_ context.Context, method string, _ json.RawMessage) (json.RawMessage, error) {
+			if method != "usage.scan" {
+				t.Fatalf("unexpected RPC method %q", method)
+			}
+			rpcCalls++
+			return json.Marshal(map[string]any{
+				"total_files": 1,
+				"events": []sessionlog.UsageEvent{{
+					Provider:   "codex",
+					Model:      "gpt-5.3-codex",
+					SessionID:  "rpc-codex-1",
+					Timestamp:  now.Add(-30 * time.Minute),
+					Input:      20000,
+					Output:     5000,
+					CacheRead:  80000,
+					DedupKey:   "codex:rpc-1",
+				}},
+			})
+		},
+	}); err != nil {
+		t.Fatalf("register quota-monitor: %v", err)
+	}
+	app.AttachPluginManager(mgr)
+	app.refreshUsageModalLocalScan(true)
+
+	if rpcCalls != 1 {
+		t.Fatalf("expected 1 usage.scan RPC call to quota-monitor, got %d", rpcCalls)
+	}
+	rep := app.buildUsageModalReport(now)
+	foundCodex := false
+	for _, m := range rep.Models {
+		if m.Model == "gpt-5.3-codex" && m.TotalTokens == 105000 && m.CostUSD > 0 {
+			foundCodex = true
+		}
+	}
+	if !foundCodex {
+		t.Fatalf("expected RPC-scanned gpt-5.3-codex model in usage report, got %+v", rep.Models)
 	}
 }

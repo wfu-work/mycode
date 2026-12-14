@@ -8,7 +8,7 @@ import (
 var (
 	reDOTHeader   = regexp.MustCompile(`(?is)^\s*(?:strict\s+)?(di)?graph\b[^{]*\{(.*)\}\s*$`)
 	reDOTAttrList = regexp.MustCompile(`\[([^\]]*)\]`)
-	reDOTAttrKV   = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*=\s*("[^"]*"|[^,\s;]+)`)
+	reDOTAttrKV   = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\s*=\s*("[^"]*"|[^,\s;\]]+)`)
 )
 
 // RenderDOT renders common Graphviz digraph/graph code blocks into theme-aware

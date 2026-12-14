@@ -373,3 +373,264 @@ func TestSSRFAndAllowedHostsGuard(t *testing.T) {
 	_ = strings.TrimSpace
 	_ = sdui.ToneNeutral
 }
+
+type stubWasmCallbacks struct {
+	kv map[string]struct {
+		val []byte
+		ver int64
+	}
+}
+
+func (s *stubWasmCallbacks) KVGet(_ context.Context, pluginID, collection, key string) ([]byte, int64, bool, error) {
+	rec, ok := s.kv[pluginID+"/"+collection+"/"+key]
+	if !ok {
+		return nil, 0, false, nil
+	}
+	return append([]byte(nil), rec.val...), rec.ver, true, nil
+}
+
+func (s *stubWasmCallbacks) KVPut(_ context.Context, pluginID, collection, key string, value []byte, _ *int64, _ time.Duration) (int64, error) {
+	if s.kv == nil {
+		s.kv = make(map[string]struct {
+			val []byte
+			ver int64
+		})
+	}
+	k := pluginID + "/" + collection + "/" + key
+	ver := s.kv[k].ver + 1
+	s.kv[k] = struct {
+		val []byte
+		ver int64
+	}{val: append([]byte(nil), value...), ver: ver}
+	return ver, nil
+}
+
+func (s *stubWasmCallbacks) KVDelete(_ context.Context, pluginID, collection, key string) error {
+	delete(s.kv, pluginID+"/"+collection+"/"+key)
+	return nil
+}
+
+func (s *stubWasmCallbacks) Notify(context.Context, string, string, string, sdui.Tone) error {
+	return nil
+}
+func (s *stubWasmCallbacks) WorkspaceInfo(context.Context, string) (*plugin.WorkspaceSnapshot, error) {
+	return nil, nil
+}
+func (s *stubWasmCallbacks) SessionInfo(context.Context, string, string) (*plugin.SessionSnapshot, error) {
+	return nil, nil
+}
+func (s *stubWasmCallbacks) ListLiveSessions(context.Context, string) (*plugin.LiveSessionsSnapshot, error) {
+	return nil, nil
+}
+func (s *stubWasmCallbacks) ReadWorkspaceFile(context.Context, string, string, string, int64) ([]byte, error) {
+	return nil, nil
+}
+func (s *stubWasmCallbacks) ListWorkspaceDir(context.Context, string, string, string) ([]plugin.WorkspaceDirEntry, error) {
+	return nil, nil
+}
+func (s *stubWasmCallbacks) RemoteBridgeEndpoint(context.Context, string) (*plugin.RemoteBridgeEndpoint, error) {
+	return nil, nil
+}
+func (s *stubWasmCallbacks) TaskDispatch(context.Context, string, plugin.TaskDispatchRequest) (*plugin.TaskDispatchResult, error) {
+	return nil, nil
+}
+
+func TestWasmDeallocSafetyAndHostImportsABI(t *testing.T) {
+	ctx := context.Background()
+	var logs []string
+	cb := &stubWasmCallbacks{}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect-cred" {
+			http.Redirect(w, r, "https://user:pass@api.example.com/secret", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("pong"))
+	}))
+	defer srv.Close()
+
+	eng, err := NewEngine(ctx, Config{
+		CacheDir:       t.TempDir(),
+		DefaultTimeout: 2 * time.Second,
+		Callbacks:      cb,
+		OnLog: func(pluginID, level, msg string) {
+			logs = append(logs, pluginID+":"+level+":"+msg)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer eng.Close(ctx)
+
+	// 1. Guest exporting 2-arg dealloc(ptr, len) logs when freed.
+	var wb2 wasmBuilder
+	tAlloc := wb2.addType([]byte{valI32}, []byte{valI32})
+	tDealloc2 := wb2.addType([]byte{valI32, valI32}, nil)
+	tEntry := wb2.addType([]byte{valI32, valI32}, []byte{valI64})
+	tLog := wb2.addType([]byte{valI32, valI32, valI32, valI32}, []byte{valI32})
+	logFn2 := wb2.addImportFunc(HostModuleName, "host_log", tLog)
+	wb2.addData(128, []byte("info"))
+	wb2.addData(144, []byte("dealloc2"))
+	wb2.addData(256, []byte(`{"allow":true}`))
+	var d2Body bytes.Buffer
+	d2Body.Write(opI32Const(128))
+	d2Body.Write(opI32Const(4))
+	d2Body.Write(opI32Const(144))
+	d2Body.Write(opI32Const(8))
+	d2Body.Write(opCall(logFn2))
+	d2Body.WriteByte(0x1a)
+	wb2.addExportMemory("memory")
+	wb2.addExportFunc("alloc", wb2.addFunc(tAlloc, opI32Const(2048)))
+	wb2.addExportFunc("dealloc", wb2.addFunc(tDealloc2, d2Body.Bytes()))
+	wb2.addExportFunc("on_workspace_hook", wb2.addFunc(tEntry, opI64Const((int64(256)<<32)|14)))
+
+	if err := eng.LoadPlugin(ctx, PluginSpec{
+		PluginID:  "dealloc-2arg",
+		WasmBytes: wb2.build(),
+	}); err != nil {
+		t.Fatalf("load dealloc-2arg: %v", err)
+	}
+	if _, err := eng.EvaluateHook(ctx, "dealloc-2arg", plugin.HookRequest{Stage: plugin.HookPreToolUse}); err != nil {
+		t.Fatalf("evaluate dealloc-2arg: %v", err)
+	}
+	if len(logs) != 1 || logs[0] != "dealloc-2arg:info:dealloc2" {
+		t.Fatalf("expected 2-arg dealloc log, got %v", logs)
+	}
+
+	// 2. Guest exporting 1-arg dealloc(ptr) must also be called safely.
+	logs = nil
+	var wb1 wasmBuilder
+	tAlloc1 := wb1.addType([]byte{valI32}, []byte{valI32})
+	tDealloc1 := wb1.addType([]byte{valI32}, nil)
+	tEntry1 := wb1.addType([]byte{valI32, valI32}, []byte{valI64})
+	tLog1 := wb1.addType([]byte{valI32, valI32, valI32, valI32}, []byte{valI32})
+	logFn1 := wb1.addImportFunc(HostModuleName, "host_log", tLog1)
+	wb1.addData(128, []byte("info"))
+	wb1.addData(144, []byte("dealloc1"))
+	wb1.addData(256, []byte(`{"allow":true}`))
+	var d1Body bytes.Buffer
+	d1Body.Write(opI32Const(128))
+	d1Body.Write(opI32Const(4))
+	d1Body.Write(opI32Const(144))
+	d1Body.Write(opI32Const(8))
+	d1Body.Write(opCall(logFn1))
+	d1Body.WriteByte(0x1a)
+	wb1.addExportMemory("memory")
+	wb1.addExportFunc("alloc", wb1.addFunc(tAlloc1, opI32Const(2048)))
+	wb1.addExportFunc("dealloc", wb1.addFunc(tDealloc1, d1Body.Bytes()))
+	wb1.addExportFunc("on_workspace_hook", wb1.addFunc(tEntry1, opI64Const((int64(256)<<32)|14)))
+
+	if err := eng.LoadPlugin(ctx, PluginSpec{
+		PluginID:  "dealloc-1arg",
+		WasmBytes: wb1.build(),
+	}); err != nil {
+		t.Fatalf("load dealloc-1arg: %v", err)
+	}
+	if _, err := eng.EvaluateHook(ctx, "dealloc-1arg", plugin.HookRequest{Stage: plugin.HookPreToolUse}); err != nil {
+		t.Fatalf("evaluate dealloc-1arg: %v", err)
+	}
+	if len(logs) != 1 || logs[0] != "dealloc-1arg:info:dealloc1" {
+		t.Fatalf("expected 1-arg dealloc log, got %v", logs)
+	}
+
+	// 3. Guest exercising host_kv_put -> host_kv_get -> host_kv_delete -> host_http_request.
+	putJSON := []byte(`{"collection":"state","key":"k1","value":"aGVsbG8="}`)
+	getJSON := []byte(`{"collection":"state","key":"k1"}`)
+	httpOKJSON := []byte(`{"method":"GET","url":"` + srv.URL + `/ok"}`)
+	httpCredRedirJSON := []byte(`{"method":"GET","url":"` + srv.URL + `/redirect-cred"}`)
+
+	buildHostOpsWasm := func(httpPayload []byte) []byte {
+		var wb wasmBuilder
+		tA := wb.addType([]byte{valI32}, []byte{valI32})
+		tE := wb.addType([]byte{valI32, valI32}, []byte{valI64})
+		t4 := wb.addType([]byte{valI32, valI32, valI32, valI32}, []byte{valI32})
+		t2 := wb.addType([]byte{valI32, valI32}, []byte{valI32})
+
+		fnPut := wb.addImportFunc(HostModuleName, "host_kv_put", t4)
+		fnGet := wb.addImportFunc(HostModuleName, "host_kv_get", t4)
+		fnDel := wb.addImportFunc(HostModuleName, "host_kv_delete", t2)
+		fnHTTP := wb.addImportFunc(HostModuleName, "host_http_request", t4)
+
+		wb.addData(256, putJSON)
+		wb.addData(512, getJSON)
+		wb.addData(768, httpPayload)
+
+		// Put, then Get, then Delete, then HTTP request; return HTTP rc as 4-byte i32 stored at 4096.
+		var body bytes.Buffer
+		// host_kv_put(256, len, 4096, 1024)
+		body.Write(opI32Const(256))
+		body.Write(opI32Const(int32(len(putJSON))))
+		body.Write(opI32Const(4096))
+		body.Write(opI32Const(1024))
+		body.Write(opCall(fnPut))
+		body.WriteByte(0x1a)
+		// host_kv_get(512, len, 5120, 1024)
+		body.Write(opI32Const(512))
+		body.Write(opI32Const(int32(len(getJSON))))
+		body.Write(opI32Const(5120))
+		body.Write(opI32Const(1024))
+		body.Write(opCall(fnGet))
+		body.WriteByte(0x1a)
+		// host_kv_delete(512, len)
+		body.Write(opI32Const(512))
+		body.Write(opI32Const(int32(len(getJSON))))
+		body.Write(opCall(fnDel))
+		body.WriteByte(0x1a)
+		// host_http_request(768, len, 8192, 4096) -> store return code in i32 at offset 1024, or return out bytes if >=0
+		// Store HTTP rc at linear memory addr 64 (4 bytes little-endian) and return slice (64, 4).
+		body.Write(opI32Const(64))
+		body.Write(opI32Const(768))
+		body.Write(opI32Const(int32(len(httpPayload))))
+		body.Write(opI32Const(8192))
+		body.Write(opI32Const(4096))
+		body.Write(opCall(fnHTTP))
+		body.Write([]byte{0x36, 0x02, 0x00}) // i32.store align=4 offset=0
+		body.Write(opI64Const((int64(64) << 32) | 4))
+
+		wb.addExportMemory("memory")
+		wb.addExportFunc("alloc", wb.addFunc(tA, opI32Const(2048)))
+		wb.addExportFunc("run_ops", wb.addFunc(tE, body.Bytes()))
+		return wb.build()
+	}
+
+	allowPriv := true
+	if err := eng.LoadPlugin(ctx, PluginSpec{
+		PluginID:           "host-ops-ok",
+		WasmBytes:          buildHostOpsWasm(httpOKJSON),
+		GrantedPermissions: []plugin.Permission{plugin.PermKVStorage, plugin.PermHTTPOutbound},
+		AllowedHosts:       []string{"*"},
+		AllowPrivateHosts:  &allowPriv,
+	}); err != nil {
+		t.Fatalf("load host-ops-ok: %v", err)
+	}
+	outOK, err := eng.Call(ctx, "host-ops-ok", "run_ops", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("call host-ops-ok: %v", err)
+	}
+	rcOK := int32(uint32(outOK[0]) | uint32(outOK[1])<<8 | uint32(outOK[2])<<16 | uint32(outOK[3])<<24)
+	if rcOK <= 0 {
+		t.Fatalf("expected positive HTTP response byte length, got rc=%d", rcOK)
+	}
+	if _, _, found, _ := cb.KVGet(ctx, "host-ops-ok", "state", "k1"); found {
+		t.Fatalf("expected host_kv_delete to remove state/k1")
+	}
+
+	// Redirect to credentialed URL must return ErrCodeHostBlocked (-5), not ErrCodeInternal (-6).
+	if err := eng.LoadPlugin(ctx, PluginSpec{
+		PluginID:           "host-ops-cred-redir",
+		WasmBytes:          buildHostOpsWasm(httpCredRedirJSON),
+		GrantedPermissions: []plugin.Permission{plugin.PermKVStorage, plugin.PermHTTPOutbound},
+		AllowedHosts:       []string{"*"},
+		AllowPrivateHosts:  &allowPriv,
+	}); err != nil {
+		t.Fatalf("load host-ops-cred-redir: %v", err)
+	}
+	outRedir, err := eng.Call(ctx, "host-ops-cred-redir", "run_ops", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("call host-ops-cred-redir: %v", err)
+	}
+	rcRedir := int32(uint32(outRedir[0]) | uint32(outRedir[1])<<8 | uint32(outRedir[2])<<16 | uint32(outRedir[3])<<24)
+	if rcRedir != ErrCodeHostBlocked {
+		t.Fatalf("redirect to credentialed URL rc = %d, want ErrCodeHostBlocked (%d)", rcRedir, ErrCodeHostBlocked)
+	}
+}

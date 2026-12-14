@@ -105,6 +105,27 @@ type Engine struct {
 	bgWG              sync.WaitGroup
 }
 
+// BuildHostInfo constructs a canonical HostInfo descriptor from host name,
+// advertised URL (optional), and version string.
+func BuildHostInfo(hostName, advertisedURL, version string) HostInfo {
+	name := strings.TrimSpace(hostName)
+	if name == "" {
+		name = "MyCode Host"
+	}
+	ver := strings.TrimSpace(version)
+	if ver == "" {
+		ver = "dev"
+	}
+	adv := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(advertisedURL), "http://"), "https://")
+	return HostInfo{
+		ID:            "host-" + shortSlug(name),
+		Name:          name,
+		TailscaleHost: adv,
+		Version:       ver,
+		Online:        true,
+	}
+}
+
 // NewEngine loads persisted MyCode preferences/threads, optionally starts the
 // loopback HookServer, and returns a ready headless or embedded Engine.
 func NewEngine(opts Options) (*Engine, error) {
@@ -143,13 +164,7 @@ func NewEngine(opts Options) (*Engine, error) {
 	e := &Engine{
 		prefsPath: opts.PrefsPath,
 		prefs:     prefs,
-		host: HostInfo{
-			ID:            "host-" + shortSlug(hostName),
-			Name:          hostName,
-			TailscaleHost: strings.TrimSpace(opts.TailscaleHost),
-			Version:       ver,
-			Online:        true,
-		},
+		host:           BuildHostInfo(hostName, opts.TailscaleHost, ver),
 		activeRuns:     map[string]*activeRun{},
 		runner:         runner,
 		registry:       reg,

@@ -268,6 +268,23 @@ func buildServer(in io.Reader, out io.Writer, env probeEnv) *sidecar.Server {
 		_, snap := state.ensureScanned(env, scanner, true)
 		return snap, nil
 	})
+	srv.Handle("usage.scan", func(_ context.Context, params json.RawMessage) (any, error) {
+		var req struct {
+			Force bool `json:"force"`
+		}
+		if len(params) > 0 {
+			_ = json.Unmarshal(params, &req)
+		}
+		_, snap := state.ensureScanned(env, scanner, req.Force)
+		return map[string]any{
+			"scanned_at":       snap.ScannedAt,
+			"scan_duration_ms": snap.ScanDurationMs,
+			"files_parsed":     snap.FilesParsed,
+			"cache_hits":       snap.CacheHits,
+			"total_files":      snap.TotalFiles,
+			"events":           snap.events,
+		}, nil
+	})
 	srv.HandleUI(
 		func(_ context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
 			statuses, usage := state.ensureScanned(env, scanner, req.Kind != "page")

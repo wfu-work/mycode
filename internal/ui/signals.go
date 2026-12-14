@@ -872,7 +872,10 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 	ui.Effect(func() { a.NoProxy = a.sig.noProxy.Get() })
 	ui.Effect(func() { a.CompactDensity = a.sig.compactDensity.Get() })
 	ui.Effect(func() { a.FloatingCanvas = a.sig.floatingCanvas.Get() })
-	ui.Effect(func() { a.RunSetupScript = a.sig.runSetupScript.Get() })
+	ui.Effect(func() {
+		a.RunSetupScript = a.sig.runSetupScript.Get()
+		a.syncEngineWorktreeConfig()
+	})
 	ui.Effect(func() { a.TmuxPersist = a.sig.tmuxPersist.Get() })
 	ui.Effect(func() { a.NotifyApproval = a.sig.notifyApproval.Get() })
 	ui.Effect(func() { a.NotifyComplete = a.sig.notifyComplete.Get() })
@@ -885,7 +888,10 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 	ui.Effect(func() { a.RelaySecret = a.sig.relaySecret.Get() })
 	ui.Effect(func() { a.RelayPairCode = a.sig.relayPairCode.Get() })
 	ui.Effect(func() { a.WorkspaceName = a.sig.workspaceName.Get() })
-	ui.Effect(func() { a.WorktreeRoot = a.sig.worktreeRoot.Get() })
+	ui.Effect(func() {
+		a.WorktreeRoot = a.sig.worktreeRoot.Get()
+		a.syncEngineWorktreeConfig()
+	})
 	ui.Effect(func() { a.DefaultBaseBranch = a.sig.defaultBaseBranch.Get() })
 	ui.Effect(func() { a.HookPort = a.sig.hookPort.Get() })
 

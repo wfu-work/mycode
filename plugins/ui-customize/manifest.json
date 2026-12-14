@@ -18,7 +18,7 @@
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-ui-customize",
-  "lazy_activation": false,
+  "lazy_activation": true,
   "permissions": [
     "ui.slot",
     "ui.patch",

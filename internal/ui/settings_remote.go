@@ -197,8 +197,8 @@ func (a *App) renderSettingsRemote(pal components.Palette, q string) bool {
 
 func (a *App) claudeHookSnippet() string {
 	defaultHookURL := "http://127.0.0.1:" + a.HookPort + "/hook/default"
-	if a.HookServer != nil {
-		defaultHookURL = a.HookServer.ThreadURL("default")
+	if hs := a.hookServer(); hs != nil {
+		defaultHookURL = hs.ThreadURL("default")
 	}
 	return `{
   "hooks": {
@@ -271,8 +271,8 @@ func (a *App) renderSettingsChat(pal components.Palette, q string) bool {
 				}
 				if sHk {
 					endpoint := "http://127.0.0.1:" + a.HookPort + "/hook/<thread-id>"
-					if a.HookServer != nil {
-						endpoint = a.HookServer.BaseURL() + "/hook/<thread-id>"
+					if hs := a.hookServer(); hs != nil {
+						endpoint = hs.BaseURL() + "/hook/<thread-id>"
 					}
 					g.Row(hkT, hkD+"\n"+endpoint, func() {
 						ui.Dynamic(func() {

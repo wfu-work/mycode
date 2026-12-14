@@ -85,7 +85,7 @@ func (a *App) applyGoalReport(t *Thread, msg *Message, ev agent.Event) {
 	// turn for each counter update can cancel unrelated pointer clicks.
 	if !transition && !check {
 		if a.canSyncSignals() {
-			bumpSig(t.goalRev)
+			a.bumpThreadGoalRev(t)
 		}
 		return
 	}

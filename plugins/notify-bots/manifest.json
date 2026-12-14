@@ -18,7 +18,7 @@
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-notify-bots",
-  "lazy_activation": false,
+  "lazy_activation": true,
   "permissions": [
     "workspace.hook",
     "net.http_outbound",

@@ -28,7 +28,7 @@ func (a *App) renderGoal(pal components.Palette, pane *ChatPane, tab *ChatTab, t
 			if t.goal == g && t.ID == tab.ThreadID {
 				a.focusPane(pane)
 				click()
-				bumpSig(t.goalRev)
+				a.bumpThreadGoalRev(t)
 			}
 		})
 	}

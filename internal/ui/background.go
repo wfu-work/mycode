@@ -376,7 +376,7 @@ func (a *App) steerBackgroundRun(th *Thread, prompt QueuedMessage) {
 			delete(run.steering, id)
 			if codexGoalCommand(th, prompt.Text) {
 				if th.background == run {
-					th.finishGoalControl(th.goalControlKey(prompt.Text))
+					a.finishGoalControl(th, th.goalControlKey(prompt.Text))
 				}
 				a.pendingToast = a.t("goal.failed")
 				return
@@ -419,7 +419,7 @@ func (a *App) applyBackgroundSteer(th *Thread, run *backgroundRun, steer remote.
 	// on a tool approval or question from an earlier reply in this run.
 	if codexGoalCommand(th, steer.Text) {
 		if th.background == run {
-			th.finishGoalControl(th.goalControlKey(steer.Text))
+			a.finishGoalControl(th, th.goalControlKey(steer.Text))
 		}
 		delete(run.steering, steer.ID)
 		return

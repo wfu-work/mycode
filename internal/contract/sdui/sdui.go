@@ -114,7 +114,7 @@ func candidateLocaleKeys(raw string) []string {
 	return out
 }
 
-// NodeKind enumerates MyCode's 29 Arc-faithful native GPU UI primitives.
+// NodeKind enumerates MyCode's 32 Arc-faithful native GPU UI primitives.
 type NodeKind string
 
 const (
@@ -129,7 +129,7 @@ const (
 	NodeDivider   NodeKind = "divider"
 	NodeSpacer    NodeKind = "spacer"
 
-	// Data display primitives (12)
+	// Data display primitives (13)
 	NodeText        NodeKind = "text"
 	NodeKpiMetric   NodeKind = "kpi_metric"
 	NodeStatusPill  NodeKind = "status_pill"

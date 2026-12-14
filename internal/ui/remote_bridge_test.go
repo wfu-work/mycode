@@ -1369,3 +1369,29 @@ func TestKeepInMenuBarPrefAndTrayStats(t *testing.T) {
 		t.Fatalf("unexpected TrayStats: %+v", snap)
 	}
 }
+
+func TestDesktopRemoteAdapterQuickChatRepoNameLocalized(t *testing.T) {
+	for _, tc := range []struct {
+		locale string
+		want   string
+	}{
+		{locale: "en", want: "Quick Chat"},
+		{locale: "zh-Hans", want: "轻量对话"},
+		{locale: "ja", want: "クイックチャット"},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			app := &App{AppAppearanceState: AppAppearanceState{LocaleOverride: tc.locale}}
+			app.DisableLiveTerminal()
+			th := &Thread{
+				ID:        "th-quick-1",
+				Workspace: WorkspaceQuick,
+				Provider:  ProviderClaude,
+			}
+			adapter := &desktopRemoteAdapter{app: app}
+			got := adapter.convertThreadLocked(th, nil, false)
+			if got.RepoName != tc.want {
+				t.Fatalf("locale %q: RepoName = %q, want %q", tc.locale, got.RepoName, tc.want)
+			}
+		})
+	}
+}

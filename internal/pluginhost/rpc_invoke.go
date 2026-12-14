@@ -20,13 +20,14 @@ func (m *Manager) HasActivePlugin(pluginID string) bool {
 }
 
 // isAllowedDomainRPCMethod restricts generic plugin RPC forwarding strictly to
-// domain tool namespaces (mobile.*, browser.*, computer.*) so callers can never
+// domain tool namespaces (mobile.*, browser.*, computer.*, usage.*) so callers can never
 // spoof host/lifecycle methods such as plugin.*, ui.*, hook.*, agent.*, or cron.*.
 func isAllowedDomainRPCMethod(method string) bool {
 	m := strings.TrimSpace(method)
 	return strings.HasPrefix(m, "mobile.") ||
 		strings.HasPrefix(m, "browser.") ||
-		strings.HasPrefix(m, "computer.")
+		strings.HasPrefix(m, "computer.") ||
+		strings.HasPrefix(m, "usage.")
 }
 
 // CallPluginRPC invokes an allowed domain RPC method on an active L0/L2 plugin,

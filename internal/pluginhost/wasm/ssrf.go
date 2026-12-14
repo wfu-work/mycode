@@ -19,11 +19,15 @@ var (
 )
 
 var (
-	cgnatPrefix      = netip.MustParsePrefix("100.64.0.0/10")
-	thisNetPrefix    = netip.MustParsePrefix("0.0.0.0/8")
-	benchmarkPrefix  = netip.MustParsePrefix("198.18.0.0/15")
-	reservedV4Prefix = netip.MustParsePrefix("240.0.0.0/4")
-	broadcastV4Addr  = netip.MustParseAddr("255.255.255.255")
+	cgnatPrefix       = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetPrefix     = netip.MustParsePrefix("0.0.0.0/8")
+	benchmarkPrefix   = netip.MustParsePrefix("198.18.0.0/15")
+	reservedV4Prefix  = netip.MustParsePrefix("240.0.0.0/4")
+	broadcastV4Addr   = netip.MustParseAddr("255.255.255.255")
+	linkLocalV4Prefix = netip.MustParsePrefix("169.254.0.0/16")
+	awsIMDSv4Addr     = netip.MustParseAddr("169.254.169.254")
+	awsECSMetaV4Addr  = netip.MustParseAddr("169.254.170.2")
+	awsIMDSv6Addr     = netip.MustParseAddr("fd00:ec2::254")
 )
 
 // MatchAllowedHost checks whether hostname matches at least one entry in allowedHosts.
@@ -45,8 +49,15 @@ func MatchAllowedHost(hostname string, allowedHosts []string) bool {
 		}
 		if strings.HasPrefix(p, "*.") {
 			suffix := p[1:] // ".example.com"
-			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
-				return true
+			if len(suffix) > 1 &&
+				!strings.HasPrefix(host, ".") &&
+				!strings.Contains(host, "..") &&
+				strings.HasSuffix(host, suffix) &&
+				len(host) > len(suffix) {
+				trimmedIP := strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+				if _, err := netip.ParseAddr(trimmedIP); err != nil {
+					return true
+				}
 			}
 			continue
 		}
@@ -57,17 +68,56 @@ func MatchAllowedHost(hostname string, allowedHosts []string) bool {
 	return false
 }
 
-// IsBlockedPrivateIP returns true if ip is loopback, private, link-local,
-// CGNAT (100.64.0.0/10), multicast, unspecified, or IPv4-mapped private IPv6.
-func IsBlockedPrivateIP(ip net.IP) bool {
+func isCloudMetadataAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return false
+	}
+	addr = addr.WithZone("").Unmap()
+	if addr.Is4() {
+		return linkLocalV4Prefix.Contains(addr) || addr == awsIMDSv4Addr || addr == awsECSMetaV4Addr
+	}
+	return addr == awsIMDSv6Addr
+}
+
+// IsCloudMetadataIP returns true if ip targets a cloud instance metadata endpoint
+// (169.254.0.0/16 including 169.254.169.254 & 169.254.170.2, or AWS IPv6 IMDS fd00:ec2::254),
+// including IPv4-mapped IPv6 encodings. These targets are always blocked even when allowPrivate=true.
+func IsCloudMetadataIP(ip net.IP) bool {
 	if ip == nil {
-		return true
+		return false
 	}
 	addr, ok := netip.AddrFromSlice(ip)
 	if !ok {
+		return false
+	}
+	return isCloudMetadataAddr(addr)
+}
+
+func isCloudMetadataHost(host string) bool {
+	lower := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if lower == "" {
+		return false
+	}
+	if lower == "metadata.google.internal" ||
+		lower == "metadata.goog" ||
+		strings.HasSuffix(lower, ".metadata.google.internal") ||
+		strings.HasSuffix(lower, ".metadata.goog") {
 		return true
 	}
-	addr = addr.Unmap()
+	if addr, err := netip.ParseAddr(lower); err == nil {
+		return isCloudMetadataAddr(addr)
+	}
+	return false
+}
+
+func isBlockedPrivateAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	addr = addr.WithZone("").Unmap()
+	if isCloudMetadataAddr(addr) {
+		return true
+	}
 	if addr.IsLoopback() ||
 		addr.IsPrivate() ||
 		addr.IsLinkLocalUnicast() ||
@@ -87,7 +137,22 @@ func IsBlockedPrivateIP(ip net.IP) bool {
 	return false
 }
 
-// ValidateOutboundURL enforces scheme, manifest.AllowedHosts, and private IP blocking.
+// IsBlockedPrivateIP returns true if ip is loopback, private, link-local,
+// CGNAT (100.64.0.0/10), reserved IPv4 (0.0.0.0/8, 198.18.0.0/15, 240.0.0.0/4,
+// 255.255.255.255), multicast, unspecified, cloud metadata, or IPv4-mapped private IPv6.
+func IsBlockedPrivateIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	return isBlockedPrivateAddr(addr)
+}
+
+// ValidateOutboundURL enforces scheme, embedded-credential rejection,
+// manifest.AllowedHosts, unconditional cloud metadata blocking, and private IP blocking.
 func ValidateOutboundURL(rawURL string, allowedHosts []string, allowPrivate bool) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
@@ -97,6 +162,9 @@ func ValidateOutboundURL(rawURL string, allowedHosts []string, allowPrivate bool
 	if scheme != "http" && scheme != "https" {
 		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrInvalidURL, u.Scheme)
 	}
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: embedded credentials are not allowed", ErrInvalidURL)
+	}
 	host := u.Hostname()
 	if host == "" {
 		return nil, fmt.Errorf("%w: missing host", ErrInvalidURL)
@@ -104,14 +172,17 @@ func ValidateOutboundURL(rawURL string, allowedHosts []string, allowPrivate bool
 	if !MatchAllowedHost(host, allowedHosts) {
 		return nil, fmt.Errorf("%w: %q", ErrHostNotAllowed, host)
 	}
+	// Cloud metadata endpoints are unconditionally blocked even when allowPrivate=true.
+	if isCloudMetadataHost(host) {
+		return nil, fmt.Errorf("%w: cloud metadata target %s", ErrPrivateIPDenied, host)
+	}
 	if !allowPrivate {
-		if ip := net.ParseIP(host); ip != nil && IsBlockedPrivateIP(ip) {
+		if addr, err := netip.ParseAddr(strings.TrimSpace(host)); err == nil && isBlockedPrivateAddr(addr) {
 			return nil, fmt.Errorf("%w: %s", ErrPrivateIPDenied, host)
 		}
 		lower := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 		if lower == "localhost" ||
 			lower == "localhost.localdomain" ||
-			lower == "metadata.google.internal" ||
 			strings.HasSuffix(lower, ".localhost") ||
 			strings.HasSuffix(lower, ".internal") ||
 			strings.HasSuffix(lower, ".local") {
@@ -119,6 +190,53 @@ func ValidateOutboundURL(rawURL string, allowedHosts []string, allowPrivate bool
 		}
 	}
 	return u, nil
+}
+
+func newGuardedDialContext(
+	allowedHosts []string,
+	allowPrivate bool,
+	lookupIPAddr func(ctx context.Context, host string) ([]net.IPAddr, error),
+	dialContext func(ctx context.Context, network, address string) (net.Conn, error),
+) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		if !MatchAllowedHost(host, allowedHosts) {
+			return nil, fmt.Errorf("%w: %q", ErrHostNotAllowed, host)
+		}
+		if isCloudMetadataHost(host) {
+			return nil, fmt.Errorf("%w: cloud metadata target %s", ErrPrivateIPDenied, host)
+		}
+		ips, err := lookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("wasm: no IP addresses resolved for %q", host)
+		}
+		for _, ipAddr := range ips {
+			if IsCloudMetadataIP(ipAddr.IP) {
+				return nil, fmt.Errorf("%w: %s resolved to cloud metadata IP %s", ErrPrivateIPDenied, host, ipAddr.IP.String())
+			}
+			if !allowPrivate && IsBlockedPrivateIP(ipAddr.IP) {
+				return nil, fmt.Errorf("%w: %s resolved to %s", ErrPrivateIPDenied, host, ipAddr.IP.String())
+			}
+		}
+		var lastErr error
+		for _, ipAddr := range ips {
+			conn, dialErr := dialContext(ctx, network, net.JoinHostPort(ipAddr.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		return nil, lastErr
+	}
 }
 
 func newGuardedHTTPClient(allowedHosts []string, allowPrivate bool, timeout time.Duration, baseTransport http.RoundTripper) *http.Client {
@@ -129,32 +247,8 @@ func newGuardedHTTPClient(allowedHosts []string, allowPrivate bool, timeout time
 			KeepAlive: 30 * time.Second,
 		}
 		transport = &http.Transport{
-			Proxy: nil, // prevent ambient proxy from bypassing SSRF checks
-			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				host, port, err := net.SplitHostPort(address)
-				if err != nil {
-					return nil, err
-				}
-				if !MatchAllowedHost(host, allowedHosts) {
-					return nil, fmt.Errorf("%w: %q", ErrHostNotAllowed, host)
-				}
-				if allowPrivate {
-					return dialer.DialContext(ctx, network, address)
-				}
-				ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-				if err != nil {
-					return nil, err
-				}
-				if len(ips) == 0 {
-					return nil, fmt.Errorf("wasm: no IP addresses resolved for %q", host)
-				}
-				for _, ipAddr := range ips {
-					if IsBlockedPrivateIP(ipAddr.IP) {
-						return nil, fmt.Errorf("%w: %s resolved to %s", ErrPrivateIPDenied, host, ipAddr.IP.String())
-					}
-				}
-				return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
-			},
+			Proxy:                 nil, // prevent ambient proxy from bypassing SSRF checks
+			DialContext:           newGuardedDialContext(allowedHosts, allowPrivate, net.DefaultResolver.LookupIPAddr, dialer.DialContext),
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          16,
 			IdleConnTimeout:       30 * time.Second,

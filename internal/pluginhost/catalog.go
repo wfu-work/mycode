@@ -203,6 +203,9 @@ func (m *Manager) fetchRemoteCatalog(ctx context.Context, indexURL string) ([]pl
 		if err := plugin.ValidateManifest(entry.Manifest); err != nil {
 			continue
 		}
+		if !catalogEntryMatchesPlatform(entry, runtime.GOOS, runtime.GOARCH) {
+			continue
+		}
 		entry.Verified = signing.VerifyManifest(entry.Manifest, m.trustedKeys...) == nil
 		if entry.Source == "" {
 			entry.Source = "official"
@@ -214,6 +217,54 @@ func (m *Manager) fetchRemoteCatalog(ctx context.Context, indexURL string) ([]pl
 		out = append(out, entry)
 	}
 	return out, nil
+}
+
+func catalogEntryMatchesPlatform(entry plugin.CatalogEntry, goos, goarch string) bool {
+	if osTag := strings.ToLower(strings.TrimSpace(entry.OS)); osTag != "" && osTag != goos {
+		return false
+	}
+	if archTag := strings.ToLower(strings.TrimSpace(entry.Arch)); archTag != "" && archTag != goarch {
+		return false
+	}
+	if entry.OS == "" && entry.Arch == "" && entry.Manifest.Runtime == plugin.RuntimeSidecar {
+		name := strings.TrimSpace(entry.ArchiveFilename)
+		if name == "" && strings.TrimSpace(entry.DownloadURL) != "" {
+			if idx := strings.LastIndex(entry.DownloadURL, "/"); idx >= 0 {
+				name = entry.DownloadURL[idx+1:]
+			} else {
+				name = entry.DownloadURL
+			}
+		}
+		if osTag, archTag, ok := parseArchivePlatform(name); ok {
+			return osTag == goos && archTag == goarch
+		}
+	}
+	return true
+}
+
+func parseArchivePlatform(archiveName string) (goos, goarch string, ok bool) {
+	lower := strings.ToLower(strings.TrimSpace(archiveName))
+	if !strings.HasSuffix(lower, ".mcpkg") {
+		return "", "", false
+	}
+	stem := strings.TrimSuffix(lower, ".mcpkg")
+	parts := strings.Split(stem, "-")
+	if len(parts) < 3 {
+		return "", "", false
+	}
+	candOS := parts[len(parts)-2]
+	candArch := parts[len(parts)-1]
+	switch candOS {
+	case "darwin", "linux", "windows":
+	default:
+		return "", "", false
+	}
+	switch candArch {
+	case "amd64", "arm64":
+	default:
+		return "", "", false
+	}
+	return candOS, candArch, true
 }
 
 // InstallFromCatalog locates pluginID in the merged local/remote catalog,

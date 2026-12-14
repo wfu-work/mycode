@@ -408,8 +408,9 @@ func (e *Engine) Call(ctx context.Context, pluginID, funcName string, inputJSON 
 	}
 
 	var (
-		inPtr uint32
-		inLen = uint32(len(inputJSON))
+		inPtr        uint32
+		inLen        = uint32(len(inputJSON))
+		guestTrapped bool
 	)
 	if inLen > 0 {
 		allocFn := mod.ExportedFunction("alloc")
@@ -430,17 +431,16 @@ func (e *Engine) Call(ctx context.Context, pluginID, funcName string, inputJSON 
 		if !mem.Write(inPtr, inputJSON) {
 			return nil, fmt.Errorf("wasm: linear memory write out of range (ptr=%d len=%d) in %q", inPtr, inLen, pluginID)
 		}
-		if deallocFn := mod.ExportedFunction("dealloc"); deallocFn != nil {
-			defer func() {
-				if callCtx.Err() == nil {
-					_, _ = deallocFn.Call(callCtx, uint64(inPtr), uint64(inLen))
-				}
-			}()
-		}
+		defer func() {
+			if !guestTrapped {
+				callGuestDealloc(callCtx, mod, inPtr, inLen)
+			}
+		}()
 	}
 
 	results, err := fn.Call(callCtx, uint64(inPtr), uint64(inLen))
 	if err != nil {
+		guestTrapped = true
 		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("wasm: %s.%s timed out: %w", pluginID, funcName, context.DeadlineExceeded)
 		}
@@ -473,6 +473,34 @@ func (e *Engine) Call(ctx context.Context, pluginID, funcName string, inputJSON 
 		return nil, fmt.Errorf("%w: %s", ErrGuestError, string(copied))
 	}
 	return copied, nil
+}
+
+// callGuestDealloc releases a host-allocated input slice in guest linear memory
+// when the guest exports a compatible dealloc(ptr, len), dealloc(ptr), or free(ptr).
+func callGuestDealloc(ctx context.Context, mod api.Module, ptr, size uint32) {
+	if ctx.Err() != nil || mod == nil || size == 0 {
+		return
+	}
+	if fn := mod.ExportedFunction("dealloc"); fn != nil {
+		params := fn.Definition().ParamTypes()
+		switch len(params) {
+		case 2:
+			if params[0] == api.ValueTypeI32 && params[1] == api.ValueTypeI32 {
+				_, _ = fn.Call(ctx, uint64(ptr), uint64(size))
+			}
+		case 1:
+			if params[0] == api.ValueTypeI32 {
+				_, _ = fn.Call(ctx, uint64(ptr))
+			}
+		}
+		return
+	}
+	if fn := mod.ExportedFunction("free"); fn != nil {
+		params := fn.Definition().ParamTypes()
+		if len(params) == 1 && params[0] == api.ValueTypeI32 {
+			_, _ = fn.Call(ctx, uint64(ptr))
+		}
+	}
 }
 
 // EvaluateHook dispatches a workspace.hook evaluation to the guest's on_workspace_hook export.
@@ -861,6 +889,9 @@ func hostHTTPRequest(ctx context.Context, mod api.Module, stack []uint64) {
 		timeout = time.Duration(hreq.TimeoutMs) * time.Millisecond
 	}
 	client := newGuardedHTTPClient(inv.allowedHosts, inv.allowPrivateHosts, timeout, inv.httpTransport)
+	if inv.httpTransport == nil {
+		defer client.CloseIdleConnections()
+	}
 	req, err := http.NewRequestWithContext(ctx, method, hreq.URL, bytes.NewReader(hreq.Body))
 	if err != nil {
 		stack[0] = api.EncodeI32(ErrCodeInvalidInput)
@@ -871,7 +902,7 @@ func hostHTTPRequest(ctx context.Context, mod api.Module, stack []uint64) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, ErrHostNotAllowed) || errors.Is(err, ErrPrivateIPDenied) {
+		if errors.Is(err, ErrHostNotAllowed) || errors.Is(err, ErrPrivateIPDenied) || errors.Is(err, ErrInvalidURL) {
 			stack[0] = api.EncodeI32(ErrCodeHostBlocked)
 			return
 		}

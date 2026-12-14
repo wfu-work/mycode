@@ -709,7 +709,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 					_ = a.sig.locale.Get()
 					isRunning, _ := threadActiveRun(t)
 					ui.Dynamic(func() {
-						trackRev(&t.goalRev)
+						a.trackThreadGoalRev(t)
 						a.renderGoal(pal, pane, tab, t)
 					})
 					if len(t.tasks) > 0 {

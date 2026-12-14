@@ -307,15 +307,18 @@ type VersionSnapshot struct {
 
 // CatalogEntry describes a discoverable official or local .mcpkg package.
 type CatalogEntry struct {
-	Manifest      Manifest `json:"manifest"`
-	Source        string   `json:"source"` // "official" | "local" | "custom_index"
-	DownloadURL   string   `json:"download_url,omitempty"`
-	LocalPath     string   `json:"local_path,omitempty"`
-	ArchiveSHA256 string   `json:"archive_sha256,omitempty"`
-	SizeBytes     int64    `json:"size_bytes,omitempty"`
-	Verified      bool     `json:"verified"`
-	Installed     bool     `json:"installed,omitempty"`
-	InstalledVer  string   `json:"installed_version,omitempty"`
+	Manifest        Manifest `json:"manifest"`
+	Source          string   `json:"source"` // "official" | "local" | "custom_index"
+	ArchiveFilename string   `json:"archive_filename,omitempty"`
+	OS              string   `json:"os,omitempty"`
+	Arch            string   `json:"arch,omitempty"`
+	DownloadURL     string   `json:"download_url,omitempty"`
+	LocalPath       string   `json:"local_path,omitempty"`
+	ArchiveSHA256   string   `json:"archive_sha256,omitempty"`
+	SizeBytes       int64    `json:"size_bytes,omitempty"`
+	Verified        bool     `json:"verified"`
+	Installed       bool     `json:"installed,omitempty"`
+	InstalledVer    string   `json:"installed_version,omitempty"`
 }
 
 // LogEntry records one structured line from a plugin's ring buffer.

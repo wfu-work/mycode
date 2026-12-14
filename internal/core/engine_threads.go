@@ -255,13 +255,7 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 
 		in.Mentions = e.ResolveMentions(ctx, threadID, worktreePath, text, in.Mentions)
 		if text == "" && len(in.Mentions) > 0 {
-			tokens := make([]string, 0, len(in.Mentions))
-			for _, m := range in.Mentions {
-				if tok := strings.TrimPrefix(strings.TrimSpace(m.Token), "@"); tok != "" {
-					tokens = append(tokens, "@"+tok)
-				}
-			}
-			text = strings.Join(tokens, " ")
+			text = FormatMentionTokens(in.Mentions)
 			in.Text = text
 		}
 	}
@@ -358,9 +352,11 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Message, in SendMessageInput, attachments []StagedAttachment) error {
 	threadID := th.ID
 	assistantID := "msg-" + randomHex(4)
+	now := time.Now().UTC()
 	assistantMsg := Message{
 		ID:          assistantID,
 		Role:        "assistant",
+		StartedAt:   now,
 		IsStreaming: true,
 	}
 	// Optional questions stay actionable only on the latest reply.
@@ -370,7 +366,9 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	th.Messages = append(th.Messages, userMsg, assistantMsg)
 	th.Status = "running"
 	th.Snippet = "工作中…"
-	th.UpdatedAt = time.Now().UTC()
+	th.StartedAt = now
+	th.UpdatedAt = now
+	th.LastActiveUnix = now.Unix()
 
 	promptForAgent := userMsg.Text
 	if len(in.QuotedFiles) > 0 {
@@ -395,7 +393,7 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 		SessionID:    th.SessionID,
 		Model:        th.ModelID,
 		Effort:       th.Effort,
-		ServiceTier:  th.serviceTier,
+		ServiceTier:  th.ServiceTier,
 		Mode:         reg.NormalizePermissionMode(provider, th.PermissionMode),
 		ThreadID:     th.ID,
 	}
@@ -510,7 +508,7 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		return updated, nil
 	}
 	if th.ModelID != strings.TrimSpace(in.ModelID) {
-		th.serviceTier = ""
+		th.ServiceTier = ""
 	}
 	th.ModelID = strings.TrimSpace(in.ModelID)
 	if lbl := strings.TrimSpace(in.ModelLabel); lbl != "" {
@@ -688,20 +686,14 @@ func (e *Engine) ResolveApproval(approvalID, decision string) (Approval, error) 
 // ThreadFileDiff computes live Git changes for threadID and returns the single
 // structured DiffFile matching relPath (rejecting path traversal attempts).
 func (e *Engine) ThreadFileDiff(ctx context.Context, threadID, relPath string) (DiffFile, error) {
-	cleaned, err := NormalizeDiffRelPath(relPath)
-	if err != nil {
+	if _, err := NormalizeDiffRelPath(relPath); err != nil {
 		return DiffFile{}, err
 	}
 	diffs, err := e.RefreshThreadDiffs(ctx, threadID)
 	if err != nil {
 		return DiffFile{}, err
 	}
-	for _, d := range diffs {
-		if filepath.ToSlash(filepath.Clean(d.Path)) == cleaned {
-			return d, nil
-		}
-	}
-	return DiffFile{}, fmt.Errorf("file %q not found in thread diffs", cleaned)
+	return FindDiffFile(diffs, relPath)
 }
 
 // RefreshThreadDiffs inspects live git status/diff in threadID's worktree.
@@ -737,14 +729,7 @@ func (e *Engine) RefreshThreadDiffs(ctx context.Context, threadID string) ([]Dif
 		return nil, err
 	}
 
-	diffs := make([]DiffFile, 0, len(changes))
-	totalAdd, totalDel := 0, 0
-	for i, ch := range changes {
-		df := BuildDiffFile(fmt.Sprintf("diff-%d", i+1), ch)
-		totalAdd += df.Added
-		totalDel += df.Deleted
-		diffs = append(diffs, df)
-	}
+	diffs, totalAdd, totalDel := BuildDiffFiles("diff", changes)
 
 	e.mu.Lock()
 	if th := e.findThreadLocked(threadID); th != nil {

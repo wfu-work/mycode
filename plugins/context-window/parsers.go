@@ -1,22 +1,17 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/wfu/mycode/sdk/plugin-go/sessionlog"
 )
 
-// ---------------------------------------------------------------------------
 // Tier 2: Claude Code session JSONL + subagents/*.jsonl
-// ---------------------------------------------------------------------------
-
 func (a *SessionAnalyzer) loadClaudeSession(sessionID, fallbackModel, worktree string) *parsedSessionLog {
 	foundPath := sessionlog.FindClaudeSession(context.Background(), a.home, sessionID, maxLogScanFiles, a.paths)
 	if foundPath == "" {
@@ -43,115 +38,22 @@ func parseClaudeSessionJSONL(path, fallbackModel, worktree, home string) parsedS
 		buckets:  make(map[BucketKey]int),
 		details:  make(map[BucketKey][]string),
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return res
-	}
-	defer f.Close()
-
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 32*1024), maxJSONLLineBytes)
-	seenMsg := make(map[string]int) // dedup key -> index in res.steps
-	var prevTS time.Time
-
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+	steps := sessionlog.ParseClaudeJSONLSteps(path, fallbackModel, "main", "主", func(line sessionlog.ClaudeLine) {
+		if len(line.Content) > 0 {
+			classifyClaudeContent(line.Role, line.IsCompact, line.Content, res.buckets)
 		}
-		var rec struct {
-			Type      string  `json:"type"`
-			Subtype   string  `json:"subtype"`
-			Timestamp string  `json:"timestamp"`
-			RequestID string  `json:"requestId"`
-			CostUSD   float64 `json:"costUSD"`
-			IsCompact bool    `json:"isCompactSummary"`
-			Message   *struct {
-				ID      string          `json:"id"`
-				Role    string          `json:"role"`
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-				Usage   *struct {
-					InputTokens              int `json:"input_tokens"`
-					OutputTokens             int `json:"output_tokens"`
-					CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-					CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-				} `json:"usage"`
-			} `json:"message"`
+	})
+	res.steps = steps
+	for _, st := range steps {
+		if st.ContextUsed > 0 {
+			res.usedTok = st.ContextUsed
 		}
-		if json.Unmarshal([]byte(line), &rec) != nil {
-			continue
-		}
-		ts, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
-
-		// Content classification for context breakdown.
-		if rec.Message != nil && len(rec.Message.Content) > 0 {
-			classifyClaudeContent(rec.Message.Role, rec.IsCompact || rec.Subtype == "compact_boundary", rec.Message.Content, res.buckets)
-		}
-
-		// Per-step usage extraction.
-		if rec.Message != nil && rec.Message.Usage != nil {
-			u := rec.Message.Usage
-			ctxUsed := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
-			if ctxUsed+u.OutputTokens > 0 {
-				model := firstNonEmpty(rec.Message.Model, fallbackModel)
-				cost := rec.CostUSD
-				if cost <= 0 {
-					cost = estimateCostUSD(model, int64(u.InputTokens), int64(u.OutputTokens), int64(u.CacheReadInputTokens), int64(u.CacheCreationInputTokens))
-				}
-				var durMs int64
-				var tps float64
-				if !ts.IsZero() && !prevTS.IsZero() && ts.After(prevTS) {
-					d := ts.Sub(prevTS)
-					if d > 50*time.Millisecond && d < 10*time.Minute {
-						durMs = d.Milliseconds()
-						if u.OutputTokens > 0 {
-							tps = float64(u.OutputTokens) / d.Seconds()
-						}
-					}
-				}
-				step := StepRecord{
-					Model:        model,
-					ShortModel:   formatShortModel(model),
-					TokensPerSec: tps,
-					DurationMs:   durMs,
-					ContextUsed:  ctxUsed,
-					InputTokens:  u.InputTokens,
-					CachedTokens: u.CacheReadInputTokens,
-					OutputTokens: u.OutputTokens,
-					CachePct:     calcPct(u.CacheReadInputTokens, ctxUsed),
-					CostUSD:      cost,
-					IsCompact:    rec.IsCompact,
-				}
-				dedup := firstNonEmpty(rec.Message.ID, rec.RequestID)
-				if dedup != "" {
-					if idx, exists := seenMsg[dedup]; exists {
-						step.StepNumber = res.steps[idx].StepNumber
-						res.steps[idx] = step
-					} else {
-						step.StepNumber = len(res.steps) + 1
-						seenMsg[dedup] = len(res.steps)
-						res.steps = append(res.steps, step)
-					}
-				} else {
-					step.StepNumber = len(res.steps) + 1
-					res.steps = append(res.steps, step)
-				}
-				if ctxUsed > 0 {
-					res.usedTok = ctxUsed
-				}
-				if res.limitTok == 0 {
-					res.limitTok = defaultContextWindow("claude", model)
-				}
-			}
-		}
-		if !ts.IsZero() {
-			prevTS = ts
+		if res.limitTok == 0 && st.Model != "" {
+			res.limitTok = defaultContextWindow("claude", st.Model)
 		}
 	}
 
-	// Scan Claude subagent transcripts if present under <dir>/<sessionID>/subagents/*.jsonl
-	subDir := filepath.Join(filepath.Dir(path), strings.TrimSuffix(filepath.Base(path), ".jsonl"), "subagents")
+	subDir := sessionlog.ClaudeSubagentsDir(path)
 	if entries, err := os.ReadDir(subDir); err == nil {
 		idx := 0
 		for _, de := range entries {
@@ -187,40 +89,17 @@ func parseClaudeSessionJSONL(path, fallbackModel, worktree, home string) parsedS
 
 func parseClaudeSubagentLight(path, fallbackModel string) parsedSessionLog {
 	res := parsedSessionLog{provider: "claude", buckets: make(map[BucketKey]int)}
-	f, err := os.Open(path)
-	if err != nil {
-		return res
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 16*1024), maxJSONLLineBytes)
-	for sc.Scan() {
-		var rec struct {
-			Message *struct {
-				Role    string          `json:"role"`
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-				Usage   *struct {
-					InputTokens              int `json:"input_tokens"`
-					CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-					CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-				} `json:"usage"`
-			} `json:"message"`
+	steps := sessionlog.ParseClaudeJSONLSteps(path, fallbackModel, "subagent", "子", func(line sessionlog.ClaudeLine) {
+		if len(line.Content) > 0 {
+			classifyClaudeContent(line.Role, false, line.Content, res.buckets)
 		}
-		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Message == nil {
-			continue
+	})
+	for _, st := range steps {
+		if st.ContextUsed > 0 {
+			res.usedTok = st.ContextUsed
 		}
-		if len(rec.Message.Content) > 0 {
-			classifyClaudeContent(rec.Message.Role, false, rec.Message.Content, res.buckets)
-		}
-		if rec.Message.Usage != nil {
-			ctx := rec.Message.Usage.InputTokens + rec.Message.Usage.CacheReadInputTokens + rec.Message.Usage.CacheCreationInputTokens
-			if ctx > 0 {
-				res.usedTok = ctx
-			}
-			if res.limitTok == 0 {
-				res.limitTok = defaultContextWindow("claude", firstNonEmpty(rec.Message.Model, fallbackModel))
-			}
+		if res.limitTok == 0 {
+			res.limitTok = defaultContextWindow("claude", firstNonEmpty(st.Model, fallbackModel))
 		}
 	}
 	return res
@@ -261,8 +140,7 @@ func classifyClaudeContent(role string, isCompact bool, raw json.RawMessage, buc
 				buckets[BucketToolResults] += tok
 			}
 		case "tool_use":
-			tok := estimateUTF8Tokens(string(b.Input)) + estimateUTF8Tokens(b.Name)
-			buckets[BucketAssistant] += tok
+			buckets[BucketAssistant] += estimateUTF8Tokens(string(b.Input)) + estimateUTF8Tokens(b.Name)
 		case "thinking", "text":
 			tok := estimateUTF8Tokens(b.Text)
 			if role == "user" {
@@ -274,10 +152,7 @@ func classifyClaudeContent(role string, isCompact bool, raw json.RawMessage, buc
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Tier 3: Codex session JSONL
-// ---------------------------------------------------------------------------
-
 func (a *SessionAnalyzer) loadCodexSession(sessionID, fallbackModel string) *parsedSessionLog {
 	foundPath := sessionlog.FindCodexSession(context.Background(), a.home, sessionID, maxLogScanFiles, a.paths)
 	if foundPath == "" {
@@ -304,56 +179,13 @@ func parseCodexSessionJSONL(path, fallbackModel, home string) parsedSessionLog {
 		buckets:  make(map[BucketKey]int),
 		details:  make(map[BucketKey][]string),
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return res
-	}
-	defer f.Close()
-
-	currentModel := firstNonEmpty(fallbackModel, "gpt-5-codex")
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 32*1024), maxJSONLLineBytes)
-	var prevTS time.Time
-
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var rec struct {
-			Timestamp string `json:"timestamp"`
-			Type      string `json:"type"`
-			Payload   struct {
-				Type    string          `json:"type"`
-				Role    string          `json:"role"`
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-				Output  string          `json:"output"`
-				Info    *struct {
-					ModelContextWindow int `json:"model_context_window"`
-					LastTokenUsage     *struct {
-						InputTokens           int `json:"input_tokens"`
-						CachedInputTokens     int `json:"cached_input_tokens"`
-						CacheWriteInputTokens int `json:"cache_write_input_tokens"`
-						OutputTokens          int `json:"output_tokens"`
-						ReasoningOutputTokens int `json:"reasoning_output_tokens"`
-					} `json:"last_token_usage"`
-				} `json:"info"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal([]byte(line), &rec) != nil {
-			continue
-		}
-		ts, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
-		if rec.Payload.Model != "" {
-			currentModel = rec.Payload.Model
-		}
-		switch rec.Payload.Type {
+	steps, ctxWin, finalModel := sessionlog.ParseCodexJSONLSteps(path, fallbackModel, func(line sessionlog.CodexLine) {
+		switch line.PayloadType {
 		case "function_call_output", "custom_tool_call_output":
-			res.buckets[BucketToolResults] += estimateUTF8Tokens(rec.Payload.Output)
+			res.buckets[BucketToolResults] += estimateUTF8Tokens(line.Output)
 		case "message":
-			tok := estimateUTF8Tokens(string(rec.Payload.Content))
-			switch rec.Payload.Role {
+			tok := estimateUTF8Tokens(string(line.Content))
+			switch line.Role {
 			case "user":
 				res.buckets[BucketUserMessages] += tok
 			case "developer", "system":
@@ -362,131 +194,32 @@ func parseCodexSessionJSONL(path, fallbackModel, home string) parsedSessionLog {
 				res.buckets[BucketAssistant] += tok
 			}
 		}
-
-		if rec.Payload.Info != nil && rec.Payload.Info.LastTokenUsage != nil {
-			u := rec.Payload.Info.LastTokenUsage
-			if rec.Payload.Info.ModelContextWindow > 0 {
-				res.limitTok = rec.Payload.Info.ModelContextWindow
-			}
-			ctxUsed := u.InputTokens
-			if ctxUsed < u.CachedInputTokens {
-				ctxUsed = u.InputTokens + u.CachedInputTokens
-			}
-			uncached := max(0, ctxUsed-u.CachedInputTokens)
-			outTotal := u.OutputTokens + u.ReasoningOutputTokens
-			if ctxUsed+outTotal > 0 {
-				var durMs int64
-				var tps float64
-				if !ts.IsZero() && !prevTS.IsZero() && ts.After(prevTS) {
-					d := ts.Sub(prevTS)
-					if d > 50*time.Millisecond && d < 10*time.Minute {
-						durMs = d.Milliseconds()
-						if outTotal > 0 {
-							tps = float64(outTotal) / d.Seconds()
-						}
-					}
-				}
-				cost := estimateCostUSD(currentModel, int64(uncached), int64(outTotal), int64(u.CachedInputTokens), int64(u.CacheWriteInputTokens))
-				res.steps = append(res.steps, StepRecord{
-					StepNumber:     len(res.steps) + 1,
-					Model:          currentModel,
-					ShortModel:     formatShortModel(currentModel),
-					TokensPerSec:   tps,
-					DurationMs:     durMs,
-					ContextUsed:    ctxUsed,
-					InputTokens:    uncached,
-					CachedTokens:   u.CachedInputTokens,
-					ThinkingTokens: u.ReasoningOutputTokens,
-					OutputTokens:   u.OutputTokens,
-					CachePct:       calcPct(u.CachedInputTokens, ctxUsed),
-					CostUSD:        cost,
-				})
-				if ctxUsed > 0 {
-					res.usedTok = ctxUsed
-				}
-			}
-		}
-		if !ts.IsZero() {
-			prevTS = ts
+	})
+	res.steps = steps
+	for _, st := range steps {
+		if st.ContextUsed > 0 {
+			res.usedTok = st.ContextUsed
 		}
 	}
+	res.limitTok = ctxWin
 	if res.limitTok == 0 {
-		res.limitTok = defaultContextWindow("codex", currentModel)
+		res.limitTok = defaultContextWindow("codex", finalModel)
 	}
 	enrichLocalInjectedChannels(res.details, "", home)
 	return res
 }
 
 func extractNestedMap(m map[string]any, keys ...string) map[string]any {
-	cur := m
-	for _, k := range keys {
-		if cur == nil {
-			return nil
-		}
-		next, ok := cur[k].(map[string]any)
-		if !ok {
-			return nil
-		}
-		cur = next
-	}
-	return cur
+	return sessionlog.ExtractNestedMap(m, keys...)
 }
 
-func extractUsageMap(m map[string]any) map[string]any {
-	for _, k := range []string{"usageMetadata", "usage_metadata", "tokenUsage", "usage"} {
-		if sub, ok := m[k].(map[string]any); ok {
-			return sub
-		}
-	}
-	return nil
-}
-
-func strField(m map[string]any, keys ...string) string {
-	for _, k := range keys {
-		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
-}
-
-func intField(m map[string]any, keys ...string) int {
-	for _, k := range keys {
-		if v, ok := m[k]; ok {
-			switch x := v.(type) {
-			case float64:
-				return int(x)
-			case int:
-				return x
-			case int64:
-				return int(x)
-			}
-		}
-	}
-	return 0
-}
-
-func floatField(m map[string]any, keys ...string) float64 {
-	for _, k := range keys {
-		if v, ok := m[k]; ok {
-			switch x := v.(type) {
-			case float64:
-				return x
-			case int:
-				return float64(x)
-			}
-		}
-	}
-	return 0
-}
+func strField(m map[string]any, keys ...string) string { return sessionlog.StrField(m, keys...) }
+func intField(m map[string]any, keys ...string) int    { return sessionlog.IntField(m, keys...) }
 
 func extractTextPayload(m map[string]any) string {
 	for _, k := range []string{"text", "content", "output", "prompt", "message"} {
-		switch x := m[k].(type) {
-		case string:
-			if x != "" {
-				return x
-			}
+		if s, ok := m[k].(string); ok && s != "" {
+			return s
 		}
 	}
 	return ""

@@ -249,10 +249,10 @@ func (a *App) initRightTerminalTab(tab *RightPanelTab) {
 		return
 	}
 	var termEnv []string
-	if a.HookServer != nil {
+	if hs := a.hookServer(); hs != nil {
 		if th := a.activeThread(); th != nil {
 			termEnv = append(termEnv,
-				"MYCODE_HOOK_URL="+a.HookServer.ThreadURL(th.ID),
+				"MYCODE_HOOK_URL="+hs.ThreadURL(th.ID),
 				"MYCODE_THREAD_ID="+th.ID,
 			)
 		}

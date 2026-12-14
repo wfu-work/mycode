@@ -12,7 +12,7 @@
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-scheduled-tasks",
-  "lazy_activation": false,
+  "lazy_activation": true,
   "permissions": [
     "task.cron",
     "kv.storage",

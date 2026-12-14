@@ -538,7 +538,11 @@ func renderMermaidClass(lines []string, th Theme) (string, float32, float32, boo
 			if hasBrace {
 				rest = strings.TrimSpace(strings.TrimSuffix(rest, "{"))
 			}
-			name := strings.Fields(rest)[0]
+			fields := strings.Fields(rest)
+			if len(fields) == 0 {
+				continue
+			}
+			name := fields[0]
 			n := g.ensureNode(name, name, shapeBoxSections)
 			if hasBrace {
 				curClass = n

@@ -499,3 +499,235 @@ func TestEngineLosslessPreferencesPersistenceRoundTrip(t *testing.T) {
 		t.Fatalf("thread desktop metadata lost on round-trip: %+v", rt)
 	}
 }
+
+func TestEngineLosslessMessageTelemetryRoundTrip(t *testing.T) {
+	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
+	startedAt := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
+	interruptedAt := startedAt.Add(12 * time.Second)
+	exitCode := 2
+
+	initial := config.Preferences{
+		Repos: []config.SavedRepo{{
+			ID:         "r-1",
+			Name:       "mycode",
+			Path:       "/tmp/mycode",
+			BaseBranch: "main",
+		}},
+		Threads: []config.SavedThread{{
+			ID:             "th-telemetry",
+			RepoID:         "r-1",
+			Title:          "Telemetry Preservation",
+			Workspace:      "quick",
+			Provider:       "claude",
+			ModelID:        "claude-sonnet-4",
+			ModelLabel:     "Claude Sonnet 4",
+			LastActiveUnix: startedAt.Unix(),
+			Messages: []config.SavedMessage{
+				{
+					ID:          "m-user-1",
+					IsUser:      true,
+					Text:        "Run benchmarks",
+					SentAt:      startedAt,
+					HandoffFrom: "codex",
+					HandoffTo:   "claude",
+					AutoHandoff: true,
+				},
+				{
+					ID:           "m-asst-1",
+					IsUser:       false,
+					Text:         "Benchmarks complete",
+					SentAt:       startedAt,
+					FinishedAt:   interruptedAt,
+					Outcome:      "completed",
+					WorkDuration: "12s",
+					Usage: &config.SavedUsage{
+						InputTokens:    1500,
+						OutputTokens:   420,
+						CachedTokens:   9000,
+						ThinkingTokens: 180,
+						TotalTokens:    11100,
+						ContextUsed:    42000,
+						ContextWindow:  200000,
+						CostUSD:        0.042,
+						DurationMs:     12000,
+						TTFTMs:         950,
+						TokensPerSec:   54.5,
+					},
+					UsageSteps: []config.SavedUsageStep{
+						{
+							StepID:         "step-1",
+							Model:          "claude-sonnet-4",
+							StartedAtUnix:  startedAt.Unix(),
+							DurationMs:     4500,
+							TTFTMs:         950,
+							TokensPerSec:   51.2,
+							InputTokens:    1000,
+							OutputTokens:   200,
+							CachedTokens:   4000,
+							ThinkingTokens: 80,
+							TotalTokens:    5280,
+							ContextUsed:    20000,
+							ContextWindow:  200000,
+							CostUSD:        0.018,
+						},
+						{
+							StepID:         "step-2",
+							Model:          "claude-sonnet-4",
+							StartedAtUnix:  startedAt.Add(5 * time.Second).Unix(),
+							DurationMs:     7500,
+							TTFTMs:         600,
+							TokensPerSec:   58.0,
+							InputTokens:    500,
+							OutputTokens:   220,
+							CachedTokens:   5000,
+							ThinkingTokens: 100,
+							TotalTokens:    5820,
+							ContextUsed:    42000,
+							ContextWindow:  200000,
+							CostUSD:        0.024,
+							IsCompact:      true,
+						},
+					},
+					Approvals: []config.SavedApproval{
+						{ToolID: "tc-1", Headline: "Run go test ./...", Decision: "approved"},
+					},
+					CreatedPR: &config.SavedPRBadge{
+						Repo:   "acme/mycode",
+						Number: "#42",
+						Title:  "Preserve telemetry",
+						URL:    "https://github.com/acme/mycode/pull/42",
+					},
+					CI: []config.SavedCI{
+						{Started: startedAt.Unix(), Branch: "feat/telemetry", Head: "abc1234", URL: "https://ci.example/42", Result: "pass"},
+					},
+					Recovery: &config.SavedTurnRecovery{
+						Prompt:          "Run benchmarks",
+						Images:          []string{"/tmp/img.png"},
+						Files:           []string{"main.go"},
+						SessionID:       "sess-99",
+						StartedAt:       startedAt,
+						InterruptedAt:   interruptedAt,
+						Reason:          "restart",
+						AutoResumeCount: 1,
+						Pending:         false,
+					},
+					BackgroundRun: &config.SavedAgentRun{
+						ID:        "bg-run-1",
+						StartedAt: startedAt,
+					},
+					Tools: []config.SavedToolItem{
+						{
+							ID:       "tc-1",
+							Kind:     "command",
+							Action:   "command",
+							Target:   "go test ./...",
+							Summary:  "Run unit tests",
+							Command:  "go test ./...",
+							Label:    "Bash",
+							HookName: "PreToolUse",
+							Meta:     "1.2s",
+							Detail:   "ok",
+							Images:   []string{"/tmp/chart.png"},
+							ExitCode: &exitCode,
+							Failed:   true,
+							Approval: "approved",
+						},
+					},
+				},
+			},
+		}},
+	}
+	if err := config.Save(prefsPath, initial); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+
+	eng, err := NewEngine(Options{
+		PrefsPath:         prefsPath,
+		DisableHookServer: true,
+		Runner:            &fakeRunner{},
+	})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer eng.Close()
+
+	// Verify hydrated thread has context telemetry populated and trigger a persist round-trip.
+	eng.mu.Lock()
+	th := eng.findThreadLocked("th-telemetry")
+	if th == nil {
+		eng.mu.Unlock()
+		t.Fatal("expected hydrated thread th-telemetry")
+	}
+	eng.persistThreadMessagesLocked(th)
+	eng.persistLocked()
+	eng.mu.Unlock()
+
+	reloaded, err := config.Load(prefsPath)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if len(reloaded.Threads) != 1 || len(reloaded.Threads[0].Messages) != 2 {
+		t.Fatalf("expected 1 thread with 2 messages, got %+v", reloaded.Threads)
+	}
+	rt := reloaded.Threads[0]
+	if rt.LastActiveUnix != startedAt.Unix() {
+		t.Fatalf("LastActiveUnix lost: got %d want %d", rt.LastActiveUnix, startedAt.Unix())
+	}
+
+	u := rt.Messages[0]
+	if u.HandoffFrom != "codex" || u.HandoffTo != "claude" || !u.AutoHandoff {
+		t.Fatalf("handoff metadata dropped on round-trip: %+v", u)
+	}
+
+	m := rt.Messages[1]
+	if m.Usage == nil || m.Usage.InputTokens != 1500 || m.Usage.ContextUsed != 42000 || m.Usage.ContextWindow != 200000 || m.Usage.TTFTMs != 950 || m.Usage.TokensPerSec != 54.5 || m.Usage.CostUSD != 0.042 {
+		t.Fatalf("Usage dropped/corrupted on round-trip: %+v", m.Usage)
+	}
+	if len(m.UsageSteps) != 2 || m.UsageSteps[0].StepID != "step-1" || m.UsageSteps[1].StepID != "step-2" || !m.UsageSteps[1].IsCompact || m.UsageSteps[1].ContextUsed != 42000 {
+		t.Fatalf("UsageSteps dropped/corrupted on round-trip: %+v", m.UsageSteps)
+	}
+	if len(m.Approvals) != 1 || m.Approvals[0].ToolID != "tc-1" || m.Approvals[0].Headline != "Run go test ./..." || m.Approvals[0].Decision != "approved" {
+		t.Fatalf("Approvals dropped/corrupted on round-trip: %+v", m.Approvals)
+	}
+	if m.CreatedPR == nil || m.CreatedPR.Repo != "acme/mycode" || m.CreatedPR.Number != "#42" || m.CreatedPR.Title != "Preserve telemetry" || m.CreatedPR.URL != "https://github.com/acme/mycode/pull/42" {
+		t.Fatalf("CreatedPR dropped/corrupted on round-trip: %+v", m.CreatedPR)
+	}
+	if len(m.CI) != 1 || m.CI[0].Branch != "feat/telemetry" || m.CI[0].Head != "abc1234" || m.CI[0].Result != "pass" {
+		t.Fatalf("CI dropped/corrupted on round-trip: %+v", m.CI)
+	}
+	if m.Recovery == nil || m.Recovery.SessionID != "sess-99" || m.Recovery.Reason != "restart" || m.Recovery.AutoResumeCount != 1 || len(m.Recovery.Images) != 1 || len(m.Recovery.Files) != 1 {
+		t.Fatalf("Recovery dropped/corrupted on round-trip: %+v", m.Recovery)
+	}
+	if m.Outcome != "completed" || m.WorkDuration != "12s" || m.BackgroundRun == nil || m.BackgroundRun.ID != "bg-run-1" {
+		t.Fatalf("Outcome/WorkDuration/BackgroundRun dropped on round-trip: outcome=%q work=%q bg=%+v", m.Outcome, m.WorkDuration, m.BackgroundRun)
+	}
+	if len(m.Tools) != 1 || m.Tools[0].Target != "go test ./..." || m.Tools[0].Summary != "Run unit tests" || m.Tools[0].Command != "go test ./..." || m.Tools[0].HookName != "PreToolUse" || m.Tools[0].ExitCode == nil || *m.Tools[0].ExitCode != 2 || m.Tools[0].Approval != "approved" || len(m.Tools[0].Images) != 1 {
+		t.Fatalf("Tool metadata dropped/corrupted on round-trip: %+v", m.Tools)
+	}
+	if th.ContextUsed != 42000 || th.ContextWindow != 200000 {
+		t.Fatalf("Thread ContextUsed/ContextWindow not hydrated: used=%d win=%d", th.ContextUsed, th.ContextWindow)
+	}
+
+	// Verify exported HydrateFromPreferences & ExportWorkspace round-trip identically.
+	eng2, err := NewEngine(Options{
+		DisableAutoLoad:      true,
+		DisableHookServer:    true,
+		DisablePersist:       true,
+		DisableRegistryWatch: true,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine embedded: %v", err)
+	}
+	defer eng2.Close()
+	hRepos, hThreads := eng2.HydrateFromPreferences(reloaded)
+	if len(hRepos) != 1 || len(hThreads) != 1 || len(hThreads[0].Messages) != 2 {
+		t.Fatalf("HydrateFromPreferences mismatch: repos=%d threads=%d", len(hRepos), len(hThreads))
+	}
+	eRepos, eThreads, eMsgs := eng2.ExportWorkspace()
+	if len(eRepos) != 1 || len(eThreads) != 1 || len(eMsgs["th-telemetry"]) != 2 {
+		t.Fatalf("ExportWorkspace mismatch: repos=%d threads=%d msgs=%d", len(eRepos), len(eThreads), len(eMsgs["th-telemetry"]))
+	}
+	if SavedMessagesFingerprint(eMsgs["th-telemetry"]) != SavedMessagesFingerprint(reloaded.Threads[0].Messages) {
+		t.Fatalf("ExportWorkspace fingerprint mismatch after round-trip")
+	}
+}

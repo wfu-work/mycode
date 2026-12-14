@@ -10,7 +10,7 @@ import (
 )
 
 func (r *activeRun) appendActivity(m *Message, tool ToolCall) {
-	m.timelineRecorded = true
+	m.TimelineRecorded = true
 	tool.TextOffset = len(m.Text)
 	tool.afterBlock = r.textBlocks.LastID()
 	if tool.blockID != "" {
@@ -110,13 +110,28 @@ func (r *activeRun) applyTool(m *Message, ev agent.Event) (ToolCall, bool) {
 		}
 	}
 	if ev.ToolParentID != "" {
-		tool.parentID = ev.ToolParentID
+		tool.ParentID = ev.ToolParentID
 	}
 	if ev.ToolHookName != "" {
 		tool.HookName = ev.ToolHookName
 	}
 	if ev.ToolAction != "" {
 		tool.Action = ev.ToolAction
+	}
+	if ev.ToolTarget != "" {
+		tool.Target = ev.ToolTarget
+	}
+	if ev.ToolSummary != "" {
+		tool.Summary = ev.ToolSummary
+	}
+	if ev.ToolCommand != "" {
+		tool.Command = ev.ToolCommand
+	}
+	if ev.ToolImages != nil {
+		tool.Images = slices.Clone(ev.ToolImages)
+	}
+	if ev.ToolExitCode != nil {
+		tool.ExitCode = cloneIntPtr(ev.ToolExitCode)
 	}
 	if index < 0 || ev.Kind == agent.EventToolStart || tool.Label == "" {
 		tool.Kind = firstNonEmptyStr(ev.ToolKind, tool.Kind)
@@ -153,6 +168,12 @@ func presentMessage(m *Message) {
 			}
 		}
 	}
-	m.SetTimelineActivities(slices.Clone(m.Tools), m.timelineRecorded)
-	m.Tools = slices.DeleteFunc(slices.Clone(m.Tools), func(tool ToolCall) bool { return tool.Kind == "reasoning" })
+	activities := slices.Clone(m.Tools)
+	for i := range activities {
+		if strings.TrimSpace(activities[i].Label) == "" {
+			activities[i].Label = firstNonEmptyStr(activities[i].Summary, activities[i].Target, activities[i].Command, activities[i].Kind)
+		}
+	}
+	m.SetTimelineActivities(activities, m.TimelineRecorded)
+	m.Tools = slices.DeleteFunc(slices.Clone(activities), func(tool ToolCall) bool { return tool.Kind == "reasoning" })
 }

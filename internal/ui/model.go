@@ -7,6 +7,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/core"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -243,48 +244,16 @@ type PlanStep struct {
 }
 
 // MessageUsage stores token accounting and optional USD cost for an assistant turn.
-// Field layout must remain identical to config.SavedUsage.
-type MessageUsage struct {
-	InputTokens    int
-	OutputTokens   int
-	CachedTokens   int
-	ThinkingTokens int
-	TotalTokens    int
-	ContextUsed    int
-	ContextWindow  int
-	CostUSD        float64
-	DurationMs     int64
-	TTFTMs         int64
-	TokensPerSec   float64
-}
+// Aliased to core.MessageUsage so desktop and headless share one canonical type.
+type MessageUsage = core.MessageUsage
 
 // UsageStep records one individual LLM API call step inside an assistant turn.
-// Field layout must remain identical to config.SavedUsageStep.
-type UsageStep struct {
-	StepID         string
-	Model          string
-	StartedAtUnix  int64
-	DurationMs     int64
-	TTFTMs         int64
-	TokensPerSec   float64
-	InputTokens    int
-	OutputTokens   int
-	CachedTokens   int
-	ThinkingTokens int
-	TotalTokens    int
-	ContextUsed    int
-	ContextWindow  int
-	CostUSD        float64
-	IsCompact      bool
-}
+// Aliased to core.UsageStep so desktop and headless share one canonical type.
+type UsageStep = core.UsageStep
 
 // PRBadge summarizes a newly created pull request detected from a turn's tool output.
-type PRBadge struct {
-	Repo   string
-	Number string
-	Title  string
-	URL    string
-}
+// Aliased to core.PRBadge so desktop and headless share one canonical type.
+type PRBadge = core.PRBadge
 
 // ToolCallGroup mirrors Arc UI's grouped collapsible Tool call card.
 type ToolCallGroup struct {
@@ -392,11 +361,7 @@ type Message struct {
 	reconciling        bool
 	textStream         agent.TextStream
 	timelineRecorded   bool
-	textBlocks         agent.TextBlocks
-	mdDisplayIn        string // Cached raw display text used to avoid re-parsing Markdown link rewrites every frame
-	mdDisplayWorktree  string
-	mdDisplayStreaming bool
-	mdDisplayOut       string
+	textBlocks       agent.TextBlocks
 
 	textSig     *ui.Signal[string]
 	doneSig     *ui.Signal[bool]
@@ -425,20 +390,6 @@ func (m *Message) syncSignals() {
 	if m.doneSig != nil && m.doneSig.Peek() != done {
 		m.doneSig.Set(done)
 	}
-}
-
-func (m *Message) formatDisplayMarkdown(raw, worktreePath string, streaming bool) string {
-	if m == nil {
-		return formatMarkdownLinks(raw, worktreePath, streaming)
-	}
-	if m.mdDisplayIn == raw && m.mdDisplayWorktree == worktreePath && m.mdDisplayStreaming == streaming && (raw == "" || m.mdDisplayOut != "") {
-		return m.mdDisplayOut
-	}
-	m.mdDisplayIn = raw
-	m.mdDisplayWorktree = worktreePath
-	m.mdDisplayStreaming = streaming
-	m.mdDisplayOut = formatMarkdownLinks(raw, worktreePath, streaming)
-	return m.mdDisplayOut
 }
 
 // QueuedMessage is a pending user prompt waiting to execute once the active
@@ -496,11 +447,10 @@ type Thread struct {
 	ContextWindowID   string
 	ContextOptions    *agent.ContextWindowConfig
 	AvailableCommands []agent.SlashCommand
-	goal              *agent.Goal
-	goalAt            time.Time
-	pendingGoal       string
-	goalRev           *ui.Signal[int]
-	resumeOnQuota     bool
+	goal            *agent.Goal
+	goalAt          time.Time
+	pendingGoal     string
+	resumeOnQuota   bool
 	goalUnsupported   bool
 	goalFallback      string
 	ContextUsed       int
@@ -511,10 +461,9 @@ type Thread struct {
 	LastActiveAt      time.Time
 	Pinned            bool
 	IsDemo            bool
-	WorktreeCreating  bool // True while git worktree add is still running on disk
-	Files             []*DiffFile
-	diffScroll        *ui.ScrollState
-	ReviewNotes       []config.SavedReviewNote
+	WorktreeCreating bool // True while git worktree add is still running on disk
+	Files            []*DiffFile
+	ReviewNotes      []config.SavedReviewNote
 	Messages          []*Message
 	Queue             []QueuedMessage
 	TerminalLogs      []string

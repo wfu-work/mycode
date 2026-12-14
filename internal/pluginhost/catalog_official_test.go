@@ -386,3 +386,120 @@ func TestOfficialContextWindowPluginInstallAndRender(t *testing.T) {
 		t.Fatalf("RenderPopover live-tasks failed: pop=%+v err=%v", livePop, err)
 	}
 }
+
+func TestRemoteCatalogMultiOSSelectsCurrentPlatform(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+
+	clinePkg, clineDigest, clineMf := packOfficialPluginDir(t, "agent-cline", priv)
+	makeSidecarMf := func(osName string) plugin.Manifest {
+		entry := "demo-sidecar"
+		if osName == "windows" {
+			entry += ".exe"
+		}
+		mf := plugin.Manifest{
+			ID:          "demo-multi-os-sidecar",
+			Name:        map[string]string{"en": "Multi-OS Sidecar"},
+			Version:     "1.0.0",
+			Runtime:     plugin.RuntimeSidecar,
+			Entrypoint:  entry,
+			Permissions: []plugin.Permission{plugin.PermKVStorage},
+		}
+		if err := signing.SignManifest(&mf, priv); err != nil {
+			t.Fatalf("SignManifest: %v", err)
+		}
+		return mf
+	}
+
+	otherOS := "linux"
+	if runtime.GOOS == "linux" {
+		otherOS = "windows"
+	}
+	otherArch := "amd64"
+	if runtime.GOARCH == "amd64" {
+		otherArch = "arm64"
+	}
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog.json":
+			idx := CatalogIndex{
+				SchemaVersion: 1,
+				GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
+				Plugins: []plugin.CatalogEntry{
+					{
+						Manifest:        makeSidecarMf(otherOS),
+						Source:          "official",
+						ArchiveFilename: "demo-multi-os-sidecar-1.0.0-" + otherOS + "-" + otherArch + ".mcpkg",
+						OS:              otherOS,
+						Arch:            otherArch,
+						DownloadURL:     srvURL + "/demo-multi-os-sidecar-1.0.0-" + otherOS + "-" + otherArch + ".mcpkg",
+						ArchiveSHA256:   "wrong-platform-sha",
+						Verified:        true,
+					},
+					{
+						Manifest:        makeSidecarMf(runtime.GOOS),
+						Source:          "official",
+						ArchiveFilename: "demo-multi-os-sidecar-1.0.0-" + runtime.GOOS + "-" + runtime.GOARCH + ".mcpkg",
+						OS:              runtime.GOOS,
+						Arch:            runtime.GOARCH,
+						DownloadURL:     srvURL + "/demo-multi-os-sidecar-1.0.0-" + runtime.GOOS + "-" + runtime.GOARCH + ".mcpkg",
+						ArchiveSHA256:   "current-platform-sha",
+						Verified:        true,
+					},
+					{
+						Manifest:        clineMf,
+						Source:          "official",
+						ArchiveFilename: "mycode-agent-cline-1.0.0.mcpkg",
+						DownloadURL:     srvURL + "/mycode-agent-cline-1.0.0.mcpkg",
+						ArchiveSHA256:   clineDigest,
+						SizeBytes:       int64(len(clinePkg)),
+						Verified:        true,
+					},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(idx)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir:          t.TempDir(),
+		Role:             plugin.RoleDesktop,
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+		CatalogIndexURL:  srv.URL + "/catalog.json",
+		HTTPClient:       srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	entries, err := mgr.ListCatalog(ctx)
+	if err != nil {
+		t.Fatalf("ListCatalog: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 entries (matching sidecar + universal acp_spec), got %d: %+v", len(entries), entries)
+	}
+	var gotSidecar *plugin.CatalogEntry
+	for i := range entries {
+		if entries[i].Manifest.ID == "demo-multi-os-sidecar" {
+			gotSidecar = &entries[i]
+		}
+	}
+	if gotSidecar == nil {
+		t.Fatalf("missing sidecar entry in ListCatalog")
+	}
+	if gotSidecar.ArchiveSHA256 != "current-platform-sha" {
+		t.Fatalf("ListCatalog picked wrong platform entry: %+v", gotSidecar)
+	}
+}

@@ -95,13 +95,13 @@ make test-plugins
 
 ## 🧩 插件平台与官方插件
 
-`plugins/` 内置 **26 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **30 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
+`plugins/` 内置 **37 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **32 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
 
 | 分类 | 插件 | 运行时 | 能力说明 |
 | :--- | :--- | :---: | :--- |
 | **安全守卫** | `tool-guard-wasm` | `wasm` (`fail_closed`) | 在 `pre_tool_use` / `pre_prompt` 拦截高危 Shell/Git/SQL 与密钥泄露 |
-| **工作流扩展** | `step-usage`, `context-window`, `mcp-hub`, `prompt-library`, `quota-monitor`, `workspace-insights`, `notify-bots`, `linear-tracker` | `sidecar` | 顶部状态栏独立每步 Token/速度/首字/缓存/费用明细看板、上下文窗口 10 类拆解、MCP 配置扫描、提示词库、配额检查、仓库技术栈洞察、IM Webhook 告警、`@issue:` 扩展与工具输出渲染 |
-| **界面定制** | `ui-customize` | `ui_patch` | 零代码侧栏项定制与主题覆写示例 |
+| **工作流与设备扩展** | `step-usage`, `context-window`, `live-tasks`, `file-explorer`, `mcp-hub`, `prompt-library`, `quota-monitor`, `model-catalog`, `workspace-insights`, `scheduled-tasks`, `agent-bots`, `notify-bots`, `im-channels`, `linear-tracker`, `mobile-sync`, `ssh-remote`, `device-mirror`, `browser-use`, `computer-use-macos` | `sidecar` | 顶部状态栏 Token/速度/费用明细、上下文窗口拆解、实时任务监控、文件树、MCP 配置扫描、提示词库、配额与模型目录、仓库洞察、定时任务、IM/机器人渠道、`@issue:` 追踪、移动端同步、SSH 远程开发、设备镜像、浏览器与 macOS 电脑控制 |
+| **界面定制** | `ui-customize` | `sidecar` | 可视化界面定制中心：强调色主题、品牌文案、侧栏分区显隐/重命名与欢迎页快捷提示词定制 |
 | **Agent 生态** | 14 个 `agent-*` (`cursor`, `copilot`, `cline`, `opencode`, `hermes`, `grok`, `kimi`, `qwen`, `kiro`, `droid`, `dsh`, `ohmypi`, `codebuddy`, `mimocode`) + `agent-pi`, `agent-zcode` | `acp_spec` / `sidecar` | 按需安装长尾 AI Coding Agent |
 
 ```bash
@@ -127,11 +127,14 @@ mycode/
 │   ├── diagram/            # 纯 Go Mermaid / DOT / LaTeX / ASCII 矢量渲染器
 │   ├── git/                # Worktree 生命周期、跨工作树冲突检测与 PR GraphQL
 │   ├── i18n/               # 8 语种嵌入式 ARB/ICU 词典
+│   ├── mcp/                # 内置 stdio JSON-RPC 2.0 MCP 服务与跨 Agent 委派工具
 │   ├── pluginhost/         # 多运行时插件宿主、Ed25519 载荷校验与 AES-256-GCM 密钥箱
+│   ├── process/            # 跨平台进程/Shell 工具、自启动与防休眠抑制器
 │   ├── remote/             # REST + SSE 协议、Relay 隧道、APNs 与 macOS 后台 Worker
 │   ├── ui/                 # 信号驱动原生界面、四向分屏与 Arc SDUI 渲染器
-│   └── updater/            # GitHub Releases SemVer + SHA-256 原子自更新
-├── plugins/                # 24 个第一方官方插件源码
+│   ├── updater/            # GitHub Releases SemVer + SHA-256 原子自更新
+│   └── voice/              # 纯 Go 语音听写抽象与 macOS mycode-speech-helper 桥接
+├── plugins/                # 37 个第一方官方插件源码
 ├── sdk/plugin-go/          # 零依赖 Go 插件开发 SDK 与合规测试套件
 ├── tools/                  # AST 架构边界检查 (archcheck) 与 .mcpkg 打包签名器 (pluginpack)
 ├── docs/                   # 中英文 Relay / Tailscale 配置文档

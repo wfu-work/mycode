@@ -511,6 +511,7 @@ func (a *App) deleteSessionOnly(id string) {
 	t.closeAgentTUI()
 	title := t.displayTitle()
 	a.Threads = slices.DeleteFunc(a.Threads, func(x *Thread) bool { return x.ID == id })
+	a.cleanupThreadViewState(t)
 	a.removeThreadFromTabs(id)
 	if len(a.Threads) > 0 && a.threadByID(a.ActiveThreadID) == nil {
 		a.ActiveThreadID = a.Threads[0].ID
@@ -565,6 +566,7 @@ func (a *App) forgetWorktree(id string) {
 			th.Term = nil
 		}
 		th.closeAgentTUI()
+		a.cleanupThreadViewState(th)
 		removedIDs = append(removedIDs, th.ID)
 	}
 	a.Threads = slices.DeleteFunc(a.Threads, func(x *Thread) bool {
@@ -622,6 +624,7 @@ func (a *App) removeRepo(repoID string) {
 			th.Term = nil
 		}
 		th.closeAgentTUI()
+		a.cleanupThreadViewState(th)
 		removedIDs = append(removedIDs, th.ID)
 	}
 	a.Threads = slices.DeleteFunc(a.Threads, func(x *Thread) bool { return x.RepoID == repoID })
@@ -629,7 +632,9 @@ func (a *App) removeRepo(repoID string) {
 		a.removeThreadFromTabs(tid)
 	}
 	a.Repos = removeRepoByID(a.Repos, repoID)
-	a.ensureEngine().RemoveRepo(repoID)
+	if !isDemo {
+		a.ensureEngine().RemoveRepo(repoID)
+	}
 	if len(a.Threads) > 0 && a.threadByID(a.ActiveThreadID) == nil {
 		a.ActiveThreadID = a.Threads[0].ID
 	} else if len(a.Threads) == 0 {

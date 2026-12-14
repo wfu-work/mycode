@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,10 +9,7 @@ import (
 	"github.com/wfu/mycode/sdk/plugin-go/sessionlog"
 )
 
-// ---------------------------------------------------------------------------
 // Tier 1: Antigravity local transcript / trajectory logs
-// ---------------------------------------------------------------------------
-
 func (a *SessionAnalyzer) loadAntigravitySession(sessionID, fallbackModel string) *parsedSessionLog {
 	for _, p := range sessionlog.AntigravityTranscriptCandidates(a.home, sessionID) {
 		info, err := os.Stat(p)
@@ -40,27 +35,10 @@ func parseAntigravityTranscript(path, fallbackModel, home string) parsedSessionL
 		buckets:  make(map[BucketKey]int),
 		details:  make(map[BucketKey][]string),
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return res
-	}
-	defer f.Close()
-
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 32*1024), maxJSONLLineBytes)
-	stepNo := 0
 	var subConvIDs []string
 	seenSubID := make(map[string]bool)
 
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var obj map[string]any
-		if json.Unmarshal([]byte(line), &obj) != nil {
-			continue
-		}
+	steps, maxUsed, maxCtxWin := sessionlog.ParseAntigravityTranscriptSteps(path, fallbackModel, func(obj map[string]any, line string) {
 		// 1. Check native tokenBreakdown structure (exact 10-category groups).
 		if tb := extractNestedMap(obj, "chatStartMetadata", "contextWindowMetadata", "tokenBreakdown"); tb != nil {
 			applyAntigravityTokenBreakdown(tb, res.buckets, res.details)
@@ -73,57 +51,10 @@ func parseAntigravityTranscript(path, fallbackModel, home string) parsedSessionL
 			res.quality = "Antigravity 原生精确拆解"
 		}
 
-		// 2. Check usageMetadata / tokenUsage for per-step table.
-		model := firstNonEmpty(strField(obj, "model"), strField(obj, "modelId"), fallbackModel)
-		if um := extractUsageMap(obj); um != nil {
-			inTok := intField(um, "promptTokenCount", "input_tokens", "inputTokens")
-			outTok := intField(um, "candidatesTokenCount", "output_tokens", "outputTokens")
-			cachedTok := intField(um, "cachedContentTokenCount", "cache_read_input_tokens", "cachedTokens")
-			thinkTok := intField(um, "thoughtsTokenCount", "thinking_tokens", "thinkingTokens")
-			ctxWin := intField(um, "contextWindow", "context_window", "maxContextTokens")
-			if inTok+outTok+cachedTok+thinkTok > 0 {
-				stepNo++
-				ctxUsed := inTok
-				if ctxUsed < cachedTok {
-					ctxUsed = inTok + cachedTok
-				}
-				if ctxUsed > res.usedTok {
-					res.usedTok = ctxUsed
-				}
-				if ctxWin > res.limitTok {
-					res.limitTok = ctxWin
-				}
-				tps := floatField(obj, "tokensPerSec", "tokens_per_sec", "tps")
-				ttftMs := int64(intField(obj, "ttftMs", "ttft_ms"))
-				durMs := int64(intField(obj, "durationMs", "duration_ms"))
-				cost := floatField(obj, "costUsd", "cost_usd")
-				if cost <= 0 {
-					uncached := max(0, ctxUsed-cachedTok)
-					cost = estimateCostUSD(model, int64(uncached), int64(outTok+thinkTok), int64(cachedTok), 0)
-				}
-				res.steps = append(res.steps, StepRecord{
-					StepNumber:     stepNo,
-					Model:          model,
-					ShortModel:     formatShortModel(model),
-					TokensPerSec:   tps,
-					TTFTMs:         ttftMs,
-					DurationMs:     durMs,
-					ContextUsed:    ctxUsed,
-					InputTokens:    max(0, ctxUsed-cachedTok),
-					CachedTokens:   cachedTok,
-					ThinkingTokens: thinkTok,
-					OutputTokens:   outTok,
-					CachePct:       calcPct(cachedTok, ctxUsed),
-					CostUSD:        cost,
-				})
-			}
-		}
-
-		// 3. Classify transcript messages/tool outputs when native tokenBreakdown is absent.
+		// 2. Classify transcript messages/tool outputs when native tokenBreakdown is absent.
 		role := strings.ToLower(firstNonEmpty(strField(obj, "role"), strField(obj, "type"), strField(obj, "kind")))
 		text := extractTextPayload(obj)
-		estTok := estimateUTF8Tokens(text)
-		if estTok > 0 {
+		if estTok := estimateUTF8Tokens(text); estTok > 0 {
 			switch {
 			case strings.Contains(text, "<CONTEXT_SUMMARY>"):
 				res.buckets[BucketCheckpoint] += estTok
@@ -140,16 +71,18 @@ func parseAntigravityTranscript(path, fallbackModel, home string) parsedSessionL
 			}
 		}
 
-		// Discover child subagent conversation IDs.
+		// 3. Discover child subagent conversation IDs.
 		if strings.Contains(line, "invoke_subagent") || strings.Contains(line, "conversationId") {
 			if cid := findSubagentConvID(obj); cid != "" && !seenSubID[cid] {
 				seenSubID[cid] = true
 				subConvIDs = append(subConvIDs, cid)
 			}
 		}
-	}
+	})
+	res.steps = steps
+	res.usedTok = maxUsed
+	res.limitTok = maxCtxWin
 
-	// Load up to 16 child subagent transcripts (non-recursive).
 	if len(subConvIDs) > 16 {
 		subConvIDs = subConvIDs[:16]
 	}
@@ -169,7 +102,7 @@ func parseAntigravityTranscript(path, fallbackModel, home string) parsedSessionL
 			if subUsed <= 0 {
 				subUsed = sumBucketMap(subParsed.buckets)
 			}
-			rep := AgentContextReport{
+			res.subagents = append(res.subagents, AgentContextReport{
 				ID:            cid,
 				ShortLabel:    fmt.Sprintf("子%d", idx+1),
 				RoleBadge:     fmt.Sprintf("子代理 %d", idx+1),
@@ -179,12 +112,10 @@ func parseAntigravityTranscript(path, fallbackModel, home string) parsedSessionL
 				Percent:       calcPct(subUsed, subLim),
 				Buckets:       finalizeBuckets(subParsed.buckets),
 				SourceQuality: "Antigravity 子代理轨迹",
-			}
-			res.subagents = append(res.subagents, rep)
+			})
 		}
 	}
 
-	// Populate default Antigravity skills/rules details if channels had none.
 	enrichLocalInjectedChannels(res.details, "", home)
 	return res
 }
@@ -195,38 +126,13 @@ func parseAntigravitySubagentLight(path, fallbackModel string) parsedSessionLog 
 		buckets:  make(map[BucketKey]int),
 		details:  make(map[BucketKey][]string),
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return res
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 16*1024), maxJSONLLineBytes)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var obj map[string]any
-		if json.Unmarshal([]byte(line), &obj) != nil {
-			continue
-		}
+	_, maxUsed, maxCtxWin := sessionlog.ParseAntigravityTranscriptSteps(path, fallbackModel, func(obj map[string]any, _ string) {
 		if tb := extractNestedMap(obj, "chatStartMetadata", "contextWindowMetadata", "tokenBreakdown"); tb != nil {
 			applyAntigravityTokenBreakdown(tb, res.buckets, res.details)
 		}
-		if um := extractUsageMap(obj); um != nil {
-			inTok := intField(um, "promptTokenCount", "input_tokens", "inputTokens")
-			if inTok > res.usedTok {
-				res.usedTok = inTok
-			}
-			if cw := intField(um, "contextWindow", "context_window"); cw > res.limitTok {
-				res.limitTok = cw
-			}
-		}
 		text := extractTextPayload(obj)
 		role := strings.ToLower(firstNonEmpty(strField(obj, "role"), strField(obj, "type")))
-		est := estimateUTF8Tokens(text)
-		if est > 0 {
+		if est := estimateUTF8Tokens(text); est > 0 {
 			switch {
 			case strings.Contains(role, "tool"):
 				res.buckets[BucketToolResults] += est
@@ -236,7 +142,9 @@ func parseAntigravitySubagentLight(path, fallbackModel string) parsedSessionLog 
 				res.buckets[BucketAssistant] += est
 			}
 		}
-	}
+	})
+	res.usedTok = maxUsed
+	res.limitTok = maxCtxWin
 	if res.limitTok == 0 {
 		res.limitTok = defaultContextWindow("antigravity", fallbackModel)
 	}
@@ -248,7 +156,6 @@ func applyAntigravityTokenBreakdown(tb map[string]any, buckets map[BucketKey]int
 	if !ok || len(groups) == 0 {
 		return
 	}
-	// Reset before applying latest authoritative snapshot.
 	for k := range buckets {
 		delete(buckets, k)
 	}

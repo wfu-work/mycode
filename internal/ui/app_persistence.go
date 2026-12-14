@@ -2,13 +2,10 @@ package mycodeui
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +13,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/config"
+	"mycode/internal/core"
 	"mycode/internal/git"
 	"mycode/internal/i18n"
 	"mycode/internal/remote"
@@ -52,217 +50,20 @@ func (a *App) drainPersistence() {
 	}
 }
 
-func savedMessagesStart(th *Thread) int {
-	start := max(0, len(th.Messages)-60)
-	for i, message := range th.Messages[:start] {
-		if message.backgroundRun != nil || message.recovery != nil {
-			return max(0, i-1)
-		}
-	}
-	if start > 0 && (th.Messages[start].backgroundRun != nil || th.Messages[start].recovery != nil) {
-		return start - 1
-	}
-	return start
-}
-
 func buildSavedMessages(th *Thread) []config.SavedMessage {
 	if th == nil || len(th.Messages) == 0 {
 		return nil
 	}
-	start := savedMessagesStart(th)
-	savedMsgs := make([]config.SavedMessage, 0, len(th.Messages)-start)
-	for _, m := range th.Messages[start:] {
-		sm := config.SavedMessage{
-			ID:               m.ID,
-			HandoffFrom:      string(m.HandoffFrom),
-			HandoffTo:        string(m.HandoffTo),
-			AutoHandoff:      m.autoHandoff,
-			Outcome:          string(m.outcome),
-			IsUser:           m.IsUser,
-			Text:             m.Text,
-			WorkDuration:     m.WorkDuration,
-			BackgroundRun:    m.backgroundRun,
-			Recovery:         cloneSavedTurnRecovery(m.recovery),
-			Questions:        m.savedQuestions(),
-			Usage:            (*config.SavedUsage)(m.Usage),
-			CreatedPR:        (*config.SavedPRBadge)(m.CreatedPR),
-			CI:               slices.Clone(m.CI),
-			TimelineRecorded: m.timelineRecorded,
-		}
-		if !m.SentAt.IsZero() {
-			sm.SentAt = m.SentAt.UTC()
-		}
-		if !m.finishedAt.IsZero() {
-			sm.FinishedAt = m.finishedAt.UTC()
-		}
-		if len(m.UsageSteps) > 0 {
-			sm.UsageSteps = make([]config.SavedUsageStep, len(m.UsageSteps))
-			for i, st := range m.UsageSteps {
-				sm.UsageSteps[i] = config.SavedUsageStep(st)
-			}
-		}
-		if m.InlineDiff != nil {
-			for _, f := range inlineDiffFiles(th, m.InlineDiff) {
-				sm.ChangedFiles = append(sm.ChangedFiles, config.SavedChangedFile{
-					Name:       f.Name,
-					Path:       f.Path,
-					ChangeKind: f.ChangeKind,
-					Added:      f.Added,
-					Deleted:    f.Deleted,
-				})
-			}
-		}
-		for _, step := range m.PlanSteps {
-			sm.Plan = append(sm.Plan, config.SavedPlanStep(step))
-		}
-		for _, ap := range m.Approvals {
-			var decision string
-			switch ap.State {
-			case ApprovalApproved:
-				decision = "approved"
-			case ApprovalDenied:
-				decision = "denied"
-			case ApprovalCancelled:
-				decision = "cancelled"
-			default:
-				continue
-			}
-			sm.Approvals = append(sm.Approvals, config.SavedApproval{
-				ToolID: ap.ToolID, Headline: ap.Headline, Decision: decision,
-			})
-		}
-		if m.Reasoning != nil && len(m.Reasoning.Steps) > 0 {
-			sm.ReasoningDuration = m.Reasoning.Duration
-			sm.ReasoningSteps = append([]string(nil), m.Reasoning.Steps...)
-		}
-		if m.Tools != nil && len(m.Tools.Items) > 0 {
-			for _, it := range m.Tools.Items {
-				sm.Tools = append(sm.Tools, config.SavedToolItem{
-					ID:         it.ID,
-					ParentID:   it.ParentID,
-					Kind:       it.Kind,
-					Action:     string(it.Action),
-					Target:     it.Target,
-					Summary:    it.Summary,
-					Command:    it.command,
-					Failed:     it.Failed,
-					Approval:   it.Approval,
-					Label:      it.Label,
-					HookName:   it.HookName,
-					Meta:       it.Meta,
-					Detail:     truncateRunes(it.Detail, 6000),
-					Images:     it.Images,
-					ExitCode:   it.ExitCode,
-					TextOffset: it.textOffset,
-				})
-			}
-		}
-		savedMsgs = append(savedMsgs, sm)
-	}
-	return savedMsgs
+	var a *App
+	ct := a.projectUIThreadToCore(th, threadProjectOptions{
+		includeMessages: true,
+		forPersist:      true,
+	})
+	return core.ExportSavedMessages(&ct)
 }
 
 func threadMessagesFingerprint(th *Thread) string {
-	if th == nil || len(th.Messages) == 0 {
-		return ""
-	}
-	h := sha256.New()
-	writeSep := func(s string) {
-		_, _ = h.Write([]byte(s))
-		_, _ = h.Write([]byte{0})
-	}
-	start := savedMessagesStart(th)
-	for _, m := range th.Messages[start:] {
-		writeSep(m.ID)
-		if m.IsUser {
-			writeSep("u")
-		} else {
-			writeSep("a")
-		}
-		writeSep(m.Text)
-		if !m.SentAt.IsZero() {
-			writeSep("sent:" + strconv.FormatInt(m.SentAt.Unix(), 10))
-		}
-		if !m.finishedAt.IsZero() {
-			writeSep("done:" + strconv.FormatInt(m.finishedAt.Unix(), 10))
-		}
-		writeSep(string(m.HandoffFrom))
-		writeSep(string(m.HandoffTo))
-		if m.autoHandoff {
-			writeSep("auto-handoff")
-		}
-		writeSep(string(m.outcome))
-		if data := m.savedQuestions(); len(data) > 0 {
-			writeSep(string(data))
-		}
-		if m.timelineRecorded {
-			writeSep("timeline")
-		}
-		writeSep(m.WorkDuration)
-		if m.backgroundRun != nil {
-			writeSep(m.backgroundRun.ID)
-		}
-		if m.recovery != nil {
-			writeSep(fmt.Sprintf("rec:%s:%s:%s:%t:%d:%d:%d",
-				m.recovery.SessionID, m.recovery.Reason, m.recovery.Prompt,
-				m.recovery.Pending, m.recovery.AutoResumeCount,
-				m.recovery.StartedAt.Unix(), m.recovery.InterruptedAt.Unix()))
-		}
-		if m.Usage != nil {
-			writeSep(fmt.Sprintf("%d:%d:%d:%d:%d:%d:%d:%.6f:%d:%d:%.2f",
-				m.Usage.InputTokens, m.Usage.OutputTokens, m.Usage.CachedTokens, m.Usage.ThinkingTokens, m.Usage.TotalTokens,
-				m.Usage.ContextUsed, m.Usage.ContextWindow, m.Usage.CostUSD,
-				m.Usage.DurationMs, m.Usage.TTFTMs, m.Usage.TokensPerSec))
-		}
-		for _, st := range m.UsageSteps {
-			writeSep(fmt.Sprintf("us:%s:%s:%d:%d:%d:%.2f:%d:%d:%d:%d:%d:%d:%d:%.6f:%t",
-				st.StepID, st.Model, st.StartedAtUnix, st.DurationMs, st.TTFTMs, st.TokensPerSec,
-				st.InputTokens, st.OutputTokens, st.CachedTokens, st.ThinkingTokens, st.TotalTokens,
-				st.ContextUsed, st.ContextWindow, st.CostUSD, st.IsCompact))
-		}
-		for _, check := range m.CI {
-			writeSep(strconv.FormatInt(check.Started, 10))
-			writeSep(check.Branch)
-			writeSep(check.Head)
-			writeSep(check.URL)
-			writeSep(check.Result)
-		}
-		if m.CreatedPR != nil {
-			writeSep(m.CreatedPR.Repo + "#" + m.CreatedPR.Number + ":" + m.CreatedPR.Title + ":" + m.CreatedPR.URL)
-		}
-		if m.InlineDiff != nil {
-			for _, f := range inlineDiffFiles(th, m.InlineDiff) {
-				writeSep(fmt.Sprintf("cf:%s:%s:%d:%d", f.Path, f.ChangeKind, f.Added, f.Deleted))
-			}
-		}
-		for _, step := range m.PlanSteps {
-			writeSep("pl:" + step.Title + ":" + step.Status)
-		}
-		for _, ap := range m.Approvals {
-			writeSep(fmt.Sprintf("ap:%s:%s:%d", ap.ToolID, ap.Headline, ap.State))
-		}
-		if m.Reasoning != nil {
-			writeSep(m.Reasoning.Duration)
-			for _, st := range m.Reasoning.Steps {
-				writeSep(st)
-			}
-		}
-		if m.Tools != nil {
-			for _, it := range m.Tools.Items {
-				code := ""
-				if it.ExitCode != nil {
-					code = strconv.Itoa(*it.ExitCode)
-				}
-				writeSep(fmt.Sprintf("tc:%s:%s:%s:%s:%s:%s:%s:%t:%s:%s:%s:%s:%s:%d",
-					it.ID, it.ParentID, it.Kind, it.Action, it.Target, it.Summary, it.command, it.Failed, it.Approval, it.Label, it.Meta, code, truncateRunes(it.Detail, 6000), it.textOffset))
-				writeSep(it.HookName)
-				for _, path := range it.Images {
-					writeSep("img:" + path)
-				}
-			}
-		}
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return core.SavedMessagesFingerprint(buildSavedMessages(th))
 }
 
 func (a *App) savePreferences() {
@@ -303,6 +104,7 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		dirtyWrites  []dirtyThreadWrite
 		activeIDs    = make(map[string]bool, len(a.Threads))
 	)
+	reg := a.providerRegistry()
 	for _, th := range a.Threads {
 		if th.IsDemo {
 			continue
@@ -317,40 +119,20 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 				sidebar.CollapsedWorktrees[key] = true
 			}
 		}
-		fp := threadMessagesFingerprint(th)
+		ct := a.projectUIThreadToCore(th, threadProjectOptions{
+			includeMessages: true,
+			forPersist:      true,
+		})
+		msgs := core.ExportSavedMessages(&ct)
+		fp := core.SavedMessagesFingerprint(msgs)
 		if fp != th.savedMsgFP {
 			th.savedMsgFP = fp
 			dirtyWrites = append(dirtyWrites, dirtyThreadWrite{
 				id:   th.ID,
-				msgs: buildSavedMessages(th),
+				msgs: msgs,
 			})
 		}
-		savedThreads = append(savedThreads, config.SavedThread{
-			ID:           th.ID,
-			RepoID:       th.RepoID,
-			Title:        th.Title,
-			CustomTitle:  th.CustomTitle,
-			Branch:       th.Branch,
-			BaseBranch:   th.BaseBranch,
-			WorktreePath: th.WorktreePath,
-			Workspace:    string(th.workspaceMode()),
-			Provider:     string(th.Provider),
-			ModelID:      th.ModelID,
-			Effort:       th.Effort,
-			ServiceTier:  th.ServiceTier,
-			ModelLabel:   th.ModelLabel,
-			SessionID:    th.SessionID,
-			Goal:         (*config.SavedGoal)(th.goal),
-			Unread:       th.Unread,
-			ModeKey:      string(a.providerRegistry().NormalizePermissionMode(agent.Provider(th.Provider), th.Mode)),
-			Pinned:       th.Pinned,
-			ReviewNotes:  slices.Clone(th.ReviewNotes),
-
-			HandoffSource:   th.HandoffSource,
-			HandoffGoal:     th.HandoffGoal,
-			ContextWindowID: th.ContextWindowID,
-			LastActiveUnix:  threadLastActiveUnix(th),
-		})
+		savedThreads = append(savedThreads, core.ExportSavedThread(&ct, reg))
 	}
 
 	prefsPath := a.PrefsPath
@@ -446,17 +228,7 @@ func (a *App) currentPreferencesSnapshot() config.Preferences {
 		if r.IsDemo {
 			continue
 		}
-		savedRepos = append(savedRepos, config.SavedRepo{
-			ID:         r.ID,
-			Name:       r.Name,
-			Path:       r.Path,
-			BaseBranch: r.BaseBranch,
-			NonGit:     r.NonGit,
-			SubRepos:   slices.Clone(r.SubRepos),
-			RemoteHost: r.RemoteHost,
-			RemoteSlug: r.RemoteSlug,
-			AvatarPath: r.AvatarPath,
-		})
+		savedRepos = append(savedRepos, core.ExportSavedRepo(toCoreRepo(r)))
 	}
 	backgroundRuns := a.BackgroundRuns
 	keepInMenuBar := a.KeepInMenuBar
@@ -528,7 +300,6 @@ func (a *App) currentPreferencesSnapshot() config.Preferences {
 		RelayEnabled:         a.RelayEnabled,
 		RelayURL:             strings.TrimSpace(a.RelayURL),
 		RelayHostID:          strings.TrimSpace(a.RelayHostID),
-		SSHServers:           slices.Clone(a.SSHServers),
 	}
 }
 
@@ -990,9 +761,6 @@ func (a *App) Close() {
 	}
 	a.StopRemoteServer()
 	a.StopLocalCoreBridge()
-	if a.sshTunnels != nil {
-		a.sshTunnels.StopAll()
-	}
 	if a.Update.cancel != nil {
 		a.Update.cancel()
 		a.Update.cancel = nil
@@ -1021,9 +789,11 @@ func (a *App) Close() {
 		a.unsubRegistry()
 		a.unsubRegistry = nil
 	}
+	a.StopEngineBusSync()
 	if eng := a.engineIfInit(); eng != nil {
 		engHS := eng.HookServer()
 		_ = eng.Close()
+		eng.SetHookServer(nil)
 		if a.HookServer == engHS {
 			a.HookServer = nil
 		}
@@ -1032,14 +802,14 @@ func (a *App) Close() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = a.Plugins.Close(ctx)
 		cancel()
-		a.Plugins = nil
+		a.setPlugins(nil)
 	}
-	if closer, ok := a.Runner.(interface{ Close() }); ok {
+	if closer, ok := a.runner().(interface{ Close() }); ok {
 		closer.Close()
 	}
 	if a.HookServer != nil {
 		_ = a.HookServer.Close()
-		a.HookServer = nil
+		a.setHookServer(nil)
 	}
 	// Drain in-flight background diff refreshes before persistence (since a
 	// completed refresh may enqueue a preference save) and before exit/cleanup.

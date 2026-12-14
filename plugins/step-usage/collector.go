@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,34 +15,12 @@ import (
 )
 
 const (
-	maxLogScanFiles   = 1500
-	maxLogFileBytes   = 32 << 20
-	maxJSONLLineBytes = 4 << 20
+	maxLogScanFiles = 1500
+	maxLogFileBytes = 32 << 20
 )
 
 // StepRecord is one row in the per-step token & latency table ("调用明细").
-type StepRecord struct {
-	StepNumber     int     `json:"step_number"`
-	StepID         string  `json:"step_id,omitempty"`
-	AgentRole      string  `json:"agent_role"` // "main" | "subagent"
-	AgentLabel     string  `json:"agent_label"`
-	Model          string  `json:"model"`
-	ShortModel     string  `json:"short_model"`
-	TokensPerSec   float64 `json:"tokens_per_sec"`
-	TTFTMs         int64   `json:"ttft_ms"`
-	StreamingMs    int64   `json:"streaming_ms,omitempty"`
-	DurationMs     int64   `json:"duration_ms"`
-	ContextUsed    int     `json:"context_used"`
-	InputTokens    int     `json:"input_tokens"`
-	CachedTokens   int     `json:"cached_tokens"`
-	ThinkingTokens int     `json:"thinking_tokens"`
-	OutputTokens   int     `json:"output_tokens"`
-	CachePct       float64 `json:"cache_pct"`
-	CostUSD        float64 `json:"cost_usd"`
-	IsCompact      bool    `json:"is_compact,omitempty"`
-	RetryCount     int     `json:"retry_count,omitempty"`
-	SourceTag      string  `json:"source_tag,omitempty"`
-}
+type StepRecord = sessionlog.StepRecord
 
 // ModelStepSummary aggregates per-model metrics for the "总汇总" view.
 type ModelStepSummary struct {
@@ -202,12 +178,11 @@ func (c *StepCollector) getCached(path string, key dbCacheKey) (cachedStepLog, b
 	if !ok || ent.key != key {
 		return cachedStepLog{}, false
 	}
-	cp := cachedStepLog{
+	return cachedStepLog{
 		key:     ent.key,
 		quality: ent.quality,
 		steps:   append([]StepRecord(nil), ent.steps...),
-	}
-	return cp, true
+	}, true
 }
 
 func (c *StepCollector) putCached(path string, ent cachedStepLog) {
@@ -223,10 +198,7 @@ func (c *StepCollector) putCached(path string, ent cachedStepLog) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Tier 1: Antigravity SQLite conversations/<id>.db + transcript.jsonl fallback
-// ---------------------------------------------------------------------------
-
 func (c *StepCollector) loadAntigravitySteps(ctx context.Context, sessionID, fallbackModel string) ([]StepRecord, string) {
 	if dbPath := findAntigravityConversationDB(c.home, sessionID); dbPath != "" {
 		if key, ok := statAntigravityDB(dbPath); ok {
@@ -243,18 +215,16 @@ func (c *StepCollector) loadAntigravitySteps(ctx context.Context, sessionID, fal
 			}
 		}
 	}
-
-	// Fallback: scan brain/<sessionID>/.system_generated/logs/transcript*.jsonl
 	for _, p := range sessionlog.AntigravityTranscriptCandidates(c.home, sessionID) {
 		info, err := os.Stat(p)
 		if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxLogFileBytes {
 			continue
 		}
-		key := dbCacheKey{modTime: info.ModTime(), size: info.Size()}
+		key := dbCacheKey{ModTime: info.ModTime(), Size: info.Size()}
 		if cached, hit := c.getCached(p, key); hit {
 			return cached.steps, cached.quality
 		}
-		steps := parseAntigravityTranscriptSteps(p, fallbackModel)
+		steps, _, _ := sessionlog.ParseAntigravityTranscriptSteps(p, fallbackModel, nil)
 		if len(steps) > 0 {
 			q := "Antigravity 轨迹日志解析"
 			c.putCached(p, cachedStepLog{key: key, quality: q, steps: steps})
@@ -264,79 +234,7 @@ func (c *StepCollector) loadAntigravitySteps(ctx context.Context, sessionID, fal
 	return nil, ""
 }
 
-func parseAntigravityTranscriptSteps(path, fallbackModel string) []StepRecord {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	var steps []StepRecord
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 32*1024), maxJSONLLineBytes)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var obj map[string]any
-		if json.Unmarshal([]byte(line), &obj) != nil {
-			continue
-		}
-		um := extractUsageMap(obj)
-		if um == nil {
-			continue
-		}
-		inTok := intField(um, "promptTokenCount", "input_tokens", "inputTokens")
-		outTok := intField(um, "candidatesTokenCount", "output_tokens", "outputTokens")
-		cachedTok := intField(um, "cachedContentTokenCount", "cache_read_input_tokens", "cachedTokens")
-		thinkTok := intField(um, "thoughtsTokenCount", "thinking_tokens", "thinkingTokens")
-		if inTok+outTok+cachedTok+thinkTok <= 0 {
-			continue
-		}
-		ctxUsed := inTok
-		if ctxUsed < cachedTok {
-			ctxUsed = inTok + cachedTok
-		}
-		uncached := max(0, ctxUsed-cachedTok)
-		model := firstNonEmpty(strField(obj, "model"), strField(obj, "modelId"), fallbackModel)
-		tps := floatField(obj, "tokensPerSec", "tokens_per_sec", "tps")
-		ttftMs := int64(intField(obj, "ttftMs", "ttft_ms"))
-		durMs := int64(intField(obj, "durationMs", "duration_ms"))
-		cost := floatField(obj, "costUsd", "cost_usd")
-		if cost <= 0 {
-			cost = estimateCostUSD(model, int64(uncached), int64(outTok+thinkTok), int64(cachedTok), 0)
-		}
-		stepNum := intField(obj, "stepIndex", "step_index")
-		if stepNum <= 0 {
-			stepNum = len(steps) + 1
-		}
-		steps = append(steps, StepRecord{
-			StepNumber:     stepNum,
-			AgentRole:      "main",
-			AgentLabel:     "主",
-			Model:          model,
-			ShortModel:     formatShortModel(model),
-			TokensPerSec:   tps,
-			TTFTMs:         ttftMs,
-			DurationMs:     durMs,
-			ContextUsed:    ctxUsed,
-			InputTokens:    uncached,
-			CachedTokens:   cachedTok,
-			ThinkingTokens: thinkTok,
-			OutputTokens:   outTok,
-			CachePct:       calcPct(cachedTok, ctxUsed),
-			CostUSD:        cost,
-			SourceTag:      "Antigravity Transcript",
-		})
-	}
-	return steps
-}
-
-// ---------------------------------------------------------------------------
 // Tier 2: Claude Code session JSONL + subagents/*.jsonl
-// ---------------------------------------------------------------------------
-
 func (c *StepCollector) loadClaudeSteps(sessionID, fallbackModel string) ([]StepRecord, string) {
 	foundPath := sessionlog.FindClaudeSession(context.Background(), c.home, sessionID, maxLogScanFiles, c.paths)
 	if foundPath == "" {
@@ -346,17 +244,16 @@ func (c *StepCollector) loadClaudeSteps(sessionID, fallbackModel string) ([]Step
 	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxLogFileBytes {
 		return nil, ""
 	}
-	key := dbCacheKey{modTime: info.ModTime(), size: info.Size()}
-	// Fold subagents directory mtime into cache key when present.
+	key := dbCacheKey{ModTime: info.ModTime(), Size: info.Size()}
 	subDir := sessionlog.ClaudeSubagentsDir(foundPath)
 	if sInfo, sErr := os.Stat(subDir); sErr == nil && sInfo.IsDir() {
-		key.walModTime = sInfo.ModTime()
+		key.WalModTime = sInfo.ModTime()
 	}
 	if cached, hit := c.getCached(foundPath, key); hit {
 		return cached.steps, cached.quality
 	}
 
-	steps := parseClaudeJSONLSteps(foundPath, fallbackModel, "main", "主")
+	steps := sessionlog.ParseClaudeJSONLSteps(foundPath, fallbackModel, "main", "主", nil)
 	if entries, err := os.ReadDir(subDir); err == nil {
 		subIdx := 0
 		for _, de := range entries {
@@ -364,7 +261,7 @@ func (c *StepCollector) loadClaudeSteps(sessionID, fallbackModel string) ([]Step
 				continue
 			}
 			subIdx++
-			subSteps := parseClaudeJSONLSteps(filepath.Join(subDir, de.Name()), fallbackModel, "subagent", fmt.Sprintf("子%d", subIdx))
+			subSteps := sessionlog.ParseClaudeJSONLSteps(filepath.Join(subDir, de.Name()), fallbackModel, "subagent", fmt.Sprintf("子%d", subIdx), nil)
 			steps = append(steps, subSteps...)
 			if subIdx >= 12 {
 				break
@@ -374,7 +271,6 @@ func (c *StepCollector) loadClaudeSteps(sessionID, fallbackModel string) ([]Step
 	if len(steps) == 0 {
 		return nil, ""
 	}
-	// Re-number sequentially for display after appending subagent steps.
 	for i := range steps {
 		steps[i].StepNumber = i + 1
 	}
@@ -383,148 +279,7 @@ func (c *StepCollector) loadClaudeSteps(sessionID, fallbackModel string) ([]Step
 	return steps, q
 }
 
-func parseClaudeJSONLSteps(path, fallbackModel, agentRole, agentLabel string) []StepRecord {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	var steps []StepRecord
-	seenMsg := make(map[string]int)
-	var prevTS time.Time
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 32*1024), maxJSONLLineBytes)
-
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var rec struct {
-			Subtype   string  `json:"subtype"`
-			Timestamp string  `json:"timestamp"`
-			RequestID string  `json:"requestId"`
-			CostUSD   float64 `json:"costUSD"`
-			IsCompact bool    `json:"isCompactSummary"`
-			Message   *struct {
-				ID      string          `json:"id"`
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-				Usage   *struct {
-					InputTokens              int `json:"input_tokens"`
-					OutputTokens             int `json:"output_tokens"`
-					CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-					CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-				} `json:"usage"`
-			} `json:"message"`
-		}
-		if json.Unmarshal([]byte(line), &rec) != nil {
-			continue
-		}
-		ts, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
-		if rec.Message != nil && rec.Message.Usage != nil {
-			u := rec.Message.Usage
-			ctxUsed := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
-			if ctxUsed+u.OutputTokens > 0 {
-				model := firstNonEmpty(rec.Message.Model, fallbackModel)
-				cost := rec.CostUSD
-				if cost <= 0 {
-					cost = estimateCostUSD(model, int64(u.InputTokens), int64(u.OutputTokens), int64(u.CacheReadInputTokens), int64(u.CacheCreationInputTokens))
-				}
-				thinkEst, respEst := splitClaudeOutputTokens(rec.Message.Content, u.OutputTokens)
-				var durMs int64
-				var tps float64
-				if !ts.IsZero() && !prevTS.IsZero() && ts.After(prevTS) {
-					d := ts.Sub(prevTS)
-					if d >= 50*time.Millisecond && d < 10*time.Minute {
-						durMs = d.Milliseconds()
-						if u.OutputTokens > 0 {
-							tps = float64(u.OutputTokens) / d.Seconds()
-						}
-					}
-				}
-				stepID := firstNonEmpty(rec.Message.ID, rec.RequestID)
-				step := StepRecord{
-					StepID:         stepID,
-					AgentRole:      agentRole,
-					AgentLabel:     agentLabel,
-					Model:          model,
-					ShortModel:     formatShortModel(model),
-					TokensPerSec:   tps,
-					DurationMs:     durMs,
-					ContextUsed:    ctxUsed,
-					InputTokens:    u.InputTokens + u.CacheCreationInputTokens,
-					CachedTokens:   u.CacheReadInputTokens,
-					ThinkingTokens: thinkEst,
-					OutputTokens:   respEst,
-					CachePct:       calcPct(u.CacheReadInputTokens, ctxUsed),
-					CostUSD:        cost,
-					IsCompact:      rec.IsCompact || rec.Subtype == "compact_boundary",
-					SourceTag:      "Claude JSONL",
-				}
-				if stepID != "" {
-					if idx, exists := seenMsg[stepID]; exists {
-						step.StepNumber = steps[idx].StepNumber
-						steps[idx] = step
-					} else {
-						step.StepNumber = len(steps) + 1
-						seenMsg[stepID] = len(steps)
-						steps = append(steps, step)
-					}
-				} else {
-					step.StepNumber = len(steps) + 1
-					steps = append(steps, step)
-				}
-			}
-		}
-		if !ts.IsZero() {
-			prevTS = ts
-		}
-	}
-	return steps
-}
-
-// splitClaudeOutputTokens separates thinking vs response tokens proportionally when
-// Claude emits thinking content blocks alongside total output_tokens.
-func splitClaudeOutputTokens(rawContent json.RawMessage, totalOut int) (thinking, response int) {
-	if totalOut <= 0 || len(rawContent) == 0 {
-		return 0, max(0, totalOut)
-	}
-	var blocks []struct {
-		Type     string          `json:"type"`
-		Text     string          `json:"text"`
-		Thinking string          `json:"thinking"`
-		Input    json.RawMessage `json:"input"`
-	}
-	if json.Unmarshal(rawContent, &blocks) != nil || len(blocks) == 0 {
-		return 0, totalOut
-	}
-	var thinkBytes, otherBytes int
-	for _, b := range blocks {
-		switch b.Type {
-		case "thinking":
-			thinkBytes += len(b.Thinking) + len(b.Text)
-		case "text":
-			otherBytes += len(b.Text)
-		case "tool_use":
-			otherBytes += len(b.Input) + 16
-		}
-	}
-	if thinkBytes <= 0 {
-		return 0, totalOut
-	}
-	if otherBytes <= 0 {
-		return totalOut, 0
-	}
-	thinking = (totalOut * thinkBytes) / (thinkBytes + otherBytes)
-	return thinking, max(0, totalOut-thinking)
-}
-
-// ---------------------------------------------------------------------------
 // Tier 3: Codex session JSONL
-// ---------------------------------------------------------------------------
-
 func (c *StepCollector) loadCodexSteps(sessionID, fallbackModel string) ([]StepRecord, string) {
 	foundPath := sessionlog.FindCodexSession(context.Background(), c.home, sessionID, maxLogScanFiles, c.paths)
 	if foundPath == "" {
@@ -534,11 +289,11 @@ func (c *StepCollector) loadCodexSteps(sessionID, fallbackModel string) ([]StepR
 	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxLogFileBytes {
 		return nil, ""
 	}
-	key := dbCacheKey{modTime: info.ModTime(), size: info.Size()}
+	key := dbCacheKey{ModTime: info.ModTime(), Size: info.Size()}
 	if cached, hit := c.getCached(foundPath, key); hit {
 		return cached.steps, cached.quality
 	}
-	steps := parseCodexJSONLSteps(foundPath, fallbackModel)
+	steps, _, _ := sessionlog.ParseCodexJSONLSteps(foundPath, fallbackModel, nil)
 	if len(steps) == 0 {
 		return nil, ""
 	}
@@ -547,97 +302,7 @@ func (c *StepCollector) loadCodexSteps(sessionID, fallbackModel string) ([]StepR
 	return steps, q
 }
 
-func parseCodexJSONLSteps(path, fallbackModel string) []StepRecord {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	currentModel := firstNonEmpty(fallbackModel, "gpt-5-codex")
-	var steps []StepRecord
-	var prevTS time.Time
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 32*1024), maxJSONLLineBytes)
-
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var rec struct {
-			Timestamp string `json:"timestamp"`
-			Payload   struct {
-				Model string `json:"model"`
-				Info  *struct {
-					LastTokenUsage *struct {
-						InputTokens           int `json:"input_tokens"`
-						CachedInputTokens     int `json:"cached_input_tokens"`
-						CacheWriteInputTokens int `json:"cache_write_input_tokens"`
-						OutputTokens          int `json:"output_tokens"`
-						ReasoningOutputTokens int `json:"reasoning_output_tokens"`
-					} `json:"last_token_usage"`
-				} `json:"info"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal([]byte(line), &rec) != nil {
-			continue
-		}
-		ts, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
-		if rec.Payload.Model != "" {
-			currentModel = rec.Payload.Model
-		}
-		if rec.Payload.Info != nil && rec.Payload.Info.LastTokenUsage != nil {
-			u := rec.Payload.Info.LastTokenUsage
-			ctxUsed := u.InputTokens
-			if ctxUsed < u.CachedInputTokens {
-				ctxUsed = u.InputTokens + u.CachedInputTokens
-			}
-			uncached := max(0, ctxUsed-u.CachedInputTokens)
-			outTotal := u.OutputTokens + u.ReasoningOutputTokens
-			if ctxUsed+outTotal > 0 {
-				var durMs int64
-				var tps float64
-				if !ts.IsZero() && !prevTS.IsZero() && ts.After(prevTS) {
-					d := ts.Sub(prevTS)
-					if d >= 50*time.Millisecond && d < 10*time.Minute {
-						durMs = d.Milliseconds()
-						if outTotal > 0 {
-							tps = float64(outTotal) / d.Seconds()
-						}
-					}
-				}
-				cost := estimateCostUSD(currentModel, int64(uncached), int64(outTotal), int64(u.CachedInputTokens), int64(u.CacheWriteInputTokens))
-				steps = append(steps, StepRecord{
-					StepNumber:     len(steps) + 1,
-					AgentRole:      "main",
-					AgentLabel:     "主",
-					Model:          currentModel,
-					ShortModel:     formatShortModel(currentModel),
-					TokensPerSec:   tps,
-					DurationMs:     durMs,
-					ContextUsed:    ctxUsed,
-					InputTokens:    uncached,
-					CachedTokens:   u.CachedInputTokens,
-					ThinkingTokens: u.ReasoningOutputTokens,
-					OutputTokens:   u.OutputTokens,
-					CachePct:       calcPct(u.CachedInputTokens, ctxUsed),
-					CostUSD:        cost,
-					SourceTag:      "Codex JSONL",
-				})
-			}
-		}
-		if !ts.IsZero() {
-			prevTS = ts
-		}
-	}
-	return steps
-}
-
-// ---------------------------------------------------------------------------
 // Tier 4: Host SessionSnapshot Steps & Exact StepID Merge
-// ---------------------------------------------------------------------------
-
 func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
 	if snap == nil {
 		return nil
@@ -700,8 +365,6 @@ func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
 	return out
 }
 
-// mergeLogStepsWithHost aligns host-captured streaming TTFT/TPS onto disk log steps,
-// matching by exact StepID first and falling back to tail alignment for older steps.
 func mergeLogStepsWithHost(logSteps, hostSteps []StepRecord, rawHostSteps []sidecar.SessionUsageStep) []StepRecord {
 	merged := make([]StepRecord, len(logSteps))
 	copy(merged, logSteps)
@@ -733,7 +396,6 @@ func mergeLogStepsWithHost(logSteps, hostSteps []StepRecord, rawHostSteps []side
 			}
 		}
 	}
-	// Fallback tail alignment for unmatched main-agent steps.
 	hi := len(hostSteps) - 1
 	for li := len(merged) - 1; li >= 0 && hi >= 0; li-- {
 		if matched[li] || merged[li].AgentRole == "subagent" {
@@ -749,7 +411,6 @@ func applyHostTiming(dst *StepRecord, hs StepRecord, exactMatch bool) {
 	if dst.TTFTMs <= 0 && hs.TTFTMs > 0 {
 		dst.TTFTMs = hs.TTFTMs
 	}
-	// For exact StepID matches on JSONL logs (which lack native TTFT), prefer host streaming TPS.
 	if hs.TokensPerSec > 0 && (dst.TokensPerSec <= 0 || (exactMatch && dst.StreamingMs == 0)) {
 		dst.TokensPerSec = hs.TokensPerSec
 	}
@@ -885,65 +546,4 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 	sum.ByModel = models
 
 	return sum, latestTPS, latestTTFT
-}
-
-// ---------------------------------------------------------------------------
-// Generic JSON map helpers for transcript fallback
-// ---------------------------------------------------------------------------
-
-func extractUsageMap(obj map[string]any) map[string]any {
-	for _, k := range []string{"usageMetadata", "usage", "tokenUsage"} {
-		if m, ok := obj[k].(map[string]any); ok {
-			return m
-		}
-	}
-	if resp, ok := obj["response"].(map[string]any); ok {
-		for _, k := range []string{"usageMetadata", "usage"} {
-			if m, ok := resp[k].(map[string]any); ok {
-				return m
-			}
-		}
-	}
-	return nil
-}
-
-func strField(m map[string]any, keys ...string) string {
-	for _, k := range keys {
-		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
-}
-
-func intField(m map[string]any, keys ...string) int {
-	for _, k := range keys {
-		switch v := m[k].(type) {
-		case float64:
-			if v != 0 {
-				return int(v)
-			}
-		case int:
-			if v != 0 {
-				return v
-			}
-		}
-	}
-	return 0
-}
-
-func floatField(m map[string]any, keys ...string) float64 {
-	for _, k := range keys {
-		switch v := m[k].(type) {
-		case float64:
-			if v != 0 {
-				return v
-			}
-		case int:
-			if v != 0 {
-				return float64(v)
-			}
-		}
-	}
-	return 0
 }

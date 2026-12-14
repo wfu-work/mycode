@@ -943,7 +943,7 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 			return m.withoutQuestionEcho(text, len(m.Text))
 		})
 		body := markdown.Stream(func() string {
-			return m.formatDisplayMarkdown(tail.Get(), t.WorktreePath, !doneSig.Get())
+			return a.formatMessageDisplayMarkdown(m, tail.Get(), t.WorktreePath, !doneSig.Get())
 		}, doneSig, a.markdownLinkOptions(&a.MarkdownOpts, pane, t))
 		body.Style(style.FontWeight(components.WeightRegular)).Hidden(func() bool { return strings.TrimSpace(tail.Get()) == "" })
 

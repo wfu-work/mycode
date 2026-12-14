@@ -539,14 +539,15 @@ func (a *App) ensureAgentTUI(th *Thread, restart bool) {
 	}
 
 	var sessionToken string
-	if req.Provider == agent.ProviderClaude && a.HookServer != nil {
+	hs := a.hookServer()
+	if req.Provider == agent.ProviderClaude && hs != nil {
 		sessionToken = rand.Text()
-		req.HookURL = a.HookServer.ThreadURL(th.ID) + "?tui=" + sessionToken
+		req.HookURL = hs.ThreadURL(th.ID) + "?tui=" + sessionToken
 	}
 	var env []string
-	if a.HookServer != nil {
+	if hs != nil {
 		env = append(env,
-			"MYCODE_HOOK_URL="+a.HookServer.ThreadURL(th.ID),
+			"MYCODE_HOOK_URL="+hs.ThreadURL(th.ID),
 			"MYCODE_THREAD_ID="+th.ID,
 		)
 	}

@@ -14,6 +14,7 @@ DEFAULT_LOCAL_KEY="${HOME}/.config/mycode-signing/mycode-client-ed25519.key"
 ALLOW_UNSIGNED=0
 USE_EPHEMERAL=0
 PRUNE=0
+MERGE_CATALOG=0
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -26,6 +27,8 @@ while [[ $# -gt 0 ]]; do
     --ephemeral-key) USE_EPHEMERAL=1; EXTRA_ARGS+=("-ephemeral-key"); shift ;;
     --unsigned) ALLOW_UNSIGNED=1; shift ;;
     --prune) PRUNE=1; shift ;;
+    --merge-catalog) MERGE_CATALOG=1; shift ;;
+    --runtime) EXTRA_ARGS+=("-runtime" "$2"); shift 2 ;;
     --only) EXTRA_ARGS+=("-only" "$2"); shift 2 ;;
     *) EXTRA_ARGS+=("$1"); shift ;;
   esac
@@ -45,6 +48,9 @@ ARGS=(
 )
 if [[ "$PRUNE" -eq 1 ]]; then
   ARGS+=(-prune)
+fi
+if [[ "$MERGE_CATALOG" -eq 1 ]]; then
+  ARGS+=(-merge-catalog)
 fi
 if [[ -n "$BASE_URL" ]]; then
   ARGS+=(-base-url "$BASE_URL")

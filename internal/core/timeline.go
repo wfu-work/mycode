@@ -21,7 +21,7 @@ type TimelineEntry struct {
 // SetTimelineActivities captures the ordered activities for a remote snapshot.
 func (m *Message) SetTimelineActivities(activities []ToolCall, recorded bool) {
 	m.activities = activities
-	m.timelineRecorded = recorded
+	m.TimelineRecorded = recorded
 }
 
 func (m Message) MarshalJSON() ([]byte, error) {
@@ -50,7 +50,7 @@ func (m *Message) buildTimeline() {
 			break
 		}
 	}
-	groups := GroupActivities(m.Text, prose, m.activities, m.timelineRecorded || len(async) > 0, func(tool ToolCall) int { return tool.TextOffset })
+	groups := GroupActivities(m.Text, prose, m.activities, m.TimelineRecorded || len(async) > 0, func(tool ToolCall) int { return tool.TextOffset })
 	if len(groups) == 0 && len(async) == 0 {
 		return
 	}

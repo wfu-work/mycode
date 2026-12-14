@@ -1,13 +1,11 @@
 package mycodeui
 
 import (
-	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +15,7 @@ import (
 	"mycode/internal/agent"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wfu/mycode/sdk/plugin-go/sessionlog"
 )
 
 const (
@@ -34,8 +33,7 @@ const (
 	usageMetricCost   = 0
 	usageMetricTokens = 1
 
-	maxLocalUsageFiles     = 1200
-	maxLocalUsageFileBytes = 24 << 20
+	maxLocalUsageFiles = 1200
 )
 
 // UsageModalState stores state and cached incremental local scan snapshots for
@@ -139,11 +137,7 @@ func (a *App) cachedUsageModalReport() usageModalReport {
 	return rep
 }
 
-type localUsageFileCache struct {
-	modTime time.Time
-	size    int64
-	events  []usageRecord
-}
+type localUsageFileCache = sessionlog.CachedUsageFile
 
 type usageRecord struct {
 	Timestamp   time.Time
@@ -159,91 +153,6 @@ type usageRecord struct {
 	OutputTok   int64
 	CostUSD     float64
 	CacheSaveUS float64
-}
-
-type usageModelPrice struct {
-	match          string
-	inputPer1M     float64
-	outputPer1M    float64
-	cacheReadPer1M float64
-	cacheWrite1M   float64
-}
-
-var usagePricingTable = []usageModelPrice{
-	{match: "claude-opus-5", inputPer1M: 15.0, outputPer1M: 75.0, cacheReadPer1M: 1.5, cacheWrite1M: 18.75},
-	{match: "claude-sonnet-5", inputPer1M: 3.0, outputPer1M: 15.0, cacheReadPer1M: 0.3, cacheWrite1M: 3.75},
-	{match: "claude-opus-4", inputPer1M: 15.0, outputPer1M: 75.0, cacheReadPer1M: 1.5, cacheWrite1M: 18.75},
-	{match: "claude-fable", inputPer1M: 3.0, outputPer1M: 15.0, cacheReadPer1M: 0.3, cacheWrite1M: 3.75},
-	{match: "claude-sonnet-4", inputPer1M: 3.0, outputPer1M: 15.0, cacheReadPer1M: 0.3, cacheWrite1M: 3.75},
-	{match: "claude-3-7-sonnet", inputPer1M: 3.0, outputPer1M: 15.0, cacheReadPer1M: 0.3, cacheWrite1M: 3.75},
-	{match: "claude-3-5-sonnet", inputPer1M: 3.0, outputPer1M: 15.0, cacheReadPer1M: 0.3, cacheWrite1M: 3.75},
-	{match: "claude-haiku-4", inputPer1M: 0.8, outputPer1M: 4.0, cacheReadPer1M: 0.08, cacheWrite1M: 1.0},
-	{match: "claude-3-5-haiku", inputPer1M: 0.8, outputPer1M: 4.0, cacheReadPer1M: 0.08, cacheWrite1M: 1.0},
-	{match: "opus", inputPer1M: 15.0, outputPer1M: 75.0, cacheReadPer1M: 1.5, cacheWrite1M: 18.75},
-	{match: "sonnet", inputPer1M: 3.0, outputPer1M: 15.0, cacheReadPer1M: 0.3, cacheWrite1M: 3.75},
-	{match: "haiku", inputPer1M: 0.8, outputPer1M: 4.0, cacheReadPer1M: 0.08, cacheWrite1M: 1.0},
-	{match: "gpt-5.4", inputPer1M: 2.0, outputPer1M: 12.0, cacheReadPer1M: 0.2, cacheWrite1M: 2.0},
-	{match: "gpt-5-mini", inputPer1M: 0.25, outputPer1M: 2.0, cacheReadPer1M: 0.025, cacheWrite1M: 0.25},
-	{match: "gpt-5.3-codex", inputPer1M: 1.75, outputPer1M: 14.0, cacheReadPer1M: 0.175, cacheWrite1M: 1.75},
-	{match: "gpt-5.2-codex", inputPer1M: 1.75, outputPer1M: 14.0, cacheReadPer1M: 0.175, cacheWrite1M: 1.75},
-	{match: "gpt-5", inputPer1M: 1.25, outputPer1M: 10.0, cacheReadPer1M: 0.125, cacheWrite1M: 1.25},
-	{match: "codex-mini", inputPer1M: 1.5, outputPer1M: 6.0, cacheReadPer1M: 0.375, cacheWrite1M: 1.5},
-	{match: "codex", inputPer1M: 2.0, outputPer1M: 8.0, cacheReadPer1M: 0.5, cacheWrite1M: 2.0},
-	{match: "o4-mini", inputPer1M: 1.1, outputPer1M: 4.4, cacheReadPer1M: 0.275, cacheWrite1M: 1.1},
-	{match: "o3", inputPer1M: 2.0, outputPer1M: 8.0, cacheReadPer1M: 0.5, cacheWrite1M: 2.0},
-	{match: "gpt-4.1-mini", inputPer1M: 0.4, outputPer1M: 1.6, cacheReadPer1M: 0.1, cacheWrite1M: 0.4},
-	{match: "gpt-4.1", inputPer1M: 2.0, outputPer1M: 8.0, cacheReadPer1M: 0.5, cacheWrite1M: 2.0},
-	{match: "neon", inputPer1M: 2.5, outputPer1M: 12.0, cacheReadPer1M: 0.25, cacheWrite1M: 2.5},
-	{match: "carbon", inputPer1M: 1.25, outputPer1M: 8.0, cacheReadPer1M: 0.15, cacheWrite1M: 1.25},
-	{match: "hydrogen", inputPer1M: 0.5, outputPer1M: 2.5, cacheReadPer1M: 0.06, cacheWrite1M: 0.5},
-	{match: "argon", inputPer1M: 2.5, outputPer1M: 12.0, cacheReadPer1M: 0.25, cacheWrite1M: 2.5},
-	{match: "gemini-4", inputPer1M: 2.5, outputPer1M: 12.0, cacheReadPer1M: 0.25, cacheWrite1M: 2.5},
-	{match: "gemini-3-flash", inputPer1M: 0.25, outputPer1M: 1.0, cacheReadPer1M: 0.06, cacheWrite1M: 0.25},
-	{match: "gemini-3", inputPer1M: 1.25, outputPer1M: 10.0, cacheReadPer1M: 0.31, cacheWrite1M: 1.25},
-	{match: "gemini-2.5-pro", inputPer1M: 1.25, outputPer1M: 10.0, cacheReadPer1M: 0.31, cacheWrite1M: 1.25},
-	{match: "gemini-2.5-flash", inputPer1M: 0.15, outputPer1M: 0.6, cacheReadPer1M: 0.0375, cacheWrite1M: 0.15},
-	{match: "gemini", inputPer1M: 0.5, outputPer1M: 2.5, cacheReadPer1M: 0.1, cacheWrite1M: 0.5},
-	{match: "deepseek-r1", inputPer1M: 0.55, outputPer1M: 2.19, cacheReadPer1M: 0.14, cacheWrite1M: 0.55},
-	{match: "deepseek", inputPer1M: 0.27, outputPer1M: 1.10, cacheReadPer1M: 0.07, cacheWrite1M: 0.27},
-	{match: "kimi", inputPer1M: 0.6, outputPer1M: 2.5, cacheReadPer1M: 0.15, cacheWrite1M: 0.6},
-	{match: "glm", inputPer1M: 0.5, outputPer1M: 2.0, cacheReadPer1M: 0.1, cacheWrite1M: 0.5},
-}
-
-func usageLookupPrice(model string) usageModelPrice {
-	if cached, ok := usageLookupCachedCatalogPrice(model); ok {
-		return cached
-	}
-	norm := strings.ToLower(strings.TrimSpace(model))
-	for _, p := range usagePricingTable {
-		if strings.Contains(norm, p.match) {
-			return p
-		}
-	}
-	return usageModelPrice{inputPer1M: 1.0, outputPer1M: 4.0, cacheReadPer1M: 0.1, cacheWrite1M: 1.0}
-}
-
-func usageEstimateCostUSD(model string, uncachedIn, outTok, cacheRead, cacheWrite int64) float64 {
-	p := usageLookupPrice(model)
-	cost := (float64(uncachedIn)*p.inputPer1M +
-		float64(outTok)*p.outputPer1M +
-		float64(cacheRead)*p.cacheReadPer1M +
-		float64(cacheWrite)*p.cacheWrite1M) / 1_000_000
-	if cost < 0 || math.IsNaN(cost) || math.IsInf(cost, 0) {
-		return 0
-	}
-	return cost
-}
-
-func usageEstimateCacheSavingsUSD(model string, cacheRead int64) float64 {
-	if cacheRead <= 0 {
-		return 0
-	}
-	p := usageLookupPrice(model)
-	diff := p.inputPer1M - p.cacheReadPer1M
-	if diff <= 0 {
-		return 0
-	}
-	return float64(cacheRead) * diff / 1_000_000
 }
 
 type usageQuotaCard struct {
@@ -439,7 +348,10 @@ func (a *App) probeUsageModalQuotas(force bool) {
 	}
 }
 
-// refreshUsageModalLocalScan incrementally parses local CLI logs off the UI thread.
+// refreshUsageModalLocalScan retrieves local CLI usage records off the UI thread,
+// delegating to mycode-quota-monitor's cached `usage.scan` RPC when active to avoid
+// redundant dual-process disk scans, and safely falling back to shared sessionlog
+// scanning when the plugin is unavailable or a test home override is configured.
 func (a *App) refreshUsageModalLocalScan(force bool) {
 	budget := a.quotaMonitorBudgetSettings()
 	if !budget.ScanLocalLogs {
@@ -449,15 +361,14 @@ func (a *App) refreshUsageModalLocalScan(force bool) {
 		a.UsageModal.scanMu.Unlock()
 		return
 	}
-	home := strings.TrimSpace(a.UsageModal.localHomeHook)
-	if home == "" {
-		if a.Win == nil {
-			// Headless tests stay fast and isolated from developer's real ~/.claude logs.
-			return
-		}
+	homeHook := strings.TrimSpace(a.UsageModal.localHomeHook)
+	usePluginRPC := homeHook == "" && a.pluginManager() != nil && a.pluginManager().HasActivePlugin(quotaMonitorPluginID)
+	home := homeHook
+	if home == "" && a.Win != nil {
 		home, _ = os.UserHomeDir()
 	}
-	if home == "" {
+	if !usePluginRPC && home == "" {
+		// Headless tests without a home override or plugin RPC stay fast and isolated.
 		return
 	}
 
@@ -475,17 +386,33 @@ func (a *App) refreshUsageModalLocalScan(force bool) {
 	a.UsageModal.scanMu.Unlock()
 
 	runScan := func() {
-		events, nextCache := scanLocalCLIUsageLogs(home, prevCache)
+		var events []usageRecord
+		nextCache := prevCache
+		scanned := false
+		if usePluginRPC {
+			if rpcEvents, ok := a.fetchLocalUsageFromQuotaPlugin(force); ok {
+				events = rpcEvents
+				scanned = true
+			}
+		}
+		if !scanned && home != "" {
+			events, nextCache = scanLocalCLIUsageLogs(home, prevCache)
+			scanned = true
+		}
 		a.UsageModal.scanMu.Lock()
-		a.UsageModal.localEvents = events
-		a.UsageModal.localCache = nextCache
-		a.UsageModal.localScanned = true
+		if scanned {
+			a.UsageModal.localEvents = events
+			a.UsageModal.localCache = nextCache
+			a.UsageModal.localScanned = true
+		}
 		a.UsageModal.localScanning = false
 		a.UsageModal.scanMu.Unlock()
 		finish := func() {
 			a.UsageModal.ScanningLocal = false
-			a.UsageModal.LastUpdated = time.Now()
-			a.markUsageModal()
+			if scanned {
+				a.UsageModal.LastUpdated = time.Now()
+				a.markUsageModal()
+			}
 		}
 		if a.Win != nil {
 			a.postOnUI(finish)
@@ -499,6 +426,26 @@ func (a *App) refreshUsageModalLocalScan(force bool) {
 	} else {
 		runScan()
 	}
+}
+
+func (a *App) fetchLocalUsageFromQuotaPlugin(force bool) ([]usageRecord, bool) {
+	pm := a.pluginManager()
+	if pm == nil || !pm.HasActivePlugin(quotaMonitorPluginID) {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	raw, err := pm.CallPluginRPC(ctx, quotaMonitorPluginID, "usage.scan", map[string]any{"force": force})
+	if err != nil || len(raw) == 0 {
+		return nil, false
+	}
+	var resp struct {
+		Events []sessionlog.UsageEvent `json:"events"`
+	}
+	if json.Unmarshal(raw, &resp) != nil {
+		return nil, false
+	}
+	return usageRecordsFromSessionEvents(resp.Events), true
 }
 
 func (a *App) buildUsageModalReport(now time.Time) usageModalReport {
@@ -1088,272 +1035,51 @@ func normalizeUncachedInput(inTok, cachedTok, outTok, totalTok int64) int64 {
 }
 
 func scanLocalCLIUsageLogs(home string, prev map[string]localUsageFileCache) ([]usageRecord, map[string]localUsageFileCache) {
-	next := make(map[string]localUsageFileCache, len(prev))
-	var all []usageRecord
-	totalFiles := 0
-
-	scanRoot := func(dir string, match func(string) bool, parse func(string) []usageRecord) {
-		if dir == "" {
-			return
-		}
-		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-			return
-		}
-		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			if totalFiles >= maxLocalUsageFiles {
-				return filepath.SkipAll
-			}
-			if !match(strings.ToLower(d.Name())) {
-				return nil
-			}
-			info, statErr := d.Info()
-			if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxLocalUsageFileBytes {
-				return nil
-			}
-			totalFiles++
-			if cached, ok := prev[path]; ok && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
-				next[path] = cached
-				all = append(all, cached.events...)
-				return nil
-			}
-			evs := parse(path)
-			next[path] = localUsageFileCache{
-				modTime: info.ModTime(),
-				size:    info.Size(),
-				events:  evs,
-			}
-			all = append(all, evs...)
-			return nil
-		})
-	}
-
-	scanRoot(filepath.Join(home, ".claude", "projects"),
-		func(n string) bool { return strings.HasSuffix(n, ".jsonl") }, parseLocalClaudeJSONL)
-	scanRoot(filepath.Join(home, ".codex", "sessions"),
-		func(n string) bool { return strings.HasSuffix(n, ".jsonl") }, parseLocalCodexJSONL)
-	scanRoot(filepath.Join(home, ".gemini"),
-		func(n string) bool { return strings.HasSuffix(n, ".json") || strings.HasSuffix(n, ".jsonl") }, parseLocalGeminiLog)
-
-	return all, next
+	events, next, _ := sessionlog.ScanLocalUsageLogs(home, prev, maxLocalUsageFiles)
+	return usageRecordsFromSessionEvents(events), next
 }
 
-func parseLocalClaudeJSONL(path string) []usageRecord {
-	f, err := os.Open(path)
-	if err != nil {
+func usageRecordsFromSessionEvents(events []sessionlog.UsageEvent) []usageRecord {
+	if len(events) == 0 {
 		return nil
 	}
-	defer f.Close()
-	info, _ := f.Stat()
-	fallbackTS := time.Now()
-	if info != nil {
-		fallbackTS = info.ModTime()
-	}
-	sessKey := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-
-	var out []usageRecord
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if !strings.Contains(line, `"usage"`) {
-			continue
-		}
-		var rec struct {
-			Timestamp string `json:"timestamp"`
-			SessionID string `json:"sessionId"`
-			Message   struct {
-				Model string `json:"model"`
-				Usage struct {
-					InputTokens  int64 `json:"input_tokens"`
-					OutputTokens int64 `json:"output_tokens"`
-					CacheCreate  int64 `json:"cache_creation_input_tokens"`
-					CacheRead    int64 `json:"cache_read_input_tokens"`
-				} `json:"usage"`
-			} `json:"message"`
-		}
-		if json.Unmarshal([]byte(line), &rec) != nil {
-			continue
-		}
-		u := rec.Message.Usage
-		if u.InputTokens <= 0 && u.OutputTokens <= 0 && u.CacheRead <= 0 && u.CacheCreate <= 0 {
-			continue
-		}
-		ts := fallbackTS
-		if parsed, err := time.Parse(time.RFC3339Nano, rec.Timestamp); err == nil {
-			ts = parsed
-		}
-		sid := sessKey
-		if strings.TrimSpace(rec.SessionID) != "" {
-			sid = strings.TrimSpace(rec.SessionID)
-		}
-		m := strings.TrimSpace(rec.Message.Model)
-		out = append(out, usageRecord{
-			Timestamp:   ts,
-			Provider:    ProviderClaude,
-			Model:       m,
-			SessionKey:  sid,
-			UncachedIn:  u.InputTokens,
-			CachedRead:  u.CacheRead,
-			CacheWrite:  u.CacheCreate,
-			OutputTok:   u.OutputTokens,
-			CostUSD:     usageEstimateCostUSD(m, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheCreate),
-			CacheSaveUS: usageEstimateCacheSavingsUSD(m, u.CacheRead),
-		})
-	}
-	return out
-}
-
-func parseLocalCodexJSONL(path string) []usageRecord {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	info, _ := f.Stat()
-	fallbackTS := time.Now()
-	if info != nil {
-		fallbackTS = info.ModTime()
-	}
-	sessKey := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-
-	var out []usageRecord
-	currentModel := "gpt-5.3-codex"
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		if strings.Contains(line, `"turn_context"`) || strings.Contains(line, `"session_meta"`) {
-			var meta struct {
-				Payload struct {
-					Model string `json:"model"`
-					ID    string `json:"id"`
-				} `json:"payload"`
+	out := make([]usageRecord, 0, len(events))
+	seen := make(map[string]bool, len(events))
+	for _, ev := range events {
+		if ev.DedupKey != "" {
+			if seen[ev.DedupKey] {
+				continue
 			}
-			if json.Unmarshal([]byte(line), &meta) == nil {
-				if strings.TrimSpace(meta.Payload.Model) != "" {
-					currentModel = strings.TrimSpace(meta.Payload.Model)
-				}
-				if strings.TrimSpace(meta.Payload.ID) != "" {
-					sessKey = strings.TrimSpace(meta.Payload.ID)
-				}
-			}
+			seen[ev.DedupKey] = true
 		}
-		if !strings.Contains(line, `"token_count"`) {
-			continue
+		prov := Provider(strings.ToLower(strings.TrimSpace(ev.Provider)))
+		switch prov {
+		case "claude":
+			prov = ProviderClaude
+		case "codex":
+			prov = ProviderCodex
+		case "gemini":
+			prov = providerGeminiCLI
 		}
-		var rec struct {
-			Timestamp string `json:"timestamp"`
-			Payload   struct {
-				Type string `json:"type"`
-				Info struct {
-					LastTokenUsage struct {
-						InputTokens  int64 `json:"input_tokens"`
-						CachedTokens int64 `json:"cached_input_tokens"`
-						OutputTokens int64 `json:"output_tokens"`
-						ReasonTokens int64 `json:"reasoning_output_tokens"`
-					} `json:"last_token_usage"`
-				} `json:"info"`
-			} `json:"payload"`
+		uncached := ev.Input
+		if prov == providerGeminiCLI && ev.CacheRead > 0 {
+			uncached = max(int64(0), ev.Input-ev.CacheRead)
 		}
-		if json.Unmarshal([]byte(line), &rec) != nil || rec.Payload.Type != "token_count" {
-			continue
+		cost := ev.CostUSD
+		if cost <= 0 {
+			cost = usageEstimateCostUSD(ev.Model, uncached, ev.Output, ev.CacheRead, ev.CacheWrite)
 		}
-		u := rec.Payload.Info.LastTokenUsage
-		if u.InputTokens <= 0 && u.OutputTokens <= 0 && u.CachedTokens <= 0 {
-			continue
-		}
-		ts := fallbackTS
-		if parsed, err := time.Parse(time.RFC3339Nano, rec.Timestamp); err == nil {
-			ts = parsed
-		}
-		uncached := u.InputTokens - u.CachedTokens
-		if uncached < 0 {
-			uncached = 0
-		}
-		outTok := u.OutputTokens + u.ReasonTokens
 		out = append(out, usageRecord{
-			Timestamp:   ts,
-			Provider:    ProviderCodex,
-			Model:       currentModel,
-			SessionKey:  sessKey,
+			Timestamp:   ev.Timestamp,
+			Provider:    prov,
+			Model:       strings.TrimSpace(ev.Model),
+			SessionKey:  strings.TrimSpace(ev.SessionID),
 			UncachedIn:  uncached,
-			CachedRead:  u.CachedTokens,
-			OutputTok:   outTok,
-			CostUSD:     usageEstimateCostUSD(currentModel, uncached, outTok, u.CachedTokens, 0),
-			CacheSaveUS: usageEstimateCacheSavingsUSD(currentModel, u.CachedTokens),
-		})
-	}
-	return out
-}
-
-func parseLocalGeminiLog(path string) []usageRecord {
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		return nil
-	}
-	if !strings.Contains(string(data), "tokens") && !strings.Contains(string(data), "usageMetadata") {
-		return nil
-	}
-	info, _ := os.Stat(path)
-	fallbackTS := time.Now()
-	if info != nil {
-		fallbackTS = info.ModTime()
-	}
-	sessKey := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-
-	var doc struct {
-		SessionID string `json:"sessionId"`
-		Messages  []struct {
-			Timestamp string `json:"timestamp"`
-			Model     string `json:"model"`
-			Tokens    *struct {
-				Input    int64 `json:"input"`
-				Output   int64 `json:"output"`
-				Cached   int64 `json:"cached"`
-				Thoughts int64 `json:"thoughts"`
-			} `json:"tokens"`
-		} `json:"messages"`
-	}
-	if json.Unmarshal(data, &doc) != nil || len(doc.Messages) == 0 {
-		return nil
-	}
-	if strings.TrimSpace(doc.SessionID) != "" {
-		sessKey = strings.TrimSpace(doc.SessionID)
-	}
-	var out []usageRecord
-	for _, m := range doc.Messages {
-		if m.Tokens == nil {
-			continue
-		}
-		if m.Tokens.Input <= 0 && m.Tokens.Output <= 0 && m.Tokens.Cached <= 0 {
-			continue
-		}
-		ts := fallbackTS
-		if parsed, err := time.Parse(time.RFC3339Nano, m.Timestamp); err == nil {
-			ts = parsed
-		}
-		uncached := m.Tokens.Input - m.Tokens.Cached
-		if uncached < 0 {
-			uncached = 0
-		}
-		outTok := m.Tokens.Output + m.Tokens.Thoughts
-		model := firstNonEmptyStr(m.Model, "gemini-2.5-pro")
-		out = append(out, usageRecord{
-			Timestamp:   ts,
-			Provider:    providerGeminiCLI,
-			Model:       model,
-			SessionKey:  sessKey,
-			UncachedIn:  uncached,
-			CachedRead:  m.Tokens.Cached,
-			OutputTok:   outTok,
-			CostUSD:     usageEstimateCostUSD(model, uncached, outTok, m.Tokens.Cached, 0),
-			CacheSaveUS: usageEstimateCacheSavingsUSD(model, m.Tokens.Cached),
+			CachedRead:  ev.CacheRead,
+			CacheWrite:  ev.CacheWrite,
+			OutputTok:   ev.Output,
+			CostUSD:     cost,
+			CacheSaveUS: usageEstimateCacheSavingsUSD(ev.Model, ev.CacheRead),
 		})
 	}
 	return out

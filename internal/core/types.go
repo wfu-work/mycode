@@ -53,11 +53,72 @@ type ToolCall struct {
 	Failed       bool   `json:"failed,omitempty"`
 	Output       string `json:"output"`
 
+	Target     string           `json:"target,omitempty"`
+	Summary    string           `json:"summary,omitempty"`
+	Command    string           `json:"command,omitempty"`
+	WorkerText string           `json:"-"`
+	Images     []string         `json:"images,omitempty"`
+	ExitCode   *int             `json:"exit_code,omitempty"`
+	Approval   string           `json:"approval,omitempty"`
 	TextOffset int              `json:"-"`
 	Action     agent.ToolAction `json:"-"`
-	parentID   string
+	ParentID   string           `json:"-"`
 	blockID    string
 	afterBlock string
+}
+
+// MessageUsage stores token accounting, streaming latency, and optional USD cost
+// for an assistant turn. Field layout matches config.SavedUsage.
+type MessageUsage struct {
+	InputTokens    int     `json:"input_tokens,omitempty"`
+	OutputTokens   int     `json:"output_tokens,omitempty"`
+	CachedTokens   int     `json:"cached_tokens,omitempty"`
+	ThinkingTokens int     `json:"thinking_tokens,omitempty"`
+	TotalTokens    int     `json:"total_tokens,omitempty"`
+	ContextUsed    int     `json:"context_used,omitempty"`
+	ContextWindow  int     `json:"context_window,omitempty"`
+	CostUSD        float64 `json:"cost_usd,omitempty"`
+	DurationMs     int64   `json:"duration_ms,omitempty"`
+	TTFTMs         int64   `json:"ttft_ms,omitempty"`
+	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
+}
+
+// UsageStep records one individual LLM API call step inside an assistant turn.
+// Field layout matches config.SavedUsageStep.
+type UsageStep struct {
+	StepID         string  `json:"step_id,omitempty"`
+	Model          string  `json:"model,omitempty"`
+	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
+	DurationMs     int64   `json:"duration_ms,omitempty"`
+	TTFTMs         int64   `json:"ttft_ms,omitempty"`
+	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
+	InputTokens    int     `json:"input_tokens,omitempty"`
+	OutputTokens   int     `json:"output_tokens,omitempty"`
+	CachedTokens   int     `json:"cached_tokens,omitempty"`
+	ThinkingTokens int     `json:"thinking_tokens,omitempty"`
+	TotalTokens    int     `json:"total_tokens,omitempty"`
+	ContextUsed    int     `json:"context_used,omitempty"`
+	ContextWindow  int     `json:"context_window,omitempty"`
+	CostUSD        float64 `json:"cost_usd,omitempty"`
+	IsCompact      bool    `json:"is_compact,omitempty"`
+}
+
+// MessageApproval records an inline permission gate attached to a message turn.
+type MessageApproval struct {
+	ID       string `json:"id,omitempty"`
+	ToolID   string `json:"tool_id,omitempty"`
+	Headline string `json:"headline"`
+	Note     string `json:"note,omitempty"`
+	Decision string `json:"decision,omitempty"` // "", "pending", "approved", "denied", "cancelled"
+}
+
+// PRBadge summarizes a newly created pull request detected from a turn's output.
+// Field layout matches config.SavedPRBadge.
+type PRBadge struct {
+	Repo   string `json:"repo"`
+	Number string `json:"number"`
+	Title  string `json:"title,omitempty"`
+	URL    string `json:"url"`
 }
 
 // MessageImage describes a preview in a mobile chat turn.
@@ -70,26 +131,43 @@ type MessageImage struct {
 
 // Message represents one user or assistant turn in a thread transcript.
 type Message struct {
-	ID                string          `json:"id"`
-	Role              string          `json:"role"` // "user", "assistant"
-	Text              string          `json:"text"`
-	SentAt            time.Time       `json:"sent_at,omitzero"`
-	FinishedAt        time.Time       `json:"finished_at,omitzero"`
-	AttachedSummary   string          `json:"attached_summary,omitempty"`
-	ReasoningDuration string          `json:"reasoning_duration,omitempty"`
-	ReasoningSteps    []string        `json:"reasoning_steps,omitempty"`
-	PlanSteps         []PlanStep      `json:"plan_steps,omitempty"`
-	Tools             []ToolCall      `json:"tools,omitempty"`
-	Timeline          []TimelineEntry `json:"timeline,omitempty"`
-	IsStreaming       bool            `json:"is_streaming,omitempty"`
-	Questions         []Questionnaire `json:"questions,omitempty"`
-	ChangedFiles      []DiffFile      `json:"changed_files,omitempty"`
-	Images            []MessageImage  `json:"images,omitempty"`
-	ImageFiles        []string        `json:"-"` // Host-only attachment paths.
+	ID                string                    `json:"id"`
+	Role              string                    `json:"role"` // "user", "assistant"
+	Text              string                    `json:"text"`
+	SentAt            time.Time                 `json:"sent_at,omitzero"`
+	StartedAt         time.Time                 `json:"started_at,omitzero"`
+	FinishedAt        time.Time                 `json:"finished_at,omitzero"`
+	AttachedSummary   string                    `json:"attached_summary,omitempty"`
+	ReasoningDuration string                    `json:"reasoning_duration,omitempty"`
+	ReasoningSteps    []string                  `json:"reasoning_steps,omitempty"`
+	PlanSteps         []PlanStep                `json:"plan_steps,omitempty"`
+	Tools             []ToolCall                `json:"tools,omitempty"`
+	Timeline          []TimelineEntry           `json:"timeline,omitempty"`
+	IsStreaming       bool                      `json:"is_streaming,omitempty"`
+	Questions         []Questionnaire           `json:"questions,omitempty"`
+	ChangedFiles      []DiffFile                `json:"changed_files,omitempty"`
+	Images            []MessageImage            `json:"images,omitempty"`
+	ImageFiles        []string                  `json:"-"` // Host-only attachment paths.
+	HandoffFrom       string                    `json:"handoff_from,omitempty"`
+	HandoffTo         string                    `json:"handoff_to,omitempty"`
+	AutoHandoff       bool                      `json:"auto_handoff,omitempty"`
+	Outcome           string                    `json:"outcome,omitempty"`
+	WorkDuration      string                    `json:"work_duration,omitempty"`
+	Usage             *MessageUsage             `json:"usage,omitempty"`
+	UsageSteps        []UsageStep               `json:"usage_steps,omitempty"`
+	Approvals         []MessageApproval         `json:"approvals,omitempty"`
+	CreatedPR         *PRBadge                  `json:"created_pr,omitempty"`
+	CI                []config.SavedCI          `json:"ci,omitempty"`
+	BackgroundRun     *config.SavedAgentRun     `json:"background_run,omitempty"`
+	Recovery          *config.SavedTurnRecovery `json:"recovery,omitempty"`
 
-	savedQuestions   []byte // Preserve desktop history without reviving its RPC actions.
+	FirstTokenAt     time.Time `json:"-"`
+	StepStartedAt    time.Time `json:"-"`
+	StepFirstTokenAt time.Time `json:"-"`
+
+	SavedQuestions   []byte `json:"-"` // Preserve desktop history without reviving its RPC actions.
 	activities       []ToolCall
-	timelineRecorded bool
+	TimelineRecorded bool `json:"-"`
 }
 
 // DiffLine is one line in a structured unified diff returned to mobile clients.
@@ -139,15 +217,30 @@ type Thread struct {
 	QueuedMessages  []Message            `json:"queued_messages"`
 	Diffs           []DiffFile           `json:"diffs,omitempty"`
 	PermissionMode  agent.PermissionMode `json:"permission_mode,omitempty"`
-	customTitle     string
-	serviceTier     string
-	pinned          bool
-	goal            *config.SavedGoal
-	handoffSource   string
-	handoffGoal     string
-	contextWindowID string
+	ContextUsed     int                  `json:"context_used,omitempty"`
+	ContextWindow   int                  `json:"context_window,omitempty"`
+	StartedAt       time.Time                `json:"started_at,omitzero"`
+	CustomTitle     string                   `json:"-"`
+	ServiceTier     string                   `json:"-"`
+	Pinned          bool                     `json:"-"`
+	Goal            *config.SavedGoal        `json:"-"`
+	HandoffSource   string                   `json:"-"`
+	HandoffGoal     string                   `json:"-"`
+	ContextWindowID string                   `json:"-"`
+	LastActiveUnix  int64                    `json:"-"`
 	queue           []queuedMessage
-	reviewNotes     []config.SavedReviewNote
+	ReviewNotes     []config.SavedReviewNote `json:"-"`
+}
+
+// DisplayTitle returns the user's custom title when set, otherwise Title.
+func (t *Thread) DisplayTitle() string {
+	if t == nil {
+		return ""
+	}
+	if t.CustomTitle != "" {
+		return t.CustomTitle
+	}
+	return t.Title
 }
 
 // Approval represents an interactive tool permission gate (PreToolUse hook or ACP).

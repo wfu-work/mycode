@@ -1273,7 +1273,7 @@ func TestAsyncQuestionTimeline(t *testing.T) {
 		add("first", "Mock one?")
 		if withTool {
 			m.Tools = []ToolCall{{ID: "mock-tool", Kind: "command", TextOffset: len(m.Text)}}
-			m.timelineRecorded = true
+			m.TimelineRecorded = true
 		}
 		m.Text += "\n\nMock middle."
 		add("second", "Mock two?")

@@ -89,6 +89,17 @@ func ExtractInlineMentionTokens(text string, knownPrefixes []string) []MentionRe
 	return out
 }
 
+// FormatMentionTokens joins non-empty mention tokens as "@token1 @token2".
+func FormatMentionTokens(refs []MentionRef) string {
+	tokens := make([]string, 0, len(refs))
+	for _, m := range refs {
+		if tok := strings.TrimPrefix(strings.TrimSpace(m.Token), "@"); tok != "" {
+			tokens = append(tokens, "@"+tok)
+		}
+	}
+	return strings.Join(tokens, " ")
+}
+
 // FormatMentionContextBlocks renders resolved plugin @mentions as structured
 // <context ref="@token"> blocks prepended to outgoing agent prompts.
 func FormatMentionContextBlocks(refs []MentionRef) string {

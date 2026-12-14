@@ -98,6 +98,17 @@ func TestAllFirstPartyPluginManifestsValidAndCatalogOrder(t *testing.T) {
 	if utilityCount < 8 {
 		t.Fatalf("expected at least 8 desktop utility plugins, got %d", utilityCount)
 	}
+
+	// Only daemon-style inbound/long-lived listeners may stay eager (lazy_activation: false).
+	var eagerSidecars []string
+	for _, item := range list {
+		if item.Manifest.Runtime == plugin.RuntimeSidecar && !item.Manifest.LazyActivation {
+			eagerSidecars = append(eagerSidecars, item.Manifest.ID)
+		}
+	}
+	if len(eagerSidecars) != 2 || eagerSidecars[0] != "mycode-im-channels" || eagerSidecars[1] != "mycode-mobile-sync" {
+		t.Fatalf("expected strictly [mycode-im-channels mycode-mobile-sync] eager sidecars, got %v", eagerSidecars)
+	}
 }
 
 func TestUpgradeOfficialBundledPluginsRespectsHighRiskGuard(t *testing.T) {

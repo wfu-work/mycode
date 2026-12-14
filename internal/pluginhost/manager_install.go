@@ -244,6 +244,7 @@ func (m *Manager) Upgrade(ctx context.Context, pluginID string, r io.Reader, opt
 	if upsertErr != nil {
 		return nil, fmt.Errorf("pluginhost: persist upgraded plugin %q: %w", pluginID, upsertErr)
 	}
+	m.clearCachedDynamicPatches(ctx, pluginID)
 	m.notifyChanged(true)
 	cp := cloneInstalled(candidate)
 	return &cp, nil
@@ -292,6 +293,7 @@ func (m *Manager) Rollback(ctx context.Context, pluginID string) (*plugin.Instal
 	if upsertErr != nil {
 		return nil, upsertErr
 	}
+	m.clearCachedDynamicPatches(ctx, pluginID)
 
 	if rolled.Enabled && !m.SafeMode() && m.shouldActivateForRole(rolled) {
 		if err := m.startRuntime(ctx, rolled); err != nil {
@@ -321,6 +323,7 @@ func (m *Manager) SetEnabled(ctx context.Context, pluginID string, enabled bool)
 	pl.UpdatedAt = time.Now().UTC()
 	if !enabled {
 		_ = m.stopRuntime(ctx, *pl)
+		m.clearCachedDynamicPatches(ctx, pluginID)
 		pl.State = plugin.StateDisabled
 	}
 
@@ -361,6 +364,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, cfgPlain ma
 	m.mu.Lock()
 	m.installed[pluginID] = cloneInstalled(*pl)
 	m.mu.Unlock()
+	m.clearCachedDynamicPatches(ctx, pluginID)
 	m.updateRuntimePolicy(*pl)
 	m.notifyChanged(true)
 	return nil
@@ -426,6 +430,8 @@ func (m *Manager) Uninstall(ctx context.Context, pluginID string, purgeKV bool) 
 	_ = m.store.DeleteSnapshotsByPlugin(ctx, pluginID)
 	if purgeKV {
 		_ = m.store.KVDeleteByPlugin(ctx, pluginID)
+	} else {
+		m.clearCachedDynamicPatches(ctx, pluginID)
 	}
 	m.mu.Lock()
 	delete(m.installed, pluginID)

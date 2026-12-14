@@ -170,7 +170,7 @@ func (a *App) sendGoalCommand(tab *ChatTab, t *Thread, text string) {
 			return
 		}
 		t.pendingGoal = key
-		bumpSig(t.goalRev)
+		a.bumpThreadGoalRev(t)
 	}
 	if t.background != nil {
 		a.steerBackgroundRun(t, QueuedMessage{Text: text})
@@ -183,7 +183,7 @@ func (a *App) sendGoalCommand(tab *ChatTab, t *Thread, text string) {
 			if t.RunHandle != h || a.threadByID(t.ID) != t {
 				return
 			}
-			t.finishGoalControl(key)
+			a.finishGoalControl(t, key)
 			if !ok {
 				a.toast(a.t("goal.failed"))
 			}
@@ -193,10 +193,10 @@ func (a *App) sendGoalCommand(tab *ChatTab, t *Thread, text string) {
 
 // A state change can arrive before the RPC reply. An older pause reply
 // must not unlock a resume that the user has already requested.
-func (t *Thread) finishGoalControl(key string) {
-	if key != "" && key == t.pendingGoal {
+func (a *App) finishGoalControl(t *Thread, key string) {
+	if t != nil && key != "" && key == t.pendingGoal {
 		t.pendingGoal = ""
-		bumpSig(t.goalRev)
+		a.bumpThreadGoalRev(t)
 	}
 }
 
