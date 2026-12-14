@@ -637,8 +637,12 @@ func TestPlainNonGitFolderWorkflowAndPersistence(t *testing.T) {
 		t.Fatalf("expected runner to execute in %q, got %+v", plainDir, req)
 	}
 	tester.Frame()
-	if !tester.HasText("IDE") {
-		t.Fatalf("expected IDE button available for non-Git folder session")
+	openEditorLabel := app.tf("header.editorOpenWith", map[string]any{"name": app.editorDisplayName(app.activeSelectedEditor())})
+	if _, ok := tester.Find(openEditorLabel); !ok {
+		t.Fatalf("expected IDE open button %q available for non-Git folder session", openEditorLabel)
+	}
+	if _, ok := tester.Find(app.t("header.editorSwitchMenu")); !ok {
+		t.Fatalf("expected IDE switcher button available for non-Git folder session")
 	}
 	if tester.HasText("Diff 0") {
 		t.Fatalf("plain non-Git folder must hide Diff button")

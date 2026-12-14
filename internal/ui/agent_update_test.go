@@ -164,13 +164,13 @@ func TestAgentUpdatesSettingsSidebarAndInAppUpgradeFlow(t *testing.T) {
 	if err := tester.Click("本地服务"); err != nil {
 		t.Fatalf("open sidebar local service popover: %v", err)
 	}
-	if !tester.HasText("2 个 Agent 可更新") {
-		t.Fatalf("expected sidebar agent update entry '2 个 Agent 可更新' in local service popover")
+	if !tester.HasText("2 个智能体可更新") {
+		t.Fatalf("expected sidebar agent update entry '2 个智能体可更新' in local service popover")
 	}
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "mycode-agent-updates-sidebar-zh.png"), tester.Image())
 	}
-	if err := tester.Click("2 个 Agent 可更新"); err != nil {
+	if err := tester.Click("2 个智能体可更新"); err != nil {
 		t.Fatalf("click sidebar agent update entry: %v", err)
 	}
 	tester.Frame()
@@ -515,6 +515,8 @@ func TestAgentInstallFlowCopyErrorCancelAndPostInstallDetection(t *testing.T) {
 	}
 
 	// ZCode installer exits 0 without placing binary on PATH -> surfaces installNotDetected error.
+	tester.Scroll(ui.Point{X: 700, Y: 400}, 0, 600)
+	tester.Frame()
 	if err := tester.Click("安装 ZCode"); err != nil {
 		t.Fatalf("click 安装 ZCode: %v", err)
 	}
@@ -547,6 +549,8 @@ func TestAgentInstallFlowCopyErrorCancelAndPostInstallDetection(t *testing.T) {
 	if err := tester.Click("正在安装 Hermes…"); err != nil {
 		t.Fatalf("click sidebar installing pill: %v", err)
 	}
+	tester.Frame()
+	tester.Scroll(ui.Point{X: 700, Y: 400}, 0, 600)
 	tester.Frame()
 	if err := tester.Click("取消安装 Hermes"); err != nil {
 		t.Fatalf("click 取消安装 Hermes: %v", err)

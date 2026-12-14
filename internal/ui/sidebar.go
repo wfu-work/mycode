@@ -487,55 +487,55 @@ func (a *App) renderSidebar(pal components.Palette) {
 				})
 			})
 
-			ui.Dynamic(func() {
+			newChatLabel := ui.NewMemo(func() string {
 				a.sig.sidebarRev.Get()
 				a.sig.locale.Get()
-				newChatLabel := a.pluginPatchEngine().Rename("v1:sidebar:nav", "new_chat", a.lang(), a.t("tab.newChat"))
-				newChatBtn := ui.ButtonBase().Group().Key("sidebar-new-chat").Label(newChatLabel).Style(
-					s.Width(s.Fill),
-					s.Height(32),
-					s.Padding(0, 8),
-					s.Radius(8),
-					s.Align(s.Center),
-					s.Justify(s.SpaceBetween),
-					s.Gap(8),
-					s.Cursor(s.CursorPointer),
-					s.Hover(s.Background(pal.SurfaceHover)),
-					components.PressScale(0.985),
-					components.HoverTransition,
-				).OnClick(func() {
-					a.openOrReuseBlankTab(a.focusedPane())
-					a.Sync()
-				})
-				newChatBtn.Children(func() {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-						ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-							ui.Icon(icons.squarePen).Style(s.FontSize(15.5), s.TextColor(pal.IconMuted), s.GroupHover(s.TextColor(pal.Text)), components.IconHoverAttr(icons.squarePen))
-						})
-						ui.Text(newChatLabel).Style(s.FontSize(12.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
+				return a.pluginPatchEngine().Rename("v1:sidebar:nav", "new_chat", a.lang(), a.t("tab.newChat"))
+			})
+			newChatBtn := ui.ButtonBase().Group().Key("sidebar-new-chat").Label(newChatLabel.Get).Style(
+				s.Width(s.Fill),
+				s.Height(32),
+				s.Padding(0, 8),
+				s.Radius(8),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Gap(8),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(pal.SurfaceHover)),
+				components.PressScale(0.985),
+				components.HoverTransition,
+			).OnClick(func() {
+				a.openOrReuseBlankTab(a.focusedPane())
+				a.Sync()
+			})
+			newChatBtn.Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Icon(icons.squarePen).Style(s.FontSize(15.5), s.TextColor(pal.IconMuted), s.GroupHover(s.TextColor(pal.Text)), components.IconHoverAttr(icons.squarePen))
 					})
-					ui.Dynamic(func() {
-						_ = a.sig.settingsRev.Get()
-						caps := shortcutKeycaps(a.effectiveShortcut(shortcutNewChat), isMacOSKeys())
-						if len(caps) == 0 {
-							return
+					ui.Text(newChatLabel).Style(s.FontSize(12.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
+				})
+				ui.Dynamic(func() {
+					_ = a.sig.settingsRev.Get()
+					caps := shortcutKeycaps(a.effectiveShortcut(shortcutNewChat), isMacOSKeys())
+					if len(caps) == 0 {
+						return
+					}
+					ui.Row().Style(
+						s.Gap(1.5),
+						s.Align(s.Center),
+						s.NoShrink(true),
+					).Children(func() {
+						for _, capText := range caps {
+							ui.Text(capText).Style(
+								s.FontSize(11),
+								s.FontWeight(components.WeightMedium),
+								s.TextColor(pal.TextMuted.Alpha(0.75)),
+								s.GroupHover(s.TextColor(pal.TextSecondary)),
+								s.SingleLine(true),
+								components.HoverTransition,
+							)
 						}
-						ui.Row().Style(
-							s.Gap(1.5),
-							s.Align(s.Center),
-							s.NoShrink(true),
-						).Children(func() {
-							for _, capText := range caps {
-								ui.Text(capText).Style(
-									s.FontSize(11),
-									s.FontWeight(components.WeightMedium),
-									s.TextColor(pal.TextMuted.Alpha(0.75)),
-									s.GroupHover(s.TextColor(pal.TextSecondary)),
-									s.SingleLine(true),
-									components.HoverTransition,
-								)
-							}
-						})
 					})
 				})
 			})

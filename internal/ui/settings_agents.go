@@ -241,12 +241,17 @@ func (a *App) renderSettingsAgents(pal components.Palette, q string) bool {
 		a.renderQuotaControls(pal)
 
 		// 3. Partition matched agents into Installed (individual Meso cards) and
-		//    More Agents (compact grouped card). Keyed only by installed-state
-		//    fingerprint so toggle/update/quota animations never remount cards.
+		//    More Agents (compact grouped card). Keyed by catalog & installed-state
+		//    fingerprint so toggle/update/quota animations never remount cards while
+		//    plugin agent install/uninstall updates the list live.
 		ui.DynamicOn(func() string {
 			_ = a.sig.settingsRev.Get()
 			var sb strings.Builder
-			for _, m := range matchedModels {
+			for _, m := range a.providerCatalog() {
+				modelText, _, _ := a.settingsDefaultModelDisplay(pal, m.Provider)
+				if !quotaMatch && !matchesQuery(q, m.Name, m.CLI, a.modelDescText(m), a.t("settings.nav.agents"), defaultModelLabel, modelText, "agent", "智能体", "model", "default", "update", "version", "install", "更新", "版本", "安装") {
+					continue
+				}
 				_, inst := a.isCLIInstalled(m.Provider)
 				sb.WriteString(string(m.Provider))
 				if inst {
@@ -258,7 +263,11 @@ func (a *App) renderSettingsAgents(pal components.Palette, q string) bool {
 			return sb.String()
 		}, func(_ string) {
 			var installedModels, availableModels []modelOption
-			for _, m := range matchedModels {
+			for _, m := range a.providerCatalog() {
+				modelText, _, _ := a.settingsDefaultModelDisplay(pal, m.Provider)
+				if !quotaMatch && !matchesQuery(q, m.Name, m.CLI, a.modelDescText(m), a.t("settings.nav.agents"), defaultModelLabel, modelText, "agent", "智能体", "model", "default", "update", "version", "install", "更新", "版本", "安装") {
+					continue
+				}
 				if _, inst := a.isCLIInstalled(m.Provider); inst {
 					installedModels = append(installedModels, m)
 				} else {

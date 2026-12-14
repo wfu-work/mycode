@@ -341,6 +341,7 @@ func TestThreadSubheaderScrollShadow(t *testing.T) {
 	tester.Advance(300 * time.Millisecond)
 	imgTop := tester.Image()
 	atTop := imgTop.RGBAAt(sampleX, subBottom+2)
+	aboveSubTop := imgTop.RGBAAt(sampleX, subBottom-36-2)
 
 	// Scroll down past threshold -> soft shadow feathers smoothly below subheader without any hard border.
 	tab.chatScroll().ScrollTo(0, 180)
@@ -349,12 +350,12 @@ func TestThreadSubheaderScrollShadow(t *testing.T) {
 	aboveSub := imgScrolled.RGBAAt(sampleX, subBottom-36-2)
 	near := imgScrolled.RGBAAt(sampleX, subBottom+2)
 	far := imgScrolled.RGBAAt(sampleX, subBottom+9)
-	t.Logf("subBottom=%d sampleX=%d topR=%d aboveSubR=%d scrolled=[+2:%d +9:%d]", subBottom, sampleX, atTop.R, aboveSub.R, near.R, far.R)
+	t.Logf("subBottom=%d sampleX=%d topR=%d aboveSubTop=%+v aboveSub=%+v scrolled=[+2:%d +9:%d]", subBottom, sampleX, atTop.R, aboveSubTop, aboveSub, near.R, far.R)
 	if atTop.R < 254 {
 		t.Fatalf("expected clean white below subheader at scroll top, got rgba=%+v", atTop)
 	}
-	if aboveSub.R < 254 {
-		t.Fatalf("expected no upward shadow bleed onto tabBar, got aboveSub=%+v", aboveSub)
+	if aboveSub != aboveSubTop {
+		t.Fatalf("expected no upward shadow bleed onto tabBar, got aboveSub=%+v want=%+v", aboveSub, aboveSubTop)
 	}
 	if near.R >= atTop.R {
 		t.Fatalf("expected soft shadow below subheader when scrolled (topR=%d, nearR=%d, farR=%d)", atTop.R, near.R, far.R)

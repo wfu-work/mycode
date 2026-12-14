@@ -1036,7 +1036,7 @@ func TestMessageActionsBelowWrappedMarkdown(t *testing.T) {
 			if tester.HasText(paragraph) {
 				t.Fatal("expected the final paragraph to still be appearing")
 			}
-			labels := []string{a.t("chat.copyResponse"), "1.2k tokens"}
+			labels := []string{a.t("chat.copyResponse"), a.tf("chat.usageTotal", map[string]any{"count": "1.2k"})}
 			for _, label := range labels {
 				if _, found := tester.Find(label); found {
 					t.Errorf("%q appeared before the final paragraph finished rendering", label)

@@ -262,9 +262,8 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 									}).Style(style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
 								})
 								jump.OnClick(func() {
-									if st.MaxY() > 0 {
-										st.ScrollTo(0, st.MaxY(), components.AnimPanel)
-									} else if pane.chatList != nil {
+									st.ScrollTo(0, math.MaxFloat32)
+									if pane.chatList != nil {
 										pane.chatList.ScrollToEnd()
 									}
 								})
@@ -734,7 +733,7 @@ func (a *App) renderActivePaneHeader(pal components.Palette, pane *ChatPane, tab
 			} else {
 				a.renderProviderIcon(th.Provider, 14, pal)
 			}
-			if prefixRepo != "" && prefixRepo != title.Get() {
+			if len(a.Panes) == 1 && prefixRepo != "" && prefixRepo != title.Get() {
 				ui.Text(prefixRepo).Style(
 					style.FontSize(12.5),
 					style.FontWeight(components.WeightRegular),
@@ -837,10 +836,12 @@ func (a *App) renderActivePaneHeader(pal components.Palette, pane *ChatPane, tab
 			})
 			sel.OnClick(func() {
 				wasFocused := paneFocused
+				curThread := a.threadByID(tab.ThreadID)
+				wasUnread := curThread != nil && curThread.Unread
 				pane.ActiveTab = tabIdx
 				a.focusPane(pane)
-				a.setThreadUnread(a.threadByID(tab.ThreadID), false)
-				if !tab.isPluginTab() && (len(a.Panes) == 1 || wasFocused) {
+				a.setThreadUnread(curThread, false)
+				if !tab.isPluginTab() && !wasUnread && (len(a.Panes) == 1 || wasFocused) {
 					a.startInlineRenameTopBar(pane, tab)
 				}
 			})

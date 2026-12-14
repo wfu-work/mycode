@@ -1258,7 +1258,7 @@ func TestEmptyWorkspaceSubtitleCentersWrappedText(t *testing.T) {
 					c.SetZoom(zoom)
 					ui.Box().Lang(components.UILangTag(tc.locale)).Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.Background), style.Font(components.UIFont), style.FontWeight(components.WeightRegular), style.LetterSpacing(components.TrackingBody)).Children(func() {
 						// Find returns window DIPs. Style lengths use content DIPs.
-						ui.Text(subtitle).Style(style.Position(style.Absolute), style.Left(bounds.X/zoom), style.Top(bounds.Y/zoom), style.Width(bounds.W/zoom), style.FontSize(12), style.TextColor(pal.TextMuted), style.TextAlign(align))
+						ui.Text(subtitle).Style(style.Position(style.Absolute), style.Left(bounds.X/zoom), style.Top(bounds.Y/zoom), style.Width(bounds.W/zoom), style.FontSize(12.5), style.TextColor(pal.TextMuted), style.TextAlign(align))
 					})
 				}, float32(frame.Bounds().Dx()), float32(frame.Bounds().Dy()))
 				ref.SetLocale(tc.locale)
@@ -1634,8 +1634,9 @@ func TestRepoAndBranchDropdownPickersAndLocalizedTools(t *testing.T) {
 	if err := tester.Click("Diff 2"); err != nil {
 		t.Fatalf("open Diff panel: %v", err)
 	}
-	if err := tester.Click("编辑器"); err != nil {
-		t.Fatalf("expected compact IDE icon button visible while Diff is open: %v", err)
+	openEditorLabel := app.tf("header.editorOpenWith", map[string]any{"name": app.editorDisplayName(app.activeSelectedEditor())})
+	if err := tester.Click(openEditorLabel); err != nil {
+		t.Fatalf("expected compact IDE icon button %q visible while Diff is open: %v", openEditorLabel, err)
 	}
 	if err := tester.Click("Diff 2"); err != nil {
 		t.Fatalf("close Diff panel: %v", err)
@@ -3432,8 +3433,9 @@ func TestStreamRichFeaturesPlanUsageErrorSubagentAndCreatedPR(t *testing.T) {
 	if !tester.HasText("子代理已结束") || msg.Tools.Items[len(msg.Tools.Items)-1].Detail != "Checked fixture" {
 		t.Fatal("expected localized Grok status and its detail in the work-log")
 	}
-	if !tester.HasText("14.2k tokens · $0.04") {
-		t.Fatalf("expected formatted token & cost summary in footer")
+	wantUsage := "总计 14.2k · 输入 12.0k · 输出 2.2k · 缓存 0 (利用率 0%) · $0.04"
+	if !tester.HasText(wantUsage) {
+		t.Fatalf("expected formatted token & cost summary %q in footer", wantUsage)
 	}
 	if !tester.HasText("已创建 example-project#42 · Synthetic update") {
 		t.Fatalf("expected Created PR summary row to render")
@@ -4708,6 +4710,8 @@ func TestSettingsPerAgentDefaultModel(t *testing.T) {
 	}
 
 	// 4b. Configure Hermes default model -> Hermes 4 405B (nousresearch/hermes-4-405b).
+	tester.Scroll(ui.Point{X: 700, Y: 400}, 0, 500)
+	tester.Frame()
 	if err := tester.Click("Hermes Default model"); err != nil {
 		t.Fatalf("open Hermes default model picker: %v", err)
 	}
@@ -4734,6 +4738,8 @@ func TestSettingsPerAgentDefaultModel(t *testing.T) {
 	}
 
 	// 5. Verify Escape dismisses open Settings model picker without closing Settings.
+	tester.Scroll(ui.Point{X: 700, Y: 400}, 0, -500)
+	tester.Frame()
 	if err := tester.Click("Claude Default model"); err != nil {
 		t.Fatalf("reopen Claude default model picker: %v", err)
 	}

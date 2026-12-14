@@ -44,6 +44,13 @@ func (a *App) ensureInstalledEditorsLoaded() {
 		a.installedEditorsMu.Unlock()
 		return
 	}
+	if a.Win == nil {
+		// Headless tests without an explicit discovery hook should not launch
+		// host filesystem scans (/Applications, PATH) that race with frames.
+		a.installedEditorsLoaded = true
+		a.installedEditorsMu.Unlock()
+		return
+	}
 	a.installedEditorsLoading = true
 	a.installedEditorsMu.Unlock()
 
@@ -88,7 +95,6 @@ func (a *App) launchEditorScan() {
 		a.runOnUI(func() {
 			a.markSettings()
 			a.markChat()
-			a.Sync()
 		})
 	}()
 }
