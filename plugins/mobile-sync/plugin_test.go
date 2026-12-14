@@ -96,12 +96,18 @@ func TestMobileSyncGatewayAuthProxySSEQRAndUICompliance(t *testing.T) {
 		t.Fatalf("POST /api/v1/pair: %v", err)
 	}
 	var paired struct {
-		Token  string       `json:"token"`
-		Device PublicDevice `json:"device"`
+		DeviceID   string       `json:"device_id"`
+		DeviceName string       `json:"device_name"`
+		Token      string       `json:"token"`
+		Device     PublicDevice `json:"device"`
+		Host       struct {
+			Name   string `json:"name"`
+			Online bool   `json:"online"`
+		} `json:"host"`
 	}
 	_ = json.NewDecoder(pairResp.Body).Decode(&paired)
 	pairResp.Body.Close()
-	if pairResp.StatusCode != http.StatusOK || paired.Token == "" || paired.Device.Name != "iPhone 16 Pro" {
+	if pairResp.StatusCode != http.StatusOK || paired.Token == "" || paired.DeviceID == "" || paired.DeviceName != "iPhone 16 Pro" || paired.Host.Name != "StudioMac" || paired.Device.Name != "iPhone 16 Pro" {
 		t.Fatalf("pairing failed: status=%d payload=%+v", pairResp.StatusCode, paired)
 	}
 
@@ -138,6 +144,9 @@ func TestMobileSyncGatewayAuthProxySSEQRAndUICompliance(t *testing.T) {
 	st2 := gw.Status()
 	if st2.PairingURL != "https://mycode.example.com" {
 		t.Fatalf("expected custom URL to outrank tailscale/LAN in auto mode, got %q", st2.PairingURL)
+	}
+	if !strings.Contains(st2.PairingURI, "host=") {
+		t.Fatalf("expected canonical host= query param in PairingURI, got %q", st2.PairingURI)
 	}
 	if !strings.HasPrefix(st2.QRDataURI, "data:image/png;base64,") {
 		t.Fatalf("expected valid PNG data URI for QR image, got prefix %q", st2.QRDataURI[:min(30, len(st2.QRDataURI))])

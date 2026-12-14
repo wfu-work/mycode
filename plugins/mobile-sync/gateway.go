@@ -345,7 +345,7 @@ func (g *mobileGateway) Status() gatewayStatus {
 	pairingURL := g.selectPairingURLLocked(relayEffective)
 	pairingURI := ""
 	if pairingURL != "" && g.pairingCode != "" {
-		pairingURI = fmt.Sprintf("mycode://pair?url=%s&code=%s", url.QueryEscape(pairingURL), url.QueryEscape(g.pairingCode))
+		pairingURI = fmt.Sprintf("mycode://pair?host=%s&code=%s", url.QueryEscape(pairingURL), url.QueryEscape(g.pairingCode))
 	}
 
 	qrDataURI := g.qrDataURI
@@ -466,9 +466,14 @@ func (g *mobileGateway) buildHTTPHandler(auth *deviceAuthStore, proxy *httputil.
 		}
 		// Immediately rotate next one-time code for UI display.
 		g.RefreshPairingCode()
+		hostInfo := g.resolveHostInfo(r.Context())
+		pubDev := PublicDevice{ID: dev.ID, Name: dev.Name, PairedAt: dev.PairedAt, LastSeenAt: dev.LastSeenAt}
 		writeJSONResp(w, http.StatusOK, map[string]any{
-			"token":  rawToken,
-			"device": PublicDevice{ID: dev.ID, Name: dev.Name, PairedAt: dev.PairedAt, LastSeenAt: dev.LastSeenAt},
+			"device_id":   dev.ID,
+			"device_name": dev.Name,
+			"token":       rawToken,
+			"host":        hostInfo,
+			"device":      pubDev,
 		})
 	})
 
@@ -570,6 +575,63 @@ func writeJSONResp(w http.ResponseWriter, status int, v any) {
 
 func writeJSONErr(w http.ResponseWriter, status int, msg string) {
 	writeJSONResp(w, status, map[string]any{"error": msg})
+}
+
+func (g *mobileGateway) resolveHostInfo(ctx context.Context) map[string]any {
+	g.mu.RLock()
+	ep := g.upstream
+	tailscale := g.tailscale
+	lanURL := g.lanURL
+	g.mu.RUnlock()
+
+	hostID := ""
+	hostName := ""
+	version := ""
+	tsHost := tailscale
+	if ep != nil {
+		hostName = strings.TrimSpace(ep.HostName)
+		if base := strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/"); base != "" {
+			hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if req, err := http.NewRequestWithContext(hctx, http.MethodGet, base+"/api/v1/health", nil); err == nil {
+				if resp, err := http.DefaultClient.Do(req); err == nil {
+					var health struct {
+						HostID        string `json:"host_id"`
+						HostName      string `json:"host_name"`
+						TailscaleHost string `json:"tailscale_host"`
+						Version       string `json:"version"`
+					}
+					_ = json.NewDecoder(resp.Body).Decode(&health)
+					resp.Body.Close()
+					if health.HostID != "" {
+						hostID = health.HostID
+					}
+					if health.HostName != "" {
+						hostName = health.HostName
+					}
+					if health.TailscaleHost != "" {
+						tsHost = health.TailscaleHost
+					}
+					if health.Version != "" {
+						version = health.Version
+					}
+				}
+			}
+		}
+	}
+	if tsHost == "" {
+		tsHost = lanURL
+	}
+	if hostName == "" {
+		hostName = "MyCode Host"
+	}
+	return map[string]any{
+		"id":             hostID,
+		"name":           hostName,
+		"tailscale_host": tsHost,
+		"version":        version,
+		"online":         true,
+	}
 }
 
 func normalizeCustomURL(raw string) (string, error) {
