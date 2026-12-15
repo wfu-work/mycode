@@ -270,43 +270,30 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request, _ Pa
 
 func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
 	id := r.PathValue("id")
-	th, err := s.engine.ThreadByID(id)
-	if err != nil {
-		writeWorkspaceError(w, http.StatusNotFound, err)
-		return
-	}
 	query := r.URL.Query()
-	totalMessages := len(th.Messages)
-	th.TotalMessages = totalMessages
-	th.HasOlderMessages = false
-	if tailRaw := strings.TrimSpace(query.Get("tail")); tailRaw != "" {
-		if tail, parseErr := strconv.Atoi(tailRaw); parseErr == nil && tail > 0 {
-			tail = min(tail, maxThreadTail)
-			end := totalMessages
-			if beforeID := strings.TrimSpace(query.Get("before")); beforeID != "" {
-				end = 0
-				for idx, msg := range th.Messages {
-					if msg.ID == beforeID {
-						end = idx
-						break
-					}
-				}
-			}
-			start := end - tail
-			if start < 0 {
-				start = 0
-			}
-			sliced := make([]core.Message, end-start)
-			copy(sliced, th.Messages[start:end])
-			th.Messages = sliced
-			th.HasOlderMessages = start > 0
+	tail, parseErr := strconv.Atoi(strings.TrimSpace(query.Get("tail")))
+	if parseErr != nil || tail < 0 {
+		tail = 0
+	}
+	tail = min(tail, maxThreadTail)
+	before := strings.TrimSpace(query.Get("before"))
+	var th core.Thread
+	var err error
+	if paged, ok := s.engine.(core.ThreadPageBackend); ok {
+		th, err = paged.ThreadPage(r.Context(), id, tail, before)
+	} else {
+		th, err = s.engine.ThreadByID(id)
+		if err == nil {
+			err = th.SelectPage(r.Context(), "", tail, before)
 		}
 	}
-	for i := range th.Messages {
-		message := &th.Messages[i]
-		for _, image := range messageImages(th, *message) {
-			message.Images = append(message.Images, image.MessageImage)
+	if err != nil {
+		status := http.StatusNotFound
+		if !errors.Is(err, core.ErrThreadNotFound) {
+			status = http.StatusInternalServerError
 		}
+		writeWorkspaceError(w, status, err)
+		return
 	}
 	if query.Get("include_diff_lines") == "0" {
 		for i := range th.Diffs {
@@ -317,6 +304,16 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ Paire
 				th.Diffs[i].Lines = nil
 				th.Diffs[i].Truncated = true
 			}
+		}
+	}
+	writeThreadDetail(w, th)
+}
+
+func writeThreadDetail(w http.ResponseWriter, th core.Thread) {
+	for i := range th.Messages {
+		message := &th.Messages[i]
+		for _, image := range messageImages(th, *message) {
+			message.Images = append(message.Images, image.MessageImage)
 		}
 	}
 	writeJSON(w, http.StatusOK, th)
@@ -344,7 +341,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request, _ Pa
 		writeWorkspaceError(w, status, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, th)
+	writeThreadDetail(w, th)
 }
 
 func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {

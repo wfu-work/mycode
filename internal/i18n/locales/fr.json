@@ -354,6 +354,7 @@
   "chat.copyMessage": "Copier le message",
   "chat.editLast": "Modifier le dernier message",
   "chat.editing": "L’envoi remplacera ce dernier échange et conservera les modifications des fichiers.",
+  "chat.historyUnavailable": "Impossible de charger les anciens messages. Vérifiez le stockage et rouvrez cette conversation.",
   "chat.editUnavailable": "La conversation a changé ou est en cours. Annulez la modification et réessayez.",
   "chat.copyResponse": "Copier",
   "chat.retryResponse": "Réessayer",

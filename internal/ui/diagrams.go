@@ -18,7 +18,10 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-const maxDiagramCacheEntries = 256
+const (
+	maxDiagramCacheEntries = 256
+	maxDiagramCacheBytes   = 16 << 20
+)
 
 type diagramCacheKey struct {
 	kind   string
@@ -36,32 +39,78 @@ type diagramCacheEntry struct {
 	failed  bool
 }
 
+type cachedDiagram struct {
+	entry *diagramCacheEntry
+	used  uint64
+	size  int64
+}
+
 type diagramCacheStore struct {
 	mu      sync.Mutex
-	entries map[diagramCacheKey]*diagramCacheEntry
+	entries map[diagramCacheKey]*cachedDiagram
+	tick    uint64
+	bytes   int64
+}
+
+func (c *diagramCacheStore) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = nil
+	c.bytes, c.tick = 0, 0
+}
+
+func (c *diagramCacheStore) lookupLocked(key diagramCacheKey) *diagramCacheEntry {
+	if item := c.entries[key]; item != nil {
+		c.tick++
+		item.used = c.tick
+		return item.entry
+	}
+	return nil
 }
 
 func (c *diagramCacheStore) getOrBuild(key diagramCacheKey, build func() *diagramCacheEntry) *diagramCacheEntry {
 	c.mu.Lock()
-	if c.entries != nil {
-		if e, ok := c.entries[key]; ok {
-			c.mu.Unlock()
-			return e
-		}
-	}
+	existing := c.lookupLocked(key)
 	c.mu.Unlock()
-
+	if existing != nil {
+		return existing
+	}
 	entry := build()
+	// Budget the source, generated SVG text and RGBA bitmap payload. Opaque
+	// native paths and Go object overhead are also bounded by the entry cap.
+	size := int64(len(key.src) + len(entry.svgText))
+	if entry.bmp != nil {
+		w, h := entry.bmp.Size()
+		size += int64(w) * int64(h) * 4
+	}
+	if size > maxDiagramCacheBytes {
+		return entry
+	}
 
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if existing := c.lookupLocked(key); existing != nil {
+		return existing
+	}
 	if c.entries == nil {
-		c.entries = make(map[diagramCacheKey]*diagramCacheEntry, 32)
+		c.entries = make(map[diagramCacheKey]*cachedDiagram, 32)
 	}
-	if len(c.entries) >= maxDiagramCacheEntries {
-		clear(c.entries)
+	for len(c.entries) >= maxDiagramCacheEntries || c.bytes+size > maxDiagramCacheBytes {
+		var oldest diagramCacheKey
+		age := c.tick
+		for k, item := range c.entries {
+			if item.used <= age {
+				oldest, age = k, item.used
+			}
+		}
+		c.bytes -= c.entries[oldest].size
+		delete(c.entries, oldest)
 	}
-	c.entries[key] = entry
-	c.mu.Unlock()
+	// The parser can return a substring of the entire reply.
+	key.src = strings.Clone(key.src)
+	c.tick++
+	c.entries[key] = &cachedDiagram{entry: entry, used: c.tick, size: size}
+	c.bytes += size
 	return entry
 }
 

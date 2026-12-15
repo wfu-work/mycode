@@ -235,8 +235,10 @@ func TestBackgroundChatSettingPersistsAndRoutesNewTurnsLocally(t *testing.T) {
 		t.Fatal("the switch should invalidate ACP processes from the previous execution mode")
 	}
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
-		if err := tester.Click("Dark"); err != nil {
-			t.Fatal(err)
+		for _, label := range []string{"Appearance", "Dark", "General"} {
+			if err := tester.Click(label); err != nil {
+				t.Fatal(err)
+			}
 		}
 		tester.Advance(260 * time.Millisecond)
 		savePNG(t, filepath.Join(dir, "mycode-background-setting-dark.png"), tester.Image())

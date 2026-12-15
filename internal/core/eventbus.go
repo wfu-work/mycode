@@ -85,7 +85,7 @@ func (b *EventBus) Subscribe(sinceSeq uint64) (replay []Event, resyncRequired bo
 	defer b.mu.Unlock()
 
 	if sinceSeq != 0 {
-		replay, resyncRequired = b.replayLocked(sinceSeq)
+		replay, resyncRequired = b.replayLocked(sinceSeq, nil)
 	}
 
 	subCh := make(chan Event, 128)
@@ -109,7 +109,7 @@ func (b *EventBus) Subscribe(sinceSeq uint64) (replay []Event, resyncRequired bo
 
 // replayLocked returns a contiguous range or requests a snapshot. Checking the
 // upper bound first handles daemon restarts even after new events were posted.
-func (b *EventBus) replayLocked(since uint64) ([]Event, bool) {
+func (b *EventBus) replayLocked(since uint64, reuse []Event) ([]Event, bool) {
 	if since > b.seq || b.seq-since > uint64(b.count) {
 		return nil, true
 	}
@@ -118,9 +118,14 @@ func (b *EventBus) replayLocked(since uint64) ([]Event, bool) {
 		return nil, false
 	}
 	start := (b.head - n + b.capacity) % b.capacity
-	events := make([]Event, n)
+	var events []Event
+	if cap(reuse) == 0 {
+		events = make([]Event, n)
+	} else {
+		events = reuse[:min(n, cap(reuse))]
+	}
 	copied := copy(events, b.ring[start:])
-	copy(events[copied:], b.ring[:n-copied])
+	copy(events[copied:], b.ring[:len(events)-copied])
 	return events, false
 }
 
@@ -149,10 +154,34 @@ func (c *EventCursor) Ready() <-chan struct{} { return c.wake }
 
 // Read atomically advances the cursor to the same watermark as the batch.
 func (c *EventCursor) Read() (events []Event, latest uint64, resync bool) {
-	c.bus.mu.RLock()
-	defer c.bus.mu.RUnlock()
-	events, resync = c.bus.replayLocked(c.seq)
-	c.seq = c.bus.seq
+	return c.ReadInto(nil)
+}
+
+// ReadInto reuses up to cap(buf) slots in sequence order. A nil buffer
+// requests all retained events. If more remain, Ready stays signalled.
+// Callers retaining a reusable buffer should clear it after dispatch.
+func (c *EventCursor) ReadInto(buf []Event) (events []Event, latest uint64, resync bool) {
+	b := c.bus
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if _, ok := b.watchers[c.wake]; !ok {
+		return nil, c.seq, false
+	}
+	// Publication holds the write lock. Drain the wakeup covered by this
+	// read before rearming, so a new publication cannot be missed.
+	select {
+	case <-c.wake:
+	default:
+	}
+	events, resync = b.replayLocked(c.seq, buf)
+	if resync {
+		c.seq = b.seq
+	} else {
+		c.seq += uint64(len(events))
+	}
+	if c.seq < b.seq {
+		c.wake <- struct{}{}
+	}
 	return events, c.seq, resync
 }
 

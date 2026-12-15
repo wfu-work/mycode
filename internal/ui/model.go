@@ -425,6 +425,10 @@ const (
 // Thread maps an agent conversation (and optional native terminal) to either an
 // isolated Git worktree, a repository's main directory, or a lightweight quick chat.
 type Thread struct {
+	history           *config.DeferredHistory
+	historyLoading    bool
+	historyRetryAfter time.Time
+	restoredModTime   time.Time
 	HandoffSource     string
 	HandoffGoal       string
 	cacheGeneration   string

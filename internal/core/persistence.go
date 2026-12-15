@@ -13,6 +13,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/storage"
 )
 
 const (
@@ -67,6 +68,7 @@ func ExportSavedThread(th *Thread, reg *agent.ProviderRegistry) config.SavedThre
 		goal = &cp
 	}
 	return config.SavedThread{
+		History:           th.History,
 		ID:                th.ID,
 		RepoID:            th.RepoID,
 		Title:             th.Title,
@@ -374,6 +376,26 @@ func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *
 	var savedAdd, savedDel int
 	var prNumber, prURL string
 	var contextUsed, contextWindow int
+	if h := st.History; h != nil {
+		for _, summary := range h.Usage {
+			if u := summary.Usage; u != nil {
+				if u.ContextUsed > 0 {
+					contextUsed = u.ContextUsed
+				}
+				if u.ContextWindow > 0 {
+					contextWindow = u.ContextWindow
+				}
+			}
+			for _, u := range summary.UsageSteps {
+				if u.ContextUsed > 0 {
+					contextUsed = u.ContextUsed
+				}
+				if u.ContextWindow > 0 {
+					contextWindow = u.ContextWindow
+				}
+			}
+		}
+	}
 	for _, sm := range st.Messages {
 		msg := HydrateSavedMessage(sm)
 		if len(msg.ChangedFiles) > 0 {
@@ -436,6 +458,7 @@ func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *
 	}
 
 	th := &Thread{
+		History:           st.History,
 		ID:                st.ID,
 		RepoID:            st.RepoID,
 		RepoName:          repoName,
@@ -533,7 +556,6 @@ func (e *Engine) HydrateFromPreferences(p config.Preferences) ([]Repo, []*Thread
 // per-thread message transcripts in canonical config.Saved* format.
 func (e *Engine) ExportWorkspace() ([]config.SavedRepo, []config.SavedThread, map[string][]config.SavedMessage) {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
 	reg := e.registryLocked()
 	repos := make([]config.SavedRepo, 0, len(e.repos))
 	for _, r := range e.repos {
@@ -545,6 +567,23 @@ func (e *Engine) ExportWorkspace() ([]config.SavedRepo, []config.SavedThread, ma
 		threads = append(threads, ExportSavedThread(th, reg))
 		if msgs := ExportSavedMessages(th); len(msgs) > 0 {
 			msgsByThread[th.ID] = msgs
+		}
+	}
+	e.mu.RUnlock()
+
+	// Legacy consumers expect a bounded window. Fetch only the missing
+	// portion after releasing the lock. On a read error keep the live tail.
+	for i := range threads {
+		th := &threads[i]
+		h := th.History
+		th.History = nil
+		tail := msgsByThread[th.ID]
+		if h == nil || len(tail) >= maxSavedThreadMessages {
+			continue
+		}
+		prefix, _, err := storage.ReadPage(e.closeCtx, e.prefsPath, th.ID, h.Count, maxSavedThreadMessages-len(tail), "")
+		if err == nil {
+			msgsByThread[th.ID] = append(prefix, tail...)
 		}
 	}
 	return repos, threads, msgsByThread

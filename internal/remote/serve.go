@@ -109,7 +109,7 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 			return fmt.Errorf("invalid --relay URL: %w", normErr)
 		}
 		cleanRelayURL = normRelay
-		prefs, err := storage.Load(prefsPath)
+		prefs, err := storage.LoadStartup(prefsPath)
 		if err != nil {
 			return fmt.Errorf("open relay workspace: %w", err)
 		}

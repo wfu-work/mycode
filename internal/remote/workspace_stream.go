@@ -1,12 +1,14 @@
 package remote
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"mycode/internal/core"
 )
 
 func eventCursor(r *http.Request) *uint64 {
@@ -23,13 +25,18 @@ func eventCursor(r *http.Request) *uint64 {
 // streamWorkspaceEvents shares recovery, replay and heartbeat policy across
 // the two wire formats. Desktop receives snapshot/delta, mobile named events.
 func (s *Server) streamWorkspaceEvents(w http.ResponseWriter, r *http.Request, desktop bool) {
-	flusher, ok := w.(http.Flusher)
+	_, ok := w.(http.Flusher)
 	if !ok {
 		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 	since := eventCursor(r)
-	cursor := s.engine.Bus().Watch(since)
+	bus := s.engine.Bus()
+	if bus == nil {
+		writeJSONError(w, http.StatusNotImplemented, "event stream unavailable")
+		return
+	}
+	cursor := bus.Watch(since)
 	defer cursor.Close()
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -37,43 +44,75 @@ func (s *Server) streamWorkspaceEvents(w http.ResponseWriter, r *http.Request, d
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+	// Coalesce transport writes only. Preserve the ID and event boundary
+	// for each incremental change, including the last event before EOF.
+	const batchSize = 128
+	const flushBytes = 16 << 10
+	var batch [batchSize]core.Event
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	controller := http.NewResponseController(w)
+	supportsDeadline := true
+	flush := func() bool {
+		if buf.Len() == 0 {
+			return true
+		}
+		if r.Context().Err() != nil {
+			return false
+		}
+		// Bound time spent pinned to a client that stopped reading. Response
+		// recorders and some reverse proxies do not support write deadlines.
+		if supportsDeadline {
+			supportsDeadline = controller.SetWriteDeadline(time.Now().Add(30*time.Second)) == nil
+		}
+		_, err := buf.WriteTo(w)
+		if err != nil || controller.Flush() != nil {
+			return false
+		}
+		if buf.Cap() > 4*flushBytes {
+			buf = bytes.Buffer{}
+		}
+		return true
+	}
 	if !desktop || since != nil {
-		if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
+		buf.WriteString(": connected\n\n")
+		if !flush() {
 			return
 		}
-		flusher.Flush()
 	}
-
-	write := func(seq uint64, name string, payload any) error {
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return err
+	write := func(seq uint64, name string, payload any) bool {
+		buf.WriteString("id: ")
+		buf.Write(strconv.AppendUint(buf.AvailableBuffer(), seq, 10))
+		buf.WriteString("\nevent: ")
+		buf.WriteString(name)
+		buf.WriteString("\ndata: ")
+		if enc.Encode(payload) != nil {
+			return false
 		}
-		_, err = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", seq, name, raw)
-		return err
+		buf.WriteByte('\n')
+		return buf.Len() < flushBytes || flush()
 	}
-
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	var snapshotSeq uint64
 	fresh := desktop && since == nil
-	for {
-		events, latest, resync := cursor.Read()
+	for r.Context().Err() == nil {
+		events, latest, resync := cursor.ReadInto(batch[:])
 		switch {
-		case fresh || (desktop && resync):
+		case fresh || desktop && resync:
 			snap := s.engine.Snapshot()
-			if write(snap.EventSeq, "snapshot", snap) != nil {
+			if !write(snap.EventSeq, "snapshot", snap) {
 				return
 			}
 			snapshotSeq = snap.EventSeq
 			fresh = false
 		case resync:
-			if write(latest, "resync_required", map[string]uint64{"latest_seq": latest}) != nil {
+			if !write(latest, "resync_required", map[string]uint64{"latest_seq": latest}) {
 				return
 			}
 		default:
-			for _, event := range events {
-				// The snapshot may include events published during its construction.
+			for i := range events {
+				event := &events[i]
 				if event.Seq <= snapshotSeq {
 					continue
 				}
@@ -81,19 +120,22 @@ func (s *Server) streamWorkspaceEvents(w http.ResponseWriter, r *http.Request, d
 				if desktop {
 					name = "delta"
 				}
-				if write(event.Seq, name, event) != nil {
+				if !write(event.Seq, name, event) {
 					return
 				}
 			}
 		}
-		flusher.Flush()
-
+		clear(events)
+		if !flush() {
+			return
+		}
 		select {
 		case <-r.Context().Done():
 			return
 		case <-cursor.Ready():
 		case <-ticker.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+			buf.WriteString(": ping\n\n")
+			if !flush() {
 				return
 			}
 		}

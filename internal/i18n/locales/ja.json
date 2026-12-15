@@ -354,6 +354,7 @@
   "chat.copyMessage": "メッセージをコピー",
   "chat.editLast": "最後のメッセージを編集",
   "chat.editing": "最後のメッセージを編集中。送信すると今回のやり取りが置き換わり、ファイルの変更は残ります。",
+  "chat.historyUnavailable": "以前のメッセージを読み込めませんでした。ストレージを確認し、このチャットを開き直してください。",
   "chat.editUnavailable": "会話が更新されたか、処理中です。編集をキャンセルしてやり直してください。",
   "chat.copyResponse": "コピー",
   "chat.retryResponse": "再試行",

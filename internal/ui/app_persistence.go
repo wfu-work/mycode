@@ -24,16 +24,32 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 )
 
+type persistJob struct {
+	run         func()
+	replaceable bool
+}
+
 func (a *App) enqueuePersist(fn func()) {
+	a.queuePersistence(persistJob{run: fn})
+}
+
+// Only adjacent, not-yet-started snapshots may be replaced. Agent launch,
+// acknowledgements, profile switches and all other callbacks are barriers.
+func (a *App) queuePersistence(job persistJob) {
 	if a.Win == nil {
-		fn()
+		job.run()
+		return
+	}
+	a.persistMu.Lock()
+	defer a.persistMu.Unlock()
+	n := len(a.persistJobs)
+	if job.replaceable && n > 1 && a.persistJobs[n-1].replaceable {
+		a.persistJobs[n-1] = job
 		return
 	}
 	a.persistWG.Add(1)
-	a.persistMu.Lock()
-	defer a.persistMu.Unlock()
-	a.persistJobs = append(a.persistJobs, fn)
-	if len(a.persistJobs) == 1 {
+	a.persistJobs = append(a.persistJobs, job)
+	if n == 0 {
 		go a.drainPersistence()
 	}
 }
@@ -44,12 +60,13 @@ func (a *App) drainPersistence() {
 	for len(a.persistJobs) > 0 {
 		job := a.persistJobs[0]
 		a.persistMu.Unlock()
-		job()
+		job.run()
 		a.persistMu.Lock()
-		a.persistJobs[0] = nil
+		a.persistJobs[0] = persistJob{}
 		a.persistJobs = a.persistJobs[1:]
 		a.persistWG.Done()
 	}
+	a.persistJobs = nil
 }
 
 func buildSavedMessages(th *Thread) []config.SavedMessage {
@@ -147,7 +164,7 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		a.workspaceWriter = newWorkspaceSaver(prefsPath, 0)
 	}
 	writer := a.workspaceWriter
-	a.enqueuePersist(func() {
+	a.queuePersistence(persistJob{replaceable: onSaved == nil, run: func() {
 		err := writer.save(indexPrefs, changes)
 		if err != nil {
 			log.Printf("workspace save: %v", err)
@@ -161,7 +178,7 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 			}
 			onSaved(err)
 		}
-	})
+	}})
 }
 
 // SavePreferences persists the current user preferences to disk when configured.
@@ -759,6 +776,10 @@ func expandHome(p string) string {
 // remote sync server, and the Hook server.
 func (a *App) Close() {
 	a.closing.Store(true)
+	if a.cancelHistory != nil {
+		a.cancelHistory()
+	}
+	a.historyWG.Wait()
 	a.CancelRelayOAuth()
 	a.clearDockBadgeOnClose()
 	if a.sleepInhibitor != nil {
@@ -825,6 +846,7 @@ func (a *App) Close() {
 	a.persistWG.Wait()
 	a.savePreferences()
 	a.persistWG.Wait()
+	a.resetViewStates()
 	if a.workspaceWriter != nil {
 		if err := a.workspaceWriter.Close(); err != nil {
 			log.Printf("close workspace: %v", err)

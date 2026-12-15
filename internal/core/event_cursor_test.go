@@ -76,3 +76,36 @@ func TestEventCursorCoalescesWakeupsWithoutSkippingSlowReader(t *testing.T) {
 	start.Close()
 	bus.Publish("closed", nil)
 }
+
+func TestEventCursorBoundedCatchUpAndRelease(t *testing.T) {
+	b := NewEventBus(5)
+	for range 7 {
+		b.Publish("first", nil)
+	}
+	since := uint64(2)
+	c := b.Watch(&since)
+	buf := make([]Event, 2)
+	for i, want := range []uint64{4, 6, 7} {
+		if i > 0 && len(c.Ready()) != 1 {
+			t.Fatal("more events but no wakeup")
+		}
+		got, last, reset := c.ReadInto(buf)
+		if reset || last != want || len(got) != min(2, 5-2*i) || &got[0] != &buf[0] || got[0].Seq != uint64(3+2*i) {
+			t.Fatalf("batch %d: %+v latest=%d reset=%v", i, got, last, reset)
+		}
+		clear(got)
+	}
+	if len(c.Ready()) != 0 {
+		t.Fatal("obsolete wakeup")
+	}
+	for range 6 {
+		b.Publish("overflow", nil)
+	}
+	if got, last, reset := c.ReadInto(buf); !reset || last != 13 || len(got) != 0 {
+		t.Fatalf("overflow: %+v latest=%d reset=%v", got, last, reset)
+	}
+	c.Close()
+	if len(b.watchers) != 0 {
+		t.Fatal("watcher leaked")
+	}
+}

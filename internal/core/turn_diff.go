@@ -45,14 +45,14 @@ func NormalizeDiffRelPath(relPath string) (string, error) {
 // FetchWorktreeChanges reads live Git file changes for a single-repo worktree
 // or a multi-repo parent folder under the shared diff worker budget.
 func FetchWorktreeChanges(ctx context.Context, wtPath, baseBranch string, isMultiRepo bool, subRepos []string) ([]git.FileChange, error) {
-	if err := AcquireDiffWorker(ctx); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	defer ReleaseDiffWorker()
-	if isMultiRepo {
-		return git.MultiRepoStatusAndDiffs(ctx, wtPath, subRepos)
+	if isMultiRepo && len(subRepos) == 0 {
+		subRepos = git.DiscoverSubRepoRelPaths(expandHomeDir(wtPath))
 	}
-	return git.StatusAndDiffs(ctx, wtPath, baseBranch)
+	src := DiffSource{Path: wtPath, BaseBranch: baseBranch, NonGit: isMultiRepo, SubRepos: subRepos}
+	return src.Changes(ctx)
 }
 
 // TurnDiffBaseline captures the pre-turn Git state of a worktree so post-turn
@@ -72,20 +72,15 @@ func CaptureTurnDiffBaseline(ctx context.Context, wtPath, baseBranch string, isM
 	if strings.TrimSpace(wtPath) == "" {
 		return baseline
 	}
-	if AcquireDiffWorker(ctx) != nil {
-		return baseline
-	}
-	defer ReleaseDiffWorker()
-	if isMultiRepo {
-		if changes, err := git.MultiRepoStatusAndDiffs(ctx, wtPath, subRepos); err == nil {
-			baseline.Snap = FileChangesSnapshot(changes)
-			baseline.Valid = true
+	if !isMultiRepo {
+		if AcquireDiffWorker(ctx) != nil {
+			return baseline
 		}
-		return baseline
+		baseline.Head = git.HeadSHA(ctx, wtPath)
+		baseline.ReflogCount = git.HeadReflogCount(ctx, wtPath)
+		ReleaseDiffWorker()
 	}
-	baseline.Head = git.HeadSHA(ctx, wtPath)
-	baseline.ReflogCount = git.HeadReflogCount(ctx, wtPath)
-	if changes, err := git.StatusAndDiffs(ctx, wtPath, baseBranch); err == nil {
+	if changes, err := FetchWorktreeChanges(ctx, wtPath, baseBranch, isMultiRepo, subRepos); err == nil {
 		baseline.Snap = FileChangesSnapshot(changes)
 		baseline.Valid = true
 	}

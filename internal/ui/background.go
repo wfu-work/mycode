@@ -179,7 +179,17 @@ func (a *App) launchBackgroundRun(th *Thread, msg *Message, req agent.RunRequest
 func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, baseline turnDiffBaseline, replay bool, startErr error) {
 	defer close(run.done)
 	wasReconnect := replay
+	var deltas streamDeltas
 	emit := func(ev remote.DesktopEvent) {
+		// Journal metadata must be applied at its original stream position.
+		delta := ev.Agent
+		if ev.Baseline != nil || ev.Steered != nil || ev.ApprovalID != "" || ev.QuestionID != "" || ev.StructuredQuestion || ev.DaemonLost {
+			delta = nil
+		}
+		batch, joined := deltas.add(delta)
+		if joined {
+			return
+		}
 		a.postOnUI(func() {
 			if th.background != run || run.ctx.Err() != nil || a.threadByID(th.ID) != th {
 				return
@@ -225,6 +235,9 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 				return
 			}
 			event := *ev.Agent
+			if batch != nil {
+				event.Text = deltas.take(batch)
+			}
 			if event.Kind == agent.EventDone {
 				daemonLost := ev.DaemonLost || (wasReconnect && event.Outcome == agent.TurnInterrupted && !run.stop.Load() && event.Text == "")
 				a.finishBackgroundRunWithRecovery(th, msg, run, baseline, event, daemonLost)

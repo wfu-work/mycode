@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"mycode/internal/core"
 )
 
 // The response writer cancels after receiving one data frame. This exercises
@@ -49,5 +51,22 @@ func TestWorkspaceEventCursorWireRecovery(t *testing.T) {
 				t.Fatalf("wrong SSE replay: %s", body)
 			}
 		})
+	}
+}
+
+func TestDesktopStreamStopsBeforeAcknowledgingMissingDelta(t *testing.T) {
+	for _, bad := range []string{"{", `{"seq":9}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("id: 9\nevent: delta\ndata: " + bad + "\n\nid: 10\nevent: delta\ndata: {\"seq\":10}\n\n"))
+		}))
+		c := NewDesktopStreamClient(srv.URL, "synthetic")
+		c.HTTP = srv.Client()
+		var dispatched bool
+		err := c.Subscribe(t.Context(), 7, nil, func(core.Event) { dispatched = true })
+		srv.Close()
+		if err == nil || dispatched {
+			t.Errorf("consumed beyond missing event 8: error=%v dispatched=%v", err, dispatched)
+		}
 	}
 }

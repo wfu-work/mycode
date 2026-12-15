@@ -14,6 +14,7 @@ import (
 	"mycode/internal/process"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // refreshThreadDiffsAsync re-reads Git status & diffs for a real worktree and
@@ -24,7 +25,7 @@ func (a *App) refreshThreadDiffsAsync(th *Thread, attachToMsg *Message, notify b
 
 // openToolFileInRightPanelAsync resolves a clicked tool-row file off the UI
 // thread in priority order:
-//  1. Live uncommitted diff via git.StatusAndDiffs -> select in th.Files.
+//  1. Live uncommitted diff via core.FetchWorktreeChanges -> select in th.Files.
 //  2. Committed branch diff via git.FileDiffAgainstBase -> display in PreviewFile.
 //  3. Unchanged local file on disk -> read-only syntax-highlighted PreviewFile.
 //
@@ -45,20 +46,7 @@ func (a *App) openToolFileInRightPanelAsync(th *Thread, ref toolFileRef) {
 	go func() {
 		defer a.diffRefreshWG.Done()
 		ctx := context.Background()
-		if core.AcquireDiffWorker(ctx) != nil {
-			return
-		}
-		defer core.ReleaseDiffWorker()
-
-		var (
-			changes   []git.FileChange
-			statusErr error
-		)
-		if isMultiRepo {
-			changes, statusErr = git.MultiRepoStatusAndDiffs(ctx, wtPath, multiSubRepos)
-		} else {
-			changes, statusErr = git.StatusAndDiffs(ctx, wtPath, baseBranch)
-		}
+		changes, statusErr := core.FetchWorktreeChanges(ctx, wtPath, baseBranch, isMultiRepo, multiSubRepos)
 		var files []*DiffFile
 		matchedIdx := -1
 		if statusErr == nil {
@@ -68,6 +56,10 @@ func (a *App) openToolFileInRightPanelAsync(th *Thread, ref toolFileRef) {
 
 		var fallbackPreview *DiffFile
 		if matchedIdx < 0 {
+			if core.AcquireDiffWorker(ctx) != nil {
+				return
+			}
+			defer core.ReleaseDiffWorker()
 			var branchCh *git.FileChange
 			var branchErr error
 			if isMultiRepo {
@@ -102,6 +94,40 @@ func (a *App) openToolFileInRightPanelAsync(th *Thread, ref toolFileRef) {
 	}()
 }
 
+// Capture immutable editor snapshots on the UI thread. Compare off-thread
+// so an unchanged refresh can keep selection, scroll position and syntax state.
+type diffInputs []struct {
+	path, kind string
+	old, next  editor.Snapshot
+}
+
+func captureDiffInputs(files []*DiffFile) diffInputs {
+	inputs := make(diffInputs, len(files))
+	for i, file := range files {
+		old, next := reviewSide(file, true), reviewSide(file, false)
+		if old == nil || next == nil {
+			continue
+		}
+		inputs[i].path, inputs[i].kind = file.Path, file.ChangeKind
+		inputs[i].old, inputs[i].next = old.Snapshot(), next.Snapshot()
+	}
+	return inputs
+}
+
+func (inputs diffInputs) matches(changes []git.FileChange) bool {
+	if len(inputs) != len(changes) {
+		return false
+	}
+	for i, ch := range changes {
+		before := inputs[i]
+		if before.path != ch.Path || before.kind != ch.ChangeKind ||
+			before.old.String() != ch.OldContent || before.next.String() != ch.NewContent {
+			return false
+		}
+	}
+	return true
+}
+
 func buildDiffFiles(changes []git.FileChange) []*DiffFile {
 	files := make([]*DiffFile, 0, len(changes))
 	for _, ch := range changes {
@@ -122,23 +148,12 @@ func (a *App) refreshThreadDiffsWithBaselineAsync(th *Thread, attachToMsg *Messa
 	wtPath := th.WorktreePath
 	baseBranch := th.BaseBranch
 	isMultiRepo, multiSubRepos := a.threadMultiSubRepos(th)
+	previous := captureDiffInputs(th.Files)
 	a.diffRefreshWG.Add(1)
 	go func() {
 		defer a.diffRefreshWG.Done()
 		ctx := context.Background()
-		if core.AcquireDiffWorker(ctx) != nil {
-			return
-		}
-		defer core.ReleaseDiffWorker()
-		var (
-			changes []git.FileChange
-			err     error
-		)
-		if isMultiRepo {
-			changes, err = git.MultiRepoStatusAndDiffs(ctx, wtPath, multiSubRepos)
-		} else {
-			changes, err = git.StatusAndDiffs(ctx, wtPath, baseBranch)
-		}
+		changes, err := core.FetchWorktreeChanges(ctx, wtPath, baseBranch, isMultiRepo, multiSubRepos)
 		if err != nil {
 			a.postOnUI(func() {
 				if notify {
@@ -156,20 +171,30 @@ func (a *App) refreshThreadDiffsWithBaselineAsync(th *Thread, attachToMsg *Messa
 			if isMultiRepo {
 				turnChanges = core.FilterChangedFromBaseline(baseline.Snap, changes)
 			} else {
+				if core.AcquireDiffWorker(ctx) != nil {
+					return
+				}
 				turnChanges = core.ComputeTurnChanges(ctx, wtPath, baseline, changes)
+				core.ReleaseDiffWorker()
 			}
 		}
 
-		files := buildDiffFiles(changes)
+		changed := !previous.matches(changes)
+		var files []*DiffFile
+		if changed {
+			files = buildDiffFiles(changes)
+		}
 		snapshot := snapshotChanges(turnChanges, files)
 		a.postOnUI(func() {
-			th.Files = files
+			if changed {
+				th.Files = files
+			}
 			a.overlaps.nextIdle = time.Time{}
 			if snapshot != nil && attachToMsg.InlineDiff == nil {
 				attachToMsg.InlineDiff = snapshot
 				a.savePreferences()
 			}
-			if a.canSyncSignals() {
+			if (changed || snapshot != nil) && a.canSyncSignals() {
 				bumpSig(th.filesRev)
 				if th == a.activeThread() && a.shouldShowDiffPanel() {
 					a.markDiff()
@@ -178,7 +203,9 @@ func (a *App) refreshThreadDiffsWithBaselineAsync(th *Thread, attachToMsg *Messa
 			if a.onDiffRefreshDone != nil {
 				a.onDiffRefreshDone()
 			}
-			a.publishRemoteEvent("diff.updated", map[string]string{"thread_id": th.ID})
+			if changed {
+				a.publishRemoteEvent("diff.updated", map[string]string{"thread_id": th.ID})
+			}
 		})
 	}()
 }

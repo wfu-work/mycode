@@ -6,9 +6,9 @@ import (
 	"mycode/internal/storage"
 )
 
-// workspaceSaver is owned by the ordered persistence queue. Keep the hashes
-// of committed projections here, never on mutable UI messages. A failed save
-// must be retryable, including when the next change only affects preferences.
+// Preserve the raw imported representation until the projected thread first
+// changes. Subsequent saves use the writer's bounded per-message comparison
+// cache, avoiding repeated JSON encoding of the entire live conversation.
 type workspaceSaver struct {
 	*storage.Writer
 	saved map[string]string
@@ -19,21 +19,25 @@ func newWorkspaceSaver(path string, revision int64) *workspaceSaver {
 }
 
 func (s *workspaceSaver) save(p config.Preferences, snapshot storage.Transcripts) error {
-	next := make(map[string]string, len(snapshot))
 	changed := make(storage.Transcripts)
 	for id, msgs := range snapshot {
-		hash := core.SavedMessagesFingerprint(msgs)
-		old, ok := s.saved[id]
-		// A nonempty transcript with an empty fingerprint failed to encode.
-		// Let the transaction report the error instead of skipping it.
-		if !ok || old != hash || (hash == "" && len(msgs) > 0) {
-			changed[id] = msgs
+		if baseline, ok := s.saved[id]; ok {
+			hash := core.SavedMessagesFingerprint(msgs)
+			if hash == baseline && (hash != "" || len(msgs) == 0) {
+				continue
+			}
 		}
-		next[id] = hash
+		changed[id] = msgs
 	}
 	err := s.Commit(p, changed)
 	if storage.Committed(err) {
-		s.saved = next
+		for id := range s.saved {
+			_, present := snapshot[id]
+			_, updated := changed[id]
+			if !present || updated {
+				delete(s.saved, id)
+			}
+		}
 	}
 	return err
 }

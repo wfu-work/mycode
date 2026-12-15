@@ -302,11 +302,27 @@ func convertDesktopTool(item *ToolCallItem) core.ToolCall {
 }
 
 func (d *desktopRemoteAdapter) ThreadByID(id string) (core.Thread, error) {
+	return d.ThreadPage(context.Background(), id, 0, "")
+}
+
+func (d *desktopRemoteAdapter) ThreadPage(ctx context.Context, id string, limit int, before string) (core.Thread, error) {
 	var out core.Thread
-	err := d.withRealThread(context.Background(), false, id, func(th *Thread) error {
-		out = d.convertThreadLocked(th, nil, true)
+	var path string
+	var page core.MessagePage
+	err := d.withRealThread(ctx, false, id, func(th *Thread) error {
+		path = d.app.PrefsPath
+		page = core.PlanMessagePage(th.history, len(th.Messages), limit, before, func(i int) string {
+			if m := th.Messages[i]; m != nil {
+				return m.ID
+			}
+			return ""
+		})
+		out = d.app.projectUIThreadToCore(th, threadProjectOptions{page: &page, includeMessages: true, includeDiffLines: true, forRemote: true})
 		return nil
 	})
+	if err == nil {
+		err = page.Complete(ctx, path, &out)
+	}
 	return out, err
 }
 
@@ -337,7 +353,7 @@ func (d *desktopRemoteAdapter) RefreshAllThreadDiffs(ctx context.Context) {
 	d.app.publishRemoteEvent("workspace.updated", nil)
 }
 
-func (d *desktopRemoteAdapter) threadDiffSource(ctx context.Context, id string) (core.DiffSource, error) {
+func (d *desktopRemoteAdapter) threadDiffSource(ctx context.Context, id string, previous *diffInputs) (core.DiffSource, error) {
 	var src core.DiffSource
 	err := d.withRealThread(ctx, false, id, func(th *Thread) error {
 		if d.app.threadHasGitDiffs(th) {
@@ -345,6 +361,9 @@ func (d *desktopRemoteAdapter) threadDiffSource(ctx context.Context, id string) 
 			src.Path = expandHome(th.WorktreePath)
 			src.BaseBranch = th.BaseBranch
 			src.IDPrefix = "df"
+			if previous != nil {
+				*previous = captureDiffInputs(th.Files)
+			}
 		}
 		return nil
 	})
@@ -352,7 +371,8 @@ func (d *desktopRemoteAdapter) threadDiffSource(ctx context.Context, id string) 
 }
 
 func (d *desktopRemoteAdapter) RefreshThreadDiffs(ctx context.Context, id string) ([]core.DiffFile, error) {
-	src, err := d.threadDiffSource(ctx, id)
+	var previous diffInputs
+	src, err := d.threadDiffSource(ctx, id, &previous)
 	if err != nil {
 		return nil, err
 	}
@@ -363,8 +383,11 @@ func (d *desktopRemoteAdapter) RefreshThreadDiffs(ctx context.Context, id string
 	if err != nil {
 		return nil, err
 	}
-	uiFiles := buildDiffFiles(changes)
 	coreFiles, _, _ := core.BuildDiffFiles(src.IDPrefix, changes)
+	if previous.matches(changes) {
+		return coreFiles, nil
+	}
+	uiFiles := buildDiffFiles(changes)
 	if err := d.withRealThread(ctx, true, id, func(th *Thread) error {
 		th.Files = uiFiles
 		d.app.markSidebar()
@@ -377,7 +400,7 @@ func (d *desktopRemoteAdapter) RefreshThreadDiffs(ctx context.Context, id string
 }
 
 func (d *desktopRemoteAdapter) ThreadFileDiff(ctx context.Context, id, relPath string) (core.DiffFile, error) {
-	src, err := d.threadDiffSource(ctx, id)
+	src, err := d.threadDiffSource(ctx, id, nil)
 	if err != nil {
 		return core.DiffFile{}, err
 	}
@@ -385,7 +408,7 @@ func (d *desktopRemoteAdapter) ThreadFileDiff(ctx context.Context, id, relPath s
 }
 
 func (d *desktopRemoteAdapter) ThreadFileDiffPage(ctx context.Context, id, relPath string, offset, limit int) (core.DiffFile, error) {
-	src, err := d.threadDiffSource(ctx, id)
+	src, err := d.threadDiffSource(ctx, id, nil)
 	if err != nil {
 		return core.DiffFile{}, err
 	}
@@ -484,9 +507,29 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 
 func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in core.UpdateThreadInput) (core.Thread, error) {
 	hasModelPatch := in.HasModelPatch()
+	var prefix core.Thread
+	var target *Thread
+	if hasModelPatch {
+		// Read only the immutable prefix off the UI thread. Capture the
+		// latest live tail together with the actual model change below.
+		var path string
+		if err := d.withRealThread(ctx, false, id, func(th *Thread) error {
+			target, path = th, d.app.PrefsPath
+			prefix.ID, prefix.History = th.ID, th.history
+			return nil
+		}); err != nil {
+			return core.Thread{}, err
+		}
+		if err := prefix.ResolveHistory(ctx, path); err != nil {
+			return core.Thread{}, err
+		}
+	}
 	needsPublish := false
 	var updated core.Thread
 	err := d.withRealThread(ctx, true, id, func(th *Thread) error {
+		if hasModelPatch && target != th {
+			return core.ErrThreadNotFound
+		}
 		if in.Unread != nil {
 			d.app.setThreadUnread(th, *in.Unread)
 		}
@@ -521,6 +564,9 @@ func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in c
 	})
 	if err != nil {
 		return core.Thread{}, err
+	}
+	if hasModelPatch {
+		updated.AttachHistory(prefix.Messages)
 	}
 	if needsPublish {
 		d.app.publishRemoteEvent("thread.updated", map[string]string{"thread_id": id})

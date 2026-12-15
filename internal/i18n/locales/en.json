@@ -354,6 +354,7 @@
   "chat.copyMessage": "Copy message",
   "chat.editLast": "Edit last message",
   "chat.editing": "Editing last message · Sending replaces this turn and keeps file changes.",
+  "chat.historyUnavailable": "Could not load earlier messages. Check storage and reopen this chat.",
   "chat.editUnavailable": "The conversation changed or is busy. Cancel editing and try again.",
   "chat.copyResponse": "Copy",
   "chat.retryResponse": "Retry",

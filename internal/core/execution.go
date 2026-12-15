@@ -71,13 +71,14 @@ func (e *Engine) ExecutionTask(ctx context.Context, id string) (task.Task, error
 	if err := ctx.Err(); err != nil {
 		return task.Task{}, err
 	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	th := e.findThreadLocked(id)
-	if th == nil {
-		return task.Task{}, ErrThreadNotFound
+	th, err := e.threadSnapshot(id)
+	if err != nil {
+		return task.Task{}, err
 	}
-	return BuildTask(th), nil
+	if err := th.ResolveHistory(ctx, e.prefsPath); err != nil {
+		return task.Task{}, err
+	}
+	return BuildTask(&th), nil
 }
 
 // BuildTask derives history from the same messages and queue used for dispatch.

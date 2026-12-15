@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
@@ -485,16 +486,29 @@ type streamUpdate struct {
 // for persistence and approvals, but publish their UI changes once per frame.
 func (a *App) bindStreamFrame() {
 	a.sig.streamMessages = make(map[*Message]streamUpdate)
-	a.sig.streamFrame = ui.OnFrame(func(ui.Frame) bool {
+	// Shaping an ever-growing paragraph dominates stream frame costs. For
+	// large prose bursts cap text layout near 30 Hz, while first tokens,
+	// tool activity, questions and terminal state are never delayed.
+	a.sig.streamFrame = ui.OnFrame(func(frame ui.Frame) bool {
 		for msg, update := range a.sig.streamMessages {
+			if !update.activity && msg.ThinkingLive && len(msg.Text) >= 4<<10 {
+				row := a.viewState.mounted[msg]
+				if frame.Now.Before(row.nextLongText) {
+					continue
+				}
+				if row.refs > 0 {
+					row.nextLongText = frame.Now.Add(32 * time.Millisecond)
+					a.viewState.mounted[msg] = row
+				}
+			}
+			delete(a.sig.streamMessages, msg)
 			msg.syncSignals()
 			if update.activity {
 				bumpSig(msg.activityRev)
 			}
 			bumpSig(update.thread.outputRev)
 		}
-		clear(a.sig.streamMessages)
-		return false
+		return len(a.sig.streamMessages) != 0
 	})
 	a.sig.streamFrame.Stop()
 }
@@ -512,6 +526,17 @@ func (a *App) syncAgentEvent(th *Thread, msg *Message, kind agent.EventKind) {
 		a.sig.streamMessages[msg] = update
 		a.sig.streamFrame.Start()
 		return
+	}
+	// Publish any held text before a control or completion event. The row
+	// must expose the final reply, even when the window stops requesting frames.
+	if update, queued := a.sig.streamMessages[msg]; queued {
+		delete(a.sig.streamMessages, msg)
+		msg.syncSignals()
+		if update.activity {
+			bumpSig(msg.activityRev)
+		}
+	}
+	switch kind {
 	case agent.EventToolStart, agent.EventToolEnd,
 		agent.EventToolDiscard, agent.EventStatus, agent.EventPlan, agent.EventTurnCompleted:
 		bumpSig(msg.activityRev)
@@ -655,9 +680,11 @@ func (a *App) syncScalarSignals() {
 	}
 	for _, th := range a.Threads {
 		setIfDiff(th.statusSig, th.Status)
-		for _, msg := range th.Messages {
-			msg.syncSignals()
-		}
+	}
+	// Offscreen messages have no UI consumers. Recreating their signals
+	// from current fields when mounted avoids walking all stored histories.
+	for msg := range a.viewState.mounted {
+		msg.syncSignals()
 	}
 	a.syncSleepInhibitor()
 	a.syncDockBadge()
@@ -677,6 +704,7 @@ func (a *App) canSyncSignals() bool {
 }
 
 func (a *App) Sync() {
+	a.ensureVisibleHistories()
 	a.syncRightPanelSessionScope()
 	if !a.canSyncSignals() {
 		return
@@ -739,6 +767,7 @@ func (a *App) markPanes() {
 }
 
 func (a *App) markTabs() {
+	a.ensureVisibleHistories()
 	a.syncRightPanelSessionScope()
 	if !a.canSyncSignals() {
 		return

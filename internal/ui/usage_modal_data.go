@@ -596,7 +596,7 @@ func (a *App) collectAllUsageRecords(now time.Time, includeLocalLogs bool) []usa
 		}
 		isQuick := th.isQuickChat()
 
-		for _, msg := range th.Messages {
+		for _, msg := range usageMessages(th) {
 			if msg == nil || msg.IsUser {
 				continue
 			}

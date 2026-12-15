@@ -18,19 +18,25 @@ import (
 
 // ThreadByID returns a full copy of thread id including full message transcript and diff metadata.
 func (e *Engine) ThreadByID(id string) (Thread, error) {
+	return e.ThreadPage(e.closeCtx, id, 0, "")
+}
+
+func (e *Engine) threadDetailLocked(t *Thread) Thread {
+	snapshot := cloneThread(t, true)
+	if e.activeRuns[t.ID] == nil {
+		if message, ok := textQuestionMessage(t); ok {
+			presentMessage(&message)
+			snapshot.Messages[len(snapshot.Messages)-1] = message
+		}
+	}
+	return snapshot
+}
+
+func (e *Engine) threadSnapshot(id string) (Thread, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	for _, t := range e.threads {
-		if t.ID == id {
-			snapshot := cloneThread(t, true)
-			if e.activeRuns[id] == nil {
-				if message, ok := textQuestionMessage(t); ok {
-					presentMessage(&message)
-					snapshot.Messages[len(snapshot.Messages)-1] = message
-				}
-			}
-			return snapshot, nil
-		}
+	if t := e.findThreadLocked(id); t != nil {
+		return e.threadDetailLocked(t), nil
 	}
 	return Thread{}, ErrThreadNotFound
 }
@@ -440,13 +446,27 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		e.mu.Unlock()
 		return Thread{}, ErrThreadNotFound
 	}
-	previous := *th
 	hasModelPatch := in.HasModelPatch()
+	var prefix Thread
+	if hasModelPatch && th.History != nil && !th.hasDesktopRun() {
+		// Read before mutating so a missing prefix never reports failure
+		// after the new model has already been committed.
+		prefix.ID, prefix.History = th.ID, th.History
+		e.mu.Unlock()
+		if err := prefix.ResolveHistory(ctx, e.prefsPath); err != nil {
+			return Thread{}, err
+		}
+		e.mu.Lock()
+		if e.findThreadLocked(threadID) != th {
+			e.mu.Unlock()
+			return Thread{}, ErrThreadNotFound
+		}
+	}
 	if hasModelPatch && th.hasDesktopRun() {
 		e.mu.Unlock()
 		return Thread{}, ErrDesktopRunPending
 	}
-
+	previous := *th
 	if in.Unread != nil {
 		th.Unread = *in.Unread
 	}
@@ -474,8 +494,16 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		e.mu.Unlock()
 		return Thread{}, fmt.Errorf("persist thread update: %w", err)
 	}
-	updated := cloneThread(th, hasModelPatch)
+	var updated Thread
+	if hasModelPatch {
+		updated = e.threadDetailLocked(th)
+	} else {
+		updated = cloneThread(th, false)
+	}
 	e.mu.Unlock()
+	if hasModelPatch {
+		updated.AttachHistory(prefix.Messages)
+	}
 
 	e.bus.Publish("thread.updated", map[string]any{"thread_id": threadID})
 	return updated, nil

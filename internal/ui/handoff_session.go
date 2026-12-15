@@ -31,7 +31,7 @@ func (h *handoffInput) matches(t *Thread) bool {
 }
 
 func (a *App) canStartHandoff(t *Thread, h *handoffInput) bool {
-	if h == nil || !h.matches(t) || a.threadByID(t.ID) != t || h.target == t.Provider || !a.canSelectAgent(h.target) || a.isRemovingWorktree(t) {
+	if h == nil || !h.matches(t) || t.history != nil || a.threadByID(t.ID) != t || h.target == t.Provider || !a.canSelectAgent(h.target) || a.isRemovingWorktree(t) {
 		return false
 	}
 	for _, other := range a.Threads {

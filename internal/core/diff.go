@@ -1,8 +1,10 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -54,10 +56,10 @@ func BuildDiffFiles(idPrefix string, changes []git.FileChange) ([]DiffFile, int,
 			}
 			diffs = append(diffs, df)
 		} else {
-			// Still accumulate exact repository-wide +/- stats without allocating line slices.
-			_, added, deleted, _ := computeLineDiffRange(splitLines(ch.OldContent), splitLines(ch.NewContent), 0, 0)
-			totalAdd += added
-			totalDel += deleted
+			// Keep repository-wide totals even after the preview budget is exhausted.
+			plan := prepareLineDiff(ch)
+			totalAdd += plan.added
+			totalDel += plan.deleted
 		}
 	}
 	return diffs, totalAdd, totalDel
@@ -96,26 +98,21 @@ func BuildDiffFileRange(id string, fc git.FileChange, offset, limit int) DiffFil
 	if limit > MaxDiffLinesPerFile && offset == 0 {
 		limit = MaxDiffLinesPerFile
 	}
-	oldLines := splitLines(fc.OldContent)
-	newLines := splitLines(fc.NewContent)
-
-	diffLines, added, deleted, totalLines := computeLineDiffRange(oldLines, newLines, offset, limit)
-
-	oldCount := len(oldLines)
-	newCount := len(newLines)
-	hunk := fmt.Sprintf("@@ -1,%d +1,%d @@ %s", oldCount, newCount, fc.Path)
+	plan := prepareLineDiff(fc)
+	diffLines := plan.window(fc, offset, limit)
+	hunk := fmt.Sprintf("@@ -1,%d +1,%d @@ %s", plan.oldCount, plan.newCount, fc.Path)
 
 	return DiffFile{
 		ID:         id,
 		Name:       fc.Name,
 		Path:       fc.Path,
 		ChangeKind: fc.ChangeKind,
-		Added:      added,
-		Deleted:    deleted,
+		Added:      plan.added,
+		Deleted:    plan.deleted,
 		HunkHeader: hunk,
 		Lines:      diffLines,
-		TotalLines: totalLines,
-		Truncated:  offset+len(diffLines) < totalLines,
+		TotalLines: plan.total,
+		Truncated:  offset+len(diffLines) < plan.total,
 	}
 }
 
@@ -173,36 +170,93 @@ func splitLines(s string) []string {
 	return lines
 }
 
-// computeLineDiffRange produces a clean LCS-based unified line diff for normal files
-// and an O(limit)-memory fallback for huge or untracked files (including 0*N cases).
-func computeLineDiffRange(oldLines, newLines []string, offset, limit int) ([]DiffLine, int, int, int) {
-	m, n := len(oldLines), len(newLines)
-	// Fast path when only counting stats / metadata (limit == 0) on large or one-sided files.
-	if m == 0 || n == 0 || m*n > 400_000 || m+n > MaxDiffLinesPerFile*3 {
-		return fallbackLineDiffRange(oldLines, newLines, offset, limit)
-	}
+// A plan is immutable and keyed by file contents. Normal files share the
+// computed LCS across previews and pages. Large or one-sided inputs use
+// counts and a streaming page reader, never a slice per line of the input.
+type lineDiffPlan struct {
+	oldCount, newCount, added, deleted, total int
+	lines                                     []DiffLine
+}
 
-	dp := make([][]int, m+1)
-	for i := range dp {
-		dp[i] = make([]int, n+1)
+var lineDiffs = diffCache[lineDiffPlan]{budget: 12 << 20}
+
+func lineCount(text string) int {
+	n := strings.Count(text, "\n")
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		n++
 	}
+	return n
+}
+
+func prepareLineDiff(fc git.FileChange) lineDiffPlan {
+	m, n := lineCount(fc.OldContent), lineCount(fc.NewContent)
+	if m == 0 || n == 0 || m+n > MaxDiffLinesPerFile*3 || m*n > 400_000 {
+		return lineDiffPlan{oldCount: m, newCount: n, deleted: m, added: n, total: m + n}
+	}
+	// The pure renderer has no cancellation path. Its work is bounded above.
+	plan, _ := lineDiffs.get(context.Background(), fileChangeSignature(fc), func() (lineDiffPlan, int, error) {
+		lines, added, deleted := computeLineDiff(splitLines(fc.OldContent), splitLines(fc.NewContent))
+		plan := lineDiffPlan{m, n, added, deleted, len(lines), lines}
+		cost := cap(lines) * 48
+		for i := range lines {
+			// Retain only displayed text, not the complete original buffers.
+			lines[i].Text = strings.Clone(lines[i].Text)
+			cost += len(lines[i].Text)
+		}
+		return plan, cost, nil
+	})
+	return plan
+}
+
+func (p lineDiffPlan) window(fc git.FileChange, offset, limit int) []DiffLine {
+	if limit <= 0 || offset >= p.total || offset >= MaxDiffPagedWindow {
+		return nil
+	}
+	length := min(limit, p.total-offset, MaxDiffPagedWindow-offset)
+	if p.lines != nil {
+		// Results are owned by the caller, even on cache hits.
+		return slices.Clone(p.lines[offset : offset+length])
+	}
+	out := make([]DiffLine, 0, length)
+	if offset < p.oldCount {
+		out = appendPageLines(out, fc.OldContent, "deletion", offset, length)
+	}
+	return appendPageLines(out, fc.NewContent, "addition", max(0, offset-p.oldCount), length)
+}
+
+func appendPageLines(out []DiffLine, text, kind string, skip, length int) []DiffLine {
+	for i := 0; text != "" && len(out) < length; i++ {
+		line, rest, hasNewline := strings.Cut(text, "\n")
+		text = rest
+		if i < skip {
+			continue
+		}
+		if hasNewline {
+			line = strings.TrimSuffix(line, "\r")
+		}
+		out = append(out, DiffLine{Kind: kind, LineNumber: i + 1, Text: truncateDiffLine(line)})
+	}
+	return out
+}
+
+// computeLineDiff is called only for inputs with at most 3600 combined
+// lines, so a compact contiguous uint16 matrix holds every LCS length.
+func computeLineDiff(oldLines, newLines []string) ([]DiffLine, int, int) {
+	m, n := len(oldLines), len(newLines)
+	stride := n + 1
+	dp := make([]uint16, (m+1)*stride)
 	for i := m - 1; i >= 0; i-- {
 		for j := n - 1; j >= 0; j-- {
+			idx := i*stride + j
 			if oldLines[i] == newLines[j] {
-				dp[i][j] = dp[i+1][j+1] + 1
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
+				dp[idx] = dp[idx+stride+1] + 1
 			} else {
-				dp[i][j] = dp[i][j+1]
+				dp[idx] = max(dp[idx+stride], dp[idx+1])
 			}
 		}
 	}
-
-	var out []DiffLine
-	if limit > 0 {
-		out = make([]DiffLine, 0, min(limit, m+n))
-	}
-	var added, deleted, total int
+	out := make([]DiffLine, 0, m+n)
+	var added, deleted int
 	i, j := 0, 0
 	for i < m || j < n {
 		var dl DiffLine
@@ -211,7 +265,7 @@ func computeLineDiffRange(oldLines, newLines []string, offset, limit int) ([]Dif
 			dl = DiffLine{Kind: "context", LineNumber: j + 1, Text: truncateDiffLine(newLines[j])}
 			i++
 			j++
-		case j < n && (i == m || dp[i][j+1] >= dp[i+1][j]):
+		case j < n && (i == m || dp[i*stride+j+1] >= dp[(i+1)*stride+j]):
 			dl = DiffLine{Kind: "addition", LineNumber: j + 1, Text: truncateDiffLine(newLines[j])}
 			added++
 			j++
@@ -220,38 +274,7 @@ func computeLineDiffRange(oldLines, newLines []string, offset, limit int) ([]Dif
 			deleted++
 			i++
 		}
-		if limit > 0 && total >= offset && len(out) < limit {
-			out = append(out, dl)
-		}
-		total++
+		out = append(out, dl)
 	}
-	return out, added, deleted, total
-}
-
-func fallbackLineDiffRange(oldLines, newLines []string, offset, limit int) ([]DiffLine, int, int, int) {
-	m, n := len(oldLines), len(newLines)
-	total := m + n
-	if limit <= 0 || offset >= total || offset >= MaxDiffPagedWindow {
-		return nil, n, m, total
-	}
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-	if end > MaxDiffPagedWindow {
-		end = MaxDiffPagedWindow
-	}
-	if end <= offset {
-		return nil, n, m, total
-	}
-	out := make([]DiffLine, 0, end-offset)
-	for idx := offset; idx < end; idx++ {
-		if idx < m {
-			out = append(out, DiffLine{Kind: "deletion", LineNumber: idx + 1, Text: truncateDiffLine(oldLines[idx])})
-		} else {
-			ni := idx - m
-			out = append(out, DiffLine{Kind: "addition", LineNumber: ni + 1, Text: truncateDiffLine(newLines[ni])})
-		}
-	}
-	return out, n, m, total
+	return out, added, deleted
 }

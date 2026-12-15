@@ -296,8 +296,12 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 			req.SessionMCP = a.buildSessionMCPConfig(turnCtx, isDemo, req.ThreadID, req.Provider)
 		}
 
-		handle, err := runner.Start(turnCtx, req, func(ev agent.Event) {
+		var deltas streamDeltas
+		postEvent := func(ev agent.Event, batch *deltaBatch) {
 			a.postOnUI(func() {
+				if batch != nil {
+					ev.Text = deltas.take(batch)
+				}
 				targetMsg := th.runningMessage
 				if targetMsg == nil {
 					targetMsg = msg
@@ -310,6 +314,13 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 					a.refreshThreadDiffsWithBaselineAsync(th, targetMsg, baseline, false)
 				}
 			})
+		}
+		handle, err := runner.Start(turnCtx, req, func(ev agent.Event) {
+			batch, joined := deltas.add(&ev)
+			if joined {
+				return
+			}
+			postEvent(ev, batch)
 			// Queue the final update before signaling completion so a caller can
 			// drain it with the next frame after RunHandle.Done().
 			if ev.Kind == agent.EventDone {

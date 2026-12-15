@@ -275,7 +275,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer owner.Close()
-	prefs, err := storage.Load(prefsPath)
+	prefs, err := storage.LoadStartup(prefsPath)
 	if err != nil {
 		log.Fatalf("open workspace: %v", err)
 	}

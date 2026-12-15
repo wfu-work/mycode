@@ -197,6 +197,8 @@ type DiffFile struct {
 
 // Thread is a live or persisted agent conversation attached to a worktree or repo.
 type Thread struct {
+	History *config.DeferredHistory `json:"-"`
+
 	ID              string               `json:"id"`
 	RepoID          string               `json:"repo_id,omitempty"`
 	RepoName        string               `json:"repo_name"`

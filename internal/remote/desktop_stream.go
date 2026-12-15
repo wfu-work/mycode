@@ -304,32 +304,49 @@ func (c *DesktopStreamClient) Subscribe(
 
 	var eventName string
 	var dataLines []string
-	dispatch := func() {
+	last := sinceSeq
+	dispatch := func() error {
+		defer func() { eventName = ""; dataLines = nil }()
 		if len(dataLines) == 0 {
-			eventName = ""
-			return
+			return nil
 		}
-		payload := strings.Join(dataLines, "\n")
+		payload := []byte(strings.Join(dataLines, "\n"))
 		switch eventName {
 		case "snapshot":
 			var snap core.Snapshot
-			if json.Unmarshal([]byte(payload), &snap) == nil && onSnapshot != nil {
+			if err := json.Unmarshal(payload, &snap); err != nil {
+				return fmt.Errorf("invalid desktop snapshot: %w", err)
+			}
+			last = snap.EventSeq
+			if onSnapshot != nil {
 				onSnapshot(snap)
 			}
 		case "delta":
 			var ev core.Event
-			if json.Unmarshal([]byte(payload), &ev) == nil && onDelta != nil {
+			if err := json.Unmarshal(payload, &ev); err != nil {
+				return fmt.Errorf("invalid desktop delta: %w", err)
+			}
+			// A later delta must never acknowledge a corrupt or missing one.
+			if ev.Seq != last+1 {
+				return fmt.Errorf("desktop event sequence gap after %d: got %d", last, ev.Seq)
+			}
+			last = ev.Seq
+			if onDelta != nil {
 				onDelta(ev)
 			}
 		}
-		eventName = ""
-		dataLines = nil
+		return nil
 	}
 
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {
-			dispatch()
+			if err := dispatch(); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			continue
 		}
 		if strings.HasPrefix(line, ":") {
@@ -343,6 +360,9 @@ func (c *DesktopStreamClient) Subscribe(
 	}
 	if err := scanner.Err(); err != nil && !errors.Is(err, context.Canceled) {
 		return err
+	}
+	if ctx.Err() == nil && (eventName != "" || len(dataLines) > 0) {
+		return io.ErrUnexpectedEOF
 	}
 	return ctx.Err()
 }

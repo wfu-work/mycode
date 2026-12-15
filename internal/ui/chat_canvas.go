@@ -880,6 +880,7 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 		return
 	}
 
+	a.bindMessageRow(m)
 	msgCol := ui.Column().Key(m.ID).Group().Style(style.Width(style.Fill), style.Gap(10), components.ContentEnterTransition)
 	msgCol.Children(func() {
 		textSig := m.ensureTextSig()

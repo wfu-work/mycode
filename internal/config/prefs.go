@@ -232,9 +232,27 @@ type SavedGoal struct {
 	LastCheck       string `json:"lastCheck,omitempty"`
 }
 
+// DeferredHistory describes an unchanged prefix retained in SQLite. It never
+// appears in a JSON export. Usage has no prompts or tool content.
+type DeferredHistory struct {
+	Count       int
+	MaxSequence int
+	Usage       []SavedMessageUsage
+}
+
+// SavedMessageUsage keeps only the fields needed for totals on inactive tabs.
+type SavedMessageUsage struct {
+	ID         string           `json:"id"`
+	StartedAt  time.Time        `json:"started_at,omitzero"`
+	FinishedAt time.Time        `json:"finished_at,omitzero"`
+	Usage      *SavedUsage      `json:"usage,omitempty"`
+	UsageSteps []SavedUsageStep `json:"usage_steps,omitempty"`
+}
+
 // SavedThread persists a conversation and its CLI session ID (isolated Git
 // worktree, main repository directory, or lightweight no-repo quick chat).
 type SavedThread struct {
+	History      *DeferredHistory  `json:"-"`
 	Goal         *SavedGoal        `json:"goal,omitempty"`
 	Unread       bool              `json:"unread,omitempty"`
 	ID           string            `json:"id"`
@@ -679,6 +697,38 @@ func SaveThreadMessages(prefsPath, threadID string, msgs []SavedMessage) error {
 	if err != nil {
 		return err
 	}
+	return writeFileAtomic(fp, data)
+}
+
+// SaveEncodedThreadMessages publishes an ordered list of individually encoded
+// database rows without decoding and re-encoding the entire history.
+func SaveEncodedThreadMessages(path, id string, records [][]byte) error {
+	fp := ThreadFilePath(path, id)
+	if fp == "" {
+		return os.ErrInvalid
+	}
+	if len(records) == 0 {
+		return DeleteThreadMessages(path, id)
+	}
+	name, err := json.Marshal(id)
+	if err != nil {
+		return err
+	}
+	size := len(records) + len(name) + 32
+	for _, raw := range records {
+		size += len(raw)
+	}
+	data := make([]byte, 0, size)
+	data = append(data, `{"thread_id":`...)
+	data = append(data, name...)
+	data = append(data, `,"messages":[`...)
+	for i, raw := range records {
+		if i > 0 {
+			data = append(data, ',')
+		}
+		data = append(data, raw...)
+	}
+	data = append(data, ']', '}')
 	return writeFileAtomic(fp, data)
 }
 

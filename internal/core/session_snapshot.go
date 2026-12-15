@@ -695,8 +695,20 @@ func BuildLiveSessionsSnapshot(threads []*Thread, activeThreadID string, now tim
 // for threadID (or the first thread when threadID is empty).
 func (e *Engine) SessionSnapshot(threadID string) *plugin.SessionSnapshot {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return BuildSessionSnapshot(e.threads, "", threadID)
+	snap := BuildSessionSnapshot(e.threads, "", threadID)
+	th := e.findThreadLocked(snap.ThreadID)
+	if th == nil || th.History == nil {
+		e.mu.RUnlock()
+		return snap
+	}
+	copy := cloneThread(th, true)
+	e.mu.RUnlock()
+	if err := copy.ResolveHistory(e.closeCtx, e.prefsPath); err != nil {
+		return snap
+	}
+	full := BuildSessionSnapshot([]*Thread{&copy}, "", copy.ID)
+	full.RunningThreads = snap.RunningThreads
+	return full
 }
 
 // LiveSessionsSnapshot returns a sanitized read-only snapshot of all tracked

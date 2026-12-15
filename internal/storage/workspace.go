@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -38,10 +39,12 @@ PRAGMA user_version=1;`
 
 // Each owner keeps one Writer. Commits are serialized, including JSON export.
 type Writer struct {
-	path     string
-	mu       sync.Mutex
-	revision int64
-	db       *sql.DB
+	path       string
+	mu         sync.Mutex
+	revision   int64
+	db         *sql.DB
+	cache      map[string]rowCache
+	cacheBytes int
 }
 
 func NewWriter(path string, revision int64) *Writer { return &Writer{path: path, revision: revision} }
@@ -55,6 +58,8 @@ func (w *Writer) Close() error {
 	if w.db == nil {
 		return nil
 	}
+	w.cache = nil
+	w.cacheBytes = 0
 	err := w.db.Close()
 	w.db = nil
 	return err
@@ -86,9 +91,9 @@ func open(path string) (*sql.DB, error) {
 	var version int
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err == nil {
 		switch version {
-		case 0:
-			_, err = db.Exec(schema)
-		case 1:
+		case 0, 1:
+			err = upgradeSchema(db)
+		case 2:
 		default:
 			err = fmt.Errorf("unsupported workspace database version %d", version)
 		}
@@ -103,6 +108,14 @@ func open(path string) (*sql.DB, error) {
 // Load never treats a damaged database as an empty workspace. Legacy profiles
 // remain untouched until a successful first save.
 func Load(path string) (config.Preferences, error) {
+	return load(path, false)
+}
+
+// LoadStartup loads recent messages and summaries for inactive sessions.
+// Full Load is retained for explicit export and administrative operations.
+func LoadStartup(path string) (config.Preferences, error) { return load(path, true) }
+
+func load(path string, startup bool) (config.Preferences, error) {
 	if path == "" {
 		return config.DefaultPreferences(), nil
 	}
@@ -146,15 +159,31 @@ func Load(path string) (config.Preferences, error) {
 			prefs = local
 		}
 	}
-	rows, err := tx.Query("SELECT id,metadata,messages FROM sessions ORDER BY ordinal")
+	openTabs := make(map[string]bool)
+	var visit func(*config.SavedPane)
+	visit = func(p *config.SavedPane) {
+		if p == nil {
+			return
+		}
+		if p.ActiveTab >= 0 && p.ActiveTab < len(p.Tabs) {
+			openTabs[p.Tabs[p.ActiveTab].ThreadID] = true
+		}
+		visit(p.First)
+		visit(p.Second)
+	}
+	visit(prefs.ChatLayout)
+	rows, err := tx.Query(summaryQuery)
 	if err != nil {
 		return prefs, err
 	}
 	defer rows.Close()
+	var counts []int
 	for rows.Next() {
 		var id string
-		var data, body []byte
-		if err := rows.Scan(&id, &data, &body); err != nil {
+		var data []byte
+		var count, high int
+		var eager bool
+		if err := rows.Scan(&id, &data, &count, &high, &eager); err != nil {
 			return prefs, err
 		}
 		var th config.SavedThread
@@ -164,14 +193,31 @@ func Load(path string) (config.Preferences, error) {
 		if th.ID != id || !validID(path, id) {
 			return prefs, fmt.Errorf("invalid stored session ID %q", id)
 		}
-		if len(body) > 0 {
-			if err := json.Unmarshal(body, &th.Messages); err != nil {
-				return prefs, fmt.Errorf("transcript %s: %w", id, err)
-			}
+		if startup && count > startupTail && !eager && !openTabs[id] {
+			th.History = &config.DeferredHistory{Count: count - startupTail, MaxSequence: high}
 		}
+		counts = append(counts, count)
 		prefs.Threads = append(prefs.Threads, th)
 	}
-	return prefs, rows.Err()
+	if err := rows.Err(); err != nil {
+		return prefs, err
+	}
+	for i := range prefs.Threads {
+		th := &prefs.Threads[i]
+		start := 0
+		if h := th.History; h != nil {
+			start = h.Count
+			h.Usage, err = readRange[config.SavedMessageUsage](context.Background(), tx, th.ID, 0, start)
+			if err != nil {
+				return prefs, err
+			}
+		}
+		th.Messages, err = readRange[config.SavedMessage](context.Background(), tx, th.ID, start, counts[i])
+		if err != nil {
+			return prefs, err
+		}
+	}
+	return prefs, nil
 }
 
 // A crash before the first commit can leave an empty database. A missing
@@ -179,7 +225,7 @@ func Load(path string) (config.Preferences, error) {
 // to overwrite the database with an older JSON projection.
 func initialProfile(tx *sql.Tx, path string) (config.Preferences, error) {
 	var populated bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sessions) OR EXISTS(SELECT 1 FROM mirror_pending)").Scan(&populated); err != nil {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sessions) OR EXISTS(SELECT 1 FROM mirror_pending) OR EXISTS(SELECT 1 FROM session_messages)").Scan(&populated); err != nil {
 		return config.Preferences{}, err
 	}
 	if populated {
@@ -229,7 +275,15 @@ func (w *Writer) Commit(p config.Preferences, changed Transcripts) error {
 		return ErrStale
 	}
 	p.WorkspaceRevision = current + 1
-	if err = writeSessions(tx, w.path, p.Threads, changed, initial.Threads); err != nil {
+	// An unsuccessful transaction invalidates tentative row comparisons.
+	committed := false
+	defer func() {
+		if !committed {
+			w.cache = nil
+			w.cacheBytes = 0
+		}
+	}()
+	if err = w.writeSessions(tx, w.path, p.Threads, changed, initial.Threads); err != nil {
 		return err
 	}
 	settings := p
@@ -244,6 +298,7 @@ func (w *Writer) Commit(p config.Preferences, changed Transcripts) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	committed = true
 	w.revision = p.WorkspaceRevision
 	// JSON is recoverable even if the process exits between these transactions.
 	// An outstanding projection is repeated on the next successful commit.
@@ -268,7 +323,7 @@ func Committed(err error) bool {
 	return err == nil || errors.As(err, &mirror)
 }
 
-func writeSessions(tx *sql.Tx, path string, threads []config.SavedThread, changed Transcripts, legacy []config.SavedThread) error {
+func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedThread, changed Transcripts, legacy []config.SavedThread) error {
 	active := make(map[string]bool, len(threads))
 	previous := map[string]bool{}
 	imported := Transcripts{}
@@ -328,22 +383,15 @@ func writeSessions(tx *sql.Tx, path string, threads []config.SavedThread, change
 			return err
 		}
 		if update {
-			var raw []byte
-			if len(msgs) > 0 {
-				raw, err = json.Marshal(msgs)
-				if err != nil {
-					return err
-				}
+			start := 0
+			if th.History != nil {
+				start = th.History.Count
 			}
-			result, err := tx.Exec("UPDATE sessions SET messages=? WHERE id=? AND messages IS NOT ?", raw, th.ID, raw)
+			dirty, err := w.writeMessages(tx, th.ID, start, msgs)
 			if err != nil {
 				return err
 			}
-			count, err := result.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if count > 0 || (len(imported[th.ID]) > 0 && len(msgs) == 0) {
+			if dirty || (len(imported[th.ID]) > 0 && len(msgs) == 0) {
 				if err = mark(th.ID); err != nil {
 					return err
 				}
@@ -352,6 +400,11 @@ func writeSessions(tx *sql.Tx, path string, threads []config.SavedThread, change
 	}
 	for id := range previous {
 		if !active[id] {
+			w.cacheBytes -= w.cache[id].size
+			delete(w.cache, id)
+			if _, err = tx.Exec("DELETE FROM session_messages WHERE session_id=?", id); err != nil {
+				return err
+			}
 			if _, err = tx.Exec("DELETE FROM sessions WHERE id=?", id); err != nil {
 				return err
 			}
@@ -376,35 +429,38 @@ func (w *Writer) mirror(p config.Preferences) error {
 	if current != p.WorkspaceRevision {
 		return ErrStale
 	}
-	rows, err := tx.Query("SELECT p.id,s.messages FROM mirror_pending p LEFT JOIN sessions s ON p.id=s.id")
+	rows, err := tx.Query("SELECT id FROM mirror_pending")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	var remove []string
+	var pending, remove []string
 	for rows.Next() {
 		var id string
-		var raw []byte
-		if err = rows.Scan(&id, &raw); err != nil {
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
 			return err
 		}
+		pending = append(pending, id)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range pending {
 		if !validID(w.path, id) {
 			return fmt.Errorf("invalid session ID %q", id)
 		}
-		if len(raw) == 0 {
+		records, err := w.mirrorRecords(tx, id)
+		if err != nil {
+			return err
+		}
+		if len(records) == 0 {
 			remove = append(remove, id)
 			continue
 		}
-		var msgs []config.SavedMessage
-		if err = json.Unmarshal(raw, &msgs); err != nil {
+		if err = config.SaveEncodedThreadMessages(w.path, id, records); err != nil {
 			return err
 		}
-		if err = config.SaveThreadMessages(w.path, id, msgs); err != nil {
-			return err
-		}
-	}
-	if err = rows.Err(); err != nil {
-		return err
 	}
 	if err = config.SaveIndex(w.path, p); err != nil {
 		return err

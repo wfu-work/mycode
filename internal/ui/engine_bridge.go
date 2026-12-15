@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -106,12 +105,12 @@ func (a *App) setPlugins(mgr *pluginhost.Manager) {
 	if a == nil {
 		return
 	}
-	if a.Plugins!=mgr {
- a.pluginUI.loads.Reset()
- a.pluginUI.views=nil
- }
- a.Plugins = mgr
- if eng := a.ensureEngine(); eng != nil {
+	if a.Plugins != mgr {
+		a.pluginUI.loads.Reset()
+		a.pluginUI.views = nil
+	}
+	a.Plugins = mgr
+	if eng := a.ensureEngine(); eng != nil {
 		eng.SetPluginManager(mgr)
 	}
 }
@@ -322,16 +321,30 @@ func (a *App) WorkspaceSnapshot(ctx context.Context) (*plugin.WorkspaceSnapshot,
 // (or requested) thread for plugins holding the session.read permission.
 func (a *App) SessionSnapshot(ctx context.Context, threadID string) (*plugin.SessionSnapshot, error) {
 	var snap *plugin.SessionSnapshot
+	var target core.Thread
+	var path string
 	build := func() {
 		snap = a.buildSessionSnapshot(threadID)
+		if th := a.threadByID(snap.ThreadID); th != nil && th.history != nil {
+			target = a.projectUIThreadToCore(th, threadProjectOptions{includeMessages: true})
+			path = a.PrefsPath
+		}
 	}
 	if a.Win != nil {
 		if err := a.runOnUISync(ctx, false, build); err != nil {
 			return nil, err
 		}
-		return snap, nil
+	} else {
+		build()
 	}
-	build()
+	if target.History != nil {
+		if err := target.ResolveHistory(ctx, path); err != nil {
+			return nil, err
+		}
+		full := core.BuildSessionSnapshot([]*core.Thread{&target}, "", target.ID)
+		full.RunningThreads = snap.RunningThreads
+		return full, nil
+	}
 	return snap, nil
 }
 
@@ -353,6 +366,7 @@ func (a *App) LiveSessionsSnapshot(ctx context.Context) (*plugin.LiveSessionsSna
 }
 
 type threadProjectOptions struct {
+	page             *core.MessagePage
 	repoNameByID     map[string]string
 	includeActiveRun bool
 	includeMessages  bool
@@ -685,24 +699,25 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 	}
 
 	ct := core.Thread{
-		ID:              th.ID,
-		RepoID:          th.RepoID,
-		RepoName:        repoName,
-		Title:           title,
-		CustomTitle:     th.CustomTitle,
-		Branch:          th.Branch,
-		BaseBranch:      th.BaseBranch,
-		WorktreePath:    th.WorktreePath,
-		Workspace:       ws,
-		Provider:        string(th.Provider),
-		Model:           model,
-		ModelID:         th.ModelID,
-		Effort:          th.Effort,
-		ServiceTier:     th.ServiceTier,
-		SessionID:       th.SessionID,
-		Unread:          th.Unread,
-		Pinned:          th.Pinned,
-		Goal:            (*config.SavedGoal)(th.goal),
+		History:           th.history,
+		ID:                th.ID,
+		RepoID:            th.RepoID,
+		RepoName:          repoName,
+		Title:             title,
+		CustomTitle:       th.CustomTitle,
+		Branch:            th.Branch,
+		BaseBranch:        th.BaseBranch,
+		WorktreePath:      th.WorktreePath,
+		Workspace:         ws,
+		Provider:          string(th.Provider),
+		Model:             model,
+		ModelID:           th.ModelID,
+		Effort:            th.Effort,
+		ServiceTier:       th.ServiceTier,
+		SessionID:         th.SessionID,
+		Unread:            th.Unread,
+		Pinned:            th.Pinned,
+		Goal:              (*config.SavedGoal)(th.goal),
 		HandoffSource:     th.HandoffSource,
 		HandoffGoal:       th.HandoffGoal,
 		ContextWindowID:   th.ContextWindowID,
@@ -712,11 +727,11 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 		PersonaEntityID:   th.PersonaEntityID,
 		HiddenFromSidebar: th.HiddenFromSidebar,
 		ReviewNotes:       slices.Clone(th.ReviewNotes),
-		PermissionMode:  permMode,
-		Status:          status,
-		ContextUsed:     th.ContextUsed,
-		ContextWindow:   th.ContextWindow,
-		StartedAt:       th.StartedAt,
+		PermissionMode:    permMode,
+		Status:            status,
+		ContextUsed:       th.ContextUsed,
+		ContextWindow:     th.ContextWindow,
+		StartedAt:         th.StartedAt,
 	}
 	if opts.forPersist {
 		ct.LastActiveUnix = threadLastActiveUnix(th)
@@ -746,10 +761,13 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 			}
 		}
 		updatedAt := th.StartedAt
-		if updatedAt.IsZero() && a != nil && a.PrefsPath != "" {
-			if st, err := os.Stat(filepath.Join(filepath.Dir(a.PrefsPath), "threads", th.ID+".json")); err == nil {
-				updatedAt = st.ModTime().UTC()
-			}
+		// Use activity and the timestamp captured during hydration. A mobile
+		// refresh must not stat each transcript on the UI thread.
+		if th.LastActiveAt.After(updatedAt) {
+			updatedAt = th.LastActiveAt.UTC()
+		}
+		if updatedAt.IsZero() {
+			updatedAt = th.restoredModTime
 		}
 		if updatedAt.IsZero() {
 			updatedAt = time.Now().UTC()
@@ -775,8 +793,12 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 	}
 
 	if opts.includeMessages {
-		ct.Messages = make([]core.Message, 0, len(th.Messages))
-		for _, m := range th.Messages {
+		messages := th.Messages
+		if p := opts.page; p != nil {
+			messages = messages[p.Start:p.End]
+		}
+		ct.Messages = make([]core.Message, 0, len(messages))
+		for _, m := range messages {
 			if m == nil {
 				continue
 			}
@@ -786,32 +808,9 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 	return ct
 }
 
-func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, path string, seenThreadIDs map[string]bool, repairedIDs *bool) *Thread {
-	if ct == nil {
-		return nil
-	}
-	wsMode := WorkspaceMode(st.Workspace)
-	if wsMode == "" {
-		if st.RepoID == "" && strings.TrimSpace(st.WorktreePath) == "" {
-			wsMode = WorkspaceQuick
-		} else {
-			wsMode = WorkspaceWorktree
-		}
-	}
-	// Directory availability is transient (e.g. an unmounted drive).
- // Hydrate the conversation even while its worktree is offline. Omitting it
- // from this projection would delete it on the next preferences save.
- prov := Provider(ct.Provider)
-	if prov == "" {
-		prov = ProviderClaude
-	}
-	lbl := st.ModelLabel
-	if lbl == "" {
-		lbl = a.modelLabelFor(prov)
-	}
+func (a *App) restoreMessages(messages []core.Message, prov Provider, seenMsgIDs map[string]bool, repairedIDs *bool) []*Message {
 	var restoredMsgs []*Message
-	seenMsgIDs := map[string]bool{}
-	for _, cm := range ct.Messages {
+	for _, cm := range messages {
 		msgID := cm.ID
 		if msgID == "" || seenMsgIDs[msgID] {
 			msgID = a.nextID("msg")
@@ -944,6 +943,34 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 		restoredMsgs = append(restoredMsgs, msg)
 	}
 
+	return restoredMsgs
+}
+
+func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, path string, seenThreadIDs map[string]bool, repairedIDs *bool) *Thread {
+	if ct == nil {
+		return nil
+	}
+	wsMode := WorkspaceMode(st.Workspace)
+	if wsMode == "" {
+		if st.RepoID == "" && strings.TrimSpace(st.WorktreePath) == "" {
+			wsMode = WorkspaceQuick
+		} else {
+			wsMode = WorkspaceWorktree
+		}
+	}
+	// Directory availability is transient (e.g. an unmounted drive).
+	// Hydrate the conversation even while its worktree is offline. Omitting it
+	// from this projection would delete it on the next preferences save.
+	prov := Provider(ct.Provider)
+	if prov == "" {
+		prov = ProviderClaude
+	}
+	lbl := st.ModelLabel
+	if lbl == "" {
+		lbl = a.modelLabelFor(prov)
+	}
+	restoredMsgs := a.restoreMessages(ct.Messages, prov, map[string]bool{}, repairedIDs)
+
 	thID := ct.ID
 	if thID == "" || seenThreadIDs[thID] {
 		thID = a.nextID("th")
@@ -951,28 +978,32 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 	}
 	seenThreadIDs[thID] = true
 	th := &Thread{
-		ID:              thID,
-		RepoID:          ct.RepoID,
-		Title:           ct.Title,
-		CustomTitle:     ct.CustomTitle,
-		Branch:          st.Branch,
-		BaseBranch:      st.BaseBranch,
-		WorktreePath:    ct.WorktreePath,
-		Workspace:       wsMode,
-		Provider:        prov,
-		ModelID:         ct.ModelID,
-		Effort:          ct.Effort,
-		ServiceTier:     ct.ServiceTier,
-		ModelLabel:      lbl,
-		SessionID:       ct.SessionID,
-		goal:            (*agent.Goal)(ct.Goal),
-		Unread:          ct.Unread,
-		Mode:            ct.PermissionMode,
-		Status:          StatusReady,
-		ReviewNotes:     slices.Clone(ct.ReviewNotes),
-		Pinned:          ct.Pinned,
-		IsDemo:          false,
-		Messages:        restoredMsgs,
+		history:           st.History,
+		restoredModTime:   ct.UpdatedAt,
+		ContextUsed:       ct.ContextUsed,
+		ContextWindow:     ct.ContextWindow,
+		ID:                thID,
+		RepoID:            ct.RepoID,
+		Title:             ct.Title,
+		CustomTitle:       ct.CustomTitle,
+		Branch:            st.Branch,
+		BaseBranch:        st.BaseBranch,
+		WorktreePath:      ct.WorktreePath,
+		Workspace:         wsMode,
+		Provider:          prov,
+		ModelID:           ct.ModelID,
+		Effort:            ct.Effort,
+		ServiceTier:       ct.ServiceTier,
+		ModelLabel:        lbl,
+		SessionID:         ct.SessionID,
+		goal:              (*agent.Goal)(ct.Goal),
+		Unread:            ct.Unread,
+		Mode:              ct.PermissionMode,
+		Status:            StatusReady,
+		ReviewNotes:       slices.Clone(ct.ReviewNotes),
+		Pinned:            ct.Pinned,
+		IsDemo:            false,
+		Messages:          restoredMsgs,
 		HandoffSource:     ct.HandoffSource,
 		HandoffGoal:       ct.HandoffGoal,
 		ContextWindowID:   ct.ContextWindowID,
@@ -986,7 +1017,7 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 		th.LastActiveAt = time.Unix(ct.LastActiveUnix, 0)
 	}
 	if len(restoredMsgs) > 0 {
-		if !config.HasThreadMessagesFile(path, thID) {
+		if st.History == nil && !config.HasThreadMessagesFile(path, thID) {
 			// Legacy monolithic preferences.json still held inline messages;
 			// trigger a one-time split migration into threads/<id>.json.
 			*repairedIDs = true

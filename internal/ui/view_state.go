@@ -1,6 +1,8 @@
 package mycodeui
 
 import (
+	"container/list"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,6 +16,7 @@ type threadViewState struct {
 // messageViewState holds desktop-only render caches for a chat message kept
 // outside the canonical domain Message struct.
 type messageViewState struct {
+	entry              *list.Element
 	mdDisplayIn        string
 	mdDisplayWorktree  string
 	mdDisplayStreaming bool
@@ -23,8 +26,36 @@ type messageViewState struct {
 // uiViewStateStore is a lazy side-table owned by AppFrameState that stores
 // UI-only view-model state keyed by domain Thread ID and Message ID.
 type uiViewStateStore struct {
-	threads  map[string]*threadViewState
-	messages map[string]*messageViewState
+	threads       map[string]*threadViewState
+	messages      map[string]*messageViewState
+	mounted       map[*Message]mountedRow
+	recent        list.List
+	markdownBytes int
+}
+
+// The viewport normally limits cached entries. Keep hard limits as well for
+// large single replies, temporary overlapping views and non-row callers.
+const (
+	markdownCacheEntries = 128
+	markdownCacheBytes   = 2 << 20
+)
+
+func (vs *messageViewState) size() int {
+	return len(vs.mdDisplayIn) + len(vs.mdDisplayOut) + len(vs.mdDisplayWorktree)
+}
+
+func (s *uiViewStateStore) dropMessage(id string) {
+	if vs := s.messages[id]; vs != nil {
+		s.markdownBytes -= vs.size()
+		s.recent.Remove(vs.entry)
+		delete(s.messages, id)
+	}
+}
+
+func (s *uiViewStateStore) trimMarkdown() {
+	for len(s.messages) > markdownCacheEntries || s.markdownBytes > markdownCacheBytes {
+		s.dropMessage(s.recent.Back().Value.(string))
+	}
 }
 
 func (s *uiViewStateStore) thread(threadID string) *threadViewState {
@@ -51,8 +82,11 @@ func (s *uiViewStateStore) message(msgID string) *messageViewState {
 	}
 	vs := s.messages[msgID]
 	if vs == nil {
-		vs = &messageViewState{}
+		vs = &messageViewState{entry: s.recent.PushFront(msgID)}
 		s.messages[msgID] = vs
+		s.trimMarkdown()
+	} else {
+		s.recent.MoveToFront(vs.entry)
 	}
 	return vs
 }
@@ -67,15 +101,17 @@ func (s *uiViewStateStore) deleteThread(th *Thread) {
 	if s.messages != nil {
 		for _, m := range th.Messages {
 			if m != nil && m.ID != "" {
-				delete(s.messages, m.ID)
+				s.dropMessage(m.ID)
 			}
 		}
 	}
 }
 
 func (s *uiViewStateStore) reset() {
-	s.threads = nil
-	s.messages = nil
+	for m := range s.mounted {
+		m.textSig, m.doneSig, m.activityRev = nil, nil, nil
+	}
+	*s = uiViewStateStore{}
 }
 
 // threadView returns the UI view-model side-table entry for th.
@@ -135,10 +171,17 @@ func (a *App) formatMessageDisplayMarkdown(m *Message, raw, worktreePath string,
 	if vs.mdDisplayIn == raw && vs.mdDisplayWorktree == worktreePath && vs.mdDisplayStreaming == streaming && (raw == "" || vs.mdDisplayOut != "") {
 		return vs.mdDisplayOut
 	}
+	a.viewState.markdownBytes -= vs.size()
 	vs.mdDisplayIn = raw
 	vs.mdDisplayWorktree = worktreePath
 	vs.mdDisplayStreaming = streaming
 	vs.mdDisplayOut = formatMarkdownLinks(raw, worktreePath, streaming)
+	a.viewState.markdownBytes += vs.size()
+	if vs.size() > markdownCacheBytes {
+		a.viewState.dropMessage(m.ID)
+	} else {
+		a.viewState.trimMarkdown()
+	}
 	return vs.mdDisplayOut
 }
 
@@ -148,6 +191,14 @@ func (a *App) cleanupThreadViewState(th *Thread) {
 		return
 	}
 	a.viewState.deleteThread(th)
+	a.remote.lastDeltaMu.Lock()
+	delete(a.remote.lastDeltaAt, th.ID)
+	a.remote.lastDeltaMu.Unlock()
+	for msg, update := range a.sig.streamMessages {
+		if update.thread == th {
+			delete(a.sig.streamMessages, msg)
+		}
+	}
 }
 
 // resetViewStates clears all thread and message view-state side-table entries.
@@ -156,4 +207,9 @@ func (a *App) resetViewStates() {
 		return
 	}
 	a.viewState.reset()
+	a.diagramCache.reset()
+	a.remote.lastDeltaMu.Lock()
+	a.remote.lastDeltaAt = nil
+	a.remote.lastDeltaMu.Unlock()
+	clear(a.sig.streamMessages)
 }

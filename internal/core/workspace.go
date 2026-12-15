@@ -12,6 +12,7 @@ type Workspace interface {
 	WorkspaceBackend
 	QueueBackend
 	PagedDiffBackend
+	ThreadPageBackend
 	ListEntriesBackend
 	QuotaBackend
 	ExecutionBackend
@@ -63,4 +64,8 @@ type QuotaBackend interface {
 // ExecutionBackend provides a read-only task summary to authenticated clients.
 type ExecutionBackend interface {
 	ExecutionTask(context.Context, string) (task.Task, error)
+}
+
+type ThreadPageBackend interface {
+	ThreadPage(context.Context, string, int, string) (Thread, error)
 }

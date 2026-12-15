@@ -313,6 +313,9 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 		}
 		for _, st := range p.Threads {
 			a.bumpSeqFromID(st.ID)
+			if st.History != nil {
+				a.seq = max(a.seq, st.History.MaxSequence)
+			}
 			for _, note := range st.ReviewNotes {
 				a.bumpSeqFromID(note.ID)
 			}

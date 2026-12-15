@@ -76,8 +76,11 @@ type AppStoreState struct {
 	PrefsPath       string
 	seq             int // ID generator counter (starts above seeded fixture IDs).
 	persistMu       sync.Mutex
+	historyCtx      context.Context
+	cancelHistory   context.CancelFunc
+	historyWG       sync.WaitGroup
 	persistWG       sync.WaitGroup
-	persistJobs     []func()
+	persistJobs     []persistJob
 	workspaceWriter *workspaceSaver
 	attachmentDir   string
 }

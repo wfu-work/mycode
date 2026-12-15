@@ -160,7 +160,7 @@ func BuildHostInfo(hostName, advertisedURL, version string) HostInfo {
 func NewEngine(opts Options) (*Engine, error) {
 	prefs := config.DefaultPreferences()
 	if !opts.DisableAutoLoad && opts.PrefsPath != "" {
-		loaded, err := storage.Load(opts.PrefsPath)
+		loaded, err := storage.LoadStartup(opts.PrefsPath)
 		if err != nil {
 			return nil, fmt.Errorf("load preferences: %w", err)
 		}
@@ -219,6 +219,9 @@ func NewEngine(opts Options) (*Engine, error) {
 
 	if !opts.DisableAutoLoad {
 		e.hydrateFromPreferences(prefs)
+		// The live engine owns hydrated state. Retaining a second copy of the
+		// startup messages would defeat eviction and pin tool payloads.
+		e.prefs.Threads = nil
 
 		// Immediately populate live +/- line counts for all hydrated worktrees
 		// (matching Desktop MyCode's EnableLiveRuntime) without blocking startup.

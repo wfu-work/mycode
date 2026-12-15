@@ -98,6 +98,10 @@ func TestWorkspaceAPIBothHosts(t *testing.T) {
 			if len(preview.Files) != 1 || len(preview.Files[0].Lines) != core.MaxDiffLinesPerFile || !preview.Files[0].Truncated {
 				t.Fatalf("unbounded or absent preview, file count %d", len(preview.Files))
 			}
+			var editorFile *DiffFile
+			if desktop, ok := backend.(*desktopRemoteAdapter); ok {
+				editorFile = desktop.app.threadByID(th.ID).Files[0]
+			}
 			seq := backend.Bus().Seq()
 			for i := 0; i < 3; i++ {
 				call("GET", path+"/diff", nil, http.StatusOK, nil)
@@ -110,8 +114,18 @@ func TestWorkspaceAPIBothHosts(t *testing.T) {
 			if got := backend.Bus().Seq(); got != seq {
 				t.Fatalf("unchanged reads published %d events", got-seq)
 			}
-			write("changed-last")
+			if desktop, ok := backend.(*desktopRemoteAdapter); ok && editorFile != desktop.app.threadByID(th.ID).Files[0] {
+				t.Fatal("unchanged reads replaced live editor state")
+			}
+			write("next")
 			call("GET", path+"/diff", nil, http.StatusOK, nil)
+			call("GET", path+"/diff?file=big.txt&offset=1499&limit=1", nil, http.StatusOK, &page)
+			if len(page.Lines) != 1 || page.Lines[0].Text != "next" {
+				t.Fatal("same-length edit returned stale content")
+			}
+			if desktop, ok := backend.(*desktopRemoteAdapter); ok && editorFile == desktop.app.threadByID(th.ID).Files[0] {
+				t.Fatal("live editor did not refresh on disk changes")
+			}
 			if host == "headless" {
 				replay, reset, _, unsub := backend.Bus().Subscribe(seq)
 				defer unsub()

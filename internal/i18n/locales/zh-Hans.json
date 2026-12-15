@@ -354,6 +354,7 @@
   "chat.copyMessage": "复制消息",
   "chat.editLast": "编辑上一条消息",
   "chat.editing": "正在编辑上一条消息。发送后将替换本轮对话，保留文件改动。",
+  "chat.historyUnavailable": "无法载入较早的消息，请检查存储后重新打开会话。",
   "chat.editUnavailable": "对话已更新或正在运行，请取消编辑后重试。",
   "chat.copyResponse": "复制",
   "chat.retryResponse": "重试",

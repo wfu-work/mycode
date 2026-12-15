@@ -354,6 +354,7 @@
   "chat.copyMessage": "複製訊息",
   "chat.editLast": "編輯上一則訊息",
   "chat.editing": "正在編輯上一則訊息。傳送後將取代本輪對話，保留檔案變更。",
+  "chat.historyUnavailable": "無法載入較早的訊息，請檢查儲存空間後重新開啟對話。",
   "chat.editUnavailable": "對話已更新或正在執行，請取消編輯後重試。",
   "chat.copyResponse": "複製",
   "chat.retryResponse": "重試",

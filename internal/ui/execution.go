@@ -31,13 +31,20 @@ func (d *desktopRemoteAdapter) validateRetry(th *Thread, id string) error {
 }
 
 func (d *desktopRemoteAdapter) ExecutionTask(ctx context.Context, id string) (task.Task, error) {
-	var out task.Task
+	var ct core.Thread
+	var path string
 	err := d.withRealThread(ctx, false, id, func(th *Thread) error {
-		ct := d.app.projectUIThreadToCore(th, threadProjectOptions{includeMessages: true, includeActiveRun: true})
-		out = core.BuildTask(&ct)
+		path = d.app.PrefsPath
+		ct = d.app.projectUIThreadToCore(th, threadProjectOptions{includeMessages: true, includeActiveRun: true})
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return task.Task{}, err
+	}
+	if err := ct.ResolveHistory(ctx, path); err != nil {
+		return task.Task{}, err
+	}
+	return core.BuildTask(&ct), nil
 }
 
 func queueSendError(th *Thread, q QueuedMessage) error {

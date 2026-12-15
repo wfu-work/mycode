@@ -176,10 +176,11 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 							scrollWrapHovered.Set(in)
 						})
 						wrapSize := scrollWrap.Size()
-						hasMessages := ui.NewMemo(func() bool {
+						history := ui.NewMemo(func() transcriptRange {
 							a.trackChat(&t.outputRev)
-							return len(t.Messages) > 0
+							return transcriptBounds(t.Messages)
 						})
+						hasMessages := ui.NewMemo(func() bool { return history.Get().count != 0 })
 						scrollWrap.Children(func() {
 							st := tab.chatScroll()
 							ui.DynamicOn(hasMessages.Get, func(nonEmpty bool) {
@@ -193,7 +194,8 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 								}
 								// The list owns scrolling so it only builds messages near the viewport.
 								list := ui.List(func() []*Message {
-									a.trackChat(&t.outputRev)
+									a.trackChat(&t.turnRev)
+									_ = history.Get()
 									return t.Messages
 								}, func(m *Message) string {
 									return m.ID
@@ -215,13 +217,18 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 								if ui.Untrack(func() bool { return st.Y() < st.MaxY() }) {
 									list.HoldPlace()
 								}
+								var previous transcriptRange
 								ui.Effect(func() {
-									a.trackChat(&t.outputRev)
+									a.trackChat(&t.turnRev)
+									next := history.Get()
 									if tab.ForceScrollBottom {
 										st.ScrollTo(0, math.MaxFloat32)
 										list.ScrollToEnd()
 										tab.ForceScrollBottom = false
+									} else {
+										previous.restoreReader(list, t.Messages)
 									}
+									previous = next
 								})
 							})
 

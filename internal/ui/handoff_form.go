@@ -34,6 +34,10 @@ func (tab *ChatTab) composerAgent(t *Thread) (Provider, string, string, agent.Pe
 }
 
 func (a *App) openHandoff(t *Thread, kind handoffKind) {
+	if t.history != nil {
+		a.toast(a.t("handoff.busy"))
+		return
+	}
 	if cur := a.handoff; kind != handoffContinue && cur != nil && cur.kind == kind && cur.src == t {
 		a.handoff = nil
 		a.markDiff()
