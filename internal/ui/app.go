@@ -179,6 +179,8 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	maps.Copy(a.RepoCollapsed, p.Sidebar.CollapsedRepos)
 	a.WorktreeCardCollapsed = make(map[string]bool, len(p.Sidebar.CollapsedWorktrees))
 	maps.Copy(a.WorktreeCardCollapsed, p.Sidebar.CollapsedWorktrees)
+	a.PluginSectionCollapsed = make(map[string]bool, len(p.Sidebar.PluginSectionCollapsed))
+	maps.Copy(a.PluginSectionCollapsed, p.Sidebar.PluginSectionCollapsed)
 	a.DiffLayout = p.DiffLayout
 	a.FontSize = config.ClampFontSize(p.FontSize)
 	a.UIFont = strings.TrimSpace(p.UIFont)
@@ -255,6 +257,9 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 			a.quota.tracked[model.Provider] = true
 		}
 	}
+	a.quota.topBarWindows = normalizeQuotaTopBarWindows(p.QuotaTopBarWindows)
+	a.quota.topBarWindowsSet = p.QuotaTopBarWindowsSet || len(p.QuotaTopBarWindows) > 0
+	a.quota.topBarMetric = normalizeQuotaTopBarMetric(p.QuotaTopBarMetric)
 	if p.LastProvider != "" {
 		a.LastProvider = Provider(p.LastProvider)
 	}

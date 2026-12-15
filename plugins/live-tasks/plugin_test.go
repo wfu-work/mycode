@@ -2,14 +2,44 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/wfu/mycode/sdk/plugin-go/plugintest"
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
 	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 )
+
+type memKV struct {
+	mu   sync.Mutex
+	data map[string][]byte
+}
+
+func (m *memKV) KVGet(_ context.Context, col, key string) ([]byte, int64, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.data[col+":"+key]
+	if !ok {
+		return nil, 0, false, nil
+	}
+	return append([]byte(nil), v...), 1, true, nil
+}
+
+func (m *memKV) KVPut(_ context.Context, col, key string, value []byte, _ *int64, _ int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.data == nil {
+		m.data = make(map[string][]byte)
+	}
+	m.data[col+":"+key] = append([]byte(nil), value...)
+	return 1, nil
+}
 
 type stubLiveReader struct {
 	snap *sidecar.LiveSessionsSnapshot
@@ -232,5 +262,180 @@ func TestLiveTasksPluginIdleRunningAndActions(t *testing.T) {
 	pageTxt := collectNodeTexts(pageResp.Root)
 	if !strings.Contains(pageTxt, "运行中主会话") || !strings.Contains(pageTxt, "运行中子代理") {
 		t.Fatalf("expected monitor page KPIs, got %q", pageTxt)
+	}
+}
+
+func TestLiveTasksSettingsTabsAlertsSortingAndKVPersistence(t *testing.T) {
+	plugintest.ValidateManifestFile(t, "manifest.json")
+
+	snap := sampleRunningSnapshot()
+	snap.Sessions[0].ContextPct = 86 // triggers 80% high-context alert!
+	reader := &stubLiveReader{snap: snap}
+	kv := &memKV{}
+
+	h := plugintest.StartPipeHarness(t, pluginID, func(in io.Reader, out io.Writer) *sidecar.Server {
+		return buildServerWithKV(in, out, reader, kv)
+	})
+
+	// 1. Render all 3 settings tabs and validate SDUI trees.
+	for tabIdx := 0; tabIdx < 3; tabIdx++ {
+		var resp sdui.UIResponse
+		if err := h.Call("ui.handle_event", sdui.UIEvent{
+			PluginID:   pluginID,
+			ViewID:     "settings:live_tasks",
+			ActionID:   "settings_switch_tab",
+			FormValues: map[string]any{"lt_settings_tab": tabIdx},
+		}, &resp); err != nil {
+			t.Fatalf("settings_switch_tab %d: %v", tabIdx, err)
+		}
+		if err := sdui.ValidateTree(resp.Root); err != nil {
+			t.Fatalf("settings tab %d invalid tree: %v", tabIdx, err)
+		}
+	}
+
+	// Optional dump of all 3 settings tabs with rich running+waiting+alert snapshot for desktop Visual QA.
+	if dumpDir := os.Getenv("MYCODE_DUMP_LIVE_TASKS_SETTINGS_DIR"); dumpDir != "" {
+		_ = os.MkdirAll(dumpDir, 0o755)
+		for tabIdx := 0; tabIdx < 3; tabIdx++ {
+			var resp sdui.UIResponse
+			if err := h.Call("ui.handle_event", sdui.UIEvent{
+				PluginID:   pluginID,
+				ViewID:     "settings:live_tasks",
+				ActionID:   "settings_switch_tab",
+				FormValues: map[string]any{"lt_settings_tab": tabIdx},
+			}, &resp); err != nil {
+				t.Fatalf("dump tab %d: %v", tabIdx, err)
+			}
+			b, _ := json.Marshal(resp)
+			_ = os.WriteFile(filepath.Join(dumpDir, fmt.Sprintf("settings_tab%d.json", tabIdx)), b, 0o644)
+		}
+	}
+
+	// 2. Save Tab 0 settings (idle_text, hide subagent count, pulse off, width=540, default filter=all).
+	var evResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID: pluginID,
+		ViewID:   "settings:live_tasks",
+		ActionID: "save_settings_capsule",
+		FormValues: map[string]any{
+			"lt_idle_mode_idx":  1, // idle_text
+			"lt_show_sub_cnt":   false,
+			"lt_show_wait_cnt":  true,
+			"lt_pulse_running":  false,
+			"lt_pop_width_idx":  2, // 540
+			"lt_def_filter_idx": 2, // all
+		},
+	}, &evResp); err != nil {
+		t.Fatalf("save_settings_capsule: %v", err)
+	}
+	if len(evResp.RefreshHost) == 0 || evResp.RefreshHost[0] != "topbar" {
+		t.Fatalf("expected RefreshHost=[topbar], got %+v", evResp.RefreshHost)
+	}
+
+	// Verify capsule reflects no subagent count + dot_pulse=false + danger tone (waiting > 0 + highlight_waiting_red=true).
+	var slotResp sdui.UIResponse
+	if err := h.Call("ui.render_view", sdui.ViewRequest{ViewID: "slot:topbar.right.actions", Kind: "slot", SlotID: sdui.SlotTopBarRightActions}, &slotResp); err != nil {
+		t.Fatalf("render topbar slot: %v", err)
+	}
+	slotTxt := collectNodeTexts(slotResp.Root)
+	if strings.Contains(slotTxt, "子") || !strings.Contains(slotTxt, "2 运行 · 1 待审批") {
+		t.Fatalf("expected subagent count hidden in capsule, got %q", slotTxt)
+	}
+	if pulse, _ := slotResp.Root.Props["dot_pulse"].(bool); pulse {
+		t.Fatalf("expected dot_pulse=false when disabled, got %+v", slotResp.Root.Props)
+	}
+	if slotResp.Root.Tone != sdui.ToneDanger {
+		t.Fatalf("expected danger tone with waiting>0 and highlight_waiting_red=true, got %q", slotResp.Root.Tone)
+	}
+
+	// Verify toggle_popover respects PopoverWidth=540.
+	evResp = sdui.UIResponse{}
+	if err := h.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "slot:topbar.right.actions", ActionID: "toggle_popover"}, &evResp); err != nil {
+		t.Fatalf("toggle_popover: %v", err)
+	}
+	if evResp.OpenPopover == nil || evResp.OpenPopover.Width != 540 {
+		t.Fatalf("expected popover width=540, got %+v", evResp.OpenPopover)
+	}
+
+	// 3. Save Tab 1 settings (elapsed_desc sort, running_subs_only=true, show_stop=false, show_telemetry=false).
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID: pluginID,
+		ViewID:   "settings:live_tasks",
+		ActionID: "save_settings_cards",
+		FormValues: map[string]any{
+			"lt_sort_order_idx":    1, // elapsed_desc
+			"lt_recent_limit_idx":  2, // 12
+			"lt_show_telemetry":    false,
+			"lt_show_elapsed":      true,
+			"lt_show_stop":         false,
+			"lt_expand_subs":       true,
+			"lt_running_subs_only": true,
+		},
+	}, &evResp); err != nil {
+		t.Fatalf("save_settings_cards: %v", err)
+	}
+
+	var popResp sdui.UIResponse
+	if err := h.Call("ui.render_view", sdui.ViewRequest{ViewID: popoverViewID, Kind: "popover", Route: popoverViewID}, &popResp); err != nil {
+		t.Fatalf("render popover after card settings: %v", err)
+	}
+	popTxt := collectNodeTexts(popResp.Root)
+	// th-2 (1809s) must appear BEFORE th-1 (36s), and must show slow alert badge "超时风险"!
+	if strings.Index(popTxt, "项目分析与评估") > strings.Index(popTxt, "Desktop Plugin Architecture Planning") {
+		t.Fatalf("expected elapsed_desc to sort th-2 before th-1, got %q", popTxt)
+	}
+	if !strings.Contains(popTxt, "超时风险") || !strings.Contains(popTxt, "上下文 86%") {
+		t.Fatalf("expected slow-run and high-context alert badges in popover, got %q", popTxt)
+	}
+	// Completed subagent "Visual QA" must be hidden when running_subs_only=true; "停止" hidden in popover!
+	if strings.Contains(popTxt, "Visual QA") || !strings.Contains(popTxt, "Codebase Researcher") {
+		t.Fatalf("expected running_subs_only to hide finished subagent, got %q", popTxt)
+	}
+	if strings.Contains(popTxt, "停止") || strings.Contains(popTxt, "23.7 t/s") {
+		t.Fatalf("expected stop button and t/s telemetry hidden on popover card, got %q", popTxt)
+	}
+
+	// Full-screen monitor page STILL keeps the Stop button even when popover quick-stop is disabled.
+	var pageResp sdui.UIResponse
+	if err := h.Call("ui.render_view", sdui.ViewRequest{ViewID: "page:monitor", Kind: "page", Route: "monitor"}, &pageResp); err != nil {
+		t.Fatalf("render monitor page: %v", err)
+	}
+	if !strings.Contains(collectNodeTexts(pageResp.Root), "停止") {
+		t.Fatalf("expected full-screen monitor page to retain Stop button")
+	}
+
+	// 4. Export config JSON & verify KV reload across restart.
+	evResp = sdui.UIResponse{}
+	if err := h.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "settings:live_tasks", ActionID: "settings_export_config"}, &evResp); err != nil {
+		t.Fatalf("settings_export_config: %v", err)
+	}
+	if !strings.Contains(evResp.CopyText, `"popover_width": 540`) {
+		t.Fatalf("expected exported JSON to contain popover_width=540, got %s", evResp.CopyText)
+	}
+
+	// Restart sidecar backed by same KV -> settings must persist!
+	reader.snap = &sidecar.LiveSessionsSnapshot{} // idle
+	h2 := plugintest.StartPipeHarness(t, pluginID, func(in io.Reader, out io.Writer) *sidecar.Server {
+		return buildServerWithKV(in, out, reader, kv)
+	})
+	slotResp = sdui.UIResponse{}
+	if err := h2.Call("ui.render_view", sdui.ViewRequest{ViewID: "slot:topbar.right.actions", Kind: "slot", SlotID: sdui.SlotTopBarRightActions}, &slotResp); err != nil {
+		t.Fatalf("render idle slot after restart: %v", err)
+	}
+	if !strings.Contains(collectNodeTexts(slotResp.Root), "空闲") {
+		t.Fatalf("expected persisted idle_text='空闲' after restart, got %q", collectNodeTexts(slotResp.Root))
+	}
+
+	// 5. Reset defaults restores "0 运行".
+	evResp = sdui.UIResponse{}
+	if err := h2.Call("ui.handle_event", sdui.UIEvent{PluginID: pluginID, ViewID: "settings:live_tasks", ActionID: "settings_reset_defaults"}, &evResp); err != nil {
+		t.Fatalf("settings_reset_defaults: %v", err)
+	}
+	slotResp = sdui.UIResponse{}
+	if err := h2.Call("ui.render_view", sdui.ViewRequest{ViewID: "slot:topbar.right.actions", Kind: "slot", SlotID: sdui.SlotTopBarRightActions}, &slotResp); err != nil {
+		t.Fatalf("render idle slot after reset: %v", err)
+	}
+	if !strings.Contains(collectNodeTexts(slotResp.Root), "0 运行") {
+		t.Fatalf("expected default '0 运行' after reset, got %q", collectNodeTexts(slotResp.Root))
 	}
 }

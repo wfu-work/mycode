@@ -176,6 +176,19 @@ func (a *App) isPluginPageActive(pluginID, route string) bool {
 	return tab != nil && tab.PluginID == pluginID && tab.PluginRoute == route
 }
 
+func (a *App) reloadPluginPageViews(pluginID, route string) {
+	if a == nil || a.pluginUI.loadedRev == nil {
+		return
+	}
+	suffix := ":page:" + strings.TrimSpace(pluginID) + ":" + strings.TrimSpace(route)
+	for k := range a.pluginUI.loadedRev {
+		if strings.HasSuffix(k, suffix) {
+			delete(a.pluginUI.loadedRev, k)
+		}
+	}
+	a.markChat()
+}
+
 // OpenPluginTab focuses an existing ChatTab for (pluginID, route) if already open
 // in any pane, or opens a new native ChatTab in the focused pane (supporting
 // pinning, color tags, and 4-way split panes identically to chat tabs).
@@ -228,54 +241,94 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 		return
 	}
 
-	vs := a.ensurePluginViewLoaded(scopeKey, tab.PluginID, viewID, func(ctx context.Context) (*sdui.UIResponse, error) {
+	loadPage := func(ctx context.Context) (*sdui.UIResponse, error) {
 		return a.Plugins.RenderPage(ctx, tab.PluginID, tab.PluginRoute)
-	})
+	}
+	vs := a.ensurePluginViewLoaded(scopeKey, tab.PluginID, viewID, loadPage)
 
-	ui.ScrollView().Key("plugin-tab-scroll-"+pane.ID+"-"+tab.ID).TrackScroll(tab.ensurePageScroll()).Scrollbars(false).Style(
+	isFullHeight := func() bool {
+		_ = a.sig.chatRev.Get()
+		_ = a.ensurePluginViewLoaded(scopeKey, tab.PluginID, viewID, loadPage)
+		root := vs.Root.Get()
+		if root == nil || root.Props == nil {
+			return false
+		}
+		v, _ := root.Props["full_height"].(bool)
+		return v
+	}
+
+	ui.Column().Key("plugin-tab-wrap-"+pane.ID+"-"+tab.ID).Style(
 		s.Grow(1),
 		s.Width(s.Fill),
+		s.MinHeight(0),
 		s.Background(pal.Background),
-		s.Dynamic(func() s.Attr {
-			padTop := float32(20)
-			if !a.sig.floatingCanvas.Get() && a.isSidebarNavPluginTab(tab) && len(a.Panes) == 1 {
-				padTop = 4
-			}
-			return s.Padding(padTop, 28, 36, 28)
-		}),
 	).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040), s.Gap(14)).Children(func() {
+		ui.Show(isFullHeight, func() {
+			ui.Column().Key("plugin-tab-full-"+pane.ID+"-"+tab.ID).Style(
+				s.Grow(1),
+				s.Width(s.Fill),
+				s.MinHeight(0),
+				s.Background(pal.Background),
+			).Children(func() {
 				ui.Dynamic(func() {
 					_ = a.sig.chatRev.Get()
 					_ = a.sig.locale.Get()
-					loading := vs.Loading.Get()
-					errMsg := vs.LastErr.Get()
 					root := vs.Root.Get()
-					if loading && root == nil {
-						ui.Row().Style(s.Padding(24, 0), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							ui.Spinner().Style(s.FontSize(13), s.TextColor(pal.TextMuted))
-							ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+					if root == nil {
+						return
+					}
+					opts := a.buildSDUIRenderOptions(pal, scopeKey, tab.PluginID, viewID, a.ActiveThreadID, vs)
+					uisdui.RenderNode(opts, root)
+				})
+			})
+		})
+		ui.Show(func() bool { return !isFullHeight() }, func() {
+			ui.ScrollView().Key("plugin-tab-scroll-"+pane.ID+"-"+tab.ID).TrackScroll(tab.ensurePageScroll()).Scrollbars(false).Style(
+				s.Grow(1),
+				s.Width(s.Fill),
+				s.Background(pal.Background),
+				s.Dynamic(func() s.Attr {
+					padTop := float32(20)
+					if !a.sig.floatingCanvas.Get() && a.isSidebarNavPluginTab(tab) && len(a.Panes) == 1 {
+						padTop = 4
+					}
+					return s.Padding(padTop, 28, 36, 28)
+				}),
+			).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040), s.Gap(14)).Children(func() {
+						ui.Dynamic(func() {
+							_ = a.sig.chatRev.Get()
+							_ = a.sig.locale.Get()
+							loading := vs.Loading.Get()
+							errMsg := vs.LastErr.Get()
+							root := vs.Root.Get()
+							if loading && root == nil {
+								ui.Row().Style(s.Padding(24, 0), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+									ui.Spinner().Style(s.FontSize(13), s.TextColor(pal.TextMuted))
+									ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+								})
+								return
+							}
+							if errMsg != "" && root == nil {
+								errNode := sdui.UINode{
+									ID:   "page-err",
+									Kind: sdui.NodeCard,
+									Tone: sdui.ToneDanger,
+									Children: []sdui.UINode{
+										{Kind: sdui.NodeText, Tone: sdui.ToneDanger, Props: map[string]any{"text": errMsg, "weight": "medium"}},
+									},
+								}
+								opts := a.buildSDUIRenderOptions(pal, scopeKey, tab.PluginID, viewID, a.ActiveThreadID, vs)
+								uisdui.RenderNode(opts, &errNode)
+								return
+							}
+							if root != nil {
+								opts := a.buildSDUIRenderOptions(pal, scopeKey, tab.PluginID, viewID, a.ActiveThreadID, vs)
+								uisdui.RenderNode(opts, root)
+							}
 						})
-						return
-					}
-					if errMsg != "" && root == nil {
-						errNode := sdui.UINode{
-							ID:   "page-err",
-							Kind: sdui.NodeCard,
-							Tone: sdui.ToneDanger,
-							Children: []sdui.UINode{
-								{Kind: sdui.NodeText, Tone: sdui.ToneDanger, Props: map[string]any{"text": errMsg, "weight": "medium"}},
-							},
-						}
-						opts := a.buildSDUIRenderOptions(pal, scopeKey, tab.PluginID, viewID, a.ActiveThreadID, vs)
-						uisdui.RenderNode(opts, &errNode)
-						return
-					}
-					if root != nil {
-						opts := a.buildSDUIRenderOptions(pal, scopeKey, tab.PluginID, viewID, a.ActiveThreadID, vs)
-						uisdui.RenderNode(opts, root)
-					}
+					})
 				})
 			})
 		})

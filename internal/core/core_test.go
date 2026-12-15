@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -337,6 +338,66 @@ func TestBuildDiffFileComputesStructuredAdditionsAndDeletions(t *testing.T) {
 	}
 	if len(df.Lines) != 5 {
 		t.Fatalf("expected 5 unified lines, got %d", len(df.Lines))
+	}
+	if df.TotalLines != 5 || df.Truncated {
+		t.Fatalf("expected TotalLines=5 Truncated=false, got TotalLines=%d Truncated=%v", df.TotalLines, df.Truncated)
+	}
+}
+
+func TestBuildDiffFilesCapsUntrackedAndSupportsPaging(t *testing.T) {
+	// Regression: a huge untracked file has OldContent="" so len(old)*len(new)==0.
+	// It must still be capped in memory while reporting exact Added/TotalLines and supporting offset/limit paging.
+	var sb strings.Builder
+	for i := 0; i < 5000; i++ {
+		fmt.Fprintf(&sb, "line-%d: %s\n", i+1, strings.Repeat("x", 10))
+	}
+	longSingleLine := strings.Repeat("a", MaxDiffLineChars+250)
+	fc := git.FileChange{
+		Name:       "huge.log",
+		Path:       "logs/huge.log",
+		ChangeKind: "A",
+		OldContent: "",
+		NewContent: longSingleLine + "\n" + sb.String(),
+	}
+	df := BuildDiffFile("d-huge", fc)
+	if df.Added != 5001 || df.Deleted != 0 {
+		t.Fatalf("expected +5001 -0, got +%d -%d", df.Added, df.Deleted)
+	}
+	if df.TotalLines != 5001 || !df.Truncated {
+		t.Fatalf("expected TotalLines=5001 Truncated=true, got %d %v", df.TotalLines, df.Truncated)
+	}
+	if len(df.Lines) != MaxDiffLinesPerFile {
+		t.Fatalf("expected capped %d lines, got %d", MaxDiffLinesPerFile, len(df.Lines))
+	}
+	if len(df.Lines[0].Text) > MaxDiffLineChars+len("…") {
+		t.Fatalf("expected overlong line to be truncated, got len=%d", len(df.Lines[0].Text))
+	}
+
+	page := BuildDiffFileRange("d-huge", fc, 200, 150)
+	if len(page.Lines) != 150 || page.Lines[0].LineNumber != 201 || !page.Truncated || page.TotalLines != 5001 {
+		t.Fatalf("unexpected paged diff: len=%d first=%d total=%d trunc=%v", len(page.Lines), page.Lines[0].LineNumber, page.TotalLines, page.Truncated)
+	}
+
+	// Thread-wide inline budget must stop materializing lines once MaxDiffTotalLinesPerThread is reached.
+	many := make([]git.FileChange, 10)
+	for i := range many {
+		many[i] = git.FileChange{
+			Name:       fmt.Sprintf("f%d.txt", i),
+			Path:       fmt.Sprintf("dir/f%d.txt", i),
+			ChangeKind: "A",
+			NewContent: sb.String(),
+		}
+	}
+	files, totalAdd, totalDel := BuildDiffFiles("diff", many)
+	if totalAdd != 50000 || totalDel != 0 {
+		t.Fatalf("expected aggregate +50000 -0, got +%d -%d", totalAdd, totalDel)
+	}
+	inlined := 0
+	for _, f := range files {
+		inlined += len(f.Lines)
+	}
+	if inlined > MaxDiffTotalLinesPerThread {
+		t.Fatalf("expected total inlined lines <= %d, got %d", MaxDiffTotalLinesPerThread, inlined)
 	}
 }
 

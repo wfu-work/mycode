@@ -136,17 +136,19 @@ func TestRightPanelMultiTerminalAndCtrlBackquote(t *testing.T) {
 		t.Fatalf("expected second terminal tab title %q, got %q", "Terminal 2", got)
 	}
 
-	// Close tabs and reopen last closed tab.
+	// Close tabs: closing the last remaining tab must collapse the entire right sidebar
+	// rather than leaving an empty launcher open; reopening restores the sidebar & tab.
 	app.CloseRightPanelTab(app.RightPanel.Tabs[1].ID)
 	app.CloseRightPanelTab(app.RightPanel.Tabs[0].ID)
 	tester.Frame()
-	if !app.isRightPanelLauncherVisible() {
-		t.Fatal("expected empty-state launcher after closing all right-panel tabs")
+	if app.isRightPanelVisible() || app.isRightPanelExpanded() || app.isRightPanelLauncherVisible() {
+		t.Fatalf("expected right sidebar fully closed after closing last tab, visible=%v expanded=%v launcher=%v",
+			app.isRightPanelVisible(), app.isRightPanelExpanded(), app.isRightPanelLauncherVisible())
 	}
 	app.ReopenClosedRightPanelTab()
 	tester.Frame()
-	if len(app.RightPanel.Tabs) != 1 || app.RightPanel.Tabs[0].Kind != RightPanelTerminal {
-		t.Fatalf("expected reopened terminal tab, got %+v", app.RightPanel.Tabs)
+	if !app.isRightPanelVisible() || len(app.RightPanel.Tabs) != 1 || app.RightPanel.Tabs[0].Kind != RightPanelTerminal {
+		t.Fatalf("expected reopened terminal tab with visible sidebar, visible=%v tabs=%+v", app.isRightPanelVisible(), app.RightPanel.Tabs)
 	}
 
 	// Pressing Ctrl+` while Terminal is active collapses the right sidebar.

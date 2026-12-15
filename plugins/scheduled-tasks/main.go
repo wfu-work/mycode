@@ -18,20 +18,11 @@ func buildServer(in io.Reader, out io.Writer, sched *taskScheduler) *sidecar.Ser
 	srv := sidecar.NewServer(in, out)
 	uiState := newTasksUIState()
 
-	refreshRepos := func(ctx context.Context) {
-		repos := sched.ListWorkspaceRepos(ctx)
-		names := make([]string, 0, len(repos))
-		seen := make(map[string]bool, len(repos))
-		for _, r := range repos {
-			n := strings.TrimSpace(r.Name)
-			if n == "" || seen[n] {
-				continue
-			}
-			seen[n] = true
-			names = append(names, n)
-		}
+	refreshWorkspace := func(ctx context.Context) {
+		names, agents := sched.WorkspaceSnapshotData(ctx)
 		uiState.mu.Lock()
 		uiState.cachedRepos = names
+		uiState.cachedAgents = agents
 		uiState.mu.Unlock()
 	}
 
@@ -115,12 +106,19 @@ func buildServer(in io.Reader, out io.Writer, sched *taskScheduler) *sidecar.Ser
 		func(ctx context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
 			sched.EnsureLoaded(ctx)
 			if req.Kind != "slot" && req.SlotID == "" {
-				refreshRepos(ctx)
+				refreshWorkspace(ctx)
+			}
+			if req.Kind == "settings" || strings.HasPrefix(req.ViewID, "settings:") {
+				return renderSettingsView(ctx, sched, uiState), nil
 			}
 			return renderTasksView(req, sched, uiState), nil
 		},
 		func(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
 			sched.EnsureLoaded(ctx)
+			if isSettingsEvent(ev) {
+				refreshWorkspace(ctx)
+				return handleSettingsEvent(ctx, ev, sched, uiState), nil
+			}
 			pageReq := sdui.ViewRequest{Kind: "page", Route: "tasks"}
 
 			switch {
@@ -130,31 +128,31 @@ func buildServer(in io.Reader, out io.Writer, sched *taskScheduler) *sidecar.Ser
 				}, nil
 
 			case ev.ActionID == "refresh":
-				refreshRepos(ctx)
+				refreshWorkspace(ctx)
 				resp := renderTasksView(pageReq, sched, uiState)
 				resp.Toast = sdui.ToastBi("已刷新定时任务状态", "Refreshed scheduled tasks", sdui.ToneNeutral)
 				return resp, nil
 
 			case ev.ActionID == "toggle_editor":
+				refreshWorkspace(ctx)
 				uiState.mu.Lock()
 				if uiState.editorOpen && uiState.editingID == "" {
 					uiState.editorOpen = false
 				} else {
-					uiState.resetDraftLocked(sched.now().UTC())
+					uiState.resetDraftWithConfigLocked(sched.now().UTC(), sched.Config())
 					uiState.editorOpen = true
 					uiState.activeTab = 0
 				}
 				uiState.mu.Unlock()
-				refreshRepos(ctx)
 				return renderTasksView(pageReq, sched, uiState), nil
 
 			case ev.ActionID == "open_editor":
+				refreshWorkspace(ctx)
 				uiState.mu.Lock()
-				uiState.resetDraftLocked(sched.now().UTC())
+				uiState.resetDraftWithConfigLocked(sched.now().UTC(), sched.Config())
 				uiState.editorOpen = true
 				uiState.activeTab = 0
 				uiState.mu.Unlock()
-				refreshRepos(ctx)
 				return renderTasksView(pageReq, sched, uiState), nil
 
 			case ev.ActionID == "close_editor":
@@ -289,10 +287,14 @@ func buildServer(in io.Reader, out io.Writer, sched *taskScheduler) *sidecar.Ser
 				tplID := strings.TrimPrefix(ev.ActionID, "apply_tpl:")
 				tpl, ok := findTemplateByID(tplID)
 				if ok {
+					refreshWorkspace(ctx)
 					uiState.mu.Lock()
+					uiState.draftTimezone = sched.EffectiveDefaultTimezone()
+					if sched.Config().DefaultWorkspacePolicy == "active_project" && len(uiState.cachedRepos) > 0 && uiState.draftProject == "" {
+						uiState.draftProject = uiState.cachedRepos[0]
+					}
 					uiState.loadTemplateLocked(tpl, sched.now().UTC())
 					uiState.mu.Unlock()
-					refreshRepos(ctx)
 					resp := renderTasksView(pageReq, sched, uiState)
 					resp.Toast = sdui.ToastBi("已套用模板「"+tpl.TitleZh+"」，可微调后保存", "Loaded template: "+tpl.TitleEn, sdui.ToneAccent)
 					return resp, nil
@@ -305,7 +307,16 @@ func buildServer(in io.Reader, out io.Writer, sched *taskScheduler) *sidecar.Ser
 				if !ok {
 					return renderTasksView(pageReq, sched, uiState), nil
 				}
-				task, err := buildTaskFromSpec(sched.now().UTC(), tpl.TitleZh, tpl.Kind, tpl.ScheduleSpec, defaultTimezone(), "", "", tpl.PromptZh)
+				refreshWorkspace(ctx)
+				defProj := ""
+				if sched.Config().DefaultWorkspacePolicy == "active_project" {
+					uiState.mu.Lock()
+					if len(uiState.cachedRepos) > 0 {
+						defProj = uiState.cachedRepos[0]
+					}
+					uiState.mu.Unlock()
+				}
+				task, err := buildTaskFromSpec(sched.now().UTC(), tpl.TitleZh, tpl.Kind, tpl.ScheduleSpec, sched.EffectiveDefaultTimezone(), defProj, "", tpl.PromptZh)
 				if err != nil {
 					resp := renderTasksView(pageReq, sched, uiState)
 					resp.Toast = &sdui.ToastMessage{Text: err.Error(), Tone: sdui.ToneDanger}
@@ -350,11 +361,11 @@ func buildServer(in io.Reader, out io.Writer, sched *taskScheduler) *sidecar.Ser
 					}
 				}
 				tz := uiState.draftTimezone
-				proj := uiState.draftProject
-				agentName := ""
-				if uiState.draftAgentIdx >= 0 && uiState.draftAgentIdx < len(agentSelectValues) {
-					agentName = agentSelectValues[uiState.draftAgentIdx]
+				if strings.TrimSpace(tz) == "" {
+					tz = sched.EffectiveDefaultTimezone()
 				}
+				proj := uiState.draftProject
+				agentName := strings.TrimSpace(uiState.draftAgentID)
 				prompt := uiState.draftPrompt
 				uiState.mu.Unlock()
 
@@ -394,10 +405,10 @@ func buildServer(in io.Reader, out io.Writer, sched *taskScheduler) *sidecar.Ser
 			case strings.HasPrefix(ev.ActionID, "edit:"):
 				id := strings.TrimPrefix(ev.ActionID, "edit:")
 				if t, ok := sched.GetTask(id); ok {
+					refreshWorkspace(ctx)
 					uiState.mu.Lock()
 					uiState.loadTaskForEditLocked(t, sched.now().UTC())
 					uiState.mu.Unlock()
-					refreshRepos(ctx)
 				}
 				return renderTasksView(pageReq, sched, uiState), nil
 

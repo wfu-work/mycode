@@ -5,8 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -377,5 +381,107 @@ func TestRelayRejectsInvalidSecret(t *testing.T) {
 	}
 	if relay.ConnectedHostCount() != 0 {
 		t.Fatalf("invalid secret should not register host")
+	}
+}
+
+func TestRelayTunnelPreviewProxyAndLANIsolation(t *testing.T) {
+	var seenPreviewHeader string
+	previewUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPreviewHeader = r.Header.Get(RelayPreviewPortHeader)
+		_, _ = w.Write([]byte("preview-ok:" + r.URL.Path))
+	}))
+	defer previewUpstream.Close()
+
+	u, err := url.Parse(previewUpstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, portStr, err := net.SplitHostPort(u.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previewPort int
+	if _, err := fmt.Sscanf(portStr, "%d", &previewPort); err != nil {
+		t.Fatal(err)
+	}
+
+	// Spin up an excluded "internal" server to verify ExcludedPreviewPorts blocks it.
+	internalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("internal-secret"))
+	}))
+	defer internalSrv.Close()
+	iu, _ := url.Parse(internalSrv.URL)
+	_, iPortStr, _ := net.SplitHostPort(iu.Host)
+	var excludedPort int
+	_, _ = fmt.Sscanf(iPortStr, "%d", &excludedPort)
+
+	relay := NewRelayServer(RelayServerOptions{
+		Secret:            "preview-secret",
+		KeepAliveInterval: 2 * time.Second,
+	})
+	defer relay.Close()
+	relayTS := httptest.NewServer(relay)
+	defer relayTS.Close()
+
+	lanHandler := http.NewServeMux()
+	lanHandler.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("lan-health"))
+	})
+
+	statusCh := make(chan RelayStatus, 8)
+	tunnel, err := NewRelayTunnel(RelayTunnelConfig{
+		RelayURL:             relayTS.URL,
+		Secret:               "preview-secret",
+		HostID:               "host-preview-1",
+		Handler:              lanHandler,
+		ExcludedPreviewPorts: []int{excludedPort},
+		InitialBackoff:       20 * time.Millisecond,
+		MaxBackoff:           50 * time.Millisecond,
+		OnStatus:             func(st RelayStatus) { statusCh <- st },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnel.Start(context.Background())
+	defer tunnel.Stop()
+	waitForRelayState(t, statusCh, RelayConnected, 3*time.Second)
+
+	// 1. Over authenticated yamux tunnel, X-MyCode-Preview-Port forwards cleanly & strips header.
+	req, _ := http.NewRequest(http.MethodGet, relayTS.URL+"/h/host-preview-1/hello", nil)
+	req.Header.Set(RelayPreviewPortHeader, portStr)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("tunnel preview GET: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "preview-ok:") {
+		t.Fatalf("expected 200 preview-ok, got %d %q", resp.StatusCode, string(body))
+	}
+	if seenPreviewHeader != "" {
+		t.Fatalf("expected %s stripped, got %q", RelayPreviewPortHeader, seenPreviewHeader)
+	}
+
+	// 2. Excluded internal port and privileged port <1024 are blocked with 403.
+	for _, blockedPort := range []string{iPortStr, "80"} {
+		breq, _ := http.NewRequest(http.MethodGet, relayTS.URL+"/h/host-preview-1/secret", nil)
+		breq.Header.Set(RelayPreviewPortHeader, blockedPort)
+		bresp, err := http.DefaultClient.Do(breq)
+		if err != nil {
+			t.Fatalf("blocked port %s GET: %v", blockedPort, err)
+		}
+		_ = bresp.Body.Close()
+		if bresp.StatusCode != http.StatusForbidden {
+			t.Fatalf("port %s: expected 403 Forbidden, got %d", blockedPort, bresp.StatusCode)
+		}
+	}
+
+	// 3. Direct LAN handler (not wrapped by RelayTunnel) never honors X-MyCode-Preview-Port.
+	lanRec := httptest.NewRecorder()
+	lanReq := httptest.NewRequest(http.MethodGet, "/hello", nil)
+	lanReq.Header.Set(RelayPreviewPortHeader, portStr)
+	lanHandler.ServeHTTP(lanRec, lanReq)
+	if lanRec.Code != http.StatusNotFound {
+		t.Fatalf("LAN handler must ignore preview header and return 404, got %d", lanRec.Code)
 	}
 }

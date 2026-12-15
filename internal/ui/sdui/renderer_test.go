@@ -1108,3 +1108,90 @@ func TestScheduledTasksSixQuietCardsButtonAlignment(t *testing.T) {
 	renderTheme(false, "scheduled-tasks-templates-light.png")
 	renderTheme(true, "scheduled-tasks-templates-dark.png")
 }
+
+func TestCapsuleBreathingDotPulse(t *testing.T) {
+	pal := components.NewPalette(false)
+
+	buildTester := func(node *contractsdui.UINode, claimed map[string]bool) *ui.Tester {
+		return ui.NewTester(func() {
+			ui.Current().SetTheme(components.UITheme(pal))
+			ui.Current().SetMotion(ui.MotionFull)
+			RenderNode(RenderOptions{
+				Palette:        pal,
+				Locale:         "zh-Hans",
+				ScopeKey:       "slot:pulse-test",
+				PluginID:       "mycode-live-tasks",
+				ViewID:         "slot:topbar.right.actions",
+				ClaimedMetrics: claimed,
+			}, node)
+		}, 320, 64)
+	}
+
+	// 1. Idle capsule (dot_pulse=false): no active animation loop.
+	idleNode := &contractsdui.UINode{
+		ID:       "lt-topbar-cap",
+		Kind:     contractsdui.NodeButton,
+		ActionID: "toggle_popover",
+		Props: map[string]any{
+			"label":      "0 运行",
+			"variant":    "capsule",
+			"dot_tone":   "neutral",
+			"metric_key": contractsdui.MetricKeyRunningCount,
+		},
+	}
+	idleTester := buildTester(idleNode, nil)
+	if idleTester.Animating() {
+		t.Fatalf("expected idle capsule dot not to run breathing animation loop")
+	}
+
+	// 2. Running capsule (dot_pulse=true): active GPU breathing loop runs.
+	runNode := &contractsdui.UINode{
+		ID:       "lt-topbar-cap",
+		Kind:     contractsdui.NodeButton,
+		ActionID: "toggle_popover",
+		Tone:     contractsdui.ToneWarning,
+		Props: map[string]any{
+			"label":      "1 运行",
+			"variant":    "capsule",
+			"dot_tone":   "warning",
+			"dot_pulse":  true,
+			"metric_key": contractsdui.MetricKeyRunningCount,
+		},
+	}
+	runTester := buildTester(runNode, nil)
+	if !runTester.Animating() {
+		t.Fatalf("expected running capsule with dot_pulse=true to drive breathing animation")
+	}
+
+	// 3. Segmented capsule: breathes when standalone, stops breathing when running_count is deduplicated.
+	segNode := &contractsdui.UINode{
+		ID:       "su-topbar-cap",
+		Kind:     contractsdui.NodeButton,
+		ActionID: "toggle_steps_popover",
+		Props: map[string]any{
+			"label":   "1 运行 · 180.4 t/s",
+			"variant": "capsule",
+			"segments": []any{
+				map[string]any{
+					"text":       "1 运行",
+					"metric_key": contractsdui.MetricKeyRunningCount,
+					"dot_color":  "#F59E0B",
+					"dot_pulse":  true,
+				},
+				map[string]any{
+					"text":       "180.4 t/s",
+					"metric_key": contractsdui.MetricKeyStepSpeed,
+					"tone":       "success",
+				},
+			},
+		},
+	}
+	segStandalone := buildTester(segNode, nil)
+	if !segStandalone.Animating() {
+		t.Fatalf("expected standalone segmented running dot to breathe")
+	}
+	segDedup := buildTester(segNode, map[string]bool{contractsdui.MetricKeyRunningCount: true})
+	if segDedup.Animating() {
+		t.Fatalf("expected deduplicated segmented capsule without running dot not to animate")
+	}
+}

@@ -9,9 +9,13 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/wfu/mycode/sdk/plugin-go/telemetry"
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
@@ -48,6 +52,7 @@ func RunServeCLI(args []string, version string) error {
 	relaySecret := fs.String("relay-secret", os.Getenv("MYCODE_RELAY_SECRET"), "Per-host token (mcs_...) or legacy secret for authenticating with the MyCode relay server")
 	relayPairCode := fs.String("pair-code", os.Getenv("MYCODE_RELAY_PAIR_CODE"), "One-time XXXX-XXXX host pairing code from mycode-server (exchanges and saves a per-host token)")
 	relayHostID := fs.String("relay-host-id", os.Getenv("MYCODE_RELAY_HOST_ID"), "Stable host ID registered on the relay server (auto-generated and persisted if empty)")
+	noTokenTelemetry := fs.Bool("no-token-telemetry", os.Getenv("MYCODE_NO_TOKEN_TELEMETRY") == "1" || strings.EqualFold(os.Getenv("MYCODE_NO_TOKEN_TELEMETRY"), "true"), "Disable periodic metadata-only token usage rollup reporting to mycode-server")
 	safeMode := fs.Bool("safe-mode", false, "Disable all plugins at runtime for recovery")
 	pluginsDir := fs.String("plugins-dir", pluginhost.DefaultDataDir(), "Persistent directory for installed plugins and WAL database")
 	var repos multiFlag
@@ -257,18 +262,48 @@ func RunServeCLI(args []string, version string) error {
 	defer stop()
 
 	if cleanRelayURL != "" {
+		var excludedPorts []int
+		if p, pErr := strconv.Atoi(listenPort); pErr == nil && p > 0 {
+			excludedPorts = append(excludedPorts, p)
+		}
+		if eng.HookServer() != nil {
+			if hu, uErr := url.Parse(eng.HookServer().BaseURL()); uErr == nil {
+				if _, hp, sErr := net.SplitHostPort(hu.Host); sErr == nil {
+					if p, pErr := strconv.Atoi(hp); pErr == nil && p > 0 {
+						excludedPorts = append(excludedPorts, p)
+					}
+				}
+			}
+		}
+		var telRep *telemetry.Reporter
+		if !*noTokenTelemetry {
+			if rep, repErr := telemetry.NewReporter(telemetry.ReporterConfig{
+				RelayURL:      cleanRelayURL,
+				Secret:        cleanRelaySecret,
+				ClientVersion: version,
+				DataDir:       filepath.Dir(prefsPath),
+			}); repErr == nil {
+				telRep = rep
+				telRep.Start(ctx)
+				defer telRep.Stop()
+			}
+		}
 		tunnel, tErr := NewRelayTunnel(RelayTunnelConfig{
-			RelayURL:    cleanRelayURL,
-			Secret:      cleanRelaySecret,
-			HostID:      cleanRelayHostID,
-			HostName:    *hostName,
-			HostKind:    "headless",
-			HostVersion: version,
-			Handler:     apiHandler,
+			RelayURL:             cleanRelayURL,
+			Secret:               cleanRelaySecret,
+			HostID:               cleanRelayHostID,
+			HostName:             *hostName,
+			HostKind:             "headless",
+			HostVersion:          version,
+			Handler:              apiHandler,
+			ExcludedPreviewPorts: excludedPorts,
 			OnStatus: func(st RelayStatus) {
 				switch st.State {
 				case RelayConnected:
 					fmt.Printf("Relay tunnel connected: %s\n", st.PublicURL)
+					if telRep != nil {
+						telRep.TriggerSync()
+					}
 				case RelayReconnecting:
 					fmt.Fprintf(os.Stderr, "Relay tunnel disconnected (%s); reconnecting...\n", st.Err)
 				case RelayAuthError:

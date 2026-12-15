@@ -6,6 +6,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
+	"mycode/internal/contract/sdui"
 	"mycode/internal/git"
 	"mycode/internal/i18n"
 
@@ -99,7 +100,8 @@ type ChatTab struct {
 	jumpQuestion      *QuestionCardState
 
 	// Per-tab draft state when ThreadID == "" (New Chat canvas).
-	NewSessionMode NewSessionMode
+	NewSessionMode    NewSessionMode
+	NewSessionPersona *sdui.NewSessionTarget // Non-nil for plugin-launched zero-warmup persona blank canvas
 	NewPrompt      string
 	NewPromptCaret int
 	NewSelStart    int
@@ -373,6 +375,9 @@ func (a *App) tabTitle(locale string, tab *ChatTab) string {
 			return th.displayTitle()
 		}
 	}
+	if tab.NewSessionPersona != nil && strings.TrimSpace(tab.NewSessionPersona.Title) != "" {
+		return strings.TrimSpace(tab.NewSessionPersona.Title)
+	}
 	return i18n.T(locale, "tab.newChat")
 }
 
@@ -457,7 +462,7 @@ func (a *App) openThreadInPane(p *ChatPane, threadID string) {
 		a.Sync()
 		return
 	}
-	if cur := p.currentTab(); cur != nil && cur.ThreadID == "" && cur.NewPrompt == "" && cur.CustomTitle == "" {
+	if cur := p.currentTab(); cur != nil && !cur.isPluginTab() && cur.NewSessionPersona == nil && cur.ThreadID == "" && cur.NewPrompt == "" && cur.CustomTitle == "" {
 		oldBlankScope := ""
 		if !cur.isPluginTab() && cur.ID != "" {
 			oldBlankScope = "tab:" + cur.ID
@@ -551,14 +556,14 @@ func (a *App) openOrReuseBlankTab(p *ChatPane) *ChatTab {
 	if th := a.activeThread(); th != nil && th.RepoID != "" {
 		activeRepoIdx = a.repoIndexByID(th.RepoID)
 	}
-	if cur := p.currentTab(); cur != nil && cur.ThreadID == "" && !cur.isPluginTab() && cur.NewPrompt == "" && cur.CustomTitle == "" {
+	if cur := p.currentTab(); cur != nil && cur.ThreadID == "" && !cur.isPluginTab() && cur.NewSessionPersona == nil && cur.NewPrompt == "" && cur.CustomTitle == "" {
 		a.markScreen()
 		a.markSidebar()
 		a.markTabs()
 		return cur
 	}
 	for i, t := range p.Tabs {
-		if t != nil && t.ThreadID == "" && !t.isPluginTab() && t.NewPrompt == "" && t.CustomTitle == "" {
+		if t != nil && t.ThreadID == "" && !t.isPluginTab() && t.NewSessionPersona == nil && t.NewPrompt == "" && t.CustomTitle == "" {
 			if activeRepoIdx >= 0 {
 				t.NewRepoIdx = activeRepoIdx
 				t.NewSessionMode = NewSessionMainRepo

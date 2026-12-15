@@ -275,6 +275,34 @@ func (a *App) WorkspaceSnapshot(ctx context.Context) (*plugin.WorkspaceSnapshot,
 			}
 			snap.ActiveChangedFiles = changed
 		}
+		if agents := a.selectableAgents(); len(agents) > 0 {
+			enabled := make([]plugin.EnabledAgentSummary, 0, len(agents))
+			for _, opt := range agents {
+				entry := plugin.EnabledAgentSummary{
+					ID:           string(opt.Provider),
+					Name:         cmp.Or(strings.TrimSpace(opt.Name), strings.TrimSpace(opt.Label), string(opt.Provider)),
+					DefaultModel: strings.TrimSpace(a.defaultModelIDFor(opt.Provider)),
+				}
+				seenModel := make(map[string]bool)
+				for _, m := range a.modelsForProvider(opt.Provider) {
+					mid := strings.TrimSpace(m.ID)
+					if mid == "" || seenModel[mid] {
+						continue
+					}
+					seenModel[mid] = true
+					lbl := strings.TrimSpace(m.Label)
+					if lbl == "" {
+						lbl = mid
+					}
+					entry.Models = append(entry.Models, plugin.AgentModelSummary{
+						ID:    mid,
+						Label: lbl,
+					})
+				}
+				enabled = append(enabled, entry)
+			}
+			snap.EnabledAgents = enabled
+		}
 	}
 	if a.Win != nil {
 		if err := a.runOnUISync(ctx, false, build); err != nil {
@@ -663,10 +691,15 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 		Unread:          th.Unread,
 		Pinned:          th.Pinned,
 		Goal:            (*config.SavedGoal)(th.goal),
-		HandoffSource:   th.HandoffSource,
-		HandoffGoal:     th.HandoffGoal,
-		ContextWindowID: th.ContextWindowID,
-		ReviewNotes:     slices.Clone(th.ReviewNotes),
+		HandoffSource:     th.HandoffSource,
+		HandoffGoal:       th.HandoffGoal,
+		ContextWindowID:   th.ContextWindowID,
+		SidebarGroup:      th.SidebarGroup,
+		SidebarBadge:      th.SidebarBadge,
+		SourcePlugin:      th.SourcePlugin,
+		PersonaEntityID:   th.PersonaEntityID,
+		HiddenFromSidebar: th.HiddenFromSidebar,
+		ReviewNotes:       slices.Clone(th.ReviewNotes),
 		PermissionMode:  permMode,
 		Status:          status,
 		ContextUsed:     th.ContextUsed,
@@ -919,9 +952,14 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 		Pinned:          ct.Pinned,
 		IsDemo:          false,
 		Messages:        restoredMsgs,
-		HandoffSource:   ct.HandoffSource,
-		HandoffGoal:     ct.HandoffGoal,
-		ContextWindowID: ct.ContextWindowID,
+		HandoffSource:     ct.HandoffSource,
+		HandoffGoal:       ct.HandoffGoal,
+		ContextWindowID:   ct.ContextWindowID,
+		SidebarGroup:      ct.SidebarGroup,
+		SidebarBadge:      ct.SidebarBadge,
+		SourcePlugin:      ct.SourcePlugin,
+		PersonaEntityID:   ct.PersonaEntityID,
+		HiddenFromSidebar: ct.HiddenFromSidebar,
 	}
 	if ct.LastActiveUnix > 0 {
 		th.LastActiveAt = time.Unix(ct.LastActiveUnix, 0)
@@ -1119,9 +1157,19 @@ func (a *App) DispatchScheduledTask(ctx context.Context, req plugin.TaskDispatch
 		return &plugin.TaskDispatchResult{ThreadID: tid}, nil
 	}
 	in := core.CreateThreadInput{
-		WorkspaceMode: "quick",
-		Provider:      strings.TrimSpace(req.Agent),
-		Prompt:        prompt,
+		WorkspaceMode:     "quick",
+		Provider:          strings.TrimSpace(req.Agent),
+		Prompt:            prompt,
+		Title:             strings.TrimSpace(req.Title),
+		SidebarGroup:      strings.TrimSpace(req.GroupKey),
+		SidebarBadge:      strings.TrimSpace(req.Badge),
+		SourcePlugin:      strings.TrimSpace(req.SourcePlugin),
+		PersonaEntityID:   strings.TrimSpace(req.PersonaEntityID),
+		HiddenFromSidebar: req.HiddenFromSidebar,
+	}
+	if m := strings.TrimSpace(req.Model); m != "" {
+		in.Model = m
+		in.ModelID = &m
 	}
 	if proj := strings.TrimSpace(req.Project); proj != "" {
 		in.WorkspaceMode = "main"

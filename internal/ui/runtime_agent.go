@@ -977,9 +977,12 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			Provider:     string(th.Provider),
 			Outcome:      string(msg.outcome),
 			Meta: map[string]any{
-				"reply": replyText,
-				"title": th.displayTitle(),
-				"model": th.ModelLabel,
+				"reply":             replyText,
+				"title":             th.displayTitle(),
+				"model":             th.ModelLabel,
+				"sidebar_group":     th.SidebarGroup,
+				"source_plugin":     th.SourcePlugin,
+				"persona_entity_id": th.PersonaEntityID,
 			},
 		})
 		if len(th.Queue) > 0 && msg.outcome == "" && th.pendingApproval() == nil {

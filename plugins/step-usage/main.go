@@ -188,9 +188,11 @@ func renderTopBarSlot(rep StepReport) sdui.UINode {
 		}
 		parts = append(parts, runTxt)
 		segs = append(segs, map[string]any{
-			"text":      runTxt,
-			"dot_color": "#F59E0B",
-			"primary":   true,
+			"text":       runTxt,
+			"metric_key": sdui.MetricKeyRunningCount,
+			"dot_color":  "#F59E0B",
+			"dot_pulse":  true,
+			"primary":    true,
 		})
 	}
 	if rep.LatestTPS > 0 {
@@ -203,17 +205,19 @@ func renderTopBarSlot(rep StepReport) sdui.UINode {
 			tpsTone = string(sdui.ToneWarning)
 		}
 		segs = append(segs, map[string]any{
-			"text":    tpsTxt,
-			"tone":    tpsTone,
-			"divider": false,
+			"text":       tpsTxt,
+			"metric_key": sdui.MetricKeyStepSpeed,
+			"tone":       tpsTone,
+			"divider":    false,
 		})
 	}
 	if rep.LatestTTFTMs > 0 {
 		ttftTxt := formatDurationSec(rep.LatestTTFTMs)
 		parts = append(parts, ttftTxt)
 		seg := map[string]any{
-			"text":    ttftTxt,
-			"divider": len(segs) > 0,
+			"text":       ttftTxt,
+			"metric_key": sdui.MetricKeyStepTTFT,
+			"divider":    len(segs) > 0,
 		}
 		if rep.LatestTTFTMs >= 20000 {
 			seg["tone"] = string(sdui.ToneDanger)
@@ -267,6 +271,11 @@ func renderTopBarSlot(rep StepReport) sdui.UINode {
 	)
 	if len(segs) > 0 {
 		btn.Props["segments"] = segs
+		fallbackLabel := "调用明细"
+		if rep.Summary.StepCount > 0 {
+			fallbackLabel = fmt.Sprintf("%d 步 · %s", rep.Summary.StepCount, formatUSD(rep.Summary.TotalCostUSD))
+		}
+		btn.Props["fallback_label"] = fallbackLabel
 	}
 	return btn
 }

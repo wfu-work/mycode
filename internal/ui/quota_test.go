@@ -494,3 +494,89 @@ func TestAgentQuotaTierBadgesRender(t *testing.T) {
 		})
 	}
 }
+
+func TestQuotaTopBarMultiSelectAndMetricPersistence(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	t.Cleanup(app.Close)
+	app.CLIStatus = agentQuotaTestCLIs()
+	app.quota.tracked = map[Provider]bool{ProviderAntigravity: true}
+	reset := time.Date(2026, 12, 20, 7, 24, 0, 0, time.UTC)
+	app.quota.entries = map[Provider]*quotaEntry{
+		ProviderAntigravity: {checkedAt: reset.Add(-1 * time.Hour), reading: agent.Quota{
+			Windows: []agent.QuotaWindow{
+				{Name: "Gemini Models", Minutes: 10080, UsedPercent: 37, ResetsAt: reset},
+				{Name: "Gemini Models", Minutes: 300, UsedPercent: 4, ResetsAt: reset.Add(-5 * time.Hour)},
+				{Name: "Claude and GPT models", Minutes: 10080, UsedPercent: 13, ResetsAt: reset.Add(-15 * time.Hour)},
+				{Name: "Claude and GPT models", Minutes: 300, UsedPercent: 0},
+			},
+		}},
+	}
+	if th := app.activeThread(); th != nil {
+		th.Provider = ProviderAntigravity
+		th.ModelID = "gemini-4-neon-xhigh"
+		th.ModelLabel = "Gemini 4 Neon"
+	}
+	app.Sync()
+	tester.Frame()
+
+	// 1. Default selects Weekly remaining percentage (100 - 37 = 63% for Gemini Models).
+	if got := app.effectiveQuotaTopBarWindows(); len(got) != 1 || got[0] != quotaPeriodWeekly {
+		t.Fatalf("expected default top-bar quota windows [weekly], got %v", got)
+	}
+	if !tester.HasExactText("G周") || !tester.HasExactText("63%") {
+		t.Fatalf("expected default top-bar pill to display G周 63%%")
+	}
+	if tester.HasExactText("G5h") {
+		t.Fatalf("expected 5h hidden by default")
+	}
+
+	// 2. Switching active thread model to Claude automatically switches to Claude group (100 - 13 = 87%).
+	if th := app.activeThread(); th != nil {
+		th.ModelID = "claude-opus-5-5"
+		th.ModelLabel = "Claude Opus 5.5"
+	}
+	app.markTabs()
+	tester.Frame()
+	if !tester.HasExactText("C周") || !tester.HasExactText("87%") {
+		t.Fatalf("expected Claude model thread to display C周 87%%")
+	}
+
+	// Switch back to Gemini and enable multi-select: Weekly + 5h simultaneously.
+	if th := app.activeThread(); th != nil {
+		th.ModelID = "gemini-4-neon-xhigh"
+		th.ModelLabel = "Gemini 4 Neon"
+	}
+	app.toggleQuotaTopBarWindow(quotaPeriod5h)
+	tester.Frame()
+	if !tester.HasExactText("G周") || !tester.HasExactText("63%") || !tester.HasExactText("G5h") || !tester.HasExactText("96%") {
+		t.Fatalf("expected multi-selected Weekly + 5h pills (G周 63%% & G5h 96%%)")
+	}
+
+	// 3. Switch percentage mode to Used -> shows 37% and 4%.
+	app.setQuotaTopBarMetric(quotaMetricUsed)
+	tester.Frame()
+	if !tester.HasExactText("37%") || !tester.HasExactText("4%") {
+		t.Fatalf("expected Used metric mode to show 37%% and 4%%")
+	}
+
+	// 4. Verify snapshot persistence round-trip including explicit empty (icon-only) selection.
+	snap := app.currentPreferencesSnapshot()
+	if !snap.QuotaTopBarWindowsSet || len(snap.QuotaTopBarWindows) != 2 || snap.QuotaTopBarMetric != quotaMetricUsed {
+		t.Fatalf("unexpected persisted quota top-bar prefs: %+v", snap)
+	}
+	app.toggleQuotaTopBarWindow(quotaPeriodWeekly)
+	app.toggleQuotaTopBarWindow(quotaPeriod5h)
+	tester.Frame()
+	if tester.HasExactText("G周") || tester.HasExactText("G5h") {
+		t.Fatalf("expected icon-only top-bar trigger when all windows unchecked")
+	}
+	emptySnap := app.currentPreferencesSnapshot()
+	if !emptySnap.QuotaTopBarWindowsSet || len(emptySnap.QuotaTopBarWindows) != 0 {
+		t.Fatalf("expected empty customized windows persisted cleanly, got %+v", emptySnap)
+	}
+	reloaded := NewApp()
+	reloaded.ApplyPreferences("", emptySnap)
+	if got := reloaded.effectiveQuotaTopBarWindows(); len(got) != 0 {
+		t.Fatalf("expected reloaded empty selection to stay icon-only, got %v", got)
+	}
+}

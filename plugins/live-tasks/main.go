@@ -6,50 +6,186 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
 	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 )
 
 const (
-	pluginID      = "mycode-live-tasks"
-	popoverViewID = "popover:live_tasks"
+	pluginID        = "mycode-live-tasks"
+	popoverViewID   = "popover:live_tasks"
+	kvCollection    = "live_tasks"
+	kvSettingsKey   = "settings_v2"
 )
 
 type liveSessionsReader interface {
 	ListLiveSessions(ctx context.Context) (*sidecar.LiveSessionsSnapshot, error)
 }
 
+type kvStore interface {
+	KVGet(ctx context.Context, collection, key string) ([]byte, int64, bool, error)
+	KVPut(ctx context.Context, collection, key string, value []byte, expectedVer *int64, ttlSeconds int64) (int64, error)
+}
+
 type pluginConfig struct {
-	HideWhenIdle             bool
-	ExpandSubagentsByDefault bool
-	RecentFinishedLimit      int
+	// Tab 0: Top-Bar Capsule & Popover
+	IdleDisplayMode   string `json:"idle_display_mode"`   // "zero_running" | "idle_text" | "hide"
+	ShowSubagentCount bool   `json:"show_subagent_count"` // show "· N 子"
+	ShowWaitingCount  bool   `json:"show_waiting_count"`  // show "· N 待审"
+	PulseWhenRunning  bool   `json:"pulse_when_running"`  // breathing dot animation
+	PopoverWidth      int    `json:"popover_width"`       // 380 | 448 | 540
+	DefaultFilter     string `json:"default_filter"`      // "live" | "waiting" | "all"
+
+	// Tab 1: Session Cards & Sorting
+	SortOrder                string `json:"sort_order"`                  // "priority" | "elapsed_desc" | "context_desc"
+	ShowTelemetry            bool   `json:"show_telemetry"`              // speed (t/s) & context %
+	ShowElapsed              bool   `json:"show_elapsed"`                // elapsed duration
+	ShowStopButton           bool   `json:"show_stop_button"`            // quick Stop in popover/inspector cards
+	ExpandSubagentsByDefault bool   `json:"expand_subagents_by_default"` // expand nested subagent tree
+	RunningSubagentsOnly     bool   `json:"running_subagents_only"`      // only show running subagents in tree
+	RecentFinishedLimit      int    `json:"recent_finished_limit"`       // 0..30
+
+	// Tab 2: Health Thresholds & Alerts
+	SlowRunThresholdMin int  `json:"slow_run_threshold_min"` // 0 | 5 | 10 | 20 | 30
+	HighContextPct      int  `json:"high_context_pct"`       // 0 | 70 | 80 | 90
+	HighlightWaitingRed bool `json:"highlight_waiting_red"`  // force danger red capsule + pin waiting first
 }
 
 func defaultPluginConfig() pluginConfig {
 	return pluginConfig{
-		HideWhenIdle:             false,
+		IdleDisplayMode:          "zero_running",
+		ShowSubagentCount:        true,
+		ShowWaitingCount:         true,
+		PulseWhenRunning:         true,
+		PopoverWidth:             448,
+		DefaultFilter:            "live",
+		SortOrder:                "priority",
+		ShowTelemetry:            true,
+		ShowElapsed:              true,
+		ShowStopButton:           true,
 		ExpandSubagentsByDefault: true,
+		RunningSubagentsOnly:     false,
 		RecentFinishedLimit:      6,
+		SlowRunThresholdMin:      10,
+		HighContextPct:           80,
+		HighlightWaitingRed:      true,
 	}
+}
+
+func normalizePluginConfig(c pluginConfig) pluginConfig {
+	switch strings.ToLower(strings.TrimSpace(c.IdleDisplayMode)) {
+	case "zero_running", "idle_text", "hide":
+		c.IdleDisplayMode = strings.ToLower(strings.TrimSpace(c.IdleDisplayMode))
+	default:
+		c.IdleDisplayMode = "zero_running"
+	}
+	switch c.PopoverWidth {
+	case 380, 448, 540:
+	default:
+		if c.PopoverWidth <= 0 {
+			c.PopoverWidth = 448
+		} else if c.PopoverWidth < 360 {
+			c.PopoverWidth = 380
+		} else if c.PopoverWidth > 600 {
+			c.PopoverWidth = 540
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(c.DefaultFilter)) {
+	case "live", "waiting", "all":
+		c.DefaultFilter = strings.ToLower(strings.TrimSpace(c.DefaultFilter))
+	default:
+		c.DefaultFilter = "live"
+	}
+	switch strings.ToLower(strings.TrimSpace(c.SortOrder)) {
+	case "priority", "elapsed_desc", "context_desc":
+		c.SortOrder = strings.ToLower(strings.TrimSpace(c.SortOrder))
+	default:
+		c.SortOrder = "priority"
+	}
+	if c.RecentFinishedLimit < 0 {
+		c.RecentFinishedLimit = 0
+	}
+	if c.RecentFinishedLimit > 30 {
+		c.RecentFinishedLimit = 30
+	}
+	if c.SlowRunThresholdMin < 0 {
+		c.SlowRunThresholdMin = 0
+	}
+	if c.SlowRunThresholdMin > 120 {
+		c.SlowRunThresholdMin = 120
+	}
+	if c.HighContextPct < 0 {
+		c.HighContextPct = 0
+	}
+	if c.HighContextPct > 100 {
+		c.HighContextPct = 100
+	}
+	return c
 }
 
 type monitorState struct {
 	mu           sync.Mutex
 	cfg          pluginConfig
-	filter       string // "live" | "waiting" | "all"
+	filter       string // "" means follow cfg.DefaultFilter
 	subOverrides map[string]bool
+	settingsTab  int
+	kv           kvStore
+	kvLoaded     bool
 }
 
 func newMonitorState() *monitorState {
 	return &monitorState{
 		cfg:          defaultPluginConfig(),
-		filter:       "live",
 		subOverrides: make(map[string]bool),
 	}
+}
+
+func (st *monitorState) ensureLoaded(ctx context.Context) {
+	st.mu.Lock()
+	if st.kvLoaded || st.kv == nil {
+		st.mu.Unlock()
+		return
+	}
+	st.kvLoaded = true
+	kv := st.kv
+	st.mu.Unlock()
+
+	raw, _, found, err := kv.KVGet(ctx, kvCollection, kvSettingsKey)
+	if err != nil || !found || len(raw) == 0 {
+		return
+	}
+	var loaded pluginConfig
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		return
+	}
+	st.mu.Lock()
+	st.cfg = normalizePluginConfig(loaded)
+	st.mu.Unlock()
+}
+
+func (st *monitorState) updateConfig(mut func(*pluginConfig)) pluginConfig {
+	st.mu.Lock()
+	cfg := st.cfg
+	if mut != nil {
+		mut(&cfg)
+	}
+	cfg = normalizePluginConfig(cfg)
+	st.cfg = cfg
+	kv := st.kv
+	raw, _ := json.Marshal(cfg)
+	st.mu.Unlock()
+
+	if kv != nil && len(raw) > 0 {
+		cctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = kv.KVPut(cctx, kvCollection, kvSettingsKey, raw, nil, 0)
+	}
+	return cfg
 }
 
 func (st *monitorState) applyConfig(raw map[string]any) {
@@ -59,33 +195,39 @@ func (st *monitorState) applyConfig(raw map[string]any) {
 		return
 	}
 	if v, ok := parseBool(raw["hide_when_idle"]); ok {
-		st.cfg.HideWhenIdle = v
+		if v {
+			st.cfg.IdleDisplayMode = "hide"
+		} else if st.cfg.IdleDisplayMode == "hide" {
+			st.cfg.IdleDisplayMode = "zero_running"
+		}
+	}
+	if s, ok := raw["idle_display_mode"].(string); ok && strings.TrimSpace(s) != "" {
+		st.cfg.IdleDisplayMode = s
 	}
 	if v, ok := parseBool(raw["expand_subagents_by_default"]); ok {
 		st.cfg.ExpandSubagentsByDefault = v
 	}
 	if v, ok := parseInt(raw["recent_finished_limit"]); ok {
-		if v < 0 {
-			v = 0
-		}
-		if v > 30 {
-			v = 30
-		}
 		st.cfg.RecentFinishedLimit = v
 	}
+	st.cfg = normalizePluginConfig(st.cfg)
 }
 
 func (st *monitorState) snapshot() (pluginConfig, string, map[string]bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.filter == "" {
-		st.filter = "live"
+	f := st.filter
+	if f == "" {
+		f = st.cfg.DefaultFilter
+		if f == "" {
+			f = "live"
+		}
 	}
 	cp := make(map[string]bool, len(st.subOverrides))
 	for k, v := range st.subOverrides {
 		cp[k] = v
 	}
-	return st.cfg, st.filter, cp
+	return st.cfg, f, cp
 }
 
 func (st *monitorState) setFilter(f string) {
@@ -144,15 +286,23 @@ func bi(zh, en string) sdui.LocalizedText {
 	return sdui.LocalizedText{"zh-Hans": zh, "en": en}
 }
 
-func buildServer(in io.Reader, out io.Writer, reader liveSessionsReader) *sidecar.Server {
+func buildServerWithKV(in io.Reader, out io.Writer, reader liveSessionsReader, kv kvStore) *sidecar.Server {
 	srv := sidecar.NewServer(in, out)
 	if reader == nil {
 		reader = srv.Host()
 	}
 	state := newMonitorState()
+	if kv != nil {
+		state.kv = kv
+	}
 
 	srv.OnInit(func(_ context.Context, init sidecar.InitParams) error {
 		state.applyConfig(init.Config)
+		state.mu.Lock()
+		if state.kv == nil && reader == srv.Host() {
+			state.kv = srv.Host()
+		}
+		state.mu.Unlock()
 		return nil
 	})
 	srv.Handle("plugin.config_updated", func(_ context.Context, params json.RawMessage) (any, error) {
@@ -174,25 +324,37 @@ func buildServer(in io.Reader, out io.Writer, reader liveSessionsReader) *sideca
 	}
 
 	srv.Handle("live_tasks.snapshot", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		state.ensureLoaded(ctx)
 		return loadSnapshot(ctx), nil
 	})
 
 	srv.HandleUI(
 		func(ctx context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
+			state.ensureLoaded(ctx)
 			snap := loadSnapshot(ctx)
 			return renderView(req, snap, state), nil
 		},
 		func(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			state.ensureLoaded(ctx)
+			if isSettingsEvent(ev) {
+				snap := loadSnapshot(ctx)
+				return handleSettingsEvent(ev, snap, state), nil
+			}
 			action := strings.TrimSpace(ev.ActionID)
 			switch {
 			case action == "toggle_popover":
 				snap := loadSnapshot(ctx)
+				cfg, _, _ := state.snapshot()
+				w := cfg.PopoverWidth
+				if w < 360 {
+					w = 448
+				}
 				return &sdui.UIResponse{
 					OpenPopover: &sdui.PopoverTarget{
 						PluginID: pluginID,
 						ViewID:   popoverViewID,
 						Title:    popoverTitle(snap),
-						Width:    448,
+						Width:    w,
 					},
 				}, nil
 
@@ -262,6 +424,10 @@ func buildServer(in io.Reader, out io.Writer, reader liveSessionsReader) *sideca
 	return srv
 }
 
+func buildServer(in io.Reader, out io.Writer, reader liveSessionsReader) *sidecar.Server {
+	return buildServerWithKV(in, out, reader, nil)
+}
+
 func renderForEvent(viewID string, snap *sidecar.LiveSessionsSnapshot, state *monitorState) sdui.UINode {
 	if strings.HasPrefix(viewID, "page:") {
 		return renderMonitorPage(snap, state)
@@ -271,6 +437,9 @@ func renderForEvent(viewID string, snap *sidecar.LiveSessionsSnapshot, state *mo
 
 func renderView(req sdui.ViewRequest, snap *sidecar.LiveSessionsSnapshot, state *monitorState) *sdui.UIResponse {
 	cfg, _, _ := state.snapshot()
+	if req.Kind == "settings" || strings.HasPrefix(req.ViewID, "settings:") {
+		return renderSettingsView(snap, state)
+	}
 	if req.Kind == "slot" || req.SlotID == sdui.SlotTopBarRightActions {
 		root := renderTopBarSlot(snap, cfg)
 		return &sdui.UIResponse{Root: &root}
@@ -291,7 +460,7 @@ func popoverTitle(_ *sidecar.LiveSessionsSnapshot) string {
 	return "实时运行会话"
 }
 
-func renderTopBarSlot(snap *sidecar.LiveSessionsSnapshot, cfg pluginConfig) sdui.UINode {
+func topBarCapsulePreviewText(snap *sidecar.LiveSessionsSnapshot, cfg pluginConfig) (zhLabel, enLabel string, hidden bool) {
 	if snap == nil {
 		snap = &sidecar.LiveSessionsSnapshot{}
 	}
@@ -300,59 +469,88 @@ func renderTopBarSlot(snap *sidecar.LiveSessionsSnapshot, cfg pluginConfig) sdui
 	subRunning := snap.RunningSubagents
 
 	if running == 0 && waiting == 0 && subRunning == 0 {
-		if cfg.HideWhenIdle {
+		switch cfg.IdleDisplayMode {
+		case "hide":
+			return "（空闲自动隐藏）", "(Hidden when idle)", true
+		case "idle_text":
+			return "空闲", "Idle", false
+		default:
+			return "0 运行", "0 running", false
+		}
+	}
+
+	dispSub := subRunning
+	if !cfg.ShowSubagentCount {
+		dispSub = 0
+	}
+	dispWait := waiting
+	if !cfg.ShowWaitingCount {
+		dispWait = 0
+	}
+
+	switch {
+	case running > 0 && dispSub > 0 && dispWait > 0:
+		return fmt.Sprintf("%d 运行 · %d 子 · %d 待审", running, dispSub, dispWait),
+			fmt.Sprintf("%d running · %d sub · %d wait", running, dispSub, dispWait), false
+	case running > 0 && dispSub > 0:
+		return fmt.Sprintf("%d 运行 · %d 子", running, dispSub),
+			fmt.Sprintf("%d running · %d sub", running, dispSub), false
+	case running > 0 && dispWait > 0:
+		return fmt.Sprintf("%d 运行 · %d 待审批", running, dispWait),
+			fmt.Sprintf("%d running · %d waiting", running, dispWait), false
+	case running > 0:
+		return fmt.Sprintf("%d 运行", running),
+			fmt.Sprintf("%d running", running), false
+	case waiting > 0:
+		return fmt.Sprintf("%d 待审批", waiting),
+			fmt.Sprintf("%d waiting", waiting), false
+	default:
+		return fmt.Sprintf("%d 子运行", subRunning),
+			fmt.Sprintf("%d sub running", subRunning), false
+	}
+}
+
+func renderTopBarSlot(snap *sidecar.LiveSessionsSnapshot, cfg pluginConfig) sdui.UINode {
+	if snap == nil {
+		snap = &sidecar.LiveSessionsSnapshot{}
+	}
+	running := snap.RunningThreads
+	waiting := snap.WaitingThreads
+	subRunning := snap.RunningSubagents
+
+	zhLabel, enLabel, hidden := topBarCapsulePreviewText(snap, cfg)
+	if running == 0 && waiting == 0 && subRunning == 0 {
+		if hidden {
 			return sdui.UINode{
 				ID:    "lt-topbar-hidden",
 				Kind:  sdui.NodeSpacer,
 				Props: map[string]any{"size": 0, "hidden": true},
 			}
 		}
-		return sdui.CapsuleButtonL(
+		btn := sdui.CapsuleButtonL(
 			"lt-topbar-cap",
-			bi("0 运行", "0 running"),
+			bi(zhLabel, enLabel),
 			"toggle_popover",
 			sdui.ToneNeutral,
 			bi("当前全部会话空闲，点击查看最近任务", "All sessions idle — click to inspect recent tasks"),
 			sdui.ToneNeutral,
 		)
+		btn.Props["metric_key"] = sdui.MetricKeyRunningCount
+		btn.Props["dot_pulse"] = false
+		return btn
 	}
 
-	var zhLabel, enLabel string
 	dotTone := sdui.ToneWarning
-	textTone := sdui.ToneNeutral
-
-	switch {
-	case running > 0 && subRunning > 0 && waiting > 0:
-		zhLabel = fmt.Sprintf("%d 运行 · %d 子 · %d 待审", running, subRunning, waiting)
-		enLabel = fmt.Sprintf("%d running · %d sub · %d wait", running, subRunning, waiting)
-		textTone = sdui.ToneWarning
-	case running > 0 && subRunning > 0:
-		zhLabel = fmt.Sprintf("%d 运行 · %d 子", running, subRunning)
-		enLabel = fmt.Sprintf("%d running · %d sub", running, subRunning)
-		textTone = sdui.ToneWarning
-	case running > 0 && waiting > 0:
-		zhLabel = fmt.Sprintf("%d 运行 · %d 待审批", running, waiting)
-		enLabel = fmt.Sprintf("%d running · %d waiting", running, waiting)
-		textTone = sdui.ToneWarning
-	case running > 0:
-		zhLabel = fmt.Sprintf("%d 运行", running)
-		enLabel = fmt.Sprintf("%d running", running)
-		textTone = sdui.ToneWarning
-	case waiting > 0:
-		zhLabel = fmt.Sprintf("%d 待审批", waiting)
-		enLabel = fmt.Sprintf("%d waiting", waiting)
+	textTone := sdui.ToneWarning
+	if waiting > 0 && (cfg.HighlightWaitingRed || running == 0) {
 		dotTone = sdui.ToneDanger
 		textTone = sdui.ToneDanger
-	default:
-		zhLabel = fmt.Sprintf("%d 子运行", subRunning)
-		enLabel = fmt.Sprintf("%d sub running", subRunning)
-		textTone = sdui.ToneWarning
 	}
 
 	tipZH := fmt.Sprintf("全局任务监控：%d 主会话运行中 · %d 子代理运行中 · %d 等待审批（点击查看详情）", running, subRunning, waiting)
 	tipEN := fmt.Sprintf("Live Tasks: %d running · %d subagents · %d waiting approval (click to inspect)", running, subRunning, waiting)
 
-	return sdui.CapsuleButtonL(
+	btn := sdui.CapsuleButtonL(
 		"lt-topbar-cap",
 		bi(zhLabel, enLabel),
 		"toggle_popover",
@@ -360,6 +558,9 @@ func renderTopBarSlot(snap *sidecar.LiveSessionsSnapshot, cfg pluginConfig) sdui
 		bi(tipZH, tipEN),
 		textTone,
 	)
+	btn.Props["metric_key"] = sdui.MetricKeyRunningCount
+	btn.Props["dot_pulse"] = cfg.PulseWhenRunning && (running > 0 || subRunning > 0)
+	return btn
 }
 
 func renderMonitorPanel(snap *sidecar.LiveSessionsSnapshot, state *monitorState, inspector bool) sdui.UINode {
@@ -404,7 +605,7 @@ func renderMonitorPanel(snap *sidecar.LiveSessionsSnapshot, state *monitorState,
 	filterRow := sdui.Row("lt-filter-row", 5, "", "center", filterPills...)
 	filterRow.Props["wrap"] = true
 
-	visible := filterSessions(snap.Sessions, filter, cfg.RecentFinishedLimit)
+	visible := sortSessions(filterSessions(snap.Sessions, filter, cfg.RecentFinishedLimit), cfg)
 
 	var body sdui.UINode
 	if len(visible) == 0 {
@@ -412,7 +613,7 @@ func renderMonitorPanel(snap *sidecar.LiveSessionsSnapshot, state *monitorState,
 	} else {
 		cards := make([]sdui.UINode, 0, len(visible))
 		for _, sess := range visible {
-			cards = append(cards, renderSessionCard(sess, cfg, subOverrides))
+			cards = append(cards, renderSessionCard(sess, cfg, subOverrides, true))
 		}
 		body = sdui.Column("lt-session-list", 8, cards...)
 	}
@@ -449,14 +650,14 @@ func renderMonitorPage(snap *sidecar.LiveSessionsSnapshot, state *monitorState) 
 		sdui.ButtonL("lt-page-refresh", bi("刷新", "Refresh"), "secondary", "refresh"),
 	)
 
-	visible := filterSessions(snap.Sessions, filter, cfg.RecentFinishedLimit)
+	visible := sortSessions(filterSessions(snap.Sessions, filter, cfg.RecentFinishedLimit), cfg)
 	var listNode sdui.UINode
 	if len(visible) == 0 {
 		listNode = renderEmptyFilteredState(filter, len(snap.Sessions))
 	} else {
 		cards := make([]sdui.UINode, 0, len(visible))
 		for _, sess := range visible {
-			cards = append(cards, renderSessionCard(sess, cfg, subOverrides))
+			cards = append(cards, renderSessionCard(sess, cfg, subOverrides, false))
 		}
 		listNode = sdui.Column("lt-page-list", 10, cards...)
 	}
@@ -494,10 +695,67 @@ func renderEmptyFilteredState(filter string, totalSessions int) sdui.UINode {
 	}
 }
 
-func renderSessionCard(sess sidecar.LiveSessionSummary, cfg pluginConfig, subOverrides map[string]bool) sdui.UINode {
+func isSlowSession(sess sidecar.LiveSessionSummary, cfg pluginConfig) bool {
+	if cfg.SlowRunThresholdMin <= 0 {
+		return false
+	}
+	if sess.Status != "running" && sess.Status != "waiting" {
+		return false
+	}
+	return sess.ElapsedSec >= int64(cfg.SlowRunThresholdMin)*60
+}
+
+func isHighContextSession(sess sidecar.LiveSessionSummary, cfg pluginConfig) bool {
+	if cfg.HighContextPct <= 0 {
+		return false
+	}
+	return sess.ContextPct >= cfg.HighContextPct
+}
+
+func sortSessions(in []sidecar.LiveSessionSummary, cfg pluginConfig) []sidecar.LiveSessionSummary {
+	if len(in) <= 1 {
+		return in
+	}
+	out := append([]sidecar.LiveSessionSummary(nil), in...)
+	rankStatus := func(s sidecar.LiveSessionSummary) int {
+		if s.Status == "waiting" || s.PendingApprovals > 0 {
+			if cfg.HighlightWaitingRed {
+				return 0
+			}
+			return 1
+		}
+		if s.Status == "running" {
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		switch cfg.SortOrder {
+		case "elapsed_desc":
+			if out[i].ElapsedSec != out[j].ElapsedSec {
+				return out[i].ElapsedSec > out[j].ElapsedSec
+			}
+			return rankStatus(out[i]) < rankStatus(out[j])
+		case "context_desc":
+			if out[i].ContextPct != out[j].ContextPct {
+				return out[i].ContextPct > out[j].ContextPct
+			}
+			return rankStatus(out[i]) < rankStatus(out[j])
+		default: // "priority"
+			ri, rj := rankStatus(out[i]), rankStatus(out[j])
+			if ri != rj {
+				return ri < rj
+			}
+			return false
+		}
+	})
+	return out
+}
+
+func renderSessionCard(sess sidecar.LiveSessionSummary, cfg pluginConfig, subOverrides map[string]bool, compactCard bool) sdui.UINode {
 	idPrefix := "lt-s-" + sanitizeID(sess.ThreadID)
 
-	// Row 1 (strictly single-line): status dot + clickable title + optional "当前" badge | elapsed + Stop
+	// Row 1 (strictly single-line): status dot + clickable title + optional "当前" / slow alert badge | elapsed + Stop
 	dotTone := sdui.ToneNeutral
 	switch sess.Status {
 	case "running":
@@ -512,18 +770,33 @@ func renderSessionCard(sess sidecar.LiveSessionSummary, cfg pluginConfig, subOve
 	if sess.IsActive {
 		titleNodes = append(titleNodes, sdui.BadgeL(idPrefix+"-cur", bi("当前", "Current"), sdui.ToneAccent))
 	}
+	slowAlert := isSlowSession(sess, cfg)
+	if slowAlert {
+		slowTone := sdui.ToneWarning
+		if cfg.SlowRunThresholdMin > 0 && sess.ElapsedSec >= int64(cfg.SlowRunThresholdMin)*120 {
+			slowTone = sdui.ToneDanger
+		}
+		titleNodes = append(titleNodes, sdui.BadgeL(idPrefix+"-slow", bi("超时风险", "Slow"), slowTone))
+	}
 	hdrLeft := sdui.Row(idPrefix+"-hl", 5, "", "center", titleNodes...)
 	hdrLeft.Props["grow"] = true
 
 	var hdrRightNodes []sdui.UINode
-	if sess.ElapsedSec > 0 || sess.Status == "running" || sess.Status == "waiting" {
-		elTxt := sdui.Text(idPrefix+"-elapsed", formatElapsed(sess.ElapsedSec), 11.5, true)
+	if cfg.ShowElapsed && (sess.ElapsedSec > 0 || sess.Status == "running" || sess.Status == "waiting") {
+		elTone := sdui.ToneNeutral
+		elMuted := true
+		if slowAlert {
+			elTone = sdui.ToneWarning
+			elMuted = false
+		}
+		elTxt := sdui.TextL(idPrefix+"-elapsed", formatElapsed(sess.ElapsedSec), 11.5, "regular", elMuted, elTone)
 		elTxt.Props["mono"] = true
 		elTxt.Props["single_line"] = true
 		elTxt.Props["no_shrink"] = true
 		hdrRightNodes = append(hdrRightNodes, elTxt)
 	}
-	if sess.Status == "running" || sess.Status == "waiting" {
+	showStop := (!compactCard || cfg.ShowStopButton) && (sess.Status == "running" || sess.Status == "waiting")
+	if showStop {
 		stopBtn := sdui.ButtonL(idPrefix+"-stop", bi("停止", "Stop"), "danger_compact", "stop_thread:"+sess.ThreadID)
 		stopBtn.Props["tooltip"] = bi("立即停止该会话正在执行的任务", "Stop this running session immediately")
 		hdrRightNodes = append(hdrRightNodes, stopBtn)
@@ -561,18 +834,23 @@ func renderSessionCard(sess sidecar.LiveSessionSummary, cfg pluginConfig, subOve
 		cardChildren = append(cardChildren, actRow)
 	}
 
-	// Row 3: Telemetry & project (`acme/api-server · 23.7 t/s · 31%`) + right-aligned collapsible subagent toggle
+	// Row 3: Telemetry & project (`acme/api-server · 23.7 t/s · 31%`) + high-context alert badge + collapsible subagent toggle
 	var metaParts []string
 	if sess.RepoName != "" {
 		metaParts = append(metaParts, sess.RepoName)
 	}
-	if sess.TokensPerSec > 0 {
-		metaParts = append(metaParts, fmt.Sprintf("%.1f t/s", sess.TokensPerSec))
-	}
-	if sess.ContextPct > 0 {
-		metaParts = append(metaParts, fmt.Sprintf("%d%%", sess.ContextPct))
-	}
-	if sess.TokensPerSec <= 0 && sess.ContextPct <= 0 && sess.ModelLabel != "" {
+	highCtx := isHighContextSession(sess, cfg)
+	if cfg.ShowTelemetry {
+		if sess.TokensPerSec > 0 {
+			metaParts = append(metaParts, fmt.Sprintf("%.1f t/s", sess.TokensPerSec))
+		}
+		if sess.ContextPct > 0 && !highCtx {
+			metaParts = append(metaParts, fmt.Sprintf("%d%%", sess.ContextPct))
+		}
+		if sess.TokensPerSec <= 0 && sess.ContextPct <= 0 && sess.ModelLabel != "" {
+			metaParts = append(metaParts, sess.ModelLabel)
+		}
+	} else if sess.ModelLabel != "" {
 		metaParts = append(metaParts, sess.ModelLabel)
 	}
 
@@ -581,19 +859,31 @@ func renderSessionCard(sess sidecar.LiveSessionSummary, cfg pluginConfig, subOve
 		expanded = v
 	}
 
-	if len(metaParts) > 0 || len(sess.Subagents) > 0 {
-		var leftMeta sdui.UINode
+	if len(metaParts) > 0 || highCtx || len(sess.Subagents) > 0 {
+		var leftNodes []sdui.UINode
 		if len(metaParts) > 0 {
-			leftMeta = sdui.Text(idPrefix+"-meta", strings.Join(metaParts, " · "), 11, true)
+			leftMeta := sdui.Text(idPrefix+"-meta", strings.Join(metaParts, " · "), 11, true)
 			leftMeta.Props["mono"] = true
 			leftMeta.Props["single_line"] = true
-			leftMeta.Props["grow"] = true
+			leftNodes = append(leftNodes, leftMeta)
+		}
+		if highCtx {
+			ctxTone := sdui.ToneWarning
+			if sess.ContextPct >= 90 {
+				ctxTone = sdui.ToneDanger
+			}
+			leftNodes = append(leftNodes, sdui.BadgeL(idPrefix+"-high-ctx", bi(fmt.Sprintf("上下文 %d%%", sess.ContextPct), fmt.Sprintf("Ctx %d%%", sess.ContextPct)), ctxTone))
+		}
+		var leftWrap sdui.UINode
+		if len(leftNodes) > 0 {
+			leftWrap = sdui.Row(idPrefix+"-meta-wrap", 6, "", "center", leftNodes...)
+			leftWrap.Props["grow"] = true
 		} else {
-			leftMeta = sdui.UINode{ID: idPrefix + "-meta-sp", Kind: sdui.NodeSpacer}
+			leftWrap = sdui.UINode{ID: idPrefix + "-meta-sp", Kind: sdui.NodeSpacer}
 		}
 
 		var r3Children []sdui.UINode
-		r3Children = append(r3Children, leftMeta)
+		r3Children = append(r3Children, leftWrap)
 		if len(sess.Subagents) > 0 {
 			runningSub := 0
 			for _, sub := range sess.Subagents {
@@ -618,10 +908,22 @@ func renderSessionCard(sess sidecar.LiveSessionSummary, cfg pluginConfig, subOve
 		cardChildren = append(cardChildren, sdui.Row(idPrefix+"-r3", 8, "between", "center", r3Children...))
 	}
 
-	// Row 4+: Nested subagent rows when expanded (strictly single-line text + nowrap elapsed).
+	// Row 4+: Nested subagent rows when expanded (optionally filtered to running-only).
 	if expanded && len(sess.Subagents) > 0 {
-		subRows := make([]sdui.UINode, 0, len(sess.Subagents))
-		for _, sub := range sess.Subagents {
+		dispSubs := sess.Subagents
+		if cfg.RunningSubagentsOnly {
+			var activeOnly []sidecar.LiveSubagentSummary
+			for _, sub := range sess.Subagents {
+				if sub.Status == "running" {
+					activeOnly = append(activeOnly, sub)
+				}
+			}
+			if len(activeOnly) > 0 {
+				dispSubs = activeOnly
+			}
+		}
+		subRows := make([]sdui.UINode, 0, len(dispSubs))
+		for _, sub := range dispSubs {
 			subID := fmt.Sprintf("%s-sub-%d", idPrefix, sub.Index)
 			tagTone := sdui.ToneNeutral
 			switch sub.Status {

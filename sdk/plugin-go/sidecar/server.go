@@ -662,12 +662,27 @@ type RepoSummary struct {
 	NonGit     bool   `json:"non_git,omitempty"`
 }
 
+// AgentModelSummary mirrors MyCode's plugin.AgentModelSummary JSON ABI.
+type AgentModelSummary struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// EnabledAgentSummary mirrors MyCode's plugin.EnabledAgentSummary JSON ABI.
+type EnabledAgentSummary struct {
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	DefaultModel string              `json:"default_model,omitempty"`
+	Models       []AgentModelSummary `json:"models,omitempty"`
+}
+
 // WorkspaceSnapshot mirrors MyCode's plugin.WorkspaceSnapshot JSON ABI.
 type WorkspaceSnapshot struct {
-	ActiveThreadID     string            `json:"active_thread_id,omitempty"`
-	ActiveWorktreePath string            `json:"active_worktree_path,omitempty"`
-	ActiveChangedFiles map[string]string `json:"active_changed_files,omitempty"`
-	Repos              []RepoSummary     `json:"repos,omitempty"`
+	ActiveThreadID     string                `json:"active_thread_id,omitempty"`
+	ActiveWorktreePath string                `json:"active_worktree_path,omitempty"`
+	ActiveChangedFiles map[string]string     `json:"active_changed_files,omitempty"`
+	Repos              []RepoSummary         `json:"repos,omitempty"`
+	EnabledAgents      []EnabledAgentSummary `json:"enabled_agents,omitempty"`
 }
 
 // WorkspaceDirEntry mirrors MyCode's plugin.WorkspaceDirEntry JSON ABI.
@@ -846,10 +861,17 @@ func (c *HostClient) RemoteBridgeEndpoint(ctx context.Context) (*RemoteBridgeEnd
 
 // TaskDispatchRequest mirrors MyCode's plugin.TaskDispatchRequest JSON ABI.
 type TaskDispatchRequest struct {
-	Project  string `json:"project,omitempty"`
-	ThreadID string `json:"thread_id,omitempty"`
-	Agent    string `json:"agent,omitempty"`
-	Prompt   string `json:"prompt"`
+	Project           string `json:"project,omitempty"`
+	ThreadID          string `json:"thread_id,omitempty"`
+	Agent             string `json:"agent,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Prompt            string `json:"prompt"`
+	Title             string `json:"title,omitempty"`
+	GroupKey          string `json:"group_key,omitempty"`
+	Badge             string `json:"badge,omitempty"`
+	SourcePlugin      string `json:"source_plugin,omitempty"`
+	PersonaEntityID   string `json:"persona_entity_id,omitempty"`
+	HiddenFromSidebar bool   `json:"hidden_from_sidebar,omitempty"`
 }
 
 // TaskDispatchResult mirrors MyCode's plugin.TaskDispatchResult JSON ABI.

@@ -51,22 +51,24 @@ type ScheduledTask struct {
 	Timezone        string       `json:"timezone,omitempty"` // IANA tz (e.g. "Asia/Shanghai", "UTC")
 	IntervalSeconds int64        `json:"interval_seconds,omitempty"`
 	RunAt           *time.Time   `json:"run_at,omitempty"`
-	Project         string       `json:"project,omitempty"`
-	ThreadID        string       `json:"thread_id,omitempty"` // Optional bound thread to continue
-	Agent           string       `json:"agent,omitempty"`
-	Prompt          string       `json:"prompt"`
-	Enabled         bool         `json:"enabled"`
-	NextRunAt       *time.Time   `json:"next_run_at,omitempty"`
-	LastRunAt       *time.Time   `json:"last_run_at,omitempty"`
-	LastStatus      string       `json:"last_status,omitempty"`
-	LastDetail      string       `json:"last_detail,omitempty"`
-	LastThreadID    string       `json:"last_thread_id,omitempty"`
-	LastDurationMs  int64        `json:"last_duration_ms,omitempty"`
-	RunCount        int          `json:"run_count,omitempty"`
-	SuccessCount    int          `json:"success_count,omitempty"`
-	ErrorCount      int          `json:"error_count,omitempty"`
-	CreatedAt       time.Time    `json:"created_at"`
-	UpdatedAt       time.Time    `json:"updated_at,omitempty"`
+	Project           string     `json:"project,omitempty"`
+	ThreadID          string     `json:"thread_id,omitempty"` // Optional bound thread to continue
+	Agent             string     `json:"agent,omitempty"`
+	Model             string     `json:"model,omitempty"`
+	Prompt            string     `json:"prompt"`
+	Enabled           bool       `json:"enabled"`
+	NextRunAt         *time.Time `json:"next_run_at,omitempty"`
+	LastRunAt         *time.Time `json:"last_run_at,omitempty"`
+	LastStatus        string     `json:"last_status,omitempty"`
+	LastDetail        string     `json:"last_detail,omitempty"`
+	LastThreadID      string     `json:"last_thread_id,omitempty"`
+	LastDurationMs    int64      `json:"last_duration_ms,omitempty"`
+	RunCount          int        `json:"run_count,omitempty"`
+	SuccessCount      int        `json:"success_count,omitempty"`
+	ErrorCount        int        `json:"error_count,omitempty"`
+	ConsecutiveErrors int        `json:"consecutive_errors,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at,omitempty"`
 }
 
 // RunRecord captures one scheduled execution attempt (executed, missed, locked, or failed).
@@ -85,9 +87,10 @@ type RunRecord struct {
 }
 
 type persistedSchedulerState struct {
-	Tasks   []*ScheduledTask `json:"tasks"`
-	History []RunRecord      `json:"history"`
-	Seq     int              `json:"seq"`
+	Tasks    []*ScheduledTask `json:"tasks"`
+	History  []RunRecord      `json:"history"`
+	Seq      int              `json:"seq"`
+	Settings *schedulerConfig `json:"settings,omitempty"`
 }
 
 type kvBackend interface {
@@ -96,11 +99,120 @@ type kvBackend interface {
 }
 
 type schedulerConfig struct {
-	ServerURL       string
-	CustomServerURL bool
-	Token           string
-	DefaultAgent    string
-	PreventSleep    bool
+	// Tab 1: Schedule & Defaults
+	GlobalPaused           bool   `json:"global_paused"`
+	DefaultAgent           string `json:"default_agent"`
+	DefaultModel           string `json:"default_model,omitempty"`
+	DefaultTimezone        string `json:"default_timezone,omitempty"`
+	DefaultWorkspacePolicy string `json:"default_workspace_policy,omitempty"` // "active_project" | "quick"
+	PreventSleep           bool   `json:"prevent_sleep"`
+
+	// Tab 2: Reliability & Notifications
+	MissedGraceMinutes   int    `json:"missed_grace_minutes"`
+	MaxRunsPerTick       int    `json:"max_runs_per_tick"`
+	MaxRetries           int    `json:"max_retries"`
+	AutoPauseAfterErrors int    `json:"auto_pause_after_errors"`
+	NotifyPolicy         string `json:"notify_policy"` // "all" | "errors_only" | "off"
+	NotifyOnMissed       bool   `json:"notify_on_missed"`
+	QuietHoursEnabled    bool   `json:"quiet_hours_enabled"`
+	QuietStartHour       int    `json:"quiet_start_hour"`
+	QuietEndHour         int    `json:"quiet_end_hour"`
+
+	// Tab 3: History & Maintenance
+	HistoryRetentionLimit int `json:"history_retention_limit"`
+
+	// Tab 4: Remote Fallback & Diagnostics
+	ServerURL       string `json:"server_url,omitempty"`
+	CustomServerURL bool   `json:"custom_server_url,omitempty"`
+	Token           string `json:"token,omitempty"`
+}
+
+func defaultSchedulerConfig() schedulerConfig {
+	return schedulerConfig{
+		DefaultAgent:           "claude",
+		DefaultWorkspacePolicy: "active_project",
+		PreventSleep:           true,
+		MissedGraceMinutes:     int(MissedGraceWindow / time.Minute),
+		MaxRunsPerTick:         3,
+		MaxRetries:             1,
+		AutoPauseAfterErrors:   3,
+		NotifyPolicy:           "errors_only",
+		NotifyOnMissed:         true,
+		QuietHoursEnabled:      false,
+		QuietStartHour:         23,
+		QuietEndHour:           8,
+		HistoryRetentionLimit:  200,
+		ServerURL:              defaultServerURL,
+	}
+}
+
+func normalizeSchedulerConfig(c schedulerConfig) schedulerConfig {
+	c.DefaultAgent = strings.TrimSpace(c.DefaultAgent)
+	if c.DefaultAgent == "" {
+		c.DefaultAgent = "claude"
+	}
+	c.DefaultModel = strings.TrimSpace(c.DefaultModel)
+	c.DefaultTimezone = strings.TrimSpace(c.DefaultTimezone)
+	if c.DefaultWorkspacePolicy != "quick" {
+		c.DefaultWorkspacePolicy = "active_project"
+	}
+	switch c.MissedGraceMinutes {
+	case 5, 10, 30, 60:
+	default:
+		if c.MissedGraceMinutes <= 0 {
+			c.MissedGraceMinutes = 10
+		} else if c.MissedGraceMinutes < 5 {
+			c.MissedGraceMinutes = 5
+		} else if c.MissedGraceMinutes > 60 {
+			c.MissedGraceMinutes = 60
+		}
+	}
+	if c.MaxRunsPerTick < 0 {
+		c.MaxRunsPerTick = 0
+	}
+	if c.MaxRunsPerTick > 20 {
+		c.MaxRunsPerTick = 20
+	}
+	if c.MaxRetries < 0 {
+		c.MaxRetries = 0
+	}
+	if c.MaxRetries > 3 {
+		c.MaxRetries = 3
+	}
+	if c.AutoPauseAfterErrors < 0 {
+		c.AutoPauseAfterErrors = 0
+	}
+	if c.AutoPauseAfterErrors > 20 {
+		c.AutoPauseAfterErrors = 20
+	}
+	switch strings.ToLower(strings.TrimSpace(c.NotifyPolicy)) {
+	case "all", "errors_only", "off":
+		c.NotifyPolicy = strings.ToLower(strings.TrimSpace(c.NotifyPolicy))
+	default:
+		c.NotifyPolicy = "errors_only"
+	}
+	if c.QuietStartHour < 0 || c.QuietStartHour > 23 {
+		c.QuietStartHour = 23
+	}
+	if c.QuietEndHour < 0 || c.QuietEndHour > 23 {
+		c.QuietEndHour = 8
+	}
+	if c.HistoryRetentionLimit < 20 {
+		c.HistoryRetentionLimit = 200
+	}
+	if c.HistoryRetentionLimit > 1000 {
+		c.HistoryRetentionLimit = 1000
+	}
+	trimmedURL := strings.TrimRight(strings.TrimSpace(c.ServerURL), "/")
+	if trimmedURL == "" {
+		c.ServerURL = defaultServerURL
+		c.CustomServerURL = false
+	} else {
+		c.ServerURL = trimmedURL
+		c.CustomServerURL = !strings.EqualFold(trimmedURL, defaultServerURL)
+	}
+	c.Token = strings.TrimSpace(c.Token)
+	return c
 }
 
 type taskScheduler struct {
@@ -118,6 +230,10 @@ type taskScheduler struct {
 	workspaceInfoFn func(ctx context.Context) (*sidecar.WorkspaceSnapshot, error)
 	kvLoaded        bool
 	seq             int
+	retryBackoff    time.Duration
+	cachedRepos     []string
+	cachedAgents    []sidecar.EnabledAgentSummary
+	cachedSnapAt    time.Time
 }
 
 func newTaskScheduler(lockDir string) *taskScheduler {
@@ -125,16 +241,13 @@ func newTaskScheduler(lockDir string) *taskScheduler {
 		lockDir = filepath.Join(os.TempDir(), "mycode-scheduled-tasks-locks")
 	}
 	return &taskScheduler{
-		cfg: schedulerConfig{
-			ServerURL:    defaultServerURL,
-			DefaultAgent: "claude",
-			PreventSleep: true,
-		},
-		tasks:      make(map[string]*ScheduledTask),
-		lockDir:    lockDir,
-		nowFn:      time.Now,
-		client:     &http.Client{Timeout: 15 * time.Second},
-		wakeLockFn: acquireSystemWakeLock,
+		cfg:          defaultSchedulerConfig(),
+		tasks:        make(map[string]*ScheduledTask),
+		lockDir:      lockDir,
+		nowFn:        time.Now,
+		client:       &http.Client{Timeout: 15 * time.Second},
+		wakeLockFn:   acquireSystemWakeLock,
+		retryBackoff: 1500 * time.Millisecond,
 	}
 }
 
@@ -215,10 +328,17 @@ func (s *taskScheduler) LoadFromKV(ctx context.Context) error {
 		cp := *t
 		s.tasks[cp.ID] = &cp
 	}
+	if st.Settings != nil {
+		s.cfg = normalizeSchedulerConfig(*st.Settings)
+	}
 	if len(st.History) > 0 {
 		s.history = append([]RunRecord(nil), st.History...)
-		if len(s.history) > 200 {
-			s.history = s.history[len(s.history)-200:]
+		capLim := s.cfg.HistoryRetentionLimit
+		if capLim < 20 {
+			capLim = 200
+		}
+		if len(s.history) > capLim {
+			s.history = s.history[len(s.history)-capLim:]
 		}
 	}
 	return nil
@@ -234,10 +354,12 @@ func (s *taskScheduler) snapshotStateLocked() ([]byte, kvBackend) {
 		tasks = append(tasks, &cp)
 	}
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].CreatedAt.Before(tasks[j].CreatedAt) })
+	cfgCopy := s.cfg
 	st := persistedSchedulerState{
-		Tasks:   tasks,
-		History: append([]RunRecord(nil), s.history...),
-		Seq:     s.seq,
+		Tasks:    tasks,
+		History:  append([]RunRecord(nil), s.history...),
+		Seq:      s.seq,
+		Settings: &cfgCopy,
 	}
 	raw, err := json.Marshal(st)
 	if err != nil {
@@ -276,7 +398,7 @@ func (s *taskScheduler) normalizeAndComputeNext(in *ScheduledTask, now time.Time
 	in.Agent = strings.TrimSpace(in.Agent)
 	in.Timezone = strings.TrimSpace(in.Timezone)
 	if in.Timezone == "" {
-		in.Timezone = defaultTimezone()
+		in.Timezone = s.EffectiveDefaultTimezone()
 	}
 	if in.Owner == "" {
 		in.Owner = "user"
@@ -333,6 +455,9 @@ func (s *taskScheduler) CreateTask(in ScheduledTask) (ScheduledTask, error) {
 	}
 	if in.Agent == "" {
 		in.Agent = s.cfg.DefaultAgent
+		if in.Model == "" && s.cfg.DefaultModel != "" {
+			in.Model = s.cfg.DefaultModel
+		}
 	}
 	cp := in
 	s.tasks[cp.ID] = &cp
@@ -364,9 +489,14 @@ func (s *taskScheduler) UpdateTask(id string, patch ScheduledTask) (ScheduledTas
 	merged.RunAt = patch.RunAt
 	merged.Project = patch.Project
 	merged.Agent = patch.Agent
+	merged.Model = strings.TrimSpace(patch.Model)
 	merged.Prompt = patch.Prompt
 	if merged.Agent == "" {
-		merged.Agent = s.Config().DefaultAgent
+		cfg := s.Config()
+		merged.Agent = cfg.DefaultAgent
+		if merged.Model == "" {
+			merged.Model = cfg.DefaultModel
+		}
 	}
 
 	if err := s.normalizeAndComputeNext(&merged, now); err != nil {
@@ -461,9 +591,12 @@ func (s *taskScheduler) ToggleTask(id string) (ScheduledTask, bool) {
 	}
 	t.Enabled = !t.Enabled
 	t.UpdatedAt = s.now().UTC()
-	if t.Enabled && (t.NextRunAt == nil || t.NextRunAt.Before(t.UpdatedAt)) {
-		if next, err := computeNextSchedule(*t, t.UpdatedAt); err == nil && next != nil {
-			t.NextRunAt = next
+	if t.Enabled {
+		t.ConsecutiveErrors = 0
+		if t.NextRunAt == nil || t.NextRunAt.Before(t.UpdatedAt) {
+			if next, err := computeNextSchedule(*t, t.UpdatedAt); err == nil && next != nil {
+				t.NextRunAt = next
+			}
 		}
 	}
 	cp := *t
@@ -489,13 +622,19 @@ func (s *taskScheduler) DeleteTask(id string) bool {
 }
 
 // Tick evaluates all enabled tasks against current time:
-// - Stale tasks past MissedGraceWindow (10m) are recorded as `missed` and rescheduled.
-// - Due tasks within grace acquire a cross-process lock and optional wake-lock, then dispatch.
+// - Respects GlobalPaused maintenance switch.
+// - Stale tasks past MissedGraceMinutes are recorded as `missed` and rescheduled.
+// - Due tasks within grace obey MaxRunsPerTick cap, acquire cross-process lock + optional wake-lock, and retry on error.
 func (s *taskScheduler) Tick(ctx context.Context) []RunRecord {
 	now := s.now().UTC()
 	var due []*ScheduledTask
 
 	s.mu.Lock()
+	cfg := s.cfg
+	if cfg.GlobalPaused {
+		s.mu.Unlock()
+		return nil
+	}
 	for _, t := range s.tasks {
 		if !t.Enabled || t.NextRunAt == nil {
 			continue
@@ -507,10 +646,23 @@ func (s *taskScheduler) Tick(ctx context.Context) []RunRecord {
 	}
 	s.mu.Unlock()
 
+	sort.Slice(due, func(i, j int) bool {
+		if due[i].NextRunAt.Equal(*due[j].NextRunAt) {
+			return due[i].ID < due[j].ID
+		}
+		return due[i].NextRunAt.Before(*due[j].NextRunAt)
+	})
+
+	grace := time.Duration(cfg.MissedGraceMinutes) * time.Minute
+	if grace <= 0 {
+		grace = MissedGraceWindow
+	}
+
 	var executed []RunRecord
+	dispatched := 0
 	for _, task := range due {
 		delay := now.Sub(*task.NextRunAt)
-		if delay > MissedGraceWindow {
+		if delay > grace {
 			rec := RunRecord{
 				ID:       fmt.Sprintf("run-%d-%s", now.UnixNano(), task.ID),
 				TaskID:   task.ID,
@@ -519,16 +671,24 @@ func (s *taskScheduler) Tick(ctx context.Context) []RunRecord {
 				Status:   "missed",
 				Agent:    task.Agent,
 				Project:  task.Project,
-				Detail:   fmt.Sprintf("missed by %s (>%s grace)", delay.Round(time.Second), MissedGraceWindow),
+				Detail:   fmt.Sprintf("missed by %s (>%s grace)", delay.Round(time.Second), grace),
 				RanAt:    now,
 			}
 			s.advanceTaskAfterRun(task.ID, rec, now)
+			s.notifyRunOutcome(ctx, rec, false)
 			executed = append(executed, rec)
 			continue
 		}
+		if cfg.MaxRunsPerTick > 0 && dispatched >= cfg.MaxRunsPerTick {
+			continue
+		}
+		dispatched++
 		rec := s.executeTask(ctx, *task, now, "cron")
-		s.advanceTaskAfterRun(task.ID, rec, now)
-		s.notifyRunOutcome(ctx, rec)
+		tripped := s.advanceTaskAfterRun(task.ID, rec, now)
+		if tripped {
+			rec.Detail = strings.TrimSpace(rec.Detail + fmt.Sprintf("（已连续失败 %d 次，自动熔断暂停）", cfg.AutoPauseAfterErrors))
+		}
+		s.notifyRunOutcome(ctx, rec, tripped)
 		executed = append(executed, rec)
 	}
 	return executed
@@ -579,6 +739,8 @@ func (s *taskScheduler) executeTask(ctx context.Context, task ScheduledTask, now
 
 	s.mu.Lock()
 	preventSleep := s.cfg.PreventSleep
+	maxRetries := s.cfg.MaxRetries
+	backoff := s.retryBackoff
 	wakeFn := s.wakeLockFn
 	s.mu.Unlock()
 	if preventSleep && wakeFn != nil {
@@ -587,9 +749,32 @@ func (s *taskScheduler) executeTask(ctx context.Context, task ScheduledTask, now
 		}
 	}
 
-	threadID, err := s.dispatchPrompt(ctx, task)
+	var threadID string
+	var err error
+	attempts := 0
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		attempts = attempt + 1
+		threadID, err = s.dispatchPrompt(ctx, task)
+		if err == nil {
+			break
+		}
+		if attempt < maxRetries && backoff > 0 {
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				err = ctx.Err()
+				break
+			case <-timer.C:
+			}
+		}
+	}
 	elapsedMs := time.Since(started).Milliseconds()
 	if err != nil {
+		detail := err.Error()
+		if attempts > 1 {
+			detail = fmt.Sprintf("%s（重试 %d 次后仍失败）", detail, attempts-1)
+		}
 		return RunRecord{
 			ID:         fmt.Sprintf("run-%d-%s", now.UnixNano(), task.ID),
 			TaskID:     task.ID,
@@ -599,13 +784,19 @@ func (s *taskScheduler) executeTask(ctx context.Context, task ScheduledTask, now
 			Agent:      task.Agent,
 			Project:    task.Project,
 			DurationMs: elapsedMs,
-			Detail:     err.Error(),
+			Detail:     detail,
 			RanAt:      now,
 		}
 	}
 	detail := "已派发至 " + task.Agent
+	if task.Model != "" {
+		detail += " (" + task.Model + ")"
+	}
 	if task.Project != "" {
 		detail += " · " + task.Project
+	}
+	if attempts > 1 {
+		detail += fmt.Sprintf("（第 %d 次重试成功）", attempts-1)
 	}
 	return RunRecord{
 		ID:         fmt.Sprintf("run-%d-%s", now.UnixNano(), task.ID),
@@ -622,22 +813,36 @@ func (s *taskScheduler) executeTask(ctx context.Context, task ScheduledTask, now
 	}
 }
 
-func (s *taskScheduler) notifyRunOutcome(ctx context.Context, rec RunRecord) {
+func (s *taskScheduler) notifyRunOutcome(ctx context.Context, rec RunRecord, circuitTripped bool) {
 	s.mu.Lock()
 	fn := s.notifyFn
+	cfg := s.cfg
 	s.mu.Unlock()
-	if fn == nil {
+	if fn == nil || cfg.NotifyPolicy == "off" {
+		return
+	}
+	if cfg.QuietHoursEnabled && s.inQuietHours(s.now(), cfg) {
 		return
 	}
 	switch rec.Status {
 	case "ok":
-		_ = fn(ctx, "定时任务已触发："+rec.TaskName, rec.Detail, sdui.ToneSuccess)
+		if cfg.NotifyPolicy == "all" {
+			_ = fn(ctx, "定时任务已触发："+rec.TaskName, rec.Detail, sdui.ToneSuccess)
+		}
 	case "error":
-		_ = fn(ctx, "定时任务执行失败："+rec.TaskName, rec.Detail, sdui.ToneDanger)
+		title := "定时任务执行失败：" + rec.TaskName
+		if circuitTripped {
+			title = "定时任务连续失败已自动暂停：" + rec.TaskName
+		}
+		_ = fn(ctx, title, rec.Detail, sdui.ToneDanger)
+	case "missed":
+		if cfg.NotifyOnMissed {
+			_ = fn(ctx, "定时任务漏跑提醒："+rec.TaskName, rec.Detail, sdui.ToneWarning)
+		}
 	}
 }
 
-func (s *taskScheduler) recordTaskMetricsLocked(t *ScheduledTask, rec RunRecord, now time.Time) {
+func (s *taskScheduler) recordTaskMetricsLocked(t *ScheduledTask, rec RunRecord, now time.Time) bool {
 	t.LastRunAt = &now
 	t.LastStatus = rec.Status
 	t.LastDetail = rec.Detail
@@ -649,20 +854,31 @@ func (s *taskScheduler) recordTaskMetricsLocked(t *ScheduledTask, rec RunRecord,
 	switch rec.Status {
 	case "ok":
 		t.SuccessCount++
+		t.ConsecutiveErrors = 0
 	case "error":
 		t.ErrorCount++
+		t.ConsecutiveErrors++
+		if s.cfg.AutoPauseAfterErrors > 0 && t.ConsecutiveErrors >= s.cfg.AutoPauseAfterErrors && t.Enabled {
+			t.Enabled = false
+			t.NextRunAt = nil
+			t.LastDetail = strings.TrimSpace(t.LastDetail + fmt.Sprintf("（连续失败 %d 次已自动暂停）", t.ConsecutiveErrors))
+			return true
+		}
 	}
+	return false
 }
 
-func (s *taskScheduler) advanceTaskAfterRun(id string, rec RunRecord, now time.Time) {
+func (s *taskScheduler) advanceTaskAfterRun(id string, rec RunRecord, now time.Time) bool {
 	s.mu.Lock()
 	t, ok := s.tasks[id]
 	if !ok {
 		s.mu.Unlock()
-		return
+		return false
 	}
-	s.recordTaskMetricsLocked(t, rec, now)
-	if t.Kind == ScheduleAt {
+	tripped := s.recordTaskMetricsLocked(t, rec, now)
+	if tripped {
+		rec.Detail = t.LastDetail
+	} else if t.Kind == ScheduleAt {
 		t.Enabled = false
 		t.NextRunAt = nil
 	} else if next, err := computeNextSchedule(*t, now); err == nil {
@@ -673,12 +889,17 @@ func (s *taskScheduler) advanceTaskAfterRun(id string, rec RunRecord, now time.T
 	s.mu.Unlock()
 
 	s.persist(raw, kv)
+	return tripped
 }
 
 func (s *taskScheduler) appendHistoryLocked(rec RunRecord) {
 	s.history = append(s.history, rec)
-	if len(s.history) > 200 {
-		s.history = s.history[len(s.history)-200:]
+	capLim := s.cfg.HistoryRetentionLimit
+	if capLim < 20 {
+		capLim = 200
+	}
+	if len(s.history) > capLim {
+		s.history = s.history[len(s.history)-capLim:]
 	}
 }
 
@@ -687,9 +908,16 @@ func (s *taskScheduler) dispatchPrompt(ctx context.Context, task ScheduledTask) 
 	baseURL := s.cfg.ServerURL
 	customURL := s.cfg.CustomServerURL
 	token := s.cfg.Token
+	defAgent := s.cfg.DefaultAgent
+	defModel := s.cfg.DefaultModel
 	client := s.client
 	hostFn := s.hostDispatchFn
 	s.mu.Unlock()
+
+	model := strings.TrimSpace(task.Model)
+	if model == "" && strings.EqualFold(strings.TrimSpace(task.Agent), defAgent) {
+		model = defModel
+	}
 
 	// Out-of-the-box desktop dispatch: when no external server URL or token is
 	// explicitly configured, dispatch directly through MyCode's permission-gated
@@ -699,7 +927,9 @@ func (s *taskScheduler) dispatchPrompt(ctx context.Context, task ScheduledTask) 
 			Project:  task.Project,
 			ThreadID: task.ThreadID,
 			Agent:    task.Agent,
+			Model:    model,
 			Prompt:   task.Prompt,
+			Title:    task.Name,
 		})
 		if err == nil && res != nil {
 			return res.ThreadID, nil
@@ -727,6 +957,9 @@ func (s *taskScheduler) dispatchPrompt(ctx context.Context, task ScheduledTask) 
 			"workspace_mode": mode,
 			"provider":       task.Agent,
 			"prompt":         task.Prompt,
+		}
+		if model != "" {
+			params["model"] = model
 		}
 		if proj := strings.TrimSpace(task.Project); proj != "" {
 			params["workspace_mode"] = "main"

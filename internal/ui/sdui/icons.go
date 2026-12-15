@@ -98,6 +98,7 @@ func initSDUIIcons() map[string]sduiIconSpec {
 			"plug":          {svg: sduiSVG24(`<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>`)},
 			"trash":         {svg: sduiSVG24(`<path d="M4.0 6.4h16.0M18.2 6.4l-.9 12.6a2.0 2.0 0 0 1-2.0 1.8H8.7a2.0 2.0 0 0 1-2.0-1.8L5.8 6.4"/><path d="M10.0 10.8v5.8M14.0 10.8v5.8M9.2 6.4V4.4a1.2 1.2 0 0 1 1.2-1.2h3.2a1.2 1.2 0 0 1 1.2 1.2v2.0"/>`)},
 			"power":         {svg: sduiSVG24(`<path d="M12 3.4v8.2"/><path d="M16.9 6.6a7.8 7.8 0 1 1-9.8 0"/>`)},
+			"check":         {svg: sduiSVG16(`<path d="M3.6 8.4L6.6 11.4L12.6 4.8"/>`)},
 			"check_circle":  {svg: sduiSVG24(`<circle cx="12" cy="12" r="8.6"/><path d="M8.5 12.2l2.4 2.4 4.8-5.0"/>`)},
 			"plus":          {svg: sduiSVG24(`<path d="M12 5.0v14.0M5.0 12h14.0"/>`)},
 			"edit":          {svg: sduiSVG24(`<path d="M12.4 19.6h7.6"/><path d="M16.2 4.4a2.1 2.1 0 1 1 3.0 3.0L8.0 18.6l-4.0 1.0 1.0-4.0L16.2 4.4z"/>`)},
@@ -105,6 +106,15 @@ func initSDUIIcons() map[string]sduiIconSpec {
 			"star_filled":   {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#F59E0B" stroke="#F59E0B" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.4l2.5 5.1 5.6.8-4.0 3.9.9 5.6L12 16.2 7.0 18.8l.9-5.6-4.0-3.9 5.6-.8L12 3.4z"/></svg>`)},
 			"grid":          {svg: sduiSVG24(`<rect x="3.6" y="3.6" width="7.0" height="7.0" rx="1.6"/><rect x="13.4" y="3.6" width="7.0" height="7.0" rx="1.6"/><rect x="3.6" y="13.4" width="7.0" height="7.0" rx="1.6"/><rect x="13.4" y="13.4" width="7.0" height="7.0" rx="1.6"/>`)},
 			"list":          {svg: sduiSVG24(`<path d="M8.4 6.4h11.6M8.4 12.0h11.6M8.4 17.6h11.6"/><circle cx="4.6" cy="6.4" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12.0" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.6" cy="17.6" r="1.1" fill="currentColor" stroke="none"/>`)},
+			"users":         {svg: sduiSVG24(`<circle cx="9.2" cy="8.2" r="3.4"/><path d="M3.2 19.6v-1.2a4.6 4.6 0 0 1 4.6-4.6h2.8a4.6 4.6 0 0 1 4.6 4.6v1.2"/><path d="M15.4 5.2a3.2 3.2 0 0 1 0 6.0"/><path d="M17.2 14.0a4.4 4.4 0 0 1 3.6 4.3v1.3"/>`)},
+			"bot":           {svg: sduiSVG24(`<path d="M12 3.6v3.0M9.6 3.6h4.8"/><rect x="4.0" y="6.6" width="16.0" height="12.6" rx="3.4"/><path d="M2.2 11.4v3.2M21.8 11.4v3.2"/><circle cx="9.2" cy="12.9" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.9" r="1.2" fill="currentColor" stroke="none"/>`)},
+			"archive":       {svg: sduiSVG24(`<rect x="3.2" y="4.2" width="17.6" height="4.4" rx="1.2"/><path d="M4.8 8.6v9.2a2.0 2.0 0 0 0 2.0 2.0h10.4a2.0 2.0 0 0 0 2.0-2.0V8.6"/><path d="M9.6 12.8h4.8"/>`)},
+			"stop":          {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>`)},
+			"chat":          {svg: sduiSVG24(`<path d="M4.2 6.8a2.6 2.6 0 0 1 2.6-2.6h10.4a2.6 2.6 0 0 1 2.6 2.6v6.8a2.6 2.6 0 0 1-2.6 2.6H8.8L4.2 19.6V6.8z"/><path d="M8.6 9.0h6.8M8.6 12.2h4.4"/>`)},
+			"sparkles":      {svg: sduiSVG24(`<path d="M12 3.4l1.9 5.3 5.3 1.9-5.3 1.9L12 17.8l-1.9-5.3-5.3-1.9 5.3-1.9L12 3.4z"/><path d="M18.6 15.2l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9z" fill="currentColor" stroke="none"/>`)},
+			"arrow_up":      {svg: sduiSVG24(`<path d="M12 18.8V5.2M6.4 10.8L12 5.2l5.6 5.6"/>`)},
+			"arrow_right":   {svg: sduiSVG24(`<path d="M5.2 12h13.6M13.2 6.4L18.8 12l-5.6 5.6"/>`)},
+			"wrench":        {svg: sduiSVG24(`<path d="M14.6 6.4a1.0 1.0 0 0 0 0 1.4l1.6 1.6a1.0 1.0 0 0 0 1.4 0l3.4-3.4a5.6 5.6 0 0 1-7.4 7.4l-6.6 6.6a2.0 2.0 0 1 1-2.8-2.8l6.6-6.6a5.6 5.6 0 0 1 7.4-7.4l-3.6 3.2z"/>`)},
 
 			// Official 9 IM platform brand badges (full-color rounded icon tiles)
 			"im_wechat":   {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#07C160"/><path fill="#FFFFFF" d="M9.6 6.2C6.4 6.2 3.8 8.3 3.8 11c0 1.5.8 2.8 2.1 3.7l-.5 1.7 1.9-.9c.7.2 1.5.3 2.3.3.3 0 .6 0 .9-.1-.2-.5-.3-1.1-.3-1.7 0-2.7 2.4-4.8 5.5-4.8h.5C15.5 7.4 12.8 6.2 9.6 6.2zM7.8 9.8a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8zm3.7 0a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8z"/><path fill="#FFFFFF" opacity="0.96" d="M15.7 10.4c-2.6 0-4.7 1.8-4.7 4 0 2.2 2.1 4 4.7 4 .6 0 1.2-.1 1.8-.3l1.5.8-.4-1.4c1.1-.8 1.8-1.9 1.8-3.1 0-2.2-2.1-4-4.7-4zm-1.6 3.2a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5zm3.2 0a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5z"/></svg>`)},
@@ -116,6 +126,12 @@ func initSDUIIcons() map[string]sduiIconSpec {
 			"im_telegram": {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#26A5E4"/><path fill="#FFFFFF" d="M18.6 6.4L5.2 11.6c-.9.4-.9.9-.2 1.1l3.4 1.1 7.9-5.0c.4-.2.7-.1.4.1l-6.4 5.8-.2 3.5c.4 0 .5-.2.7-.4l1.8-1.7 3.7 2.7c.7.4 1.2.2 1.3-.6l2.4-11.2c.2-1.0-.4-1.4-1.4-1.0z"/></svg>`)},
 			"im_discord":  {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#5865F2"/><path fill="#FFFFFF" d="M17.5 7.5a12.5 12.5 0 0 0-3.1-1.0l-.3.7a11.4 11.4 0 0 0-4.2 0l-.3-.7a12.5 12.5 0 0 0-3.1 1.0C4.5 10.5 4.0 13.4 4.3 16.3a12.7 12.7 0 0 0 3.8 1.9l.8-1.3c-.6-.2-1.1-.5-1.6-.8l.4-.3c2.8 1.3 5.9 1.3 8.6 0l.4.3c-.5.3-1.0.6-1.6.8l.8 1.3a12.7 12.7 0 0 0 3.8-1.9c.3-3.4-.5-6.3-2.2-8.8zM9.6 14.5c-.8 0-1.4-.7-1.4-1.6s.6-1.6 1.4-1.6 1.4.7 1.4 1.6-.6 1.6-1.4 1.6zm4.8 0c-.8 0-1.4-.7-1.4-1.6s.6-1.6 1.4-1.6 1.4.7 1.4 1.6-.6 1.6-1.4 1.6z"/></svg>`)},
 			"im_whatsapp": {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#25D366"/><path fill="#FFFFFF" d="M12.0 4.6a7.3 7.3 0 0 0-6.3 11.0L4.8 19.2l3.7-.9a7.3 7.3 0 1 0 3.5-13.7zm0 13.3a6.0 6.0 0 0 1-3.1-.8l-.2-.1-2.2.6.6-2.1-.1-.2a6.0 6.0 0 1 1 5.0 2.6zm3.3-4.5c-.2-.1-1.1-.5-1.2-.6-.2-.1-.3-.1-.4.1-.1.2-.5.6-.6.7-.1.1-.2.1-.4 0-.9-.4-1.6-1.1-2.1-2.0-.1-.2 0-.3.1-.4l.4-.4c.1-.1.1-.2.1-.4 0-.1-.4-1.0-.6-1.4-.1-.3-.3-.3-.4-.3h-.4c-.1 0-.4.1-.6.3-.2.2-.8.8-.8 1.9s.8 2.2.9 2.4c.1.1 1.6 2.5 3.9 3.4.5.2 1.0.4 1.3.5.5.2 1.0.1 1.4.1.4-.1 1.3-.5 1.5-1.0.2-.5.2-.9.1-1.0-.1-.1-.2-.1-.4-.2z"/></svg>`)},
+
+			// Issue Tracker platform brand badges (full-color rounded icon tiles)
+			"tracker_linear": {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#5E6AD2"/><path fill="#FFFFFF" d="M5.4 13.7a6.9 6.9 0 0 0 4.9 4.9l-4.9-4.9zm-.3-2.2l7.4 7.4c.5-.1 1.0-.2 1.4-.4L5.5 10.1c-.2.4-.3.9-.4 1.4zm1.1-2.5l8.8 8.8c.4-.2.7-.5 1.0-.8L7.0 8.0c-.3.3-.6.6-.8 1.0zm2.0-1.9l8.7 8.7A6.9 6.9 0 0 0 8.2 7.1z"/></svg>`)},
+			"tracker_github": {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#1F2328"/><path fill="#FFFFFF" d="M12 5.0a7.0 7.0 0 0 0-2.21 13.64c.35.06.48-.15.48-.34v-1.22c-1.95.42-2.36-.94-2.36-.94-.32-.81-.78-1.02-.78-1.02-.64-.44.05-.43.05-.43.7.05 1.08.73 1.08.73.63 1.08 1.65.77 2.05.59.06-.46.25-.77.45-.95-1.56-.18-3.2-.78-3.2-3.48 0-.77.27-1.4.72-1.89-.07-.18-.31-.89.07-1.86 0 0 .59-.19 1.93.72a6.7 6.7 0 0 1 3.52 0c1.34-.91 1.93-.72 1.93-.72.38.97.14 1.68.07 1.86.45.49.72 1.12.72 1.89 0 2.71-1.64 3.3-3.21 3.47.25.22.48.65.48 1.32v1.95c0 .19.13.41.48.34A7.0 7.0 0 0 1 12 5.0z"/></svg>`)},
+			"tracker_gitlab": {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#FFF1EA"/><path fill="#E24329" d="M12 18.9l2.6-8.0H9.4L12 18.9z"/><path fill="#FC6D26" d="M12 18.9l-2.6-8.0H5.5L12 18.9z"/><path fill="#FCA326" d="M5.5 10.9l-.8 2.4a.6.6 0 0 0 .2.6L12 18.9 5.5 10.9z"/><path fill="#E24329" d="M5.5 10.9h3.9L7.7 5.7a.3.3 0 0 0-.6 0l-1.6 5.2z"/><path fill="#FC6D26" d="M12 18.9l2.6-8.0h3.9L12 18.9z"/><path fill="#FCA326" d="M18.5 10.9l.8 2.4a.6.6 0 0 1-.2.6L12 18.9l6.5-8.0z"/><path fill="#E24329" d="M18.5 10.9h-3.9l1.7-5.2a.3.3 0 0 1 .6 0l1.6 5.2z"/></svg>`)},
+			"tracker_local":  {svg: mustSDUISVG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#0D9488"/><rect x="5.4" y="6.0" width="3.6" height="12.0" rx="1.2" fill="#FFFFFF"/><rect x="10.2" y="6.0" width="3.6" height="8.4" rx="1.2" fill="#FFFFFF" opacity="0.9"/><rect x="15.0" y="6.0" width="3.6" height="5.8" rx="1.2" fill="#FFFFFF" opacity="0.72"/></svg>`)},
 
 			// Folders
 			"folder":            {svg: folderClosedSVG, col: func(components.Palette) s.Color { return folderBlue }},
@@ -143,6 +159,11 @@ func initSDUIIcons() map[string]sduiIconSpec {
 		}
 	})
 	return sduiIconsMap
+}
+
+func isFullColorBrandIcon(name string) bool {
+	k := strings.ToLower(strings.TrimSpace(name))
+	return strings.HasPrefix(k, "im_") || strings.HasPrefix(k, "tracker_")
 }
 
 func resolveSDUIIcon(name string, pal components.Palette) (*ui.SVG, s.Color, bool) {

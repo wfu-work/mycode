@@ -343,11 +343,13 @@ func renderStackedBarNode(opts RenderOptions, node contractsdui.UINode, key stri
 
 type capsuleSegSpec struct {
 	text         string
+	metricKey    string
 	tone         contractsdui.Tone
 	color        s.Color
 	hasColor     bool
 	dotColor     s.Color
 	hasDot       bool
+	dotPulse     bool
 	ringPct      float64
 	hasRing      bool
 	ringColor    s.Color
@@ -497,13 +499,26 @@ func parseCapsuleSegments(props map[string]any, locale string) []capsuleSegSpec 
 		dot, hasDot := parseHexColor(resolveAnyString(m["dot_color"], locale))
 		rp, hasRing := parseOptionalFloat(m, "ring_percent")
 		rc, hasRingCol := parseHexColor(resolveAnyString(m["ring_color"], locale))
+		mk := normalizeMetricKey(resolveAnyString(m["metric_key"], locale))
+		if mk == "" && hasDot && looksLikeLegacyRunningSegment(txt) {
+			// Seamless backwards compatibility for older un-rebuilt plugin binaries
+			// that emit a running-count dot segment without explicit metric_key.
+			mk = contractsdui.MetricKeyRunningCount
+		}
+		_, hasExplicitDotPulse := m["dot_pulse"]
+		dotPulse := propBool(m, "dot_pulse", false)
+		if !hasExplicitDotPulse && hasDot && mk == contractsdui.MetricKeyRunningCount {
+			dotPulse = true
+		}
 		out = append(out, capsuleSegSpec{
 			text:         txt,
+			metricKey:    mk,
 			tone:         contractsdui.Tone(strings.ToLower(strings.TrimSpace(resolveAnyString(m["tone"], locale)))),
 			color:        col,
 			hasColor:     hasCol,
 			dotColor:     dot,
 			hasDot:       hasDot,
+			dotPulse:     dotPulse,
 			ringPct:      rp,
 			hasRing:      hasRing,
 			ringColor:    rc,
@@ -514,4 +529,153 @@ func parseCapsuleSegments(props map[string]any, locale string) []capsuleSegSpec 
 		})
 	}
 	return out
+}
+
+func normalizeMetricKey(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+func looksLikeLegacyRunningSegment(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	return strings.Contains(trimmed, "运行") || strings.Contains(lower, "running")
+}
+
+func filterCapsuleSegments(segs []capsuleSegSpec, claimed map[string]bool) []capsuleSegSpec {
+	if len(segs) == 0 || len(claimed) == 0 {
+		return segs
+	}
+	filtered := make([]capsuleSegSpec, 0, len(segs))
+	for _, seg := range segs {
+		if seg.metricKey != "" && claimed[seg.metricKey] {
+			continue
+		}
+		filtered = append(filtered, seg)
+	}
+	return filtered
+}
+
+func capsuleMetricKeys(pluginID string, node *contractsdui.UINode) []string {
+	if node == nil {
+		return nil
+	}
+	var keys []string
+	add := func(raw string) {
+		k := normalizeMetricKey(raw)
+		if k == "" {
+			return
+		}
+		for _, existing := range keys {
+			if existing == k {
+				return
+			}
+		}
+		keys = append(keys, k)
+	}
+	if node.Props != nil {
+		if raw, ok := node.Props["metric_key"].(string); ok {
+			add(raw)
+		}
+		switch rawList := node.Props["metric_keys"].(type) {
+		case []string:
+			for _, item := range rawList {
+				add(item)
+			}
+		case []any:
+			for _, item := range rawList {
+				if sVal, ok := item.(string); ok {
+					add(sVal)
+				}
+			}
+		}
+	}
+	if len(keys) == 0 && node.Kind == contractsdui.NodeButton && strings.EqualFold(propString(node.Props, "variant", ""), "capsule") {
+		// Legacy compatibility for older official plugin binaries that haven't
+		// declared metric_key yet.
+		switch {
+		case pluginID == "mycode-live-tasks" || node.ID == "lt-topbar-cap":
+			add(contractsdui.MetricKeyRunningCount)
+		case pluginID == "mycode-context-window" || node.ID == "cw-topbar-ctx":
+			add(contractsdui.MetricKeyContextUsage)
+		}
+	}
+	return keys
+}
+
+func allMetricsClaimed(keys []string, claimed map[string]bool) bool {
+	if len(keys) == 0 || len(claimed) == 0 {
+		return false
+	}
+	for _, k := range keys {
+		if !claimed[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// IsTopBarSlotHidden reports whether a top-bar slot contribution should be
+// omitted from the status strip because it explicitly requested hidden=true or
+// because every metric it renders has already been claimed by higher-priority
+// sibling plugins (and no fallback_label was provided).
+func IsTopBarSlotHidden(pluginID string, root *contractsdui.UINode, locale string, claimed map[string]bool) bool {
+	if root == nil {
+		return true
+	}
+	if root.Props != nil {
+		if hidden, _ := root.Props["hidden"].(bool); hidden {
+			return true
+		}
+	}
+	if root.Kind != contractsdui.NodeButton || !strings.EqualFold(propString(root.Props, "variant", locale), "capsule") {
+		return false
+	}
+	if len(claimed) == 0 {
+		return false
+	}
+	fallbackLbl := strings.TrimSpace(propString(root.Props, "fallback_label", locale))
+	rawSegs := parseCapsuleSegments(root.Props, locale)
+	if len(rawSegs) > 0 {
+		filtered := filterCapsuleSegments(rawSegs, claimed)
+		return len(filtered) == 0 && fallbackLbl == ""
+	}
+	keys := capsuleMetricKeys(pluginID, root)
+	return allMetricsClaimed(keys, claimed) && fallbackLbl == ""
+}
+
+// CollectTopBarClaimedMetrics records every metric_key displayed by a visible
+// top-bar slot subtree into out so lower-priority sibling plugins can omit
+// duplicate metrics automatically.
+func CollectTopBarClaimedMetrics(pluginID string, root *contractsdui.UINode, locale string, out map[string]bool) {
+	if root == nil || out == nil {
+		return
+	}
+	var walk func(n *contractsdui.UINode, depth int)
+	walk = func(n *contractsdui.UINode, depth int) {
+		if n == nil || depth > 4 {
+			return
+		}
+		if n.Props != nil {
+			if hidden, _ := n.Props["hidden"].(bool); hidden {
+				return
+			}
+		}
+		if n.Kind == contractsdui.NodeButton && strings.EqualFold(propString(n.Props, "variant", locale), "capsule") {
+			for _, k := range capsuleMetricKeys(pluginID, n) {
+				out[k] = true
+			}
+			for _, seg := range parseCapsuleSegments(n.Props, locale) {
+				if seg.metricKey != "" {
+					out[seg.metricKey] = true
+				}
+			}
+		}
+		for i := range n.Children {
+			walk(&n.Children[i], depth+1)
+		}
+	}
+	walk(root, 0)
 }

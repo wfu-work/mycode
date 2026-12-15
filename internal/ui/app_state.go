@@ -327,6 +327,7 @@ type AppSidebarState struct {
 	RepoCollapsed            map[string]bool
 	WorktreeCardCollapsed    map[string]bool // Collapses a worktree node and its nested agent sessions
 	TimeGroupCollapsed       map[string]bool // Collapses date/time buckets in time-sorted sidebar views
+	PluginSectionCollapsed   map[string]bool // Collapses plugin-contributed sidebar sections by section ID
 }
 
 // AppHostHooks groups OS/host callbacks and deterministic headless test seams.

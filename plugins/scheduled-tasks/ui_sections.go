@@ -6,9 +6,10 @@ import (
 	"time"
 
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
+	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 )
 
-func renderTaskEditorCard(snap tasksUISnapshot, cfg schedulerConfig, repos []string) sdui.UINode {
+func renderTaskEditorCard(snap tasksUISnapshot, cfg schedulerConfig, repos []string, enabledAgents []sidecar.EnabledAgentSummary) sdui.UINode {
 	kind := kindFromIdx(snap.draftKindIdx)
 	isEdit := snap.editingID != ""
 
@@ -98,26 +99,22 @@ func renderTaskEditorCard(snap tasksUISnapshot, cfg schedulerConfig, repos []str
 		)
 	}
 
-	// Agent chip selector.
+	// Dynamic local enabled Agent dropdown selector.
 	defAgent := cfg.DefaultAgent
 	if defAgent == "" {
 		defAgent = "claude"
 	}
+	_, agentLabels, agentSel := buildSchedAgentOptions(enabledAgents, snap.draftAgentID, true, defAgent)
 	agentSelect := sdui.UINode{
 		ID:       "sched-agent-sel",
 		Kind:     sdui.NodeSelect,
 		BindKey:  "agent_idx",
 		ActionID: "select_agent",
 		Props: map[string]any{
-			"label": sdui.Bi("执行 Agent", "Agent Provider"),
-			"options": []any{
-				sdui.Bi("默认 ("+defAgent+")", "Default ("+defAgent+")"),
-				"claude",
-				"codex",
-				"antigravity",
-				"gemini",
-			},
-			"selected":  snap.draftAgentIdx,
+			"variant":   "dropdown",
+			"label":     sdui.Bi("执行 Agent（本机已启用）", "Agent Provider (Enabled)"),
+			"options":   agentLabels,
+			"selected":  agentSel,
 			"value_rev": snap.formRev,
 		},
 	}

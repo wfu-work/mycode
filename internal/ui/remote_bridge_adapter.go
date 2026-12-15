@@ -273,7 +273,10 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 	mode := cmp.Or(strings.ToLower(strings.TrimSpace(in.WorkspaceMode)), "main")
 	prov := Provider(core.NormalizeProvider(in.Provider))
 	prompt := strings.TrimSpace(in.Prompt)
-	title := promptTitle(cmp.Or(prompt, "新会话"))
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = promptTitle(cmp.Or(prompt, "新会话"))
+	}
 
 	var targetRepo *Repo
 	if mode != "quick" {
@@ -369,12 +372,17 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 			WorktreePath: wtPath, Workspace: wsMode, Provider: prov,
 			ModelLabel: d.resolveModelLabel(prov, modelID, explicitLabel), ModelID: modelID,
 			Effort: strings.TrimSpace(in.Effort), Mode: a.defaultModeFor(prov), Status: StatusReady, StartedAt: time.Now(),
+			SidebarGroup:      strings.TrimSpace(in.SidebarGroup),
+			SidebarBadge:      strings.TrimSpace(in.SidebarBadge),
+			SourcePlugin:      strings.TrimSpace(in.SourcePlugin),
+			PersonaEntityID:   strings.TrimSpace(in.PersonaEntityID),
+			HiddenFromSidebar: in.HiddenFromSidebar,
 		}
 		if raw := strings.TrimSpace(in.PermissionMode); raw != "" {
 			th.Mode = a.providerRegistry().NormalizePermissionMode(agent.Provider(prov), core.ParsePermissionMode(raw))
 		}
 		a.Threads = append([]*Thread{th}, a.Threads...)
-		if a.ActiveThreadID == "" {
+		if a.ActiveThreadID == "" && !th.HiddenFromSidebar {
 			a.selectThread(th.ID)
 		}
 		a.markSidebar()

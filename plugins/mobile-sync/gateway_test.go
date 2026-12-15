@@ -23,9 +23,9 @@ func TestMobileGateway_ApplyConfigAndMutators(t *testing.T) {
 	gw := newMobileGateway(nil)
 	gw.detectTS = func(context.Context) string { return "" }
 
-	// nil config is a no-op.
+	// nil config is a no-op; defaults keep both LAN and Relay disabled (zero inbound ports).
 	gw.applyConfig(nil)
-	if !gw.cfg.Enabled || gw.cfg.ListenAddr != "0.0.0.0:8420" || gw.cfg.PreferredNetwork != "auto" {
+	if gw.cfg.Enabled || gw.cfg.RelayEnabled || gw.cfg.ListenAddr != "0.0.0.0:8420" || gw.cfg.PreferredNetwork != "auto" {
 		t.Fatalf("unexpected default cfg after nil applyConfig: %+v", gw.cfg)
 	}
 

@@ -3,6 +3,7 @@ package mycodeui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -471,7 +472,7 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 						{"mycode-notify-bots", "通知机器人 (megaphone)", plugin.RuntimeSidecar},
 						{"mycode-live-tasks", "实时任务监控 (activity)", plugin.RuntimeSidecar},
 						{"mycode-linear-tracker", "工单追踪 (kanban)", plugin.RuntimeSidecar},
-						{"mycode-agent-bots", "角色 Bot (users)", plugin.RuntimeSidecar},
+						{"mycode-agent-bots", "角色协作 (users)", plugin.RuntimeSidecar},
 						{"mycode-context-window", "上下文窗口 (layers)", plugin.RuntimeSidecar},
 						{"mycode-mcp-hub", "MCP 市场 (plug)", plugin.RuntimeSidecar},
 						{"mycode-step-usage", "调用明细 (chartLine)", plugin.RuntimeSidecar},
@@ -919,5 +920,611 @@ func TestSSHRemoteSettingsTabManifestAndRender(t *testing.T) {
 		tester.Frame()
 		settleTesterSpring(tester)
 		savePNG(t, filepath.Join(dir, "ssh-remote-settings-dark-zh.png"), tester.Image())
+	}
+}
+
+func TestAgentBotsSettingsTabAndWorkbenchRender(t *testing.T) {
+	rawManifest, err := os.ReadFile(filepath.Join("..", "..", "plugins", "agent-bots", "manifest.json"))
+	if err != nil {
+		t.Fatalf("read agent-bots manifest: %v", err)
+	}
+	var mf plugin.Manifest
+	if err := json.Unmarshal(rawManifest, &mf); err != nil {
+		t.Fatalf("unmarshal agent-bots manifest: %v", err)
+	}
+	if err := plugin.ValidateManifest(mf); err != nil {
+		t.Fatalf("ValidateManifest(agent-bots): %v", err)
+	}
+	if !mf.LazyActivation {
+		t.Fatal("expected mycode-agent-bots to keep lazy_activation=true")
+	}
+	if len(mf.SettingsTabs) != 1 || mf.SettingsTabs[0].ID != "bots" {
+		t.Fatalf("expected dedicated settings_tabs[0].id=bots, got %+v", mf.SettingsTabs)
+	}
+	if len(mf.ConfigSchema) != 0 {
+		t.Fatalf("expected pure Meso SDUI settings without duplicate raw config_schema form, got %d fields", len(mf.ConfigSchema))
+	}
+
+	loadDump := func(name string) *sdui.UIResponse {
+		dir := os.Getenv("MYCODE_LOAD_BOTS_SDUI_DIR")
+		if dir == "" {
+			return nil
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil
+		}
+		var out sdui.UIResponse
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", name, err)
+		}
+		return &out
+	}
+
+	settingsResp := loadDump("settings.json")
+	if settingsResp == nil {
+		settingsResp = &sdui.UIResponse{Root: &sdui.UINode{
+			ID: "bots-settings-root", Kind: sdui.NodeColumn, Props: map[string]any{"gap": 14},
+			Children: []sdui.UINode{
+				{ID: "bots-set-kpis", Kind: sdui.NodeCard, Props: map[string]any{
+					"title": sdui.LocalizedText{"zh-Hans": "群聊协作默认策略与防环护栏"},
+					"badge": sdui.LocalizedText{"zh-Hans": "本机桌面直连"},
+				}},
+			},
+		}}
+	}
+	roomsResp := loadDump("workbench_rooms.json")
+	if roomsResp == nil {
+		roomsResp = &sdui.UIResponse{Root: &sdui.UINode{
+			ID: "bots-page-root", Kind: sdui.NodeColumn, Props: map[string]any{"gap": 14},
+			Children: []sdui.UINode{
+				{ID: "bots-hdr", Kind: sdui.NodeText, Props: map[string]any{"text": sdui.LocalizedText{"zh-Hans": "角色协作工作台"}}},
+			},
+		}}
+	}
+	personasResp := loadDump("workbench_personas.json")
+	editBotResp := loadDump("workbench_edit_bot.json")
+	settingsTabs := []*sdui.UIResponse{
+		settingsResp,
+		loadDump("settings_tab1.json"),
+		loadDump("settings_tab2.json"),
+		loadDump("settings_tab3.json"),
+	}
+	curSettingsResp := settingsResp
+
+	curPageResp := roomsResp
+	ctx := context.Background()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	inProcManifest := mf
+	inProcManifest.Runtime = plugin.RuntimeInProcess
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 inProcManifest.ID,
+		CurrentVersion:     inProcManifest.Version,
+		Enabled:            true,
+		Verified:           true,
+		State:              plugin.StateRunning,
+		Source:             "official",
+		Manifest:           inProcManifest,
+		GrantedPermissions: inProcManifest.Permissions,
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(_ context.Context, req pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			if req.Kind == "settings" {
+				return curSettingsResp, nil
+			}
+			return curPageResp, nil
+		},
+		HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			if ev.ActionID == "settings_switch_tab" {
+				tabIdx := -1
+				switch v := ev.FormValues["bots_settings_tab"].(type) {
+				case int:
+					tabIdx = v
+				case float64:
+					tabIdx = int(v)
+				}
+				if tabIdx >= 0 && tabIdx < len(settingsTabs) && settingsTabs[tabIdx] != nil {
+					curSettingsResp = settingsTabs[tabIdx]
+				}
+				return curSettingsResp, nil
+			}
+			if ev.ActionID == "switch_tab" && personasResp != nil {
+				curPageResp = personasResp
+				return personasResp, nil
+			}
+			if ev.ActionID == "edit_bot_open" && editBotResp != nil {
+				curPageResp = editBotResp
+				return editBotResp, nil
+			}
+			return curPageResp, nil
+		},
+	}); err != nil {
+		t.Fatalf("RegisterInProcessPlugin: %v", err)
+	}
+
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+	app.AttachPluginManager(mgr)
+	app.ShowSettings = true
+	app.Sync()
+	tester.Frame()
+
+	entryKey := pluginSettingsTabKey(mf.ID, "bots")
+	app.selectPluginSettingsEntry(entryKey)
+	for range 15 {
+		time.Sleep(15 * time.Millisecond)
+		app.Sync()
+		tester.Frame()
+		if tester.HasText("群聊协作默认策略与防环护栏") {
+			break
+		}
+	}
+	if !tester.HasText("群聊协作默认策略与防环护栏") {
+		t.Fatalf("expected Agent Bots settings SDUI rendered, got %v", tester.Texts())
+	}
+	if tester.HasText("参数配置与加密凭证") {
+		t.Fatal("expected raw config_schema card absent in pure Meso SDUI settings")
+	}
+
+	shotDir := os.Getenv("MYCODE_SCREENSHOT_DIR")
+	if shotDir != "" {
+		settleTesterSpring(tester)
+		savePNG(t, filepath.Join(shotDir, "agent-bots-settings-tab0-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		settleTesterSpring(tester)
+		savePNG(t, filepath.Join(shotDir, "agent-bots-settings-tab0-dark.png"), tester.Image())
+		app.ThemeMode = 1
+		app.Sync()
+		tester.Frame()
+
+		tabChecks := []struct {
+			label  string
+			expect string
+		}{
+			{"轮换与存储", "历史保留上限与存储维护"},
+			{"批量管理", "一键批量切换底层 Agent"},
+			{"备份与连接", "角色配置备份与 JSON 导入"},
+		}
+		for idx, tc := range tabChecks {
+			if settingsTabs[idx+1] == nil {
+				continue
+			}
+			if err := tester.Click(tc.label); err != nil {
+				t.Fatalf("click settings tab %s: %v", tc.label, err)
+			}
+			app.Sync()
+			tester.Frame()
+			if !tester.HasText(tc.expect) {
+				t.Fatalf("expected tab %s to render %q, got %v", tc.label, tc.expect, tester.Texts())
+			}
+			settleTesterSpring(tester)
+			savePNG(t, filepath.Join(shotDir, fmt.Sprintf("agent-bots-settings-tab%d-light.png", idx+1)), tester.Image())
+			app.ThemeMode = 2
+			app.Sync()
+			tester.Frame()
+			settleTesterSpring(tester)
+			savePNG(t, filepath.Join(shotDir, fmt.Sprintf("agent-bots-settings-tab%d-dark.png", idx+1)), tester.Image())
+			app.ThemeMode = 1
+			app.Sync()
+			tester.Frame()
+		}
+	}
+
+	// Open Workbench Page (Group Rooms tab) and verify render.
+	app.ShowSettings = false
+	app.OpenPluginTab(mf.ID, "bots")
+	for range 15 {
+		time.Sleep(15 * time.Millisecond)
+		app.Sync()
+		tester.Frame()
+		if tester.HasText("角色协作工作台") {
+			break
+		}
+	}
+	if !tester.HasText("角色协作工作台") {
+		t.Fatalf("expected Role Collaboration workbench rendered, got %v", tester.Texts())
+	}
+	if shotDir != "" {
+		settleTesterSpring(tester)
+		savePNG(t, filepath.Join(shotDir, "agent-bots-rooms-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		settleTesterSpring(tester)
+		savePNG(t, filepath.Join(shotDir, "agent-bots-rooms-dark.png"), tester.Image())
+		app.ThemeMode = 1
+
+		if personasResp != nil {
+			if err := tester.Click("角色目录 (7)"); err != nil {
+				t.Fatalf("click personas tab: %v", err)
+			}
+			for range 20 {
+				time.Sleep(15 * time.Millisecond)
+				app.Sync()
+				tester.Frame()
+				if tester.HasText("发起 1v1 对话") {
+					break
+				}
+			}
+			if !tester.HasText("发起 1v1 对话") {
+				t.Fatalf("expected Personas tab rendered after click, got %v", tester.Texts())
+			}
+			settleTesterSpring(tester)
+			savePNG(t, filepath.Join(shotDir, "agent-bots-personas-light.png"), tester.Image())
+			app.ThemeMode = 2
+			app.Sync()
+			tester.Frame()
+			settleTesterSpring(tester)
+			savePNG(t, filepath.Join(shotDir, "agent-bots-personas-dark.png"), tester.Image())
+			app.ThemeMode = 1
+			app.Sync()
+			tester.Frame()
+
+			if editBotResp != nil {
+				if err := tester.Click("编辑人设"); err != nil {
+					t.Fatalf("click 编辑人设: %v", err)
+				}
+				app.Sync()
+				tester.Frame()
+				if !tester.HasText("底层编码 Agent（本机已启用）") || !tester.HasText("Gemini 4 Neon") {
+					t.Fatalf("expected enabled Agent & linked Model dropdown in edit form, got %v", tester.Texts())
+				}
+				settleTesterSpring(tester)
+				savePNG(t, filepath.Join(shotDir, "agent-bots-edit-form-light.png"), tester.Image())
+				// Click the model dropdown to verify floating dropdown menu opens cleanly!
+				if err := tester.Click("Gemini 4 Neon"); err != nil {
+					t.Fatalf("click model dropdown trigger: %v", err)
+				}
+				app.Sync()
+				tester.Frame()
+				if !tester.HasText("Claude Opus 4.6") {
+					t.Fatalf("expected model dropdown popover listing Claude Opus 4.6, got %v", tester.Texts())
+				}
+				settleTesterSpring(tester)
+				savePNG(t, filepath.Join(shotDir, "agent-bots-edit-dropdown-light.png"), tester.Image())
+				app.ThemeMode = 2
+				app.Sync()
+				tester.Frame()
+				settleTesterSpring(tester)
+				savePNG(t, filepath.Join(shotDir, "agent-bots-edit-dropdown-dark.png"), tester.Image())
+			}
+		}
+	}
+}
+
+func TestScheduledTasksSettingsTabsVisualQA(t *testing.T) {
+	rawManifest, err := os.ReadFile(filepath.Join("..", "..", "plugins", "scheduled-tasks", "manifest.json"))
+	if err != nil {
+		t.Fatalf("read scheduled-tasks manifest: %v", err)
+	}
+	var mf plugin.Manifest
+	if err := json.Unmarshal(rawManifest, &mf); err != nil {
+		t.Fatalf("unmarshal scheduled-tasks manifest: %v", err)
+	}
+	if err := plugin.ValidateManifest(mf); err != nil {
+		t.Fatalf("ValidateManifest(scheduled-tasks): %v", err)
+	}
+	if len(mf.SettingsTabs) != 1 || mf.SettingsTabs[0].ID != "tasks" {
+		t.Fatalf("expected dedicated settings_tabs[0].id=tasks, got %+v", mf.SettingsTabs)
+	}
+
+	loadDump := func(name string) *sdui.UIResponse {
+		dir := os.Getenv("MYCODE_LOAD_SCHED_SETTINGS_DIR")
+		if dir == "" {
+			return nil
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil
+		}
+		var out sdui.UIResponse
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", name, err)
+		}
+		return &out
+	}
+
+	settingsTabs := [4]*sdui.UIResponse{
+		loadDump("settings_tab0.json"),
+		loadDump("settings_tab1.json"),
+		loadDump("settings_tab2.json"),
+		loadDump("settings_tab3.json"),
+	}
+	if settingsTabs[0] == nil {
+		settingsTabs[0] = &sdui.UIResponse{Root: &sdui.UINode{
+			ID: "sched-settings-root", Kind: sdui.NodeColumn,
+			Children: []sdui.UINode{
+				{ID: "sched-set-gen-card", Kind: sdui.NodeCard, Props: map[string]any{"title": sdui.LocalizedText{"zh-Hans": "全局调度控制与默认执行配置"}}},
+			},
+		}}
+	}
+
+	ctx := context.Background()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	inProc := mf
+	inProc.Runtime = plugin.RuntimeInProcess
+	curTab := 0
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 inProc.ID,
+		CurrentVersion:     inProc.Version,
+		Enabled:            true,
+		Verified:           true,
+		State:              plugin.StateRunning,
+		Source:             "official",
+		Manifest:           inProc,
+		GrantedPermissions: inProc.Permissions,
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(_ context.Context, req pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			return settingsTabs[curTab], nil
+		},
+		HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			if ev.ActionID == "settings_switch_tab" {
+				if rawIdx, ok := ev.FormValues["sched_settings_tab"]; ok {
+					idx := -1
+					switch n := rawIdx.(type) {
+					case int:
+						idx = n
+					case float64:
+						idx = int(n)
+					}
+					if idx >= 0 && idx < len(settingsTabs) && settingsTabs[idx] != nil {
+						curTab = idx
+					}
+				}
+			}
+			return settingsTabs[curTab], nil
+		},
+	}); err != nil {
+		t.Fatalf("RegisterInProcessPlugin: %v", err)
+	}
+
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+	app.AttachPluginManager(mgr)
+	app.ShowSettings = true
+	app.Sync()
+	tester.Frame()
+
+	entryKey := pluginSettingsTabKey(mf.ID, "tasks")
+	app.selectPluginSettingsEntry(entryKey)
+	for range 15 {
+		time.Sleep(15 * time.Millisecond)
+		app.Sync()
+		tester.Frame()
+		if tester.HasText("全局调度控制与默认执行配置") {
+			break
+		}
+	}
+	if !tester.HasText("全局调度控制与默认执行配置") {
+		t.Fatalf("expected Scheduled Tasks custom settings rendered, got %v", tester.Texts())
+	}
+	if tester.HasText("参数配置与加密凭证") {
+		t.Fatal("expected generic config_schema card absent in custom 4-tab settings")
+	}
+
+	shotDir := os.Getenv("MYCODE_SCREENSHOT_DIR")
+	if shotDir != "" {
+		settleTesterSpring(tester)
+		savePNG(t, filepath.Join(shotDir, "sched-settings-tab0-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		settleTesterSpring(tester)
+		savePNG(t, filepath.Join(shotDir, "sched-settings-tab0-dark.png"), tester.Image())
+		app.ThemeMode = 1
+		app.Sync()
+		tester.Frame()
+
+		tabChecks := []struct {
+			label  string
+			expect string
+		}{
+			{"容错与通知", "休眠漏跑宽限与容错熔断"},
+			{"历史与维护", "批量任务运维"},
+			{"连接与诊断", "调度器实时巡检诊断"},
+		}
+		for idx, tc := range tabChecks {
+			if settingsTabs[idx+1] == nil {
+				continue
+			}
+			if err := tester.Click(tc.label); err != nil {
+				t.Fatalf("click settings tab %s: %v", tc.label, err)
+			}
+			app.Sync()
+			tester.Frame()
+			if !tester.HasText(tc.expect) {
+				t.Fatalf("expected tab %s to render %q, got %v", tc.label, tc.expect, tester.Texts())
+			}
+			settleTesterSpring(tester)
+			savePNG(t, filepath.Join(shotDir, fmt.Sprintf("sched-settings-tab%d-light.png", idx+1)), tester.Image())
+			app.ThemeMode = 2
+			app.Sync()
+			tester.Frame()
+			settleTesterSpring(tester)
+			savePNG(t, filepath.Join(shotDir, fmt.Sprintf("sched-settings-tab%d-dark.png", idx+1)), tester.Image())
+			app.ThemeMode = 1
+			app.Sync()
+			tester.Frame()
+		}
+	}
+}
+
+func TestLiveTasksSettingsTabsVisualQA(t *testing.T) {
+	rawManifest, err := os.ReadFile(filepath.Join("..", "..", "plugins", "live-tasks", "manifest.json"))
+	if err != nil {
+		t.Fatalf("read live-tasks manifest: %v", err)
+	}
+	var mf plugin.Manifest
+	if err := json.Unmarshal(rawManifest, &mf); err != nil {
+		t.Fatalf("unmarshal live-tasks manifest: %v", err)
+	}
+	if err := plugin.ValidateManifest(mf); err != nil {
+		t.Fatalf("ValidateManifest(live-tasks): %v", err)
+	}
+	if len(mf.SettingsTabs) != 1 || mf.SettingsTabs[0].ID != "live_tasks" {
+		t.Fatalf("expected dedicated settings_tabs[0].id=live_tasks, got %+v", mf.SettingsTabs)
+	}
+
+	loadDump := func(name string) *sdui.UIResponse {
+		dir := os.Getenv("MYCODE_LOAD_LIVE_TASKS_SETTINGS_DIR")
+		if dir == "" {
+			return nil
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil
+		}
+		var out sdui.UIResponse
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", name, err)
+		}
+		return &out
+	}
+
+	settingsTabs := [3]*sdui.UIResponse{
+		loadDump("settings_tab0.json"),
+		loadDump("settings_tab1.json"),
+		loadDump("settings_tab2.json"),
+	}
+	if settingsTabs[0] == nil {
+		settingsTabs[0] = &sdui.UIResponse{Root: &sdui.UINode{
+			ID: "lt-settings-root", Kind: sdui.NodeColumn,
+			Children: []sdui.UINode{
+				{ID: "lt-set-cap-card", Kind: sdui.NodeCard, Props: map[string]any{"title": sdui.LocalizedText{"zh-Hans": "顶部状态栏胶囊外观"}}},
+			},
+		}}
+	}
+
+	ctx := context.Background()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	inProc := mf
+	inProc.Runtime = plugin.RuntimeInProcess
+	curTab := 0
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 inProc.ID,
+		CurrentVersion:     inProc.Version,
+		Enabled:            true,
+		Verified:           true,
+		State:              plugin.StateRunning,
+		Source:             "official",
+		Manifest:           inProc,
+		GrantedPermissions: inProc.Permissions,
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(_ context.Context, _ pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			return settingsTabs[curTab], nil
+		},
+		HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			if ev.ActionID == "settings_switch_tab" {
+				if rawIdx, ok := ev.FormValues["lt_settings_tab"]; ok {
+					idx := -1
+					switch n := rawIdx.(type) {
+					case int:
+						idx = n
+					case float64:
+						idx = int(n)
+					}
+					if idx >= 0 && idx < len(settingsTabs) && settingsTabs[idx] != nil {
+						curTab = idx
+					}
+				}
+			}
+			return settingsTabs[curTab], nil
+		},
+	}); err != nil {
+		t.Fatalf("RegisterInProcessPlugin: %v", err)
+	}
+
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+	app.AttachPluginManager(mgr)
+	app.ShowSettings = true
+	app.Sync()
+	tester.Frame()
+
+	entryKey := pluginSettingsTabKey(mf.ID, "live_tasks")
+	app.selectPluginSettingsEntry(entryKey)
+	for range 15 {
+		time.Sleep(15 * time.Millisecond)
+		app.Sync()
+		tester.Frame()
+		if tester.HasText("顶部状态栏胶囊外观") {
+			break
+		}
+	}
+	if !tester.HasText("顶部状态栏胶囊外观") {
+		t.Fatalf("expected Live Tasks custom settings rendered, got %v", tester.Texts())
+	}
+	if tester.HasText("参数配置与加密凭证") {
+		t.Fatal("expected legacy config_schema card absent in custom 3-tab Live Tasks settings")
+	}
+
+	shotDir := os.Getenv("MYCODE_SCREENSHOT_DIR")
+	if shotDir != "" {
+		settleTesterSpring(tester)
+		savePNG(t, filepath.Join(shotDir, "lt-settings-tab0-light.png"), tester.Image())
+		app.ThemeMode = 2
+		app.Sync()
+		tester.Frame()
+		settleTesterSpring(tester)
+		savePNG(t, filepath.Join(shotDir, "lt-settings-tab0-dark.png"), tester.Image())
+		app.ThemeMode = 1
+		app.Sync()
+		tester.Frame()
+
+		tabChecks := []struct {
+			label  string
+			expect string
+		}{
+			{"卡片信息与排序", "会话排序与展示上限"},
+			{"预警阈值与诊断", "异常预警与高亮阈值"},
+		}
+		for idx, tc := range tabChecks {
+			if settingsTabs[idx+1] == nil {
+				continue
+			}
+			if err := tester.Click(tc.label); err != nil {
+				t.Fatalf("click settings tab %s: %v", tc.label, err)
+			}
+			app.Sync()
+			tester.Frame()
+			if !tester.HasText(tc.expect) {
+				t.Fatalf("expected tab %s to render %q, got %v", tc.label, tc.expect, tester.Texts())
+			}
+			settleTesterSpring(tester)
+			savePNG(t, filepath.Join(shotDir, fmt.Sprintf("lt-settings-tab%d-light.png", idx+1)), tester.Image())
+			app.ThemeMode = 2
+			app.Sync()
+			tester.Frame()
+			settleTesterSpring(tester)
+			savePNG(t, filepath.Join(shotDir, fmt.Sprintf("lt-settings-tab%d-dark.png", idx+1)), tester.Image())
+			app.ThemeMode = 1
+			app.Sync()
+			tester.Frame()
+		}
 	}
 }

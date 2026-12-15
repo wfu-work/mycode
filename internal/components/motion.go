@@ -418,6 +418,66 @@ func LivePulseOpacity() func() float32 {
 	}
 }
 
+// BreathingDot renders a circular status dot with a smooth GPU-composited
+// breathing animation (synchronized core scale/opacity pulse + soft expanding
+// halo ripple). Under MotionReduced, ui.Loop rests at 1.0 where the halo is
+// fully transparent and the core rests crisply at full size/opacity.
+func BreathingDot(key string, color s.Color, size float32) {
+	if size <= 0 {
+		size = 6
+	}
+	loop := ui.Loop(1700*time.Millisecond, ui.Linear)
+	ui.Box().Key(key).Style(
+		s.Width(size),
+		s.Height(size),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.NoShrink(true),
+	).Children(func() {
+		ui.Box().Key(key+"-halo").PassThrough(true).Style(
+			s.Position(s.Absolute),
+			s.Width(size),
+			s.Height(size),
+			s.Radius(RadiusPill),
+			s.Background(color),
+			s.Scale(func() float32 {
+				t := float64(loop.Get())
+				if t >= 0.78 {
+					return 1.0
+				}
+				p := t / 0.78
+				eased := 1 - (1-p)*(1-p)
+				return float32(1.0 + 1.15*eased)
+			}),
+			s.Opacity(func() float32 {
+				t := float64(loop.Get())
+				if t <= 0.0 || t >= 0.78 {
+					return 0
+				}
+				if t < 0.10 {
+					return float32(0.46 * (t / 0.10))
+				}
+				p := (t - 0.10) / 0.68
+				return float32(0.46 * (1 - p) * (1 - p))
+			}),
+		)
+		ui.Box().Key(key+"-core").PassThrough(true).Style(
+			s.Width(size),
+			s.Height(size),
+			s.Radius(RadiusPill),
+			s.Background(color),
+			s.Scale(func() float32 {
+				wave := 0.5 * (1 + math.Cos(float64(loop.Get())*2*math.Pi))
+				return float32(0.86 + 0.14*wave)
+			}),
+			s.Opacity(func() float32 {
+				wave := 0.5 * (1 + math.Cos(float64(loop.Get())*2*math.Pi))
+				return float32(0.62 + 0.38*wave)
+			}),
+		)
+	})
+}
+
 // TextShimmer renders single-line text with an Arc UI metallic light-sweep
 // shimmer traveling continuously left-to-right across the glyphs. A muted base
 // text layer preserves full legibility while an overlaid highlight copy is

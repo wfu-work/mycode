@@ -686,14 +686,58 @@ func (e *Engine) ResolveApproval(approvalID, decision string) (Approval, error) 
 // ThreadFileDiff computes live Git changes for threadID and returns the single
 // structured DiffFile matching relPath (rejecting path traversal attempts).
 func (e *Engine) ThreadFileDiff(ctx context.Context, threadID, relPath string) (DiffFile, error) {
-	if _, err := NormalizeDiffRelPath(relPath); err != nil {
-		return DiffFile{}, err
-	}
-	diffs, err := e.RefreshThreadDiffs(ctx, threadID)
+	return e.ThreadFileDiffPage(ctx, threadID, relPath, 0, MaxDiffLinesPerFile)
+}
+
+// ThreadFileDiffPage computes live Git changes for threadID and returns a bounded
+// page [offset, offset+limit) of the single DiffFile matching relPath.
+func (e *Engine) ThreadFileDiffPage(ctx context.Context, threadID, relPath string, offset, limit int) (DiffFile, error) {
+	cleaned, err := NormalizeDiffRelPath(relPath)
 	if err != nil {
 		return DiffFile{}, err
 	}
-	return FindDiffFile(diffs, relPath)
+	if limit <= 0 {
+		limit = MaxDiffPageLines
+	}
+	if limit > MaxDiffPageLines {
+		limit = MaxDiffPageLines
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	e.mu.RLock()
+	th := e.findThreadLocked(threadID)
+	if th == nil {
+		e.mu.RUnlock()
+		return DiffFile{}, ErrThreadNotFound
+	}
+	wtPath := th.WorktreePath
+	baseBranch := th.BaseBranch
+	var nonGit bool
+	var subRepos []string
+	for i := range e.repos {
+		if e.repos[i].ID == th.RepoID {
+			nonGit = e.repos[i].NonGit
+			subRepos = slices.Clone(e.repos[i].SubRepos)
+			break
+		}
+	}
+	e.mu.RUnlock()
+
+	if strings.TrimSpace(wtPath) == "" || (nonGit && len(subRepos) == 0) {
+		return DiffFile{}, fmt.Errorf("file %q not found in thread diffs", cleaned)
+	}
+	changes, err := FetchWorktreeChanges(ctx, wtPath, baseBranch, nonGit, subRepos)
+	if err != nil {
+		return DiffFile{}, err
+	}
+	for i, ch := range changes {
+		if filepath.ToSlash(filepath.Clean(ch.Path)) == cleaned {
+			return BuildDiffFileRange(fmt.Sprintf("diff-%d", i+1), ch, offset, limit), nil
+		}
+	}
+	return DiffFile{}, fmt.Errorf("file %q not found in thread diffs", cleaned)
 }
 
 // RefreshThreadDiffs inspects live git status/diff in threadID's worktree.

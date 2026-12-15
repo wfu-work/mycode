@@ -22,6 +22,22 @@ type contractGitBackend struct {
 	lastPRBody        string
 }
 
+func (b *contractGitBackend) ThreadFileDiff(_ context.Context, _ string, file string) (core.DiffFile, error) {
+	lines := make([]core.DiffLine, 10)
+	for i := range lines {
+		lines[i] = core.DiffLine{Kind: "addition", LineNumber: i + 1, Text: "line"}
+	}
+	return core.DiffFile{
+		ID:         "d-big",
+		Name:       "big.go",
+		Path:       file,
+		ChangeKind: "A",
+		Added:      10,
+		Lines:      lines,
+		TotalLines: 10,
+	}, nil
+}
+
 func (b *contractGitBackend) CommitAndPush(_ context.Context, threadID, message string) (string, error) {
 	b.lastCommitThread = threadID
 	b.lastCommitMessage = message
@@ -161,5 +177,21 @@ func TestAPIv1WireContract(t *testing.T) {
 	}
 	if ok, _ := pushOut["ok"].(bool); !ok {
 		t.Fatalf("push-tokens ok != true: %#v", pushOut)
+	}
+
+	// 6. Paginated single-file diff contract (?file=...&offset=...&limit=...)
+	status, diffPage := doJSON(http.MethodGet, "/api/v1/threads/th-contract/diff?file=pkg/big.go&offset=2&limit=3", "")
+	if status != http.StatusOK {
+		t.Fatalf("paged diff status = %d body=%#v", status, diffPage)
+	}
+	rawLines, _ := diffPage["lines"].([]any)
+	if len(rawLines) != 3 {
+		t.Fatalf("expected 3 paged diff lines, got %d (%#v)", len(rawLines), diffPage)
+	}
+	if trunc, _ := diffPage["truncated"].(bool); !trunc {
+		t.Fatalf("expected truncated=true for partial diff page, got %#v", diffPage)
+	}
+	if total, _ := diffPage["total_lines"].(float64); int(total) != 10 {
+		t.Fatalf("expected total_lines=10, got %#v", diffPage["total_lines"])
 	}
 }

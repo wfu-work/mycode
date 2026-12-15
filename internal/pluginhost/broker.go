@@ -34,6 +34,7 @@ func (m *Manager) BuildUIManifest(ctx context.Context, patchesEnabled bool) (*sd
 		Pages:           []sdui.PageDeclaration{},
 		InspectorPanels: []sdui.InspectorPanelDeclaration{},
 		Settings:        []sdui.SettingsTabDeclaration{},
+		SidebarSections: []sdui.SidebarSectionDeclaration{},
 		Slots:           []sdui.SlotContribution{},
 		Patches:         []sdui.UIPatch{},
 	}
@@ -80,6 +81,14 @@ func (m *Manager) BuildUIManifest(ctx context.Context, patchesEnabled bool) (*sd
 				}
 				tab.PluginID = pl.ID
 				bundle.Settings = append(bundle.Settings, tab)
+			}
+			for _, sec := range pl.Manifest.SidebarSections {
+				if strings.TrimSpace(sec.ID) == "" || sdui.IsProtectedSurface(sec.ID) || sdui.IsProtectedSurface(sec.ManageRoute) || sdui.IsProtectedSurface(sec.AddViewID) || sdui.IsProtectedSurface(sec.ItemsViewID) {
+					m.appendLog(pl.ID, "warn", fmt.Sprintf("dropped sidebar section %q targeting invalid or protected surface", sec.ID))
+					continue
+				}
+				sec.PluginID = pl.ID
+				bundle.SidebarSections = append(bundle.SidebarSections, sec)
 			}
 			for _, slotDecl := range pl.Manifest.Slots {
 				if sdui.IsProtectedSurface(string(slotDecl.SlotID)) {
@@ -155,6 +164,15 @@ func (m *Manager) BuildUIManifest(ctx context.Context, patchesEnabled bool) (*sd
 		}
 		return bundle.Settings[i].ID < bundle.Settings[j].ID
 	})
+	sort.SliceStable(bundle.SidebarSections, func(i, j int) bool {
+		if bundle.SidebarSections[i].Priority != bundle.SidebarSections[j].Priority {
+			return bundle.SidebarSections[i].Priority < bundle.SidebarSections[j].Priority
+		}
+		if bundle.SidebarSections[i].PluginID != bundle.SidebarSections[j].PluginID {
+			return bundle.SidebarSections[i].PluginID < bundle.SidebarSections[j].PluginID
+		}
+		return bundle.SidebarSections[i].ID < bundle.SidebarSections[j].ID
+	})
 	sort.SliceStable(bundle.Slots, func(i, j int) bool {
 		if bundle.Slots[i].Priority != bundle.Slots[j].Priority {
 			return bundle.Slots[i].Priority < bundle.Slots[j].Priority
@@ -212,7 +230,27 @@ func (m *Manager) RenderInspectorPanel(ctx context.Context, pluginID, panelID, c
 	return m.renderGuardedView(ctx, pl, req)
 }
 
-// RenderPopover renders a floating top-right plugin popover view with isolated error fallback.
+// RenderSidebarView renders a dynamic sidebar section item list for a plugin.
+func (m *Manager) RenderSidebarView(ctx context.Context, pluginID, viewID, contextID string) (*sdui.UIResponse, error) {
+	norm := strings.TrimSpace(viewID)
+	if norm == "" {
+		norm = "sidebar_items:default"
+	}
+	if sdui.IsProtectedSurface(norm) {
+		return nil, fmt.Errorf("%w: sidebar view %q targets protected security surface", plugin.ErrPermissionDenied, norm)
+	}
+	pl, err := m.getActivePlugin(pluginID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPermission(pl, plugin.PermUISlot) {
+		return nil, fmt.Errorf("%w: plugin %q lacks %s", plugin.ErrPermissionDenied, pluginID, plugin.PermUISlot)
+	}
+	req := ViewRequest{ViewID: norm, Kind: "sidebar_section", Route: norm, ContextID: contextID}
+	return m.renderGuardedView(ctx, pl, req)
+}
+
+// RenderPopover renders a floating plugin popover view with isolated error fallback.
 func (m *Manager) RenderPopover(ctx context.Context, pluginID, viewID, contextID string) (*sdui.UIResponse, error) {
 	norm := strings.TrimSpace(viewID)
 	if norm == "" {

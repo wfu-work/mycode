@@ -137,6 +137,15 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 	if ctxBlocks := formatMentionContextBlocks(mentions); ctxBlocks != "" {
 		agentPrompt = ctxBlocks + agentPrompt
 	}
+	persona := tab.NewSessionPersona
+	if persona != nil {
+		if sp := strings.TrimSpace(persona.SystemPrompt); sp != "" {
+			agentPrompt = "[Persona Instructions]\n" + sp + "\n\n[User Request]\n" + agentPrompt
+		}
+		if title == "" && persona.Title != "" {
+			title = persona.Title
+		}
+	}
 
 	id := a.nextID("th")
 	modelID := strings.TrimSpace(tab.NewModelID)
@@ -178,6 +187,12 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 				reply,
 			},
 		}
+		if persona != nil {
+			th.SidebarGroup = persona.GroupKey
+			th.SidebarBadge = persona.Badge
+			th.SourcePlugin = persona.PluginID
+			th.PersonaEntityID = persona.EntityID
+		}
 		if th.IsDemo || a.Runner == nil {
 			reply.Text = a.tf("reply.startedQuickChat", map[string]any{
 				"model": displayLabel,
@@ -194,6 +209,7 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 			a.migrateRightPanelScope(oldBlankScope, "thread:"+th.ID)
 		}
 		tab.NewPrompt = ""
+		tab.NewSessionPersona = nil
 		tab.QuotedRefs = nil
 		tab.MentionChips = nil
 		tab.Attachments = nil
@@ -256,6 +272,12 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 			reply,
 		},
 	}
+	if persona != nil {
+		th.SidebarGroup = persona.GroupKey
+		th.SidebarBadge = persona.Badge
+		th.SourcePlugin = persona.PluginID
+		th.PersonaEntityID = persona.EntityID
+	}
 	if th.IsDemo || a.Runner == nil {
 		if repo.NonGit {
 			reply.Text = a.tf("reply.openedInFolder", map[string]any{
@@ -281,6 +303,7 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 		a.migrateRightPanelScope(oldBlankScope, "thread:"+th.ID)
 	}
 	tab.NewPrompt = ""
+	tab.NewSessionPersona = nil
 	tab.QuotedRefs = nil
 	tab.MentionChips = nil
 	tab.Attachments = nil

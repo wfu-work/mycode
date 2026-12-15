@@ -44,6 +44,14 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 					}
 				}
 			}
+			dotPulse := propBool(node.Props, "dot_pulse", false)
+			if node.Props != nil {
+				if _, explicit := node.Props["dot_pulse"]; !explicit && hasDot &&
+					(opts.PluginID == "mycode-live-tasks" || node.ID == "lt-topbar-cap") &&
+					strings.EqualFold(propString(node.Props, "dot_tone", opts.Locale), string(contractsdui.ToneWarning)) {
+					dotPulse = true
+				}
+			}
 			ringPct, hasRing := parseOptionalFloat(node.Props, "ring_percent")
 			ringCol, hasRingCol := parseHexColor(propString(node.Props, "ring_color", opts.Locale))
 			displayLabel := label
@@ -70,11 +78,32 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 					ringCol = pal.Success
 				}
 			}
-			segs := parseCapsuleSegments(node.Props, opts.Locale)
+			rawSegs := parseCapsuleSegments(node.Props, opts.Locale)
+			segs := filterCapsuleSegments(rawSegs, opts.ClaimedMetrics)
+			dedupedAllSegs := len(rawSegs) > 0 && len(segs) == 0
+			dedupedSingleMetric := len(rawSegs) == 0 && allMetricsClaimed(capsuleMetricKeys(opts.PluginID, &node), opts.ClaimedMetrics)
+			accessLabel := label
+			if dedupedAllSegs || dedupedSingleMetric {
+				fallbackLbl := strings.TrimSpace(propString(node.Props, "fallback_label", opts.Locale))
+				if fallbackLbl == "" {
+					return true
+				}
+				displayLabel = fallbackLbl
+				accessLabel = fallbackLbl
+				hasDot = false
+				hasRing = false
+				fg = pal.TextSecondary
+			} else if len(segs) > 0 && len(segs) < len(rawSegs) {
+				remTexts := make([]string, 0, len(segs))
+				for _, seg := range segs {
+					remTexts = append(remTexts, seg.text)
+				}
+				accessLabel = strings.Join(remTexts, " · ")
+			}
 			isCapActive := func() bool {
 				return opts.IsCapsuleActive != nil && opts.IsCapsuleActive()
 			}
-			btn = ui.ButtonBase().Key(key).Label(label).Style(
+			btn = ui.ButtonBase().Key(key).Label(accessLabel).Style(
 				s.Height(24),
 				s.Padding(0, 8),
 				s.Radius(components.RadiusPill),
@@ -144,13 +173,17 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 							}
 							renderCapsuleRing(pal, fmt.Sprintf("%s-ring-%d", key, si), seg.ringPct, rc)
 						} else if seg.hasDot {
-							ui.Box().Key(fmt.Sprintf("%s-dot-%d", key, si)).Style(
-								s.Width(6),
-								s.Height(6),
-								s.Radius(components.RadiusPill),
-								s.Background(seg.dotColor),
-								s.NoShrink(true),
-							)
+							if seg.dotPulse {
+								components.BreathingDot(fmt.Sprintf("%s-dot-pulse-%d", key, si), seg.dotColor, 6)
+							} else {
+								ui.Box().Key(fmt.Sprintf("%s-dot-%d", key, si)).Style(
+									s.Width(6),
+									s.Height(6),
+									s.Radius(components.RadiusPill),
+									s.Background(seg.dotColor),
+									s.NoShrink(true),
+								)
+							}
 						}
 						segCol := pal.TextSecondary
 						if seg.hasColor {
@@ -163,9 +196,8 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 							segCol = pal.Text
 						}
 						txtAttrs := []s.Attr{
-							s.Font(pal.EffectiveMonoFont()),
 							s.FontSize(11.5),
-							s.FontWeight(components.WeightMedium),
+							s.FontWeight(components.WeightRegular),
 							s.FontFeatures(components.TabularNums),
 							s.TextColor(segCol),
 							s.SingleLine(true),
@@ -177,18 +209,21 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 				if hasRing {
 					renderCapsuleRing(pal, key+"-ring", ringPct, ringCol)
 				} else if hasDot {
-					ui.Box().Style(
-						s.Width(6),
-						s.Height(6),
-						s.Radius(components.RadiusPill),
-						s.Background(dotCol),
-						s.NoShrink(true),
-					)
+					if dotPulse {
+						components.BreathingDot(key+"-dot-pulse", dotCol, 6)
+					} else {
+						ui.Box().Key(key + "-dot").Style(
+							s.Width(6),
+							s.Height(6),
+							s.Radius(components.RadiusPill),
+							s.Background(dotCol),
+							s.NoShrink(true),
+						)
+					}
 				}
 				ui.Text(displayLabel).Style(
-					s.Font(pal.EffectiveMonoFont()),
 					s.FontSize(11.5),
-					s.FontWeight(components.WeightMedium),
+					s.FontWeight(components.WeightRegular),
 					s.FontFeatures(components.TabularNums),
 					s.TextColor(fg),
 					s.SingleLine(true),
@@ -458,6 +493,125 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 					components.HoverTransition,
 				)
 			})
+		case "send_circle":
+			icName := propString(node.Props, "icon", opts.Locale)
+			if icName == "" {
+				icName = "arrow_up"
+			}
+			var sendSVG *ui.SVG
+			if svg, _, ok := resolveSDUIIcon(icName, pal); ok {
+				sendSVG = svg
+			}
+			bindInputKey := strings.TrimSpace(propString(node.Props, "bind_input_key", opts.Locale))
+			var inSig *ui.Signal[string]
+			if bindInputKey != "" {
+				inSig = opts.State.StringSignal(bindInputKey, "")
+			}
+			ui.Dynamic(func() {
+				muted := disabled
+				if !muted && inSig != nil {
+					muted = strings.TrimSpace(inSig.Get()) == ""
+				}
+				cbtn := components.CirclePrimaryIconButton(pal, label, sendSVG, muted).Key(key)
+				if tooltip != "" {
+					cbtn.Tooltip(tooltip)
+				}
+				if !disabled && node.ActionID != "" {
+					cbtn.OnClick(func() {
+						fireAction(opts, node.ActionID)
+					})
+				}
+			})
+			return true
+		case "prompt_card":
+			icName := propString(node.Props, "icon", opts.Locale)
+			if icName == "" {
+				icName = "sparkles"
+			}
+			icTone := strings.ToLower(strings.TrimSpace(propString(node.Props, "icon_tone", opts.Locale)))
+			badgeBg := s.LightDark(s.RGBA(59, 130, 246, 0.10), s.RGBA(96, 165, 250, 0.16))
+			badgeFg := s.LightDark(s.Hex("#2563EB"), s.Hex("#60A5FA"))
+			switch icTone {
+			case "warning", "amber":
+				badgeBg = s.LightDark(s.RGBA(245, 158, 11, 0.11), s.RGBA(251, 191, 36, 0.16))
+				badgeFg = s.LightDark(s.Hex("#D97706"), s.Hex("#FBBF24"))
+			case "success", "green":
+				badgeBg = s.LightDark(s.RGBA(16, 185, 129, 0.10), s.RGBA(52, 211, 153, 0.16))
+				badgeFg = s.LightDark(s.Hex("#059669"), s.Hex("#34D399"))
+			case "purple", "violet":
+				badgeBg = s.LightDark(s.RGBA(139, 92, 246, 0.10), s.RGBA(167, 139, 250, 0.16))
+				badgeFg = s.LightDark(s.Hex("#7C3AED"), s.Hex("#A78BFA"))
+			}
+			btn = ui.ButtonBase().Group().Key(key).Label(label).Style(
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+				s.Padding(12, 14),
+				s.Radius(14),
+				s.Background(pal.Surface),
+				s.BorderWidth(1),
+				s.BorderColor(pal.BorderSubtle),
+				s.Gap(11),
+				s.Align(s.Center),
+				s.Justify(s.Start),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(pal.SurfaceMuted), s.BorderColor(pal.BorderStrong)),
+				components.HoverTransition,
+				components.PressScale(0.985),
+			).Children(func() {
+				ui.Box().Style(
+					s.Width(30),
+					s.Height(30),
+					s.Radius(9),
+					s.Background(badgeBg),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.NoShrink(true),
+				).Children(func() {
+					if svg, _, ok := resolveSDUIIcon(icName, pal); ok {
+						ui.Icon(svg).Style(s.FontSize(14), s.TextColor(badgeFg))
+					}
+				})
+				ui.Text(label).Style(
+					s.FontSize(12.5),
+					s.FontWeight(components.WeightMedium),
+					s.TextColor(pal.Text),
+					s.Grow(1),
+					s.MinWidth(0),
+				)
+				if arrSVG, _, ok := resolveSDUIIcon("arrow_right", pal); ok {
+					ui.Icon(arrSVG).Style(
+						s.FontSize(12),
+						s.TextColor(pal.TextMuted),
+						s.NoShrink(true),
+						s.Opacity(0),
+						s.GroupHover(s.Opacity(0.85)),
+						components.HoverTransition,
+					)
+				}
+			})
+		case "composer_chip":
+			btn = ui.ButtonBase().Group().Key(key).Label(label).Style(
+				s.Height(24),
+				s.Padding(0, 8),
+				s.Radius(components.RadiusPill),
+				s.Background(s.LightDark(pal.SurfaceMuted.Alpha(0.75), pal.SurfaceHover.Alpha(0.55))),
+				s.Gap(4),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.NoShrink(true),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(pal.SurfaceActive)),
+				components.PressScale(0.96),
+				components.HoverTransition,
+			).Children(func() {
+				ui.Text(label).Style(
+					s.FontSize(11.5),
+					s.FontWeight(components.WeightMedium),
+					s.TextColor(pal.TextSecondary),
+					s.GroupHover(s.TextColor(pal.Text)),
+					s.SingleLine(true),
+				)
+			})
 		case "danger":
 			btn = components.GhostButton(pal, label, nil, pal.Danger, false)
 		default:
@@ -468,7 +622,10 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 			btn = components.SecondaryButton(pal, label, secSVG)
 		}
 		btn.Key(key)
-		if tooltip != "" {
+		// Top-bar hover-popover capsules already open a rich interactive popover on
+		// hover; suppress redundant floating text tooltips that would overlap and
+		// flicker over the open popover header whenever slot metrics refresh.
+		if tooltip != "" && !(variant == "capsule" && opts.OnCapsuleHover != nil) {
 			btn.Tooltip(tooltip)
 		}
 		if !disabled {
@@ -569,6 +726,36 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 
 		strSig := opts.State.StringSignal(bindKey, initial)
 		variant := strings.ToLower(strings.TrimSpace(propString(node.Props, "variant", opts.Locale)))
+		if variant == "composer" {
+			var area *ui.TextAreaElement
+			area = ui.TextAreaBase(strSig).
+				Placeholder(placeholder).
+				Lines(2, 5).
+				OnTextKey(func(k ui.TextKey) bool {
+					if k.Key != ui.KeyEnter {
+						return false
+					}
+					if k.Mods == ui.Cmd {
+						selStart, selEnd := area.TextSelection()
+						area.ReplaceText(selStart, selEnd, "\n")
+						return true
+					}
+					if k.Mods != 0 {
+						return false
+					}
+					if node.ActionID != "" && strings.TrimSpace(strSig.Peek()) != "" {
+						fireAction(opts, node.ActionID)
+					}
+					return true
+				})
+			area.Key(key+"-composer-ta").Style(
+				s.Width(s.Fill),
+				s.FontSize(13.5),
+				s.TextColor(pal.Text),
+				s.PlaceholderColor(pal.TextMuted),
+			)
+			return true
+		}
 		if node.Kind == contractsdui.NodeInput && variant == "search" {
 			clearActionID := strings.TrimSpace(propString(node.Props, "clear_action_id", opts.Locale))
 			if clearActionID == "" {
@@ -659,9 +846,9 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 			})
 			return true
 		}
-		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
+		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(5), s.NoShrink(true)).Children(func() {
 			if label != "" {
-				ui.Text(label).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextSecondary))
+				ui.Text(label).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextSecondary), s.NoShrink(true))
 			}
 			if node.Kind == contractsdui.NodeInput && picker == "folder" {
 				browseLbl := propString(node.Props, "browse_label", opts.Locale)
@@ -715,11 +902,280 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 	case contractsdui.NodeSelect:
 		label := propString(node.Props, "label", opts.Locale)
 		options := propStringSlice(node.Props, "options", opts.Locale)
+		variant := strings.ToLower(strings.TrimSpace(propString(node.Props, "variant", opts.Locale)))
 		bindKey := bindKeyFor(node, key)
 		selSig := opts.State.IntSignal(bindKey, int(propFloat(node.Props, "selected", 0)))
-		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		if variant == "composer_dropdown" {
+			ddKey := "dd:" + key
+			openSig := opts.State.OpenSignal(ddKey, false)
+			iconName := propString(node.Props, "icon", opts.Locale)
+			placeholder := propString(node.Props, "placeholder", opts.Locale)
+			if placeholder == "" {
+				placeholder = "—"
+			}
+			trigger := ui.ButtonBase().Group().Key(key+"-cdd-btn").Label(func() string {
+				idx := selSig.Get()
+				if idx >= 0 && idx < len(options) {
+					return options[idx]
+				}
+				if len(options) > 0 {
+					return options[0]
+				}
+				return placeholder
+			}).Style(
+				s.Height(26),
+				s.Padding(0, 8),
+				s.Radius(8),
+				s.Background(s.Transparent),
+				s.Align(s.Center),
+				s.Gap(5),
+				s.NoShrink(true),
+				s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(pal.SurfaceHover)),
+				components.PressScale(0.97),
+				components.HoverTransition,
+			).OnClick(func() {
+				if len(options) > 0 {
+					next := !openSig.Peek()
+					if next {
+						opts.State.CloseOtherDropdowns(ddKey)
+					}
+					openSig.Set(next)
+				}
+			})
+			trigger.Children(func() {
+				if svg, _, ok := resolveSDUIIcon(iconName, pal); ok {
+					ui.Icon(svg).Style(s.FontSize(12.5), s.TextColor(pal.IconMuted), s.GroupHover(s.TextColor(pal.TextSecondary)), s.NoShrink(true))
+				}
+				ui.Text(func() string {
+					idx := selSig.Get()
+					if idx >= 0 && idx < len(options) {
+						return options[idx]
+					}
+					if len(options) > 0 {
+						return options[0]
+					}
+					return placeholder
+				}).Style(
+					s.FontSize(12),
+					s.FontWeight(components.WeightMedium),
+					s.TextColor(pal.TextSecondary),
+					s.GroupHover(s.TextColor(pal.Text)),
+					s.SingleLine(true),
+				)
+				if svg, _, ok := resolveSDUIIcon("chevron_down", pal); ok {
+					ui.Icon(svg).Style(s.FontSize(10), s.TextColor(pal.IconMuted), s.NoShrink(true))
+				}
+			})
+			trigSz := trigger.Size()
+			ui.PopoverBase(trigger, openSig, func(panel ui.Element) {
+				panel.Key(key+"-cdd-pop").Style(
+					components.MenuSurface(pal),
+					components.PopoverUpTransition,
+					s.MinWidth(func() float32 {
+						return max(float32(180), trigSz.Get().Width)
+					}),
+					s.MaxWidth(280),
+					s.Padding(5),
+					s.Gap(2),
+				).Children(func() {
+					ui.ScrollView().Key(key+"-cdd-scroll").Scrollbars(false).Style(
+						s.Width(s.Fill),
+						s.MaxHeight(220),
+					).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+							tok := mesoSDUITokens()
+							for i, opt := range options {
+								idx := i
+								optLbl := opt
+								active := selSig.Get() == idx
+								rowAttrs := []s.Attr{
+									s.Width(s.Fill),
+									s.Padding(6, 9),
+									s.Radius(7),
+									s.Gap(8),
+									s.Align(s.Center),
+									s.Justify(s.SpaceBetween),
+									s.Cursor(s.CursorPointer),
+									components.HoverTransition,
+								}
+								if active {
+									rowAttrs = append(rowAttrs, s.Background(tok.accentBg))
+								} else {
+									rowAttrs = append(rowAttrs, s.Hover(s.Background(pal.SurfaceHover)))
+								}
+								itemBtn := ui.ButtonBase().Key(fmt.Sprintf("%s-cdd-opt-%d", key, idx)).Label(optLbl).Style(rowAttrs...).OnClick(func() {
+									selSig.Set(idx)
+									openSig.Set(false)
+									if node.ActionID != "" {
+										fireAction(opts, node.ActionID)
+									}
+								})
+								itemBtn.Children(func() {
+									txtCol := pal.Text
+									txtWeight := components.WeightRegular
+									if active {
+										txtCol = tok.accentFg
+										txtWeight = components.WeightMedium
+									}
+									ui.Text(optLbl).Style(
+										s.FontSize(12),
+										s.FontWeight(txtWeight),
+										s.TextColor(txtCol),
+										s.SingleLine(true),
+										s.Grow(1),
+										s.MinWidth(0),
+									)
+									if active {
+										if svg, _, ok := resolveSDUIIcon("check", pal); ok {
+											ui.Icon(svg).Style(s.FontSize(11.5), s.TextColor(tok.accentFg), s.NoShrink(true))
+										}
+									}
+								})
+							}
+						})
+					})
+				})
+			}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6, EdgeMargin: 8})
+			return true
+		}
+		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(6), s.NoShrink(true)).Children(func() {
 			if label != "" {
-				ui.Text(label).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextSecondary))
+				ui.Text(label).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextSecondary), s.NoShrink(true))
+			}
+			if variant == "dropdown" {
+				ddKey := "dd:" + key
+				openSig := opts.State.OpenSignal(ddKey, false)
+				placeholder := propString(node.Props, "placeholder", opts.Locale)
+				if placeholder == "" {
+					placeholder = "—"
+				}
+				trigger := ui.ButtonBase().Key(key+"-dd-btn").Label(func() string {
+					idx := selSig.Get()
+					if idx >= 0 && idx < len(options) {
+						return options[idx]
+					}
+					if len(options) > 0 {
+						return options[0]
+					}
+					return placeholder
+				}).Style(
+					s.Width(s.Fill),
+					s.Height(34),
+					s.Padding(0, 11),
+					s.Radius(components.RadiusControl),
+					components.InputFieldSurface(pal),
+					s.Align(s.Center),
+					s.Justify(s.SpaceBetween),
+					s.Gap(8),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(pal.SurfaceHover)),
+					components.PressScale(0.99),
+					components.HoverTransition,
+				).OnClick(func() {
+					if len(options) > 0 {
+						next := !openSig.Peek()
+						if next {
+							opts.State.CloseOtherDropdowns(ddKey)
+						}
+						openSig.Set(next)
+					}
+				})
+				trigger.Children(func() {
+					ui.Text(func() string {
+						idx := selSig.Get()
+						if idx >= 0 && idx < len(options) {
+							return options[idx]
+						}
+						if len(options) > 0 {
+							return options[0]
+						}
+						return placeholder
+					}).Style(
+						s.FontSize(12.5),
+						s.FontWeight(components.WeightRegular),
+						s.TextColor(pal.Text),
+						s.SingleLine(true),
+						s.Grow(1),
+						s.MinWidth(0),
+					)
+					if svg, _, ok := resolveSDUIIcon("chevron_down", pal); ok {
+						ui.Icon(svg).Style(s.FontSize(11.5), s.TextColor(pal.IconMuted), s.NoShrink(true))
+					}
+				})
+				trigSz := trigger.Size()
+				ui.PopoverBase(trigger, openSig, func(panel ui.Element) {
+					panel.Key(key+"-dd-pop").Style(
+						components.MenuSurface(pal),
+						components.PopoverDownTransition,
+						s.MinWidth(func() float32 {
+							return max(float32(220), trigSz.Get().Width)
+						}),
+						s.MaxWidth(func() float32 {
+							return max(float32(340), trigSz.Get().Width)
+						}),
+						s.Padding(5),
+						s.Gap(2),
+					).Children(func() {
+						ui.ScrollView().Key(key+"-dd-scroll").Scrollbars(false).Style(
+							s.Width(s.Fill),
+							s.MaxHeight(240),
+						).Children(func() {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+								tok := mesoSDUITokens()
+								for i, opt := range options {
+									idx := i
+									optLbl := opt
+									active := selSig.Get() == idx
+									rowAttrs := []s.Attr{
+										s.Width(s.Fill),
+										s.Padding(6, 9),
+										s.Radius(7),
+										s.Gap(8),
+										s.Align(s.Center),
+										s.Justify(s.SpaceBetween),
+										s.Cursor(s.CursorPointer),
+										components.HoverTransition,
+									}
+									if active {
+										rowAttrs = append(rowAttrs, s.Background(tok.accentBg))
+									} else {
+										rowAttrs = append(rowAttrs, s.Hover(s.Background(pal.SurfaceHover)))
+									}
+									itemBtn := ui.ButtonBase().Key(fmt.Sprintf("%s-dd-opt-%d", key, idx)).Label(optLbl).Style(rowAttrs...).OnClick(func() {
+										selSig.Set(idx)
+										openSig.Set(false)
+										if node.ActionID != "" {
+											fireAction(opts, node.ActionID)
+										}
+									})
+									itemBtn.Children(func() {
+										txtCol := pal.Text
+										txtWeight := components.WeightRegular
+										if active {
+											txtCol = tok.accentFg
+											txtWeight = components.WeightMedium
+										}
+										ui.Text(optLbl).Style(
+											s.FontSize(12.5),
+											s.FontWeight(txtWeight),
+											s.TextColor(txtCol),
+											s.SingleLine(true),
+											s.Grow(1),
+											s.MinWidth(0),
+										)
+										if active {
+											if svg, _, ok := resolveSDUIIcon("check", pal); ok {
+												ui.Icon(svg).Style(s.FontSize(12), s.TextColor(tok.accentFg), s.NoShrink(true))
+											}
+										}
+									})
+								}
+							})
+						})
+					})
+				}, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 4, EdgeMargin: 8})
+				return
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Children(func() {
 				for i, opt := range options {

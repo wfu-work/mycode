@@ -236,6 +236,24 @@ func (s *ViewState) OpenSignal(nodeKey string, initial bool) *ui.Signal[bool] {
 	return sig
 }
 
+// CloseOtherDropdowns closes any other retained SDUI dropdown popovers in this ViewState.
+func (s *ViewState) CloseOtherDropdowns(exceptKey string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	var toClose []*ui.Signal[bool]
+	for k, sig := range s.openFields {
+		if strings.HasPrefix(k, "dd:") && k != exceptKey && sig.Peek() {
+			toClose = append(toClose, sig)
+		}
+	}
+	s.mu.Unlock()
+	for _, sig := range toClose {
+		sig.Set(false)
+	}
+}
+
 // SnapshotFormValues collects current bound control values to attach to UIEvent.FormValues.
 func (s *ViewState) SnapshotFormValues() map[string]any {
 	if s == nil {

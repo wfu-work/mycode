@@ -34,13 +34,14 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 	}
 
 	var pinned, quick, projectThreads []*Thread
+	byPluginGroup := make(map[string][]*Thread)
 	projectsCollapsed := q == "" && a.ProjectsSectionCollapsed
 	byRepo := make(map[string]*sidebarProject, len(a.Repos))
 	for _, repo := range a.Repos {
 		byRepo[repo.ID] = &sidebarProject{}
 	}
 	for _, th := range a.Threads {
-		if th == nil {
+		if th == nil || th.HiddenFromSidebar {
 			continue
 		}
 		project := byRepo[th.RepoID]
@@ -49,7 +50,20 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 		}
 		if th.Pinned {
 			pinned = append(pinned, th)
-		} else if th.isQuickChat() {
+			if project != nil && th.SidebarGroup == "" {
+				if projectsCollapsed {
+					projectThreads = append(projectThreads, th)
+				} else {
+					project.matched = append(project.matched, th)
+				}
+			}
+			continue
+		}
+		if grp := strings.TrimSpace(th.SidebarGroup); grp != "" {
+			byPluginGroup[grp] = append(byPluginGroup[grp], th)
+			continue
+		}
+		if th.isQuickChat() {
 			quick = append(quick, th)
 		}
 		if project != nil {
@@ -319,6 +333,7 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 	}) {
 		sessions("chat-", quick)
 	}
+	a.appendPluginSidebarSections(pal, byPluginGroup, q, statusFilter, activeID, add)
 	return rows
 }
 
@@ -637,7 +652,10 @@ func sessionDisplayLabelWithRegistry(reg *agent.ProviderRegistry, th *Thread, wo
 	rawTitle := strings.TrimSpace(th.displayTitle())
 	shortB := strings.TrimSpace(worktreeShortBranch)
 	fullB := strings.TrimSpace(th.Branch)
-	tag = shortModelTag(th)
+	tag = strings.TrimSpace(th.SidebarBadge)
+	if tag == "" {
+		tag = shortModelTag(th)
+	}
 
 	isBranchDup := rawTitle == "" ||
 		strings.EqualFold(rawTitle, shortB) ||
@@ -781,6 +799,16 @@ func (a *App) renderSessionRow(pal components.Palette, keyPrefix string, th *Thr
 				ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 					if th.watchStatus() == StatusRunning {
 						ui.Spinner().Style(s.FontSize(13), s.TextColor(pal.IconMuted))
+					} else if strings.TrimSpace(th.SidebarGroup) != "" {
+						ic := resolveNamedPluginIcon(th.SidebarGroup)
+						if ic == nil {
+							ic = icons.bot
+						}
+						icCol := pal.IconMuted
+						if active {
+							icCol = components.MesoSettingsTokens().ActiveIcon
+						}
+						ui.Icon(ic).Style(s.FontSize(14.5), s.TextColor(icCol))
 					} else {
 						a.renderProviderIcon(th.Provider, 15, pal)
 					}

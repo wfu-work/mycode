@@ -833,7 +833,9 @@ func (a *App) removeRightPanelTabAt(idx int, recordClosed bool) {
 
 	if len(a.RightPanel.Tabs) == 0 {
 		a.RightPanel.ActiveTabID = ""
-		a.RightPanel.ShowLauncher = true
+		a.RightPanel.Visible = false
+		a.RightPanel.Expanded = false
+		a.RightPanel.ShowLauncher = false
 		a.ShowDiff = false
 		a.RightPanel.lastSyncedShowDiff = false
 		return
@@ -854,13 +856,17 @@ func (a *App) removeRightPanelTabAt(idx int, recordClosed bool) {
 	}
 }
 
-// CloseRightPanelTab closes a single tab and falls back to the launcher when none remain.
+// CloseRightPanelTab closes a single tab and collapses the right sidebar when none remain.
 func (a *App) CloseRightPanelTab(id string) {
+	a.syncRightPanelSessionScope()
 	a.closeRightPanelMenus()
 	for i, t := range a.RightPanel.Tabs {
 		if t.ID == id {
 			a.removeRightPanelTabAt(i, true)
 			a.markRightPanel()
+			if !a.RightPanel.Visible {
+				a.markScreen()
+			}
 			return
 		}
 	}

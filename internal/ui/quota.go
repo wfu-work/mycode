@@ -10,6 +10,23 @@ import (
 
 const quotaPollInterval = 15 * time.Minute
 
+const (
+	quotaPeriodWeekly  = "weekly"
+	quotaPeriod5h      = "5h"
+	quotaPeriodDaily   = "daily"
+	quotaPeriodMonthly = "monthly"
+
+	quotaMetricRemaining = "remaining"
+	quotaMetricUsed      = "used"
+)
+
+var quotaTopBarPeriodOrder = []string{
+	quotaPeriodWeekly,
+	quotaPeriod5h,
+	quotaPeriodDaily,
+	quotaPeriodMonthly,
+}
+
 type quotaEntry struct {
 	cliPath   string
 	reading   agent.Quota
@@ -19,13 +36,97 @@ type quotaEntry struct {
 }
 
 type quotaState struct {
-	tracked       map[Provider]bool
-	entries       map[Provider]*quotaEntry
-	retryAt       map[Provider]time.Time
-	read          func(context.Context, agent.CLIStatus) (agent.Quota, error)
-	timer         *time.Timer
-	timerRevision uint64
-	closed        bool
+	tracked          map[Provider]bool
+	entries          map[Provider]*quotaEntry
+	retryAt          map[Provider]time.Time
+	topBarWindows    []string
+	topBarWindowsSet bool
+	topBarMetric     string
+	read             func(context.Context, agent.CLIStatus) (agent.Quota, error)
+	timer            *time.Timer
+	timerRevision    uint64
+	closed           bool
+}
+
+func normalizeQuotaTopBarWindows(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	want := make(map[string]bool, len(raw))
+	for _, k := range raw {
+		want[k] = true
+	}
+	out := make([]string, 0, len(want))
+	for _, k := range quotaTopBarPeriodOrder {
+		if want[k] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func normalizeQuotaTopBarMetric(raw string) string {
+	if raw == quotaMetricUsed {
+		return quotaMetricUsed
+	}
+	return quotaMetricRemaining
+}
+
+// effectiveQuotaTopBarWindows returns the ordered list of quota periods shown
+// beside the top-bar gauge icon. Defaults to Weekly until the user customizes it.
+func (a *App) effectiveQuotaTopBarWindows() []string {
+	if !a.quota.topBarWindowsSet && len(a.quota.topBarWindows) == 0 {
+		return []string{quotaPeriodWeekly}
+	}
+	return normalizeQuotaTopBarWindows(a.quota.topBarWindows)
+}
+
+func (a *App) isQuotaTopBarWindowSelected(period string) bool {
+	for _, k := range a.effectiveQuotaTopBarWindows() {
+		if k == period {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) toggleQuotaTopBarWindow(period string) {
+	cur := a.effectiveQuotaTopBarWindows()
+	nextMap := make(map[string]bool, len(cur)+1)
+	for _, k := range cur {
+		nextMap[k] = true
+	}
+	if nextMap[period] {
+		delete(nextMap, period)
+	} else {
+		nextMap[period] = true
+	}
+	next := make([]string, 0, len(nextMap))
+	for _, k := range quotaTopBarPeriodOrder {
+		if nextMap[k] {
+			next = append(next, k)
+		}
+	}
+	a.quota.topBarWindows = next
+	a.quota.topBarWindowsSet = true
+	a.savePreferences()
+	a.markSettings()
+	a.markTabs()
+}
+
+func (a *App) effectiveQuotaTopBarMetric() string {
+	return normalizeQuotaTopBarMetric(a.quota.topBarMetric)
+}
+
+func (a *App) setQuotaTopBarMetric(metric string) {
+	norm := normalizeQuotaTopBarMetric(metric)
+	if a.effectiveQuotaTopBarMetric() == norm && a.quota.topBarMetric == norm {
+		return
+	}
+	a.quota.topBarMetric = norm
+	a.savePreferences()
+	a.markSettings()
+	a.markTabs()
 }
 
 // StartQuotaPolling loads readings for opted-in agents after the main window is able to receive updates.

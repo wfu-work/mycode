@@ -1,13 +1,19 @@
 {
   "id": "mycode-agent-bots",
   "name": {
-    "en": "Agent Bots",
-    "zh-Hans": "角色 Bot"
+    "en": "Role Collaboration",
+    "zh-Hans": "角色协作",
+    "zh-Hant": "角色協作",
+    "ja": "ロール協働",
+    "ko": "역할 협업",
+    "de": "Rollen-Kollaboration",
+    "es": "Colaboración de roles",
+    "fr": "Collaboration de rôles"
   },
-  "version": "1.0.1",
+  "version": "2.3.0",
   "description": {
-    "en": "Persistent custom persona bots with @bot composer mentions, automatic 1-on-1 topic rotation with searchable archive transcripts, and 2-6 member group rooms featuring @mention routing, MAX_BOT_HOPS loop guards, and PASS silent tokens.",
-    "zh-Hans": "支持创建带独立系统指令、默认模型与工作目录的持久角色 Bot；支持 1v1 长对话上下文膨胀/变冷自动轮换新 Topic 并保留可检索历史；支持 2-6 成员多 Bot 群聊（@mention 路由 + MAX_BOT_HOPS 防环 + PASS 静默令牌）与 @bot 快捷引用。"
+    "en": "Multi-role AI collaboration workbench: zero-config native dispatch to local coding agents, 2-6 member rooms with @mention routing / parallel roundtable / sequential pipeline modes, MAX_BOT_HOPS loop guard, silent PASS suppression, KV persistence, 1-on-1 topic auto-rotation & archive search.",
+    "zh-Hans": "多角色协作工作台：免配置直连本机各类 Agent；支持 2–6 成员协作群聊（@提及智能路由 / 圆桌并发评审 / 顺序流水线）、防循环护栏、PASS 静默跳过、KV 持久化、角色增删改与 1v1 话题自动轮换归档检索。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
@@ -19,57 +25,91 @@
     "composer.ext",
     "command.palette",
     "workspace.hook",
+    "workspace.read",
+    "session.read",
+    "task.cron",
+    "notify.send",
     "net.http_outbound"
   ],
   "allowed_hosts": [
     "127.0.0.1",
     "localhost"
   ],
+  "hooks": [
+    "on_turn_completed"
+  ],
   "mention_providers": [
     {
       "prefix": "bot",
-      "title": { "en": "Agent Bots", "zh-Hans": "角色 Bot" },
-      "description": { "en": "Inject a persona bot's role instructions into the prompt", "zh-Hans": "在输入中引用自定义角色 Bot 的系统人设与专长" }
+      "title": { "en": "Role Collaboration", "zh-Hans": "角色协作" },
+      "description": { "en": "Inject a specialist role's system instructions into the prompt", "zh-Hans": "在输入中引用自定义角色的系统人设与专长" }
     }
   ],
   "composer_commands": [
     {
       "name": "bot",
-      "description": { "en": "Open persona bots directory or summon a bot (/bot architect <prompt>)", "zh-Hans": "打开角色 Bot 面板或直接召唤指定角色（/bot architect <问题>）" },
+      "description": { "en": "Open role collaboration workbench or summon a role (/bot architect <prompt>)", "zh-Hans": "打开角色协作工作台或直接召唤指定角色（/bot architect <问题>）" },
       "input_hint": "architect Review the storage layer"
     },
     {
       "name": "room",
-      "description": { "en": "Open multi-bot group collaboration rooms", "zh-Hans": "打开多 Bot 群聊协作空间" },
+      "description": { "en": "Open multi-role collaboration group rooms", "zh-Hans": "打开多角色群聊协作空间" },
       "input_hint": "list"
     }
   ],
-  "config_schema": [
+  "settings_tabs": [
     {
-      "key": "mycode_server_url",
-      "label": { "en": "MyCode Local Server URL", "zh-Hans": "本机 MyCode 服务地址" },
-      "type": "string",
-      "default_val": "http://127.0.0.1:9420"
-    },
-    {
-      "key": "mycode_token",
-      "label": { "en": "MyCode API Token", "zh-Hans": "MyCode 接口令牌" },
-      "type": "string",
-      "secret": true
-    },
-    {
-      "key": "max_bot_hops",
-      "label": { "en": "Max Group Chat Bot Hops", "zh-Hans": "群聊最大连续触发跳数" },
-      "type": "int",
-      "default_val": 4
+      "id": "bots",
+      "title": {
+        "en": "Role Collaboration",
+        "zh-Hans": "角色协作",
+        "zh-Hant": "角色協作",
+        "ja": "ロール協働",
+        "ko": "역할 협업",
+        "de": "Rollen-Kollaboration",
+        "es": "Colaboración de roles",
+        "fr": "Collaboration de rôles"
+      },
+      "icon": "users",
+      "keywords": "role roles bot bots persona room multi-agent roundtable pipeline architect security reviewer 角色 角色协作 角色 Bot 机器人 多智能体 群聊 圆桌 协作",
+      "priority": 46
     }
   ],
   "pages": [
     {
       "id": "bots",
       "route": "bots",
-      "title": { "en": "Agent Bots", "zh-Hans": "角色 Bot" },
+      "title": { "en": "Role Collaboration", "zh-Hans": "角色协作" },
+      "icon": "users",
       "priority": 30
+    }
+  ],
+  "sidebar_sections": [
+    {
+      "id": "bot",
+      "title": {
+        "en": "Roles",
+        "zh-Hans": "角色",
+        "zh-Hant": "角色",
+        "ja": "ロール",
+        "ko": "역할"
+      },
+      "empty_text": {
+        "en": "Click + to start a 1-on-1 role chat or group room",
+        "zh-Hans": "点击右侧 + 发起角色对话或群聊"
+      },
+      "manage_route": "bots",
+      "manage_title": {
+        "en": "Open Role Collaboration Workbench",
+        "zh-Hans": "打开角色协作工作台"
+      },
+      "add_view_id": "popover:new_bot_menu",
+      "add_title": {
+        "en": "New Role Session",
+        "zh-Hans": "新建角色会话"
+      },
+      "items_view_id": "sidebar_items:bots",
+      "priority": 10
     }
   ],
   "inspector_panels": [

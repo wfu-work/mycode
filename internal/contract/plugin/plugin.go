@@ -198,6 +198,7 @@ type Manifest struct {
 	Pages           []sdui.PageDeclaration           `json:"pages,omitempty"`
 	InspectorPanels []sdui.InspectorPanelDeclaration `json:"inspector_panels,omitempty"`
 	SettingsTabs    []sdui.SettingsTabDeclaration    `json:"settings_tabs,omitempty"`
+	SidebarSections []sdui.SidebarSectionDeclaration `json:"sidebar_sections,omitempty"`
 	Slots           []sdui.SlotDeclaration           `json:"slots,omitempty"`
 	Patches         []sdui.UIPatch                   `json:"patches,omitempty"`
 	FilesSHA256     map[string]string                `json:"files_sha256,omitempty"`
@@ -389,12 +390,28 @@ type HookDecision struct {
 	Meta          map[string]any `json:"meta,omitempty"`
 }
 
-// WorkspaceSnapshot gives permission-gated plugins read-only context about registered repos/threads.
+// AgentModelSummary describes one selectable model exposed by an enabled local coding Agent.
+type AgentModelSummary struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// EnabledAgentSummary describes an enabled & available local coding Agent and its selectable models.
+type EnabledAgentSummary struct {
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	DefaultModel string              `json:"default_model,omitempty"`
+	Models       []AgentModelSummary `json:"models,omitempty"`
+}
+
+// WorkspaceSnapshot gives permission-gated plugins read-only context about registered repos/threads
+// and locally enabled coding agents.
 type WorkspaceSnapshot struct {
-	ActiveThreadID     string            `json:"active_thread_id,omitempty"`
-	ActiveWorktreePath string            `json:"active_worktree_path,omitempty"`
-	ActiveChangedFiles map[string]string `json:"active_changed_files,omitempty"`
-	Repos              []RepoSummary     `json:"repos,omitempty"`
+	ActiveThreadID     string                `json:"active_thread_id,omitempty"`
+	ActiveWorktreePath string                `json:"active_worktree_path,omitempty"`
+	ActiveChangedFiles map[string]string     `json:"active_changed_files,omitempty"`
+	Repos              []RepoSummary         `json:"repos,omitempty"`
+	EnabledAgents      []EnabledAgentSummary `json:"enabled_agents,omitempty"`
 }
 
 // WorkspaceDirEntry represents a single child inside a registered workspace directory.
@@ -531,10 +548,17 @@ type RemoteBridgeEndpoint struct {
 // TaskDispatchRequest describes a scheduled task prompt dispatched by a
 // `task.cron`-permitted plugin directly into MyCode's desktop workspace.
 type TaskDispatchRequest struct {
-	Project  string `json:"project,omitempty"`
-	ThreadID string `json:"thread_id,omitempty"`
-	Agent    string `json:"agent,omitempty"`
-	Prompt   string `json:"prompt"`
+	Project           string `json:"project,omitempty"`
+	ThreadID          string `json:"thread_id,omitempty"`
+	Agent             string `json:"agent,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Prompt            string `json:"prompt"`
+	Title             string `json:"title,omitempty"`
+	GroupKey          string `json:"group_key,omitempty"`
+	Badge             string `json:"badge,omitempty"`
+	SourcePlugin      string `json:"source_plugin,omitempty"`
+	PersonaEntityID   string `json:"persona_entity_id,omitempty"`
+	HiddenFromSidebar bool   `json:"hidden_from_sidebar,omitempty"`
 }
 
 // TaskDispatchResult returns the desktop thread created or continued for a scheduled run.

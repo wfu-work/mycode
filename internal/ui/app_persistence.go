@@ -86,6 +86,16 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		ProjectDisplay:    normalizeProjectDisplay(a.ProjectDisplay),
 		ProjectFilterID:   a.effectiveProjectFilterID(),
 	}
+	if len(a.PluginSectionCollapsed) > 0 {
+		for k, v := range a.PluginSectionCollapsed {
+			if v && strings.TrimSpace(k) != "" {
+				if sidebar.PluginSectionCollapsed == nil {
+					sidebar.PluginSectionCollapsed = make(map[string]bool)
+				}
+				sidebar.PluginSectionCollapsed[k] = true
+			}
+		}
+	}
 	for _, r := range a.Repos {
 		if !r.IsDemo && a.RepoCollapsed[r.ID] {
 			if sidebar.CollapsedRepos == nil {
@@ -241,7 +251,10 @@ func (a *App) currentPreferencesSnapshot() config.Preferences {
 		Onboarded:            !a.ShowOnboarding,
 		Locale:               a.LocaleOverride,
 		EnabledAgents:        enabled,
-		QuotaAgents:          quotaAgents,
+		QuotaAgents:           quotaAgents,
+		QuotaTopBarWindows:    normalizeQuotaTopBarWindows(a.quota.topBarWindows),
+		QuotaTopBarWindowsSet: a.quota.topBarWindowsSet,
+		QuotaTopBarMetric:     normalizeQuotaTopBarMetric(a.quota.topBarMetric),
 		LastProvider:         string(a.LastProvider),
 		DefaultModels:        cloneNonEmptyProviderMap(a.DefaultModels),
 		DefaultEfforts:       cloneNonEmptyProviderMap(a.DefaultEfforts),

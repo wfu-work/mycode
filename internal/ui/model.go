@@ -461,6 +461,11 @@ type Thread struct {
 	LastActiveAt      time.Time
 	Pinned            bool
 	IsDemo            bool
+	SidebarGroup      string // Optional plugin sidebar section ID (e.g. "bot")
+	SidebarBadge      string // Optional right-side sidebar/subheader badge (e.g. "@architect")
+	SourcePlugin      string // Owning plugin ID when created via plugin workflow
+	PersonaEntityID   string // Optional plugin persona/entity identifier for hook correlation
+	HiddenFromSidebar bool   // True for hidden background plugin runs (e.g. group room turns)
 	WorktreeCreating bool // True while git worktree add is still running on disk
 	Files            []*DiffFile
 	ReviewNotes      []config.SavedReviewNote

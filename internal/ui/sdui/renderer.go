@@ -69,6 +69,7 @@ type RenderOptions struct {
 	OnDisablePlugin func(pluginID string)
 	IsCapsuleActive func() bool
 	OnCapsuleHover  func(actionID string, hovered bool)
+	ClaimedMetrics  map[string]bool
 	RunOnUI         func(func())
 
 	// testNodeHook is used exclusively by white-box tests (e.g. panic boundary verification).

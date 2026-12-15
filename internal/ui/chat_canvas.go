@@ -59,8 +59,9 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 					_ = a.sig.chatRev.Get()
 					_ = a.sig.locale.Get()
 					hasRepos, effectiveMode, repo := resolveMode()
+					persona := tab.NewSessionPersona
 
-					if !hasRepos {
+					if !hasRepos && persona == nil {
 						ui.Column().Key("blank-empty-"+tab.ID).Style(style.MaxWidth(440), style.Gap(16), style.Padding(16, 0, 12, 0), style.Align(style.Center)).Children(func() {
 							ui.Box().
 								Style(
@@ -96,29 +97,47 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 					heroIcon := icons.folder
 					titleText := a.t("blank.titleMainRepo")
 					subtitleText := a.t("blank.subtitleMainRepo")
-					switch effectiveMode {
-					case NewSessionQuick:
-						heroIcon = icons.chatIcon
-						titleText = a.t("blank.titleQuickChat")
-						subtitleText = a.t("blank.subtitleQuickChat")
-					default:
-						heroIcon = icons.folder
-						if repo.isMultiRepo() {
-							titleText = a.t("blank.titleMultiRepo")
-							subtitleText = a.tf("blank.subtitleMultiRepo", map[string]any{"count": len(repo.SubRepos)})
-						} else if repo.NonGit {
-							titleText = a.t("blank.titleFolder")
-							subtitleText = a.t("blank.subtitleFolder")
+					if persona != nil {
+						heroIcon = icons.bot
+						if a.lang() == "en" {
+							titleText = "1-on-1 with " + persona.Title
 						} else {
-							titleText = a.t("blank.titleMainRepo")
-							subtitleText = a.t("blank.subtitleMainRepo")
+							titleText = "与 " + persona.Title + " 开始 1v1 对话"
+						}
+						if persona.Subtitle != "" {
+							subtitleText = persona.Subtitle
+						} else if a.lang() == "en" {
+							subtitleText = "Persona instructions apply automatically on your first message — no warmup turn needed."
+						} else {
+							subtitleText = "发出你的第一条问题时自动应用该角色人设并归入左侧分组，无需多余预热问候。"
+						}
+					} else {
+						switch effectiveMode {
+						case NewSessionQuick:
+							heroIcon = icons.chatIcon
+							titleText = a.t("blank.titleQuickChat")
+							subtitleText = a.t("blank.subtitleQuickChat")
+						default:
+							heroIcon = icons.folder
+							if repo.isMultiRepo() {
+								titleText = a.t("blank.titleMultiRepo")
+								subtitleText = a.tf("blank.subtitleMultiRepo", map[string]any{"count": len(repo.SubRepos)})
+							} else if repo.NonGit {
+								titleText = a.t("blank.titleFolder")
+								subtitleText = a.t("blank.subtitleFolder")
+							} else {
+								titleText = a.t("blank.titleMainRepo")
+								subtitleText = a.t("blank.subtitleMainRepo")
+							}
 						}
 					}
 
 					pe := a.pluginPatchEngine()
 					lang := a.lang()
-					titleText = pe.Rename("v1:welcome:home", "title", lang, titleText)
-					subtitleText = pe.Rename("v1:welcome:home", "subtitle", lang, subtitleText)
+					if persona == nil {
+						titleText = pe.Rename("v1:welcome:home", "title", lang, titleText)
+						subtitleText = pe.Rename("v1:welcome:home", "subtitle", lang, subtitleText)
+					}
 
 					model := a.syncBlankAgent(tab)
 					providerName := ""
@@ -144,6 +163,21 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 								style.Justify(style.Center),
 							).
 							Children(func() {
+								if persona != nil {
+									accentFg := components.MesoSettingsTokens().ActiveIcon
+									if persona.Avatar != "" {
+										ui.Text(persona.Avatar).Style(
+											style.Font(pal.EffectiveMonoFont()),
+											style.FontSize(15),
+											style.FontWeight(components.WeightSemibold),
+											style.TextColor(accentFg),
+											style.SingleLine(true),
+										)
+										return
+									}
+									ui.Icon(icons.bot).Style(style.FontSize(24), style.TextColor(accentFg))
+									return
+								}
 								if effectiveMode != NewSessionQuick {
 									if src := a.repoAvatar(repo); src != nil {
 										ui.Box().Style(style.Width(32), style.Height(32), style.Radius(8), style.Overflow(style.Clip)).Children(func() {
@@ -179,6 +213,16 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 									style.Align(style.Center),
 								).
 								Children(func() {
+									if persona != nil {
+										accentFg := components.MesoSettingsTokens().ActiveIcon
+										ui.Icon(icons.bot).Style(style.FontSize(11.5), style.TextColor(accentFg))
+										badgeLbl := persona.Title
+										if persona.Badge != "" {
+											badgeLbl = persona.Badge
+										}
+										ui.Text(badgeLbl).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11.5), style.FontWeight(components.WeightMedium), style.TextColor(accentFg), style.SingleLine(true))
+										ui.Text("·").Style(style.FontSize(11.5), style.TextColor(pal.TextMuted), style.SingleLine(true))
+									}
 									if effectiveMode == NewSessionQuick {
 										ui.Icon(icons.chatIcon).Style(style.FontSize(11.5), style.TextColor(pal.IconMuted))
 										ui.Text(a.t("blank.quickChatPill")).Style(style.FontSize(11.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
@@ -239,6 +283,16 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 								text: pe.Rename("v1:welcome:home", "prompt_4", lang, a.t("blank.suggestion4")),
 							},
 						}
+						if persona != nil && len(persona.Suggestions) > 0 {
+							for idx := 0; idx < len(suggestions) && idx < len(persona.Suggestions); idx++ {
+								if sg := strings.TrimSpace(persona.Suggestions[idx]); sg != "" {
+									suggestions[idx].text = sg
+								}
+							}
+							if len(persona.Suggestions) < len(suggestions) {
+								suggestions = suggestions[:len(persona.Suggestions)]
+							}
+						}
 						if !pe.IsHidden("v1:welcome:home", "prompts") {
 							ui.Column().Style(style.Width(style.Fill), style.Gap(10), style.Padding(4, 0, 0, 0)).Children(func() {
 								for i := 0; i < len(suggestions); i += 2 {
@@ -255,7 +309,6 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 													style.Background(pal.Surface),
 													style.BorderWidth(1),
 													style.BorderColor(pal.BorderSubtle),
-													style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Color: pal.ShadowSoft}),
 													style.Gap(11),
 													style.Align(style.Center),
 													style.Justify(style.Start),
@@ -408,6 +461,16 @@ func (a *App) renderNewThreadCanvas(pal components.Palette, pane *ChatPane, tab 
 							}
 							_ = a.sig.chatRev.Get()
 							_ = a.sig.sidebarRev.Get()
+							if tab.NewSessionPersona != nil {
+								pTitle := tab.NewSessionPersona.Title
+								if tab.NewSessionPersona.Badge != "" {
+									pTitle += " (" + tab.NewSessionPersona.Badge + ")"
+								}
+								if a.lang() == "en" {
+									return "Send your first message to " + pTitle + "…"
+								}
+								return "向 " + pTitle + " 发送第一个问题，自动应用角色人设…"
+							}
 							_, effectiveMode, repo := resolveMode()
 							switch effectiveMode {
 							case NewSessionMainRepo:

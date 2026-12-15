@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"mycode/internal/agent"
+	"mycode/internal/config"
 
 	"github.com/egoist/mygo"
 )
@@ -373,5 +374,51 @@ func TestNotificationTextPreviewStripsMarkdown(t *testing.T) {
 	want := "fmt.Println(\"ok\") First bold item Quoted link and code"
 	if got != want {
 		t.Fatalf("notificationTextPreview:\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestDockBadgeRestoresPersistedUnreadAfterWindowReady(t *testing.T) {
+	a := NewApp()
+	a.DisableLiveTerminal()
+
+	// Simulate startup order in main.go: ApplyPreferences runs BEFORE app.Win / Dock is ready.
+	// Active tab is a fresh blank tab (StartupBehavior=1) while an inactive thread remains unread.
+	repoDir := t.TempDir()
+	on := true
+	a.ApplyPreferences("", config.Preferences{
+		Onboarded:        true,
+		StartupBehavior:  1,
+		DockBadgeEnabled: &on,
+		DockBadgeScope:   0,
+		Repos:            []config.SavedRepo{{ID: "r1", Name: "demo", Path: repoDir}},
+		Threads: []config.SavedThread{
+			{
+				ID:           "th-unread",
+				RepoID:       "r1",
+				Title:        "Unread Thread",
+				Provider:     "antigravity",
+				WorktreePath: repoDir,
+				Unread:       true,
+			},
+		},
+	})
+	if a.dockBadgeSynced {
+		t.Fatalf("expected dockBadgeSynced=false when neither Win nor dock sink is ready yet")
+	}
+
+	// Simulate WhenReady attaching the OS Dock sink and calling SyncDockBadge.
+	var delivered []string
+	a.setDockBadgeFunc = func(badge string) {
+		delivered = append(delivered, badge)
+	}
+	a.SyncDockBadge()
+
+	if len(delivered) != 1 || delivered[0] != "1" {
+		t.Fatalf("expected persisted unread Dock badge \"1\" delivered on ready, got %q", delivered)
+	}
+	// Idempotent re-sync should not spam redundant SetBadge calls.
+	a.SyncDockBadge()
+	if len(delivered) != 1 {
+		t.Fatalf("expected idempotent SyncDockBadge not to re-emit identical badge, got %q", delivered)
 	}
 }

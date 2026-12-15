@@ -72,7 +72,7 @@ func TestHelpers_QRToggleLabelAndNonEmptyOr(t *testing.T) {
 
 func TestRenderMobileSyncView_AllStatesAndLocales(t *testing.T) {
 	t.Run("sidebar footer slot offline and running", func(t *testing.T) {
-		offResp := renderMobileSyncView(sdui.ViewRequest{Kind: "slot", SlotID: sdui.SlotSidebarFooterWidgets}, gatewayStatus{Running: false})
+		offResp := renderMobileSyncView(sdui.ViewRequest{Kind: "slot", SlotID: sdui.SlotSidebarFooterWidgets}, gatewayStatus{Running: false}, 0)
 		if err := sdui.ValidateTree(offResp.Root); err != nil {
 			t.Fatalf("invalid offline slot tree: %v", err)
 		}
@@ -87,7 +87,7 @@ func TestRenderMobileSyncView_AllStatesAndLocales(t *testing.T) {
 		onResp := renderMobileSyncView(sdui.ViewRequest{SlotID: sdui.SlotSidebarFooterWidgets}, gatewayStatus{
 			Running: true,
 			Devices: []PublicDevice{{ID: "dev-1"}, {ID: "dev-2"}},
-		})
+		}, 0)
 		if err := sdui.ValidateTree(onResp.Root); err != nil {
 			t.Fatalf("invalid running slot tree: %v", err)
 		}
@@ -105,7 +105,7 @@ func TestRenderMobileSyncView_AllStatesAndLocales(t *testing.T) {
 			Running:          false,
 			PreferredNetwork: "wireguard", // exercises unknown routeLabel fallback
 			LastError:        "bind permission denied",
-		})
+		}, 0)
 		if err := sdui.ValidateTree(resp.Root); err != nil {
 			t.Fatalf("invalid error settings tree: %v", err)
 		}
@@ -117,7 +117,7 @@ func TestRenderMobileSyncView_AllStatesAndLocales(t *testing.T) {
 			t.Fatalf("expected danger status pill, got %+v", pill)
 		}
 		pillTxt := localizedMap(pill.Props["label"])
-		if pillTxt["en"] != "Error" || pillTxt["zh-Hans"] != "异常" {
+		if pillTxt["en"] != "Error" || pillTxt["zh-Hans"] != "连接异常" {
 			t.Fatalf("unexpected error pill text: %+v", pillTxt)
 		}
 		errNode := findNodeByID(resp.Root, "ms-err-text")
@@ -134,9 +134,9 @@ func TestRenderMobileSyncView_AllStatesAndLocales(t *testing.T) {
 		}
 	})
 
-	t.Run("page running with QR open, Tailscale, and mixed push devices", func(t *testing.T) {
+	t.Run("page running across all 3 tabs with QR open, Tailscale, and mixed push devices", func(t *testing.T) {
 		now := time.Date(2026, 7, 15, 9, 30, 0, 0, time.UTC)
-		resp := renderMobileSyncView(sdui.ViewRequest{Kind: "page", Route: "mobile"}, gatewayStatus{
+		st := gatewayStatus{
 			Running:          true,
 			ListenAddr:       "127.0.0.1:8420",
 			TailscaleURL:     "https://studio.tailnet.ts.net",
@@ -151,35 +151,51 @@ func TestRenderMobileSyncView_AllStatesAndLocales(t *testing.T) {
 				{ID: "dev-1", Name: "iPhone 16", HasAPNS: true, LastSeenAt: now},
 				{ID: "dev-2", Name: "Pixel 9", HasAPNS: false, HasLiveToken: false, LastSeenAt: now},
 			},
-		})
-		if err := sdui.ValidateTree(resp.Root); err != nil {
-			t.Fatalf("invalid running page tree: %v", err)
 		}
-		if findNodeByID(resp.Root, "ms-hdr") == nil {
+
+		// Tab 0: Pair & Connect
+		resp0 := renderMobileSyncView(sdui.ViewRequest{Kind: "page", Route: "mobile"}, st, 0)
+		if err := sdui.ValidateTree(resp0.Root); err != nil {
+			t.Fatalf("invalid running page tab 0 tree: %v", err)
+		}
+		if findNodeByID(resp0.Root, "ms-hdr") == nil {
 			t.Fatalf("page kind must include ms-hdr")
 		}
-		qrImg := findNodeByID(resp.Root, "ms-qr-img")
+		qrImg := findNodeByID(resp0.Root, "ms-qr-img")
 		if qrImg == nil || qrImg.Props["src"] != "data:image/png;base64,iVBORw0KGgo=" {
 			t.Fatalf("expected ms-qr-img node with data URI, got %+v", qrImg)
 		}
-		qrBtn := findNodeByID(resp.Root, "ms-btn-qr")
+		qrBtn := findNodeByID(resp0.Root, "ms-btn-qr")
 		qrBtnTxt := localizedMap(qrBtn.Props["label"])
-		if qrBtnTxt["en"] != "Hide QR" || qrBtnTxt["zh-Hans"] != "隐藏二维码" {
+		if qrBtnTxt["en"] != "Hide QR Code" || qrBtnTxt["zh-Hans"] != "隐藏二维码" {
 			t.Fatalf("unexpected Hide QR bilingual label: %+v", qrBtnTxt)
 		}
-		tsPill := findNodeByID(resp.Root, "ms-kv-ts")
+
+		// Tab 1: Relay & Network
+		resp1 := renderMobileSyncView(sdui.ViewRequest{Kind: "page", Route: "mobile"}, st, 1)
+		if err := sdui.ValidateTree(resp1.Root); err != nil {
+			t.Fatalf("invalid running page tab 1 tree: %v", err)
+		}
+		tsPill := findNodeByID(resp1.Root, "ms-kv-ts")
 		if tsPill == nil || tsPill.Tone != sdui.ToneSuccess || tsPill.Props["value"] != "https://studio.tailnet.ts.net" {
 			t.Fatalf("unexpected Tailscale kv pill: %+v", tsPill)
 		}
-		tbl := findNodeByID(resp.Root, "ms-devices-table")
-		rows, _ := tbl.Props["rows"].([][]any)
-		if len(rows) != 2 {
-			t.Fatalf("expected 2 device rows, got %d", len(rows))
+		if findNodeByID(resp1.Root, "ms-btn-relay-pair") == nil || findNodeByID(resp1.Root, "ms-btn-relay-oauth") == nil {
+			t.Fatalf("expected relay pair & oauth buttons on tab 1")
 		}
-		push0 := rows[0][2].(map[string]any)
-		push1 := rows[1][2].(map[string]any)
-		if push0["tone"] != string(sdui.ToneSuccess) || push1["tone"] != string(sdui.ToneNeutral) {
-			t.Fatalf("unexpected device push badges: row0=%+v row1=%+v", push0, push1)
+
+		// Tab 2: Paired Devices with push badges & revoke buttons
+		resp2 := renderMobileSyncView(sdui.ViewRequest{Kind: "page", Route: "mobile"}, st, 2)
+		if err := sdui.ValidateTree(resp2.Root); err != nil {
+			t.Fatalf("invalid running page tab 2 tree: %v", err)
+		}
+		push0 := findNodeByID(resp2.Root, "ms-dev-push-dev-1")
+		push1 := findNodeByID(resp2.Root, "ms-dev-push-dev-2")
+		if push0 == nil || push0.Tone != sdui.ToneSuccess || push1 == nil || push1.Tone != sdui.ToneNeutral {
+			t.Fatalf("unexpected device push badges: push0=%+v push1=%+v", push0, push1)
+		}
+		if findNodeByID(resp2.Root, "ms-dev-revoke-dev-1") == nil {
+			t.Fatalf("expected revoke button for dev-1")
 		}
 	})
 }

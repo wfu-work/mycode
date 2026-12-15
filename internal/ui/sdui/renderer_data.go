@@ -172,6 +172,17 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 		label := propString(node.Props, "label", opts.Locale)
 		tooltip := propString(node.Props, "tooltip", opts.Locale)
 		iconName := propString(node.Props, "icon", opts.Locale)
+		variant := strings.ToLower(strings.TrimSpace(propString(node.Props, "variant", opts.Locale)))
+		if variant == "keycap" {
+			box := ui.Box().Key(key).Style(s.NoShrink(true))
+			if tooltip != "" {
+				box.Tooltip(tooltip)
+			}
+			box.Children(func() {
+				components.Keycap(pal, label, false)
+			})
+			return true
+		}
 		bg, fg := toneColors(pal, node.Tone)
 		box := ui.Box().Key(key).Style(s.NoShrink(true))
 		if tooltip != "" {
@@ -210,14 +221,14 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 		dotted := propBool(node.Props, "dotted", false)
 		asPill := propBool(node.Props, "pill", false) || propBool(node.Props, "badge", false)
 		hasDivider := propBool(node.Props, "divider", false)
-		valAttrs := []s.Attr{s.FontSize(12.5), s.TextColor(toneTextColor(pal, node.Tone)), s.SingleLine(true), s.NoShrink(true), s.FontFeatures(components.TabularNums)}
+		valAttrs := []s.Attr{s.FontSize(12.5), s.TextColor(toneTextColor(pal, node.Tone)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.FontFeatures(components.TabularNums)}
 		if propBool(node.Props, "mono", false) {
 			valAttrs = append(valAttrs, s.Font(pal.EffectiveMonoFont()), s.FontSize(12))
 		}
 		if propBool(node.Props, "bold_value", false) {
 			valAttrs = append(valAttrs, s.FontWeight(components.WeightSemibold))
 		}
-		rowAttrs := []s.Attr{s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(12), s.Padding(6, 2)}
+		rowAttrs := []s.Attr{s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(12), s.Padding(6, 2), s.Overflow(s.Clip)}
 		if hasDivider {
 			rowAttrs = append(rowAttrs, s.BorderWidth(0, 0, 1, 0), s.BorderColor(pal.BorderSubtle))
 		}
@@ -226,7 +237,13 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 			row.Tooltip(tooltip)
 		}
 		row.Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(7), s.MinWidth(0), s.Shrink(1)).Children(func() {
+			lblRowAttrs := []s.Attr{s.Align(s.Center), s.Gap(7), s.MinWidth(0)}
+			if len([]rune(kLabel)) <= 16 {
+				lblRowAttrs = append(lblRowAttrs, s.NoShrink(true))
+			} else {
+				lblRowAttrs = append(lblRowAttrs, s.Shrink(1))
+			}
+			ui.Row().Style(lblRowAttrs...).Children(func() {
 				if hasDot {
 					ui.Box().Style(
 						s.Width(8),
@@ -368,7 +385,7 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 				if channelPill && (node.Props == nil || node.Props["icon_size"] == nil) {
 					icSize = 22
 				}
-				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(iconName)), "im_") {
+				if isFullColorBrandIcon(iconName) {
 					ui.Image(svg).Style(s.Width(icSize), s.Height(icSize), s.NoShrink(true))
 				} else {
 					icCol := defCol
@@ -383,7 +400,11 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 		}
 
 		renderTitleCol := func() {
-			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
+			titleGap := float32(6)
+			if channelPill {
+				titleGap = 9
+			}
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(titleGap)).Children(func() {
 				if chevron != "" || iconName != "" {
 					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(renderLeadingVisuals)
 				}
@@ -774,6 +795,9 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 
 	case contractsdui.NodeMarkdown:
 		md := propString(node.Props, "text", opts.Locale)
+		if md == "" {
+			md = propString(node.Props, "markdown", opts.Locale)
+		}
 		mdOpts := opts.MarkdownOpts
 		if mdOpts == nil {
 			mdOpts = &markdown.Options{}

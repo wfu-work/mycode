@@ -31,6 +31,13 @@ func applyPortablePreferences(dst *Preferences, src Preferences, overwriteAll bo
 	if overwriteAll || len(src.QuotaAgents) > 0 {
 		dst.QuotaAgents = slices.Clone(src.QuotaAgents)
 	}
+	if overwriteAll || src.QuotaTopBarWindowsSet || len(src.QuotaTopBarWindows) > 0 {
+		dst.QuotaTopBarWindows = slices.Clone(src.QuotaTopBarWindows)
+		dst.QuotaTopBarWindowsSet = src.QuotaTopBarWindowsSet || len(src.QuotaTopBarWindows) > 0
+	}
+	if overwriteAll || src.QuotaTopBarMetric != "" {
+		dst.QuotaTopBarMetric = src.QuotaTopBarMetric
+	}
 	if overwriteAll || src.LastProvider != "" {
 		dst.LastProvider = src.LastProvider
 	}

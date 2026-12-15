@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -401,5 +404,244 @@ func TestQuickTemplateStripSixAlignedQuietCards(t *testing.T) {
 	if dumpPath := os.Getenv("MYCODE_DUMP_SCHED_SDUI"); dumpPath != "" {
 		b, _ := json.MarshalIndent(resp, "", "  ")
 		_ = os.WriteFile(dumpPath, b, 0o600)
+	}
+}
+
+func TestScheduledTasksSettingsTabsReliabilityAndMaintenance(t *testing.T) {
+	plugintest.ValidateManifestFile(t, "manifest.json")
+
+	kv := &memKVStore{}
+	now := time.Date(2026, 12, 15, 2, 0, 0, 0, time.UTC) // 10:00 Asia/Shanghai
+	lockDir := t.TempDir()
+
+	var dispatchCalls atomic.Int32
+	var failUntil atomic.Int32
+	var lastReq sidecar.TaskDispatchRequest
+	var dispatchMu sync.Mutex
+
+	var notifyMu sync.Mutex
+	var notifyTitles []string
+
+	mockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "result": map[string]any{"ok": true}})
+	}))
+	defer mockSrv.Close()
+
+	sched := newTaskScheduler(lockDir)
+	sched.kv = kv
+	sched.client = mockSrv.Client()
+	sched.retryBackoff = 0
+	sched.nowFn = func() time.Time { return now }
+	sched.wakeLockFn = func() func() { return func() {} }
+	sched.hostDispatchFn = func(_ context.Context, req sidecar.TaskDispatchRequest) (*sidecar.TaskDispatchResult, error) {
+		n := dispatchCalls.Add(1)
+		dispatchMu.Lock()
+		lastReq = req
+		dispatchMu.Unlock()
+		if n <= failUntil.Load() {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return &sidecar.TaskDispatchResult{ThreadID: "th-model-1"}, nil
+	}
+	sched.notifyFn = func(_ context.Context, title, _ string, _ sdui.Tone) error {
+		notifyMu.Lock()
+		notifyTitles = append(notifyTitles, title)
+		notifyMu.Unlock()
+		return nil
+	}
+	sched.workspaceInfoFn = func(_ context.Context) (*sidecar.WorkspaceSnapshot, error) {
+		return &sidecar.WorkspaceSnapshot{
+			Repos: []sidecar.RepoSummary{{Name: "mycode"}, {Name: "mymail"}},
+			EnabledAgents: []sidecar.EnabledAgentSummary{
+				{
+					ID:   "antigravity",
+					Name: "Antigravity",
+					Models: []sidecar.AgentModelSummary{
+						{ID: "gemini-4-neon", Label: "Gemini 4 Neon"},
+						{ID: "claude-opus-4-6", Label: "Claude Opus 4.6"},
+					},
+				},
+				{
+					ID:   "claude",
+					Name: "Claude Code",
+					Models: []sidecar.AgentModelSummary{
+						{ID: "claude-sonnet-4", Label: "Claude Sonnet 4"},
+					},
+				},
+			},
+		}, nil
+	}
+
+	h := plugintest.StartPipeHarness(t, "mycode-scheduled-tasks", func(in io.Reader, out io.Writer) *sidecar.Server {
+		s := buildServer(in, out, sched)
+		s.OnInit(nil)
+		return s
+	})
+
+	// 1. Render all 4 settings tabs and verify tree validity + enabled-only Agent list.
+	for tabIdx := 0; tabIdx < 4; tabIdx++ {
+		var evResp sdui.UIResponse
+		if err := h.Call("ui.handle_event", sdui.UIEvent{
+			PluginID:   "mycode-scheduled-tasks",
+			ViewID:     "settings:tasks",
+			ActionID:   "settings_switch_tab",
+			FormValues: map[string]any{"sched_settings_tab": tabIdx},
+		}, &evResp); err != nil {
+			t.Fatalf("settings_switch_tab %d: %v", tabIdx, err)
+		}
+		if err := sdui.ValidateTree(evResp.Root); err != nil {
+			t.Fatalf("settings tab %d invalid SDUI: %v", tabIdx, err)
+		}
+		raw, _ := json.Marshal(evResp.Root)
+		if tabIdx == 0 && (strings.Contains(string(raw), `"cursor"`) || !strings.Contains(string(raw), "Antigravity")) {
+			t.Fatalf("expected only enabled local agents on tab 0, got %s", string(raw))
+		}
+	}
+
+	// 2. Switch default Agent to Antigravity (idx 0), select Gemini 4 Neon (idx 1), save General settings.
+	var genResp sdui.UIResponse
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID:   "mycode-scheduled-tasks",
+		ViewID:     "settings:tasks",
+		ActionID:   "settings_default_agent_change",
+		FormValues: map[string]any{"sched_def_agent": 0},
+	}, &genResp); err != nil {
+		t.Fatalf("settings_default_agent_change: %v", err)
+	}
+	if err := h.Call("ui.handle_event", sdui.UIEvent{
+		PluginID: "mycode-scheduled-tasks",
+		ViewID:   "settings:tasks",
+		ActionID: "save_settings_general",
+		FormValues: map[string]any{
+			"sched_global_paused":       false,
+			"sched_def_agent":           0,
+			"sched_def_model_antigravity": 1,
+			"sched_def_tz_idx":          1, // Asia/Shanghai
+			"sched_def_ws_idx":          0, // active_project
+			"sched_prevent_sleep":       true,
+		},
+	}, &genResp); err != nil {
+		t.Fatalf("save_settings_general: %v", err)
+	}
+	cfg := sched.Config()
+	if cfg.DefaultAgent != "antigravity" || cfg.DefaultModel != "gemini-4-neon" || cfg.DefaultTimezone != "Asia/Shanghai" {
+		t.Fatalf("unexpected saved general config: %+v", cfg)
+	}
+
+	// 3. Create 2 due tasks -> verify Model passthrough, MaxRetries (1 transient failure -> succeeds!), & MaxRunsPerTick=1 cap.
+	t1, err := sched.CreateTask(ScheduledTask{Name: "巡检任务 A", Kind: ScheduleEvery, IntervalSeconds: 300, Prompt: "Run check A"})
+	if err != nil {
+		t.Fatalf("CreateTask t1: %v", err)
+	}
+	t2, err := sched.CreateTask(ScheduledTask{Name: "巡检任务 B", Kind: ScheduleEvery, IntervalSeconds: 300, Prompt: "Run check B"})
+	if err != nil {
+		t.Fatalf("CreateTask t2: %v", err)
+	}
+	sched.UpdateSettings(func(c *schedulerConfig) {
+		c.MaxRunsPerTick = 1
+		c.MaxRetries = 1
+		c.AutoPauseAfterErrors = 2
+		c.NotifyPolicy = "errors_only"
+	})
+	now = now.Add(5 * time.Minute)
+	failUntil.Store(1) // first attempt fails, retry attempt succeeds!
+	runs := sched.Tick(context.Background())
+	if len(runs) != 1 || runs[0].Status != "ok" {
+		t.Fatalf("expected 1 run capped by MaxRunsPerTick=1 succeeding after retry, got %+v", runs)
+	}
+	dispatchMu.Lock()
+	gotReq := lastReq
+	dispatchMu.Unlock()
+	if gotReq.Agent != "antigravity" || gotReq.Model != "gemini-4-neon" {
+		t.Fatalf("expected Model=gemini-4-neon forwarded in TaskDispatchRequest, got %+v", gotReq)
+	}
+	// errors_only must suppress ok notification!
+	notifyMu.Lock()
+	if len(notifyTitles) != 0 {
+		t.Fatalf("expected errors_only to suppress ok notification, got %v", notifyTitles)
+	}
+	notifyMu.Unlock()
+
+	// 4. GlobalPaused blocks Tick completely without altering task Enabled flags.
+	sched.UpdateSettings(func(c *schedulerConfig) { c.GlobalPaused = true })
+	if pausedRuns := sched.Tick(context.Background()); len(pausedRuns) != 0 {
+		t.Fatalf("expected 0 runs when GlobalPaused=true, got %+v", pausedRuns)
+	}
+	sched.UpdateSettings(func(c *schedulerConfig) { c.GlobalPaused = false })
+
+	// 5. Circuit breaker: AutoPauseAfterErrors=2 pauses t2 after 2 consecutive failures + fires alert!
+	failUntil.Store(100)
+	sched.UpdateSettings(func(c *schedulerConfig) { c.MaxRetries = 0 })
+	rFail1 := sched.Tick(context.Background())
+	if len(rFail1) != 1 || rFail1[0].Status != "error" {
+		t.Fatalf("expected t2 error #1, got %+v", rFail1)
+	}
+	now = now.Add(5 * time.Minute)
+	// Keep t1 paused so only t2 hits failure #2.
+	sched.ToggleTask(t1.ID)
+	rFail2 := sched.Tick(context.Background())
+	if len(rFail2) != 1 || rFail2[0].Status != "error" {
+		t.Fatalf("expected t2 error #2, got %+v", rFail2)
+	}
+	t2After, _ := sched.GetTask(t2.ID)
+	if t2After.Enabled {
+		t.Fatalf("expected circuit breaker to auto-pause t2 after 2 consecutive errors, got %+v", t2After)
+	}
+
+	// 6. Quiet hours (23:00-08:00 Asia/Shanghai): 17:00 UTC == 01:00 Asia/Shanghai -> inQuietHours=true.
+	qCfg := sched.Config()
+	qCfg.QuietHoursEnabled = true
+	qCfg.QuietStartHour = 23
+	qCfg.QuietEndHour = 8
+	if !sched.inQuietHours(time.Date(2026, 12, 15, 17, 0, 0, 0, time.UTC), qCfg) {
+		t.Fatal("expected 01:00 Asia/Shanghai to fall inside 23:00-08:00 quiet hours")
+	}
+	if sched.inQuietHours(time.Date(2026, 12, 15, 2, 0, 0, 0, time.UTC), qCfg) {
+		t.Fatal("expected 10:00 Asia/Shanghai to fall outside 23:00-08:00 quiet hours")
+	}
+
+	// 7. Batch maintenance, backup/import, and remote test.
+	if n := sched.BulkSetEnabled(true); n != 2 {
+		t.Fatalf("expected BulkSetEnabled(true) to re-enable 2 tasks, got %d", n)
+	}
+	if n := sched.BulkApplyAgent("claude", "claude-sonnet-4"); n != 2 {
+		t.Fatalf("expected BulkApplyAgent to update 2 tasks, got %d", n)
+	}
+	backupJSON := sched.ExportBackupJSON()
+	if !strings.Contains(backupJSON, "巡检任务 A") {
+		t.Fatalf("expected exported backup JSON to contain task A, got %s", backupJSON)
+	}
+	if imp, skip, err := sched.ImportBackupJSON(backupJSON); err != nil || imp != 0 || skip != 2 {
+		t.Fatalf("expected idempotent backup import (0 imported, 2 skipped), got imp=%d skip=%d err=%v", imp, skip, err)
+	}
+	if msg, err := sched.TestRemoteConnection(context.Background(), mockSrv.URL, ""); err != nil || !strings.Contains(msg, "HTTP 200") {
+		t.Fatalf("expected TestRemoteConnection HTTP 200, got msg=%q err=%v", msg, err)
+	}
+
+	// 8. KV settings reload across restart.
+	restarted := newTaskScheduler(lockDir)
+	restarted.kv = kv
+	restarted.nowFn = func() time.Time { return now }
+	restarted.EnsureLoaded(context.Background())
+	if rc := restarted.Config(); rc.DefaultAgent != "antigravity" || rc.DefaultModel != "gemini-4-neon" || rc.AutoPauseAfterErrors != 2 {
+		t.Fatalf("expected persisted settings restored from KV, got %+v", rc)
+	}
+
+	// Optional SDUI dump of all 4 settings tabs for host Visual QA rendering.
+	if dumpDir := os.Getenv("MYCODE_DUMP_SCHED_SETTINGS_DIR"); dumpDir != "" {
+		_ = os.MkdirAll(dumpDir, 0o755)
+		for tabIdx := 0; tabIdx < 4; tabIdx++ {
+			var tabResp sdui.UIResponse
+			if err := h.Call("ui.handle_event", sdui.UIEvent{
+				PluginID:   "mycode-scheduled-tasks",
+				ViewID:     "settings:tasks",
+				ActionID:   "settings_switch_tab",
+				FormValues: map[string]any{"sched_settings_tab": tabIdx},
+			}, &tabResp); err != nil {
+				t.Fatalf("dump tab %d: %v", tabIdx, err)
+			}
+			b, _ := json.Marshal(tabResp)
+			_ = os.WriteFile(filepath.Join(dumpDir, fmt.Sprintf("settings_tab%d.json", tabIdx)), b, 0o644)
+		}
 	}
 }

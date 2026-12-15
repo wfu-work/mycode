@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
+	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 )
 
 var agentSelectValues = []string{"", "claude", "codex", "antigravity", "gemini"}
@@ -26,10 +27,25 @@ type tasksUISnapshot struct {
 	draftTimezone string
 	draftProject  string
 	draftAgentIdx int
+	draftAgentID  string
 	draftPrompt   string
 	formRev       int
 
-	cachedRepos []string
+	// Settings view UI state
+	settingsTab         int
+	draftDefaultAgent   string
+	draftDefaultModel   string
+	draftBulkAgent      string
+	draftBulkModel      string
+	confirmClearHistory bool
+	lastTickSummary     string
+	lastTickTone        sdui.Tone
+	remoteTestSummary   string
+	remoteTestTone      sdui.Tone
+	importNonce         int
+
+	cachedRepos  []string
+	cachedAgents []sidecar.EnabledAgentSummary
 }
 
 type tasksUIState struct {
@@ -123,22 +139,39 @@ func (u *tasksUIState) snapshotDraftFromFormLocked(form map[string]any) {
 	if idx, ok := formInt(form, "kind_idx"); ok && idx >= 0 && idx <= 2 {
 		u.draftKindIdx = idx
 	}
-	if idx, ok := formInt(form, "agent_idx"); ok && idx >= 0 && idx < len(agentSelectValues) {
+	if idx, ok := formInt(form, "agent_idx"); ok && idx >= 0 {
 		u.draftAgentIdx = idx
+		ids, _, _ := buildSchedAgentOptions(u.cachedAgents, u.draftAgentID, true, "")
+		if idx < len(ids) {
+			u.draftAgentID = ids[idx]
+		}
 	}
 }
 
-func (u *tasksUIState) resetDraftLocked(now time.Time) {
+func (u *tasksUIState) resetDraftWithConfigLocked(now time.Time, cfg schedulerConfig) {
 	u.editingID = ""
 	u.draftKindIdx = 0
 	u.draftName = ""
 	u.draftSchedule = defaultSpecForKind(ScheduleCron)
-	u.draftTimezone = defaultTimezone()
+	tz := strings.TrimSpace(cfg.DefaultTimezone)
+	if tz == "" {
+		tz = defaultTimezone()
+	}
+	u.draftTimezone = tz
 	u.draftRunAt = defaultRunAtValue(now, u.draftTimezone)
-	u.draftProject = ""
+	if cfg.DefaultWorkspacePolicy == "active_project" && len(u.cachedRepos) > 0 {
+		u.draftProject = u.cachedRepos[0]
+	} else {
+		u.draftProject = ""
+	}
 	u.draftAgentIdx = 0
+	u.draftAgentID = ""
 	u.draftPrompt = ""
 	u.formRev++
+}
+
+func (u *tasksUIState) resetDraftLocked(now time.Time) {
+	u.resetDraftWithConfigLocked(now, defaultSchedulerConfig())
 }
 
 func (u *tasksUIState) loadTemplateLocked(tpl taskTemplate, now time.Time) {
@@ -188,7 +221,8 @@ func (u *tasksUIState) loadTaskForEditLocked(t ScheduledTask, now time.Time) {
 		u.draftSchedule = t.CronExpr
 	}
 	u.draftProject = t.Project
-	u.draftAgentIdx = agentIdxFromName(t.Agent)
+	u.draftAgentID = strings.TrimSpace(t.Agent)
+	_, _, u.draftAgentIdx = buildSchedAgentOptions(u.cachedAgents, u.draftAgentID, true, "")
 	u.draftPrompt = t.Prompt
 	u.formRev++
 }
@@ -261,7 +295,12 @@ func renderTasksView(req sdui.ViewRequest, sched *taskScheduler, uiState *tasksU
 	if req.Kind == "slot" || req.SlotID == sdui.SlotSidebarFooterWidgets {
 		tone := sdui.ToneNeutral
 		dotColor := ""
-		if errorTaskCount > 0 {
+		lbl := sdui.Bi(fmt.Sprintf("定时任务 %d", enabledCount), fmt.Sprintf("Tasks %d", enabledCount))
+		if cfg.GlobalPaused {
+			tone = sdui.ToneWarning
+			dotColor = "#F59E0B"
+			lbl = sdui.Bi("定时已暂停", "Tasks Paused")
+		} else if errorTaskCount > 0 {
 			tone = sdui.ToneDanger
 			dotColor = "#EF4444"
 		} else if enabledCount > 0 {
@@ -274,7 +313,7 @@ func renderTasksView(req sdui.ViewRequest, sched *taskScheduler, uiState *tasksU
 			ActionID: "open_tasks_page",
 			Tone:     tone,
 			Props: map[string]any{
-				"label":     sdui.Bi(fmt.Sprintf("定时任务 %d", enabledCount), fmt.Sprintf("Tasks %d", enabledCount)),
+				"label":     lbl,
 				"variant":   "capsule",
 				"dot_color": dotColor,
 				"tooltip":   sdui.Bi("点击打开定时任务工作台", "Open Scheduled Tasks workspace"),
@@ -286,6 +325,7 @@ func renderTasksView(req sdui.ViewRequest, sched *taskScheduler, uiState *tasksU
 	uiState.mu.Lock()
 	snap := uiState.tasksUISnapshot
 	repos := append([]string(nil), uiState.cachedRepos...)
+	agents := append([]sidecar.EnabledAgentSummary(nil), uiState.cachedAgents...)
 	uiState.mu.Unlock()
 
 	var okRuns, errRuns, skipRuns int
@@ -351,7 +391,10 @@ func renderTasksView(req sdui.ViewRequest, sched *taskScheduler, uiState *tasksU
 
 	guardVal := sdui.Bi("守护中", "Watching")
 	guardTone := sdui.ToneSuccess
-	if enabledCount == 0 {
+	if cfg.GlobalPaused {
+		guardVal = sdui.Bi("全局已暂停", "Paused")
+		guardTone = sdui.ToneWarning
+	} else if enabledCount == 0 {
 		guardVal = sdui.Bi("待命中", "Standby")
 		guardTone = sdui.ToneNeutral
 	}
@@ -359,7 +402,14 @@ func renderTasksView(req sdui.ViewRequest, sched *taskScheduler, uiState *tasksU
 	if !cfg.PreventSleep {
 		sleepTextZh, sleepTextEn = "防休眠已关闭", "Wake-lock OFF"
 	}
-	guardCap := sdui.Bi("10 分钟漏跑容错 · "+sleepTextZh, "10m grace · "+sleepTextEn)
+	graceMin := cfg.MissedGraceMinutes
+	if graceMin <= 0 {
+		graceMin = 10
+	}
+	guardCap := sdui.Bi(
+		fmt.Sprintf("%d 分钟漏跑宽限 · %s", graceMin, sleepTextZh),
+		fmt.Sprintf("%dm grace · %s", graceMin, sleepTextEn),
+	)
 
 	// Header action buttons.
 	createBtnLbl := sdui.Bi("+ 新建定时任务", "+ New Task")
@@ -390,7 +440,7 @@ func renderTasksView(req sdui.ViewRequest, sched *taskScheduler, uiState *tasksU
 
 	// Collapsible / toggled Create & Edit Task Form Card.
 	if snap.editorOpen {
-		children = append(children, renderTaskEditorCard(snap, cfg, repos))
+		children = append(children, renderTaskEditorCard(snap, cfg, repos, agents))
 	}
 
 	// Primary Section Switcher (Tasks | Execution History | Templates & Guide).

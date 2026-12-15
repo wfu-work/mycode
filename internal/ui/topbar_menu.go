@@ -128,7 +128,12 @@ func (a *App) renderTopBarMenuTrigger(pal components.Palette, pane *ChatPane) {
 	btn = ui.ButtonBase().Group().
 		Key("topbar-more-menu-btn").
 		Label(a.t("topbar.moreActions")).
-		Tooltip(a.t("topbar.moreActions")).
+		Tooltip(func() string {
+			if a.sig.topBarMenuOpen != nil && a.sig.topBarMenuOpen.Get() {
+				return ""
+			}
+			return a.t("topbar.moreActions")
+		}).
 		Style(
 			s.Width(28),
 			s.Height(28),

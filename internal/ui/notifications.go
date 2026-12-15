@@ -212,7 +212,19 @@ func (a *App) effectiveDockBadgeText() string {
 	return strconv.Itoa(n)
 }
 
+// SyncDockBadge pushes the current unread/waiting badge count to the OS Dock
+// icon once the desktop runtime window is ready.
+func (a *App) SyncDockBadge() {
+	a.syncDockBadge()
+}
+
 func (a *App) syncDockBadge() {
+	if a.setDockBadgeFunc == nil && a.Win == nil {
+		// Desktop runtime / Dock API is not ready yet (e.g. ApplyPreferences
+		// runs before mygo.App.WhenReady). Leave dockBadgeSynced false so the
+		// post-ready SyncDockBadge call delivers the persisted unread count.
+		return
+	}
 	badge := a.effectiveDockBadgeText()
 	if a.dockBadgeSynced && badge == a.lastDockBadge {
 		return
@@ -223,9 +235,7 @@ func (a *App) syncDockBadge() {
 		a.setDockBadgeFunc(badge)
 		return
 	}
-	if a.Win != nil {
-		mygo.App.Dock.SetBadge(badge)
-	}
+	mygo.App.Dock.SetBadge(badge)
 }
 
 func (a *App) clearDockBadgeOnClose() {

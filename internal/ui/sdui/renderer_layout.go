@@ -17,8 +17,14 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 	case contractsdui.NodeColumn:
 		gap := propFloat(node.Props, "gap", 8)
 		pad := propFloat(node.Props, "padding", 0)
+		padX := propFloat(node.Props, "pad_x", -1)
+		padY := propFloat(node.Props, "pad_y", -1)
+		padTop := propFloat(node.Props, "pad_top", -1)
+		padBottom := propFloat(node.Props, "pad_bottom", -1)
 		attrs := []s.Attr{s.Gap(gap)}
 		switch {
+		case propBool(node.Props, "full_height", false):
+			attrs = append(attrs, s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0))
 		case propBool(node.Props, "grow", false):
 			attrs = append(attrs, s.Grow(1), s.MinWidth(0))
 		case propBool(node.Props, "fit_content", false) || propBool(node.Props, "hug", false):
@@ -26,8 +32,40 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 		default:
 			attrs = append(attrs, s.Width(s.Fill))
 		}
-		if pad > 0 {
+		if propBool(node.Props, "no_shrink", false) {
+			attrs = append(attrs, s.NoShrink(true))
+		}
+		if mw := propFloat(node.Props, "max_width", 0); mw > 0 {
+			attrs = append(attrs, s.MaxWidth(mw))
+		}
+		if al := strings.TrimSpace(propString(node.Props, "align", opts.Locale)); al != "" {
+			attrs = append(attrs, alignAttr(al))
+		}
+		if jAttr, ok := justifyAttr(propString(node.Props, "justify", opts.Locale)); ok {
+			attrs = append(attrs, jAttr)
+		}
+		if padTop >= 0 || padBottom >= 0 || padX >= 0 || padY >= 0 {
+			top := pad
+			bottom := pad
+			horiz := pad
+			if padY >= 0 {
+				top, bottom = padY, padY
+			}
+			if padX >= 0 {
+				horiz = padX
+			}
+			if padTop >= 0 {
+				top = padTop
+			}
+			if padBottom >= 0 {
+				bottom = padBottom
+			}
+			attrs = append(attrs, s.Padding(top, horiz, bottom, horiz))
+		} else if pad > 0 {
 			attrs = append(attrs, s.Padding(pad))
+		}
+		if propBool(node.Props, "bottom_divider", false) {
+			attrs = append(attrs, s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(pal.BorderSubtle))
 		}
 		ui.Column().Key(key).Style(attrs...).Children(func() {
 			renderChildren(opts, node.Children, pathID, depth)
@@ -36,6 +74,8 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 	case contractsdui.NodeRow:
 		gap := propFloat(node.Props, "gap", 8)
 		pad := propFloat(node.Props, "padding", 0)
+		padX := propFloat(node.Props, "pad_x", -1)
+		padY := propFloat(node.Props, "pad_y", -1)
 		attrs := []s.Attr{s.Gap(gap), alignAttr(propString(node.Props, "align", opts.Locale))}
 		switch {
 		case propBool(node.Props, "grow", false):
@@ -45,14 +85,33 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 		default:
 			attrs = append(attrs, s.Width(s.Fill))
 		}
+		if propBool(node.Props, "no_shrink", false) {
+			attrs = append(attrs, s.NoShrink(true))
+		}
+		if mw := propFloat(node.Props, "max_width", 0); mw > 0 {
+			attrs = append(attrs, s.MaxWidth(mw))
+		}
 		if jAttr, ok := justifyAttr(propString(node.Props, "justify", opts.Locale)); ok {
 			attrs = append(attrs, jAttr)
 		}
 		if propBool(node.Props, "wrap", false) {
 			attrs = append(attrs, s.Wrap(true))
 		}
-		if pad > 0 {
+		if padX >= 0 || padY >= 0 {
+			py := pad
+			px := pad
+			if padY >= 0 {
+				py = padY
+			}
+			if padX >= 0 {
+				px = padX
+			}
+			attrs = append(attrs, s.Padding(py, px))
+		} else if pad > 0 {
 			attrs = append(attrs, s.Padding(pad))
+		}
+		if propBool(node.Props, "bottom_divider", false) {
+			attrs = append(attrs, s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(pal.BorderSubtle))
 		}
 		ui.Row().Key(key).Style(attrs...).Children(func() {
 			renderChildren(opts, node.Children, pathID, depth)
@@ -67,11 +126,11 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 			cols = 6
 		}
 		gap := propFloat(node.Props, "gap", 10)
-		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
+		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(gap), s.NoShrink(true)).Children(func() {
 			for i := 0; i < len(node.Children); i += cols {
 				end := min(i+cols, len(node.Children))
 				rowIdx := i / cols
-				ui.Row().Key(fmt.Sprintf("%s-r%d", key, rowIdx)).Style(s.Width(s.Fill), s.Gap(gap), s.Align(s.Stretch)).Children(func() {
+				ui.Row().Key(fmt.Sprintf("%s-r%d", key, rowIdx)).Style(s.Width(s.Fill), s.Gap(gap), s.Align(s.Stretch), s.NoShrink(true)).Children(func() {
 					for j := i; j < end; j++ {
 						ui.Column().Key(fmt.Sprintf("%s-c%d", key, j)).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 							renderNodeRec(opts, node.Children[j], fmt.Sprintf("%s.%d", pathID, j), depth+1)
@@ -111,13 +170,60 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 		}
 
 	case contractsdui.NodeScroll:
+		grow := propBool(node.Props, "grow", false)
+		centerContent := propBool(node.Props, "center_content", false)
+		maxW := propFloat(node.Props, "max_width", 0)
+		padX := propFloat(node.Props, "pad_x", 0)
+		padY := propFloat(node.Props, "pad_y", 0)
+		minH := propFloat(node.Props, "min_height", 0)
 		maxH := propFloat(node.Props, "max_height", 360)
 		attrs := []s.Attr{s.Width(s.Fill)}
-		if maxH > 0 {
-			attrs = append(attrs, s.MaxHeight(maxH))
+		if grow {
+			attrs = append(attrs, s.Grow(1), s.MinHeight(0))
+		} else {
+			if minH > 0 {
+				attrs = append(attrs, s.MinHeight(minH))
+			}
+			if maxH > 0 {
+				attrs = append(attrs, s.MaxHeight(maxH))
+			}
 		}
-		ui.ScrollView().Key(key).Scrollbars(propBool(node.Props, "scrollbars", false)).Style(attrs...).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(propFloat(node.Props, "gap", 8))).Children(func() {
+		if padX > 0 || padY > 0 {
+			attrs = append(attrs, s.Padding(padY, padX))
+		}
+		scrollEl := ui.ScrollView().Key(key).Scrollbars(propBool(node.Props, "scrollbars", false)).Style(attrs...)
+		scrollSz := scrollEl.Size()
+		scrollEl.Children(func() {
+			innerGap := propFloat(node.Props, "gap", 8)
+			if centerContent || maxW > 0 {
+				wrapAttrs := []s.Attr{s.Width(s.Fill), s.Align(s.Center)}
+				if centerContent {
+					wrapAttrs = append(wrapAttrs,
+						s.MinHeight(func() float32 {
+							if h := scrollSz.Get().Height - padY*2; h > 0 {
+								return h
+							}
+							return 0
+						}),
+						s.Justify(s.Center),
+						s.Padding(0, 0, 20, 0),
+					)
+				}
+				ui.Column().Style(wrapAttrs...).Children(func() {
+					colAttrs := []s.Attr{s.Width(s.Fill), s.Gap(innerGap)}
+					if maxW > 0 {
+						colAttrs = append(colAttrs, s.MaxWidth(maxW))
+					}
+					if centerContent {
+						colAttrs = append(colAttrs, s.Align(s.Center))
+					}
+					ui.Column().Style(colAttrs...).Children(func() {
+						renderChildren(opts, node.Children, pathID, depth)
+					})
+				})
+				return
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(innerGap)).Children(func() {
 				renderChildren(opts, node.Children, pathID, depth)
 			})
 		})
@@ -131,6 +237,42 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 		badge := propString(node.Props, "badge", opts.Locale)
 		badgeTone := contractsdui.Tone(strings.ToLower(strings.TrimSpace(propString(node.Props, "badge_tone", opts.Locale))))
 		variant := strings.ToLower(strings.TrimSpace(propString(node.Props, "variant", opts.Locale)))
+		if variant == "composer" {
+			components.ComposerSurface(pal).Key(key).Style(s.NoShrink(true)).Children(func() {
+				renderChildren(opts, node.Children, pathID, depth)
+			})
+			return true
+		}
+		if variant == "user_bubble" {
+			ts := propString(node.Props, "timestamp", opts.Locale)
+			ui.Column().Key(key).Style(s.Width(s.Fill), s.Align(s.End), s.Gap(4)).Children(func() {
+				ui.Column().Style(
+					s.MaxWidth(580),
+					s.Padding(10, 14),
+					s.Radius(16),
+					s.Background(pal.SurfaceMuted),
+					s.BorderWidth(0.5),
+					s.BorderColor(pal.BorderSubtle),
+					s.Gap(4),
+				).Children(func() {
+					renderChildren(opts, node.Children, pathID, depth)
+				})
+				if ts != "" {
+					ui.Text(ts).Style(s.FontSize(11), s.TextColor(pal.TextMuted), s.Padding(0, 6, 0, 0), s.SingleLine(true))
+				}
+			})
+			return true
+		}
+		if variant == "assistant_msg" {
+			ui.Column().Key(key).Style(
+				s.Width(s.Fill),
+				s.Padding(6, 2, 10, 2),
+				s.Gap(8),
+			).Children(func() {
+				renderChildren(opts, node.Children, pathID, depth)
+			})
+			return true
+		}
 		headerIcon := propString(node.Props, "icon", opts.Locale)
 		headerIconSize := propFloat(node.Props, "icon_size", 32)
 		badgeDot := propBool(node.Props, "badge_dot", false)
@@ -184,7 +326,7 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 							ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Grow(1), s.MinWidth(0)).Children(func() {
 								if headerIcon != "" {
 									if svg, defCol, ok := resolveSDUIIcon(headerIcon, pal); ok {
-										if strings.HasPrefix(strings.ToLower(strings.TrimSpace(headerIcon)), "im_") {
+										if isFullColorBrandIcon(headerIcon) {
 											ui.Image(svg).Style(s.Width(headerIconSize), s.Height(headerIconSize), s.NoShrink(true))
 										} else {
 											ui.Icon(svg).Style(s.FontSize(headerIconSize), s.TextColor(defCol), s.NoShrink(true))
@@ -277,6 +419,96 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 	case contractsdui.NodeEmptyState:
 		title := propString(node.Props, "title", opts.Locale)
 		subtitle := propString(node.Props, "subtitle", opts.Locale)
+		variant := strings.ToLower(strings.TrimSpace(propString(node.Props, "variant", opts.Locale)))
+		if variant == "hero" {
+			emblemIcon := propString(node.Props, "icon", opts.Locale)
+			emblemText := propString(node.Props, "emblem_text", opts.Locale)
+			pillText := propString(node.Props, "pill_text", opts.Locale)
+			pillIcon := propString(node.Props, "pill_icon", opts.Locale)
+			accentFg := components.MesoSettingsTokens().ActiveIcon
+			ui.Column().Key(key).Style(
+				s.Width(s.Fill),
+				s.MaxWidth(640),
+				s.Gap(20),
+				s.Padding(12, 0),
+				s.Align(s.Center),
+			).Children(func() {
+				// Elevated 56x56 hero emblem card matching native blank-session canvas.
+				ui.Box().Style(
+					s.Width(56),
+					s.Height(56),
+					s.Radius(16),
+					s.Background(pal.Surface),
+					s.BorderWidth(1),
+					s.BorderColor(pal.Border),
+					s.Shadow(
+						s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: -2, Color: pal.ShadowSoft},
+						s.BoxShadow{X: 0, Y: 1, Blur: 2, Color: pal.ShadowSoft},
+					),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+				).Children(func() {
+					if emblemText != "" {
+						ui.Text(emblemText).Style(
+							s.Font(pal.EffectiveMonoFont()),
+							s.FontSize(15),
+							s.FontWeight(components.WeightSemibold),
+							s.TextColor(accentFg),
+							s.SingleLine(true),
+						)
+					} else if svg, _, ok := resolveSDUIIcon(emblemIcon, pal); ok {
+						ui.Icon(svg).Style(s.FontSize(24), s.TextColor(accentFg))
+					} else if svg, _, ok := resolveSDUIIcon("users", pal); ok {
+						ui.Icon(svg).Style(s.FontSize(24), s.TextColor(accentFg))
+					}
+				})
+
+				ui.Column().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					if title != "" {
+						ui.Text(title).Style(
+							s.FontSize(21),
+							s.FontWeight(components.WeightSemibold),
+							s.LetterSpacing(components.TrackingHeading),
+							s.TextColor(pal.Text),
+						)
+					}
+					if pillText != "" {
+						ui.Row().Style(
+							s.Padding(4, 11),
+							s.Gap(6),
+							s.Radius(components.RadiusPill),
+							s.Background(pal.SurfaceMuted),
+							s.BorderWidth(1),
+							s.BorderColor(pal.BorderSubtle),
+							s.Align(s.Center),
+						).Children(func() {
+							if svg, _, ok := resolveSDUIIcon(pillIcon, pal); ok {
+								ui.Icon(svg).Style(s.FontSize(11.5), s.TextColor(pal.IconMuted), s.NoShrink(true))
+							}
+							ui.Text(pillText).Style(
+								s.FontSize(11.5),
+								s.FontWeight(components.WeightMedium),
+								s.TextColor(pal.TextSecondary),
+								s.SingleLine(true),
+							)
+						})
+					}
+					if subtitle != "" {
+						ui.Text(subtitle).Style(
+							s.MaxWidth(480),
+							s.FontSize(12.5),
+							s.TextColor(pal.TextMuted),
+							s.TextAlign(s.Center),
+						)
+					}
+				})
+
+				if len(node.Children) > 0 {
+					renderChildren(opts, node.Children, pathID, depth)
+				}
+			})
+			return true
+		}
 		ui.Column().Key(key).Style(
 			s.Width(s.Fill),
 			s.Padding(24, 18),

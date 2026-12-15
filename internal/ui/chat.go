@@ -551,12 +551,33 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 				// Keep the header uncluttered when the top-right pane is narrow.
 				ui.Show(func() bool { return len(a.Panes) == 1 || tabBar.Size().Get().Width >= 320 }, func() {
 					if active := a.activeThread(); active != nil && a.threadHasGitDiffs(active) {
-						ui.DynamicOn(func() int {
+						type diffBtnSummary struct {
+							count   int
+							added   int
+							deleted int
+							locale  string
+						}
+						ui.DynamicOn(func() diffBtnSummary {
 							_ = a.sig.diffRev.Get()
 							trackRev(&active.filesRev)
-							return len(active.Files)
-						}, func(count int) {
+							add, del := active.diffStats()
+							return diffBtnSummary{
+								count:   len(active.Files),
+								added:   add,
+								deleted: del,
+								locale:  a.sig.locale.Get(),
+							}
+						}, func(sum diffBtnSummary) {
+							count := sum.count
 							diffLbl := a.tf("tab.diffCount", map[string]any{"count": count})
+							diffTip := a.tf("tab.diffTooltip", map[string]any{"count": count})
+							if sum.added > 0 || sum.deleted > 0 {
+								diffTip = a.tf("tab.diffTooltipStats", map[string]any{
+									"count":   count,
+									"added":   sum.added,
+									"deleted": sum.deleted,
+								})
+							}
 							iconCol := pal.IconMuted
 							numCol := pal.TextSecondary
 							if count > 0 {
@@ -568,7 +589,7 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 								diffBtn := ui.ButtonBase().
 									Key("toggle-diff-btn").
 									Label(diffLbl).
-									Tooltip(diffLbl).
+									Tooltip(diffTip).
 									Style(
 										style.Height(24),
 										style.Padding(0, 8),
@@ -608,9 +629,8 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 								diffBtn.Children(func() {
 									ui.Icon(icons.gitDiff).Style(style.FontSize(14), style.TextColor(iconCol), style.NoShrink(true))
 									ui.Text(strconv.Itoa(count)).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
-										style.Font(pal.EffectiveMonoFont()),
 										style.FontSize(11.5),
-										style.FontWeight(components.WeightMedium),
+										style.FontWeight(components.WeightRegular),
 										style.FontFeatures(components.TabularNums),
 										style.TextColor(numCol),
 										style.SingleLine(true),
@@ -916,6 +936,27 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 		).
 		Children(func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.MinWidth(0)).Children(func() {
+				if badge := strings.TrimSpace(t.SidebarBadge); badge != "" {
+					ui.Row().Key("persona-pill-"+t.ID).
+						Style(
+							style.Padding(3, 8),
+							style.Gap(5),
+							style.Radius(components.RadiusPill),
+							style.Background(pal.Link.Alpha(0.12)),
+							style.Align(style.Center),
+							style.NoShrink(true),
+						).
+						Children(func() {
+							ui.Icon(icons.bot).Style(style.FontSize(12), style.TextColor(pal.Link))
+							ui.Text(badge).Style(
+								style.Font(pal.EffectiveMonoFont()),
+								style.FontSize(11),
+								style.FontWeight(components.WeightMedium),
+								style.TextColor(pal.Link),
+								style.SingleLine(true),
+							)
+						})
+				}
 				if t.isQuickChat() {
 					ui.Row().Key("quick-pill-"+t.ID).
 						Style(

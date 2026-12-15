@@ -37,9 +37,14 @@ type queueBackend interface {
 	UpdateQueue(ctx context.Context, threadID, messageID, action string) (bool, error)
 }
 
+type pagedDiffBackend interface {
+	ThreadFileDiffPage(ctx context.Context, id, file string, offset, limit int) (core.DiffFile, error)
+}
+
 var (
 	_ WorkspaceBackend = (*core.Engine)(nil)
 	_ queueBackend     = (*core.Engine)(nil)
+	_ pagedDiffBackend = (*core.Engine)(nil)
 )
 
 // DefaultAuthPath returns the shared paired-devices store path used by both

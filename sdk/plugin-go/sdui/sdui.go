@@ -131,6 +131,7 @@ type SlotID string
 const (
 	SlotTopBarRightActions   SlotID = "topbar.right.actions"
 	SlotSidebarTopWidget     SlotID = "sidebar.top_widget"
+	SlotSidebarSections      SlotID = "sidebar.sections"
 	SlotSidebarRepoBadges    SlotID = "sidebar.repo.badges"
 	SlotSidebarWorktreeBadge SlotID = "sidebar.worktree.badges"
 	SlotSidebarSessionBadges SlotID = "sidebar.session.badges"
@@ -141,6 +142,17 @@ const (
 	SlotChatComposerToolbar  SlotID = "chat.composer.toolbar"
 	SlotChatComposerChips    SlotID = "chat.composer.chips"
 	SlotDiffFileActions      SlotID = "diff.file.actions"
+)
+
+// Well-known top-bar telemetry metric keys used by MyCode's host-level slot
+// deduplication. When multiple plugins render into SlotTopBarRightActions,
+// higher-priority plugins claim their metric keys and duplicate segments or
+// single-metric capsules from lower-priority plugins are omitted automatically.
+const (
+	MetricKeyRunningCount = "running_count"
+	MetricKeyStepSpeed    = "step_speed"
+	MetricKeyStepTTFT     = "step_ttft"
+	MetricKeyContextUsage = "context_usage"
 )
 
 type UINode struct {
@@ -208,6 +220,22 @@ type FilePreviewTarget struct {
 type PluginTabTarget struct {
 	PluginID string `json:"plugin_id"`
 	Route    string `json:"route"`
+	Reload   bool   `json:"reload,omitempty"`
+}
+
+type NewSessionTarget struct {
+	GroupKey     string   `json:"group_key"`
+	PluginID     string   `json:"plugin_id,omitempty"`
+	EntityID     string   `json:"entity_id,omitempty"`
+	Title        string   `json:"title"`
+	Badge        string   `json:"badge,omitempty"`
+	Avatar       string   `json:"avatar,omitempty"`
+	Subtitle     string   `json:"subtitle,omitempty"`
+	SystemPrompt string   `json:"system_prompt,omitempty"`
+	Provider     string   `json:"provider,omitempty"`
+	ModelID      string   `json:"model_id,omitempty"`
+	WorkDir      string   `json:"work_dir,omitempty"`
+	Suggestions  []string `json:"suggestions,omitempty"`
 }
 
 type InspectorTarget struct {
@@ -220,6 +248,7 @@ type PopoverTarget struct {
 	ViewID   string `json:"view_id"`
 	Title    string `json:"title,omitempty"`
 	Width    int    `json:"width,omitempty"`
+	Anchor   string `json:"anchor,omitempty"`
 }
 
 type UIResponse struct {
@@ -231,6 +260,7 @@ type UIResponse struct {
 	QuoteFile       string             `json:"quote_file,omitempty"`
 	OpenFilePreview *FilePreviewTarget `json:"open_file_preview,omitempty"`
 	OpenPluginTab   *PluginTabTarget   `json:"open_plugin_tab,omitempty"`
+	OpenNewSession  *NewSessionTarget  `json:"open_new_session,omitempty"`
 	OpenThreadID    string             `json:"open_thread_id,omitempty"`
 	StopThreadID    string             `json:"stop_thread_id,omitempty"`
 	OpenInspector   *InspectorTarget   `json:"open_inspector,omitempty"`

@@ -515,7 +515,7 @@ func TestTopBarCapsulesHoverPreviewClickPinAndToggle(t *testing.T) {
 							ID:       id + "-cap",
 							Kind:     sdui.NodeButton,
 							ActionID: "open_" + id,
-							Props:    map[string]any{"label": capLabel, "variant": "capsule", "dot_tone": "warning"},
+							Props:    map[string]any{"label": capLabel, "variant": "capsule", "dot_tone": "warning", "tooltip": "REDUNDANT_TIP_" + id},
 						},
 					}, nil
 				}
@@ -667,12 +667,224 @@ func TestTopBarCapsulesHoverPreviewClickPinAndToggle(t *testing.T) {
 		t.Fatalf("expected second click to close pinned popover, open=%v pinned=%q", app.pluginUI.popover.Open, app.ensurePluginPopoverPinnedSig().Peek())
 	}
 
-	// Moving away and back onto 198.9 t/s re-enables hover preview cleanly.
+	// Moving away and back onto 198.9 t/s re-enables hover preview cleanly and
+	// must NOT pop up a redundant overlapping tooltip over the open popover.
 	tester.MoveTo(outside)
 	tester.Frame()
 	tester.MoveTo(capSteps.Center())
 	tester.Frame()
+	tester.Advance(900 * time.Millisecond)
+	tester.Frame()
 	if !app.pluginUI.popover.Open || app.pluginUI.popover.PluginID != "plug-steps" || app.isPluginPopoverPinned() {
 		t.Fatalf("expected hover preview re-enabled after leaving & re-entering, got %+v", app.pluginUI.popover)
+	}
+	if tester.HasText("REDUNDANT_TIP_plug-steps") {
+		t.Fatalf("expected top-bar hover-popover capsule to suppress redundant overlapping tooltip")
+	}
+}
+
+func TestTopBarSlotMetricKeyDeduplication(t *testing.T) {
+	ctx := context.Background()
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	app.ShowDiff = false
+	app.RightPanel.Visible = false
+
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	liveHidden := false
+	stepOnlyRunning := false
+	legacyMode := false
+
+	registerPlugin := func(id, title string, prio int, renderSlot func() *sdui.UINode) {
+		t.Helper()
+		mf := plugin.Manifest{
+			ID:          id,
+			Name:        sdui.LocalizedText{"en": id, "zh-Hans": title},
+			Version:     "1.0.0",
+			Runtime:     plugin.RuntimeInProcess,
+			Permissions: []plugin.Permission{plugin.PermUISlot},
+			Slots: []sdui.SlotDeclaration{
+				{SlotID: sdui.SlotTopBarRightActions, Title: sdui.LocalizedText{"en": title}, Priority: prio},
+			},
+		}
+		if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+			ID:                 id,
+			Enabled:            true,
+			Verified:           true,
+			Source:             "official",
+			Manifest:           mf,
+			GrantedPermissions: mf.Permissions,
+		}, &pluginhost.InProcessHandler{
+			RenderView: func(_ context.Context, req pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+				if req.Kind == "slot" {
+					return &sdui.UIResponse{Root: renderSlot()}, nil
+				}
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:    id + "-pop",
+						Kind:  sdui.NodeText,
+						Props: map[string]any{"text": "POP_" + id},
+					},
+				}, nil
+			},
+			HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+				return &sdui.UIResponse{
+					OpenPopover: &sdui.PopoverTarget{
+						ViewID: "popover:" + id,
+						Title:  title,
+						Width:  360,
+					},
+				}, nil
+			},
+		}); err != nil {
+			t.Fatalf("RegisterInProcessPlugin(%s): %v", id, err)
+		}
+	}
+
+	registerPlugin("mycode-live-tasks", "实时任务监控", 10, func() *sdui.UINode {
+		if liveHidden {
+			return &sdui.UINode{
+				ID:    "lt-topbar-hidden",
+				Kind:  sdui.NodeSpacer,
+				Props: map[string]any{"size": 0, "hidden": true},
+			}
+		}
+		props := map[string]any{
+			"label":    "1 运行",
+			"variant":  "capsule",
+			"dot_tone": "warning",
+		}
+		if !legacyMode {
+			props["metric_key"] = sdui.MetricKeyRunningCount
+		}
+		return &sdui.UINode{
+			ID:       "lt-topbar-cap",
+			Kind:     sdui.NodeButton,
+			ActionID: "toggle_live",
+			Tone:     sdui.ToneWarning,
+			Props:    props,
+		}
+	})
+
+	registerPlugin("mycode-step-usage", "每步用量", 15, func() *sdui.UINode {
+		runSeg := map[string]any{
+			"text":      "1 运行",
+			"dot_color": "#F59E0B",
+			"primary":   true,
+		}
+		if !legacyMode {
+			runSeg["metric_key"] = sdui.MetricKeyRunningCount
+		}
+		segs := []any{runSeg}
+		label := "1 运行"
+		if !stepOnlyRunning {
+			tpsSeg := map[string]any{
+				"text":    "238.0 t/s",
+				"tone":    "success",
+				"divider": false,
+			}
+			ttftSeg := map[string]any{
+				"text":    "3.9s",
+				"muted":   true,
+				"divider": true,
+			}
+			if !legacyMode {
+				tpsSeg["metric_key"] = sdui.MetricKeyStepSpeed
+				ttftSeg["metric_key"] = sdui.MetricKeyStepTTFT
+			}
+			segs = append(segs, tpsSeg, ttftSeg)
+			label = "1 运行 · 238.0 t/s · 3.9s"
+		}
+		props := map[string]any{
+			"label":          label,
+			"variant":        "capsule",
+			"segments":       segs,
+			"fallback_label": "调用明细",
+		}
+		return &sdui.UINode{
+			ID:       "su-topbar-cap",
+			Kind:     sdui.NodeButton,
+			ActionID: "toggle_steps",
+			Props:    props,
+		}
+	})
+
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	app.AttachPluginManager(mgr)
+	app.Sync()
+	tester.Frame()
+
+	countText := func(target string) int {
+		n := 0
+		for _, txt := range tester.Texts() {
+			if txt == target {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 1. Both plugins visible: "1 运行" appears ONLY once, while "238.0 t/s" and "3.9s" remain visible.
+	if got := countText("1 运行"); got != 1 {
+		t.Fatalf("expected exactly 1 \"1 运行\" pill when both plugins enabled, got %d (texts=%v)", got, tester.Texts())
+	}
+	if !tester.HasText("238.0 t/s") || !tester.HasText("3.9s") {
+		t.Fatalf("expected step-usage speed & ttft preserved after dedup, texts=%v", tester.Texts())
+	}
+	// Clicking the deduplicated step-usage capsule still opens its popover.
+	if err := tester.Click("238.0 t/s · 3.9s"); err != nil {
+		t.Fatalf("click deduplicated step-usage capsule: %v", err)
+	}
+	tester.Frame()
+	if !app.pluginUI.popover.Open || app.pluginUI.popover.PluginID != "mycode-step-usage" {
+		t.Fatalf("expected step-usage popover opened on click, got %+v", app.pluginUI.popover)
+	}
+	app.ClosePluginPopover()
+
+	// 2. When step-usage only has the deduplicated running segment, it falls back cleanly to "调用明细".
+	stepOnlyRunning = true
+	app.scheduleTopBarPluginRefresh()
+	app.Sync()
+	tester.Frame()
+	if got := countText("1 运行"); got != 1 {
+		t.Fatalf("expected still 1 \"1 运行\" when step-usage has only running segment, got %d (texts=%v)", got, tester.Texts())
+	}
+	if !tester.HasText("调用明细") {
+		t.Fatalf("expected fallback_label \"调用明细\" when all segments deduplicated, texts=%v", tester.Texts())
+	}
+
+	// 3. When live-tasks hides itself (or is disabled), step-usage automatically shows its own "1 运行" again.
+	stepOnlyRunning = false
+	liveHidden = true
+	app.scheduleTopBarPluginRefresh()
+	app.Sync()
+	tester.Frame()
+	if got := countText("1 运行"); got != 1 {
+		t.Fatalf("expected step-usage to restore \"1 运行\" when live-tasks is hidden, got %d (texts=%v)", got, tester.Texts())
+	}
+	if !tester.HasText("238.0 t/s") || !tester.HasText("3.9s") {
+		t.Fatalf("expected step-usage speed & ttft alongside standalone running pill, texts=%v", tester.Texts())
+	}
+
+	// 4. Legacy compatibility: even without explicit metric_key, live-tasks + step-usage still deduplicate.
+	liveHidden = false
+	legacyMode = true
+	app.scheduleTopBarPluginRefresh()
+	app.Sync()
+	tester.Frame()
+	if got := countText("1 运行"); got != 1 {
+		t.Fatalf("expected legacy fallback dedup to keep exactly 1 \"1 运行\", got %d (texts=%v)", got, tester.Texts())
+	}
+	if !tester.HasText("238.0 t/s") || !tester.HasText("3.9s") {
+		t.Fatalf("expected speed & ttft preserved in legacy dedup mode, texts=%v", tester.Texts())
 	}
 }

@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"fmt"
+	"strconv"
 
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
@@ -21,49 +22,76 @@ func (a *App) renderDiffPanelBody(pal components.Palette) {
 		s.MinHeight(0),
 		s.Background(pal.Surface),
 	).Children(func() {
-		// Compact action subbar: Changes + stats + Refresh + Unified/Split toggle.
+		// Compact action subbar: Changes + file count + stats + Refresh + Unified/Split toggle.
 		ui.Row().Style(
 			s.Height(36),
 			s.Width(s.Fill),
-			s.Padding(0, 12),
+			s.Padding(0, 10),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(pal.BorderSubtle),
 			s.Align(s.Center),
 			s.Justify(s.SpaceBetween),
-			s.Gap(8),
+			s.Gap(6),
 			s.NoShrink(true),
 		).Children(func() {
 			ui.Dynamic(func() {
 				a.sig.diffRev.Get()
 				a.sig.locale.Get()
 				t := a.activeThread()
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0), s.Shrink(1), s.Overflow(s.Clip)).Children(func() {
 					hasDiffs := a.threadHasGitDiffs(t)
 					title := "diff.changes"
 					if !hasDiffs && a.activePreviewFile() != nil {
 						title = "diff.preview"
 					}
-					ui.Text(a.t(title)).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
+					ui.Text(a.t(title)).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true), s.NoShrink(true))
 					if hasDiffs {
+						fileCount := 0
+						if t != nil {
+							fileCount = len(t.Files)
+						}
 						add, del := t.diffStats()
-						ui.Row().Style(s.Gap(4)).Children(func() {
-							ui.Textf("+%d", add).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
-								s.Font(pal.EffectiveMonoFont()),
+						ui.Box().Key("diff-panel-file-count").Style(
+							s.Height(18),
+							s.Padding(0, 6),
+							s.Radius(components.RadiusPill),
+							s.Background(pal.SurfaceMuted),
+							s.BorderWidth(0.5),
+							s.BorderColor(pal.BorderSubtle),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.NoShrink(true),
+						).Children(func() {
+							ui.Text(strconv.Itoa(fileCount)).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
 								s.FontSize(11),
+								s.FontWeight(components.WeightRegular),
 								s.FontFeatures(components.TabularNums),
-								s.TextColor(pal.Success),
+								s.TextColor(pal.TextSecondary),
 								s.SingleLine(true),
 							)
-							if del > 0 {
-								ui.Textf("-%d", del).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
-									s.Font(pal.EffectiveMonoFont()),
-									s.FontSize(11),
-									s.FontFeatures(components.TabularNums),
-									s.TextColor(pal.Danger),
-									s.SingleLine(true),
-								)
-							}
 						})
+						if add > 0 || del > 0 {
+							ui.Row().Style(s.Gap(4), s.Align(s.Center), s.MinWidth(0), s.Shrink(1)).Children(func() {
+								if add > 0 {
+									ui.Textf("+%d", add).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
+										s.FontSize(11.5),
+										s.FontWeight(components.WeightRegular),
+										s.FontFeatures(components.TabularNums),
+										s.TextColor(pal.Success),
+										s.SingleLine(true),
+									)
+								}
+								if del > 0 {
+									ui.Textf("-%d", del).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
+										s.FontSize(11.5),
+										s.FontWeight(components.WeightRegular),
+										s.FontFeatures(components.TabularNums),
+										s.TextColor(pal.Danger),
+										s.SingleLine(true),
+									)
+								}
+							})
+						}
 					}
 				})
 			})

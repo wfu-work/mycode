@@ -311,7 +311,40 @@ func (s *Server) handleGetThreadDiff(w http.ResponseWriter, r *http.Request, _ P
 		writeJSON(w, http.StatusOK, map[string]any{"files": diffs})
 		return
 	}
-	df, err := s.engine.ThreadFileDiff(r.Context(), id, file)
+	rawOffset := strings.TrimSpace(r.URL.Query().Get("offset"))
+	rawLimit := strings.TrimSpace(r.URL.Query().Get("limit"))
+	hasPaging := rawOffset != "" || rawLimit != ""
+	var (
+		df  core.DiffFile
+		err error
+	)
+	if hasPaging {
+		offset := 0
+		if rawOffset != "" {
+			if v, parseErr := strconv.Atoi(rawOffset); parseErr == nil && v >= 0 {
+				offset = v
+			}
+		}
+		limit := core.MaxDiffPageLines
+		if rawLimit != "" {
+			if v, parseErr := strconv.Atoi(rawLimit); parseErr == nil && v > 0 {
+				limit = v
+			}
+		}
+		if limit > core.MaxDiffPageLines {
+			limit = core.MaxDiffPageLines
+		}
+		if pb, ok := s.engine.(pagedDiffBackend); ok {
+			df, err = pb.ThreadFileDiffPage(r.Context(), id, file, offset, limit)
+		} else {
+			df, err = s.engine.ThreadFileDiff(r.Context(), id, file)
+			if err == nil {
+				df = core.SliceDiffFile(df, offset, limit)
+			}
+		}
+	} else {
+		df, err = s.engine.ThreadFileDiff(r.Context(), id, file)
+	}
 	if err != nil {
 		status := http.StatusNotFound
 		if errors.Is(err, core.ErrInvalidFilePath) {

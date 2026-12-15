@@ -141,3 +141,30 @@ func TestTurnPreviewSupersededBeforeFrame(t *testing.T) {
 		t.Fatal("preview reappeared after dismissal")
 	}
 }
+
+func TestDiffPanelHeaderMatchesTopBarFileCount(t *testing.T) {
+	a, tester := newHeadlessApp(false, "zh-Hans")
+	th := a.activeThread()
+	th.Files = []*DiffFile{
+		newDiffFile("alpha.go", "alpha.go", "M", "old1\n", "new1\nnew2\n"),
+		newDiffFile("beta.go", "beta.go", "A", "", "line1\nline2\nline3\n"),
+		newDiffFile("gamma.go", "gamma.go", "D", "gone1\ngone2\n", ""),
+	}
+	a.ShowDiff = true
+	a.Sync()
+	tester.Frame()
+
+	// Both the top-bar Diff button and the expanded Diff panel header must display file count "3".
+	countMatches := 0
+	for _, txt := range tester.Texts() {
+		if txt == "3" {
+			countMatches++
+		}
+	}
+	if countMatches < 2 {
+		t.Fatalf("expected file count \"3\" in both top bar and diff panel header, got %d matches in %v", countMatches, tester.Texts())
+	}
+	if !tester.HasText("+5") || !tester.HasText("-3") {
+		t.Fatalf("expected aggregate line stats +5 and -3 in diff panel header, texts=%v", tester.Texts())
+	}
+}

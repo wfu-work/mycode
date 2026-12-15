@@ -235,10 +235,15 @@ type SavedThread struct {
 	ReviewNotes  []SavedReviewNote `json:"review_notes,omitempty"`
 	Messages     []SavedMessage    `json:"messages,omitempty"`
 
-	HandoffGoal     string `json:"handoff_goal,omitempty"`
-	HandoffSource   string `json:"handoff_source,omitempty"`
-	ContextWindowID string `json:"context_window_id,omitempty"`
-	LastActiveUnix  int64  `json:"last_active_unix,omitempty"`
+	HandoffGoal       string `json:"handoff_goal,omitempty"`
+	HandoffSource     string `json:"handoff_source,omitempty"`
+	ContextWindowID   string `json:"context_window_id,omitempty"`
+	LastActiveUnix    int64  `json:"last_active_unix,omitempty"`
+	SidebarGroup      string `json:"sidebar_group,omitempty"`
+	SidebarBadge      string `json:"sidebar_badge,omitempty"`
+	SourcePlugin      string `json:"source_plugin,omitempty"`
+	PersonaEntityID   string `json:"persona_entity_id,omitempty"`
+	HiddenFromSidebar bool   `json:"hidden_from_sidebar,omitempty"`
 }
 
 type SavedReviewNote struct {
@@ -321,8 +326,9 @@ type SavedSidebar struct {
 	ProjectSort        string          `json:"project_sort,omitempty"`      // "", "name", "recent"
 	ProjectDisplay     string          `json:"project_display,omitempty"`   // "", "flat"
 	ProjectFilterID    string          `json:"project_filter_id,omitempty"` // "", or specific Repo.ID
-	CollapsedRepos     map[string]bool `json:"collapsed_repos,omitempty"`
-	CollapsedWorktrees map[string]bool `json:"collapsed_worktrees,omitempty"`
+	CollapsedRepos         map[string]bool `json:"collapsed_repos,omitempty"`
+	CollapsedWorktrees     map[string]bool `json:"collapsed_worktrees,omitempty"`
+	PluginSectionCollapsed map[string]bool `json:"plugin_section_collapsed,omitempty"`
 }
 
 // Preferences stores MyCode's first-launch and workspace settings.
@@ -330,7 +336,10 @@ type Preferences struct {
 	Onboarded            bool              `json:"onboarded"`
 	Locale               string            `json:"locale"` // "" = follow system, "en", "zh-Hans"
 	EnabledAgents        []string          `json:"enabled_agents"`
-	QuotaAgents          []string          `json:"quota_agents,omitempty"`
+	QuotaAgents           []string          `json:"quota_agents,omitempty"`
+	QuotaTopBarWindows    []string          `json:"quota_topbar_windows,omitempty"`     // multi-select period keys: "weekly", "5h", "daily", "monthly"
+	QuotaTopBarWindowsSet bool              `json:"quota_topbar_windows_set,omitempty"` // true once user customized selection (allows empty = icon only)
+	QuotaTopBarMetric     string            `json:"quota_topbar_metric,omitempty"`      // "remaining" (default) or "used"
 	LastProvider         string            `json:"last_provider,omitempty"`
 	DefaultModels        map[string]string `json:"default_models,omitempty"`
 	DefaultEfforts       map[string]string `json:"default_efforts,omitempty"`

@@ -10,7 +10,7 @@
     "es": "Sincro. móvil",
     "fr": "Sync mobile"
   },
-  "version": "1.0.2",
+  "version": "1.0.5",
   "description": {
     "en": "Official L2 Sidecar plugin exposing MyCode Mobile LAN sync (0.0.0.0:8420), QR code pairing, Tailscale detection, custom port forwarding, and self-hosted Relay reverse proxy over the host's private loopback workspace bridge.",
     "zh-Hans": "官方手机远程同步插件：提供局域网实时同步（0.0.0.0:8420）、二维码配对、已配对设备管理、Tailscale 检测、自定义转发地址与自建中转服务器接入；未安装或停用时主程序零对外端口监听。"
@@ -24,54 +24,6 @@
     "ui.slot",
     "kv.storage",
     "net.http_outbound"
-  ],
-  "config_schema": [
-    {
-      "key": "enabled",
-      "label": { "en": "Enable Mobile LAN Sync Server", "zh-Hans": "启用手机端局域网实时同步" },
-      "type": "bool",
-      "default_val": true
-    },
-    {
-      "key": "listen_addr",
-      "label": { "en": "Listen Address", "zh-Hans": "监听地址与端口" },
-      "type": "string",
-      "default_val": "0.0.0.0:8420"
-    },
-    {
-      "key": "preferred_network",
-      "label": { "en": "Preferred Pairing Route", "zh-Hans": "二维码优先连接通道" },
-      "type": "select",
-      "options": ["auto", "lan", "tailscale", "custom", "relay"],
-      "default_val": "auto"
-    },
-    {
-      "key": "custom_sync_url",
-      "label": { "en": "Custom Address / Port Forwarding URL", "zh-Hans": "自定义地址 / 端口转发地址" },
-      "type": "string"
-    },
-    {
-      "key": "relay_enabled",
-      "label": { "en": "Enable Self-Hosted Relay", "zh-Hans": "启用自建中转服务器" },
-      "type": "bool",
-      "default_val": false
-    },
-    {
-      "key": "relay_url",
-      "label": { "en": "Relay Server URL", "zh-Hans": "中转服务器地址" },
-      "type": "string"
-    },
-    {
-      "key": "relay_secret",
-      "label": { "en": "Relay Shared Secret", "zh-Hans": "中转服务器密钥" },
-      "type": "string",
-      "secret": true
-    },
-    {
-      "key": "relay_host_id",
-      "label": { "en": "Relay Host ID", "zh-Hans": "中转主机标识" },
-      "type": "string"
-    }
   ],
   "settings_tabs": [
     {

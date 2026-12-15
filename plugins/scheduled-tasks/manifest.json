@@ -4,10 +4,10 @@
     "en": "Scheduled Tasks",
     "zh-Hans": "定时任务"
   },
-  "version": "1.0.4",
+  "version": "2.0.0",
   "description": {
-    "en": "User-facing Cron (5-field + IANA timezone), fixed-interval Every (>=5m floor), and one-shot At task scheduler with sidebar workspace, KV persistence, execution history, templates, cross-process locking, and active wake-locks.",
-    "zh-Hans": "用户级定时任务调度插件：在主侧边栏提供独立定时任务工作台，支持 Cron（5 段 + IANA 时区）、固定间隔（≥5 分钟下限）与单次定时，内置任务模板、KV 持久化、执行历史追踪、跨进程锁与运行期防休眠。"
+    "en": "User-facing Cron (5-field + IANA timezone), fixed-interval Every (>=5m floor), and one-shot At task scheduler with sidebar workspace, 4-tab settings center (global pause, enabled Agent + model defaults, retry & error circuit breaker, quiet hours, history maintenance & JSON backup), KV persistence, execution history, templates, cross-process locking, and active wake-locks.",
+    "zh-Hans": "用户级定时任务调度插件：提供独立定时任务工作台与全功能设置中心，支持 Cron（5 段 + IANA 时区）、固定间隔（≥5 分钟下限）与单次定时，内置全局暂停、本机已启用 Agent/模型默认配置、漏跑宽限、失败重试与熔断、夜间免打扰、批量维护、JSON 备份及运行期防休眠。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
@@ -44,31 +44,22 @@
       "input_hint": "every 30m 运行单元测试并汇总异常"
     }
   ],
-  "config_schema": [
+  "settings_tabs": [
     {
-      "key": "mycode_server_url",
-      "label": { "en": "External MyCode Server URL (optional)", "zh-Hans": "自定义 MyCode 服务地址（可选，留空默认直连本机桌面）" },
-      "type": "string",
-      "default_val": "http://127.0.0.1:9420"
-    },
-    {
-      "key": "mycode_token",
-      "label": { "en": "External MyCode API Token (optional)", "zh-Hans": "自定义 MyCode 接口令牌（直连桌面端时无需填写）" },
-      "type": "string",
-      "secret": true
-    },
-    {
-      "key": "default_agent",
-      "label": { "en": "Default Agent Provider", "zh-Hans": "默认执行 Agent" },
-      "type": "select",
-      "options": ["claude", "codex", "antigravity", "gemini"],
-      "default_val": "claude"
-    },
-    {
-      "key": "prevent_sleep",
-      "label": { "en": "Prevent System Sleep During Active Runs", "zh-Hans": "任务执行期间阻止系统休眠" },
-      "type": "bool",
-      "default_val": true
+      "id": "tasks",
+      "title": {
+        "en": "Scheduled Tasks",
+        "zh-Hans": "定时任务",
+        "zh-Hant": "定時任務",
+        "ja": "スケジュールタスク",
+        "ko": "예약 작업",
+        "de": "Geplante Aufgaben",
+        "es": "Tareas programadas",
+        "fr": "Tâches planifiées"
+      },
+      "icon": "calendar-clock",
+      "keywords": "schedule scheduled cron every at timer task tasks timezone retry circuit breaker quiet hours backup 定时 定时任务 调度 计划任务 时区 防休眠 重试 熔断 通知 免打扰 备份",
+      "priority": 47
     }
   ],
   "pages": [

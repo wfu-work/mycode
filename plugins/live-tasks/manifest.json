@@ -4,55 +4,32 @@
     "en": "Live Tasks",
     "zh-Hans": "实时任务监控"
   },
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": {
-    "en": "Top-right status bar capsule and real-time running sessions popover tracking all parallel workspace sessions, active subagent trees, speed/context telemetry, one-click navigation, and task stop.",
-    "zh-Hans": "顶部状态栏右上角全局实时任务胶囊与悬浮监控面板：跨项目汇总所有运行中与待审批会话、嵌套子代理树、实时速率与上下文占比，支持一键跳转会话与停止任务。"
+    "en": "Top-right status bar capsule and real-time running sessions popover tracking parallel workspace sessions, active subagent trees, speed/context telemetry, slow-run & high-context alerts, custom sorting, one-click navigation, and task stop.",
+    "zh-Hans": "顶部状态栏右上角全局实时任务胶囊与悬浮监控面板：跨项目汇总运行中与待审批会话、嵌套子代理树、实时速率与上下文占比，内置顶栏胶囊定制、卡片排序、长耗时与高上下文预警及一键停止。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-live-tasks",
   "lazy_activation": true,
   "permissions": ["ui.slot", "session.read", "kv.storage"],
-  "config_schema": [
+  "settings_tabs": [
     {
-      "key": "hide_when_idle",
-      "label": {
-        "en": "Hide Topbar Capsule When Idle",
-        "zh-Hans": "全部空闲时隐藏顶栏胶囊"
+      "id": "live_tasks",
+      "title": {
+        "en": "Live Tasks",
+        "zh-Hans": "实时任务监控",
+        "zh-Hant": "即時任務監控",
+        "ja": "リアルタイムタスク監視",
+        "ko": "실시간 작업 모니터",
+        "de": "Live-Aufgaben",
+        "es": "Tareas en vivo",
+        "fr": "Tâches en direct"
       },
-      "description": {
-        "en": "When enabled, hide the top-bar capsule while no sessions are running or waiting for approval. Default shows a subtle idle pill.",
-        "zh-Hans": "开启后，当所有会话均处于空闲状态时自动隐藏顶栏胶囊；默认柔和显示「0 运行 / 空闲」。"
-      },
-      "type": "bool",
-      "default_val": false
-    },
-    {
-      "key": "expand_subagents_by_default",
-      "label": {
-        "en": "Expand Subagents by Default",
-        "zh-Hans": "默认展开子代理列表"
-      },
-      "description": {
-        "en": "Automatically show nested subagent rows under running sessions inside the Live Sessions panel.",
-        "zh-Hans": "在「实时运行会话」面板中默认展开每个主会话下的嵌套子代理任务行。"
-      },
-      "type": "bool",
-      "default_val": true
-    },
-    {
-      "key": "recent_finished_limit",
-      "label": {
-        "en": "Recent Completed Sessions Limit",
-        "zh-Hans": "最近已完成会话展示条数"
-      },
-      "description": {
-        "en": "Maximum number of completed sessions shown in the All / Recent view (0-30).",
-        "zh-Hans": "在「全部」视图中保留展示的最近已完成会话数量上限（0–30）。"
-      },
-      "type": "int",
-      "default_val": 6
+      "icon": "activity",
+      "keywords": "live tasks monitor running subagent popover capsule slow alert context waiting approval 实时 实时任务 监控 胶囊 子代理 排序 预警 超时 上下文 待审批",
+      "priority": 48
     }
   ],
   "pages": [

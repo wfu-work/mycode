@@ -217,6 +217,7 @@ const (
 	SlotTopBarRightActions SlotID = "topbar.right.actions"
 
 	SlotSidebarTopWidget     SlotID = "sidebar.top_widget"
+	SlotSidebarSections      SlotID = "sidebar.sections"
 	SlotSidebarRepoBadges    SlotID = "sidebar.repo.badges"
 	SlotSidebarWorktreeBadge SlotID = "sidebar.worktree.badges"
 	SlotSidebarSessionBadges SlotID = "sidebar.session.badges"
@@ -229,6 +230,17 @@ const (
 	SlotChatComposerChips    SlotID = "chat.composer.chips"
 
 	SlotDiffFileActions SlotID = "diff.file.actions"
+)
+
+// Well-known top-bar telemetry metric keys used by MyCode's host-level slot
+// deduplication. When multiple plugins render into SlotTopBarRightActions,
+// higher-priority plugins claim their metric keys and duplicate segments or
+// single-metric capsules from lower-priority plugins are omitted automatically.
+const (
+	MetricKeyRunningCount = "running_count"
+	MetricKeyStepSpeed    = "step_speed"
+	MetricKeyStepTTFT     = "step_ttft"
+	MetricKeyContextUsage = "context_usage"
 )
 
 // UINode is a recursive declarative Arc UI component rendered natively via MyGo 1.0 signals.
@@ -274,6 +286,24 @@ type SettingsTabDeclaration struct {
 	Icon     string        `json:"icon,omitempty"`
 	Keywords string        `json:"keywords,omitempty"`
 	Priority int           `json:"priority,omitempty"`
+}
+
+// SidebarSectionDeclaration registers a collapsible plugin-owned group inside the
+// left workspace sidebar (directly below Projects and Chats) rendered with native
+// MyCode section chrome. Threads carrying SidebarGroup == ID automatically route
+// into this section, and ItemsViewID may contribute additional dynamic rows (e.g.
+// multi-bot group rooms).
+type SidebarSectionDeclaration struct {
+	ID          string        `json:"id"`
+	PluginID    string        `json:"plugin_id,omitempty"`
+	Title       LocalizedText `json:"title"`
+	EmptyText   LocalizedText `json:"empty_text,omitempty"`
+	ManageRoute string        `json:"manage_route,omitempty"`
+	ManageTitle LocalizedText `json:"manage_title,omitempty"`
+	AddViewID   string        `json:"add_view_id,omitempty"`
+	AddTitle    LocalizedText `json:"add_title,omitempty"`
+	ItemsViewID string        `json:"items_view_id,omitempty"`
+	Priority    int           `json:"priority,omitempty"`
 }
 
 // SlotDeclaration declares a plugin's contribution to a named host slot.
@@ -375,6 +405,26 @@ type FilePreviewTarget struct {
 type PluginTabTarget struct {
 	PluginID string `json:"plugin_id"`
 	Route    string `json:"route"`
+	Reload   bool   `json:"reload,omitempty"`
+}
+
+// NewSessionTarget opens a zero-warmup native blank chat tab pre-bound to a
+// plugin-defined persona or session group. The user's first real prompt creates
+// the thread directly inside the plugin's sidebar section with SystemPrompt
+// prepended transparently to the agent turn.
+type NewSessionTarget struct {
+	GroupKey     string   `json:"group_key"`
+	PluginID     string   `json:"plugin_id,omitempty"`
+	EntityID     string   `json:"entity_id,omitempty"`
+	Title        string   `json:"title"`
+	Badge        string   `json:"badge,omitempty"`
+	Avatar       string   `json:"avatar,omitempty"`
+	Subtitle     string   `json:"subtitle,omitempty"`
+	SystemPrompt string   `json:"system_prompt,omitempty"`
+	Provider     string   `json:"provider,omitempty"`
+	ModelID      string   `json:"model_id,omitempty"`
+	WorkDir      string   `json:"work_dir,omitempty"`
+	Suggestions  []string `json:"suggestions,omitempty"`
 }
 
 // InspectorTarget activates a specific panel in the right-hand Inspector.
@@ -383,12 +433,13 @@ type InspectorTarget struct {
 	PanelID  string `json:"panel_id"`
 }
 
-// PopoverTarget opens, updates, or toggles a floating top-right plugin popover card.
+// PopoverTarget opens, updates, or toggles a floating plugin popover card.
 type PopoverTarget struct {
 	PluginID string `json:"plugin_id,omitempty"`
 	ViewID   string `json:"view_id"`
 	Title    string `json:"title,omitempty"`
 	Width    int    `json:"width,omitempty"`
+	Anchor   string `json:"anchor,omitempty"` // "" / "top_right" or "sidebar"
 }
 
 // UIResponse is returned by a plugin after rendering a view or handling a UIEvent.
@@ -401,6 +452,7 @@ type UIResponse struct {
 	QuoteFile       string             `json:"quote_file,omitempty"`
 	OpenFilePreview *FilePreviewTarget `json:"open_file_preview,omitempty"`
 	OpenPluginTab   *PluginTabTarget   `json:"open_plugin_tab,omitempty"`
+	OpenNewSession  *NewSessionTarget  `json:"open_new_session,omitempty"`
 	OpenThreadID    string             `json:"open_thread_id,omitempty"`
 	StopThreadID    string             `json:"stop_thread_id,omitempty"`
 	OpenInspector   *InspectorTarget   `json:"open_inspector,omitempty"`
@@ -417,6 +469,7 @@ type UIManifestBundle struct {
 	Pages           []PageDeclaration           `json:"pages"`
 	InspectorPanels []InspectorPanelDeclaration `json:"inspector_panels"`
 	Settings        []SettingsTabDeclaration    `json:"settings"`
+	SidebarSections []SidebarSectionDeclaration `json:"sidebar_sections"`
 	Slots           []SlotContribution          `json:"slots"`
 	Patches         []UIPatch                   `json:"patches"`
 	Theme           *ThemeOverride              `json:"theme,omitempty"`

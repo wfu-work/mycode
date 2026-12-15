@@ -298,7 +298,7 @@ func main() {
 		}
 		if !safeMode {
 			bundledChanged := false
-			for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror", "mycode-live-tasks", "mycode-ssh-remote", "mycode-model-catalog"} {
+			for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror", "mycode-live-tasks", "mycode-ssh-remote", "mycode-model-catalog", "mycode-mobile-sync"} {
 				if err := pluginMgr.EnsureBundledPlugin(context.Background(), bundledID); err != nil {
 					log.Printf("bundled %s plugin warning: %v", bundledID, err)
 				} else {
@@ -414,6 +414,7 @@ func main() {
 			Content:              ui.View(app.View),
 		})
 		_ = app.Win.SetIcon(appIconPNG)
+		app.SyncDockBadge()
 		app.Win.OnClose(func(e *mygo.CloseEvent) {
 			if !quitting.Load() && app.KeepInMenuBar {
 				e.PreventDefault()

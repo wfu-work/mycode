@@ -534,7 +534,12 @@ func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
 	btn := ui.ButtonBase().Group().
 		Key(key).
 		Label(a.t("overview.title")).
-		Tooltip(a.t("overview.toggleTooltip")).
+		Tooltip(func() string {
+			if a.sig.taskOverviewOpen != nil && a.sig.taskOverviewOpen.Get() {
+				return ""
+			}
+			return a.t("overview.toggleTooltip")
+		}).
 		Style(
 			s.Width(28),
 			s.Height(28),

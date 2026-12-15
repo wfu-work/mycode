@@ -477,6 +477,7 @@ func (a *App) renderPluginSettingsEntryBody(pal components.Palette, entry *plugi
 							installed := a.CLIStatus[agent.Provider(model.Provider)].Installed
 							a.renderAgentQuotaStandalone(pal, model, installed)
 						}
+						a.renderQuotaTopBarSettingsRow(pal)
 					})
 				},
 			)

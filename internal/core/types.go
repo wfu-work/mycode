@@ -187,6 +187,8 @@ type DiffFile struct {
 	Deleted    int        `json:"deleted"`
 	HunkHeader string     `json:"hunk_header"`
 	Lines      []DiffLine `json:"lines,omitempty"`
+	TotalLines int        `json:"total_lines,omitempty"`
+	Truncated  bool       `json:"truncated,omitempty"`
 }
 
 // Thread is a live or persisted agent conversation attached to a worktree or repo.
@@ -226,10 +228,15 @@ type Thread struct {
 	Goal            *config.SavedGoal        `json:"-"`
 	HandoffSource   string                   `json:"-"`
 	HandoffGoal     string                   `json:"-"`
-	ContextWindowID string                   `json:"-"`
-	LastActiveUnix  int64                    `json:"-"`
-	queue           []queuedMessage
-	ReviewNotes     []config.SavedReviewNote `json:"-"`
+	ContextWindowID   string                   `json:"-"`
+	LastActiveUnix    int64                    `json:"-"`
+	SidebarGroup      string                   `json:"sidebar_group,omitempty"`
+	SidebarBadge      string                   `json:"sidebar_badge,omitempty"`
+	SourcePlugin      string                   `json:"source_plugin,omitempty"`
+	PersonaEntityID   string                   `json:"persona_entity_id,omitempty"`
+	HiddenFromSidebar bool                     `json:"hidden_from_sidebar,omitempty"`
+	queue             []queuedMessage
+	ReviewNotes       []config.SavedReviewNote `json:"-"`
 }
 
 // DisplayTitle returns the user's custom title when set, otherwise Title.
@@ -341,9 +348,15 @@ type CreateThreadInput struct {
 	ModelID        *string      `json:"model_id,omitempty"` // An explicit empty ID selects the CLI default.
 	ModelLabel     string       `json:"model_label,omitempty"`
 	Effort         string       `json:"effort,omitempty"`
-	Prompt         string       `json:"prompt"`
-	Mentions       []MentionRef `json:"mentions,omitempty"`
-	PermissionMode string       `json:"permission_mode,omitempty"`
+	Prompt            string       `json:"prompt"`
+	Title             string       `json:"title,omitempty"`
+	Mentions          []MentionRef `json:"mentions,omitempty"`
+	PermissionMode    string       `json:"permission_mode,omitempty"`
+	SidebarGroup      string       `json:"sidebar_group,omitempty"`
+	SidebarBadge      string       `json:"sidebar_badge,omitempty"`
+	SourcePlugin      string       `json:"source_plugin,omitempty"`
+	PersonaEntityID   string       `json:"persona_entity_id,omitempty"`
+	HiddenFromSidebar bool         `json:"hidden_from_sidebar,omitempty"`
 }
 
 // UpdateThreadInput updates the model settings or the shared unread state.

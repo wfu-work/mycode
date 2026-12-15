@@ -181,6 +181,7 @@ func renderTopBarSlot(rep SessionReport) sdui.UINode {
 			sdui.ToneNeutral,
 		)
 		btn.Props["ring_percent"] = 0.0
+		btn.Props["metric_key"] = sdui.MetricKeyContextUsage
 		return btn
 	}
 
@@ -197,6 +198,7 @@ func renderTopBarSlot(rep SessionReport) sdui.UINode {
 
 	btn := sdui.CapsuleButton("cw-topbar-ctx", ctxLabel, "toggle_popover", "", tip, ctxTone)
 	btn.Props["ring_percent"] = mainAg.Percent
+	btn.Props["metric_key"] = sdui.MetricKeyContextUsage
 	return btn
 }
 

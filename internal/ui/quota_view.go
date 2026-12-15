@@ -2,8 +2,10 @@ package mycodeui
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"mycode/internal/agent"
@@ -36,23 +38,361 @@ func (a *App) openQuotaView() {
 	a.Sync()
 }
 
+type topBarQuotaItem struct {
+	PeriodKey   string
+	ShortLabel  string
+	Percent     int
+	UsedPercent float64
+	Visual      quotaWindowVisual
+	TooltipLine string
+}
+
+func quotaPeriodKey(w agent.QuotaWindow) string {
+	switch w.Minutes {
+	case 300:
+		return quotaPeriod5h
+	case 1440:
+		return quotaPeriodDaily
+	case 10080:
+		return quotaPeriodWeekly
+	case 43200:
+		return quotaPeriodMonthly
+	default:
+		return ""
+	}
+}
+
+func shortQuotaGroupPrefix(windowName string) string {
+	low := strings.ToLower(strings.TrimSpace(windowName))
+	if low == "" {
+		return ""
+	}
+	switch {
+	case strings.Contains(low, "gemini"):
+		return "G"
+	case strings.Contains(low, "sonnet"):
+		return "S"
+	case strings.Contains(low, "opus"):
+		return "O"
+	case strings.Contains(low, "fable"):
+		return "F"
+	case strings.Contains(low, "claude"):
+		return "C"
+	case strings.Contains(low, "codex") || strings.Contains(low, "gpt"):
+		return "X"
+	default:
+		for _, r := range strings.TrimSpace(windowName) {
+			if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
+				return strings.ToUpper(string(r))
+			}
+		}
+		return ""
+	}
+}
+
+func quotaShortPeriodLabel(lang, period string) string {
+	isZH := strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "zh")
+	switch period {
+	case quotaPeriodWeekly:
+		if isZH {
+			return "周"
+		}
+		return "7d"
+	case quotaPeriod5h:
+		return "5h"
+	case quotaPeriodDaily:
+		if isZH {
+			return "日"
+		}
+		return "1d"
+	case quotaPeriodMonthly:
+		if isZH {
+			return "月"
+		}
+		return "30d"
+	default:
+		return ""
+	}
+}
+
+func matchQuotaWindowScore(windowName, modelHint string) int {
+	wLow := strings.ToLower(strings.TrimSpace(windowName))
+	mLow := strings.ToLower(strings.TrimSpace(modelHint))
+	if mLow == "" || wLow == "" {
+		return 0
+	}
+	switch {
+	case strings.Contains(mLow, "sonnet") && strings.Contains(wLow, "sonnet"):
+		return 5
+	case strings.Contains(mLow, "opus") && strings.Contains(wLow, "opus"):
+		return 5
+	case strings.Contains(mLow, "fable") && strings.Contains(wLow, "fable"):
+		return 5
+	case strings.Contains(mLow, "gemini") && strings.Contains(wLow, "gemini"):
+		return 4
+	case (strings.Contains(mLow, "claude") || strings.Contains(mLow, "sonnet") || strings.Contains(mLow, "opus") || strings.Contains(mLow, "haiku")) && strings.Contains(wLow, "claude"):
+		return 3
+	case (strings.Contains(mLow, "gpt") || strings.Contains(mLow, "codex") || strings.Contains(mLow, "o3") || strings.Contains(mLow, "o4")) && (strings.Contains(wLow, "gpt") || strings.Contains(wLow, "codex")):
+		return 3
+	default:
+		return 0
+	}
+}
+
+func (a *App) activeQuotaContext() (Provider, string) {
+	if th := a.activeThread(); th != nil {
+		return th.Provider, strings.TrimSpace(th.ModelID + " " + th.ModelLabel)
+	}
+	if tab := a.activeTab(); tab != nil && tab.ThreadID == "" {
+		prov := tab.NewProvider
+		if prov == "" {
+			prov = a.LastProvider
+		}
+		modelID := strings.TrimSpace(tab.NewModelID)
+		if modelID == "" && prov != "" {
+			modelID = a.defaultModelIDFor(prov)
+		}
+		return prov, modelID
+	}
+	return a.LastProvider, ""
+}
+
+func (a *App) resolveTopBarQuotaItems() []topBarQuotaItem {
+	selected := a.effectiveQuotaTopBarWindows()
+	if len(selected) == 0 || len(a.quota.tracked) == 0 {
+		return nil
+	}
+	activeProv, modelHint := a.activeQuotaContext()
+
+	hasWindows := func(p Provider) *quotaEntry {
+		if !a.quota.tracked[p] {
+			return nil
+		}
+		if len(a.CLIStatus) > 0 && !a.CLIStatus[agent.Provider(p)].Installed {
+			return nil
+		}
+		entry := a.quota.entries[p]
+		if entry == nil || len(entry.reading.Windows) == 0 {
+			return nil
+		}
+		return entry
+	}
+
+	var chosen *quotaEntry
+	if activeProv != "" {
+		chosen = hasWindows(activeProv)
+	}
+	if chosen == nil {
+		for _, m := range a.providerCatalog() {
+			if e := hasWindows(m.Provider); e != nil {
+				chosen = e
+				break
+			}
+		}
+	}
+	if chosen == nil {
+		return nil
+	}
+
+	metric := a.effectiveQuotaTopBarMetric()
+	lang := a.lang()
+	items := make([]topBarQuotaItem, 0, len(selected))
+	for _, period := range selected {
+		var best *agent.QuotaWindow
+		bestScore := -1
+		for i := range chosen.reading.Windows {
+			w := &chosen.reading.Windows[i]
+			if quotaPeriodKey(*w) != period {
+				continue
+			}
+			score := matchQuotaWindowScore(w.Name, modelHint)
+			if score == 0 && strings.TrimSpace(w.Name) == "" {
+				score = 1
+			}
+			if best == nil || score > bestScore {
+				best = w
+				bestScore = score
+			}
+		}
+		if best == nil {
+			continue
+		}
+		clampedUsed := math.Max(0, math.Min(100, best.UsedPercent))
+		pct := int(math.Round(100 - clampedUsed))
+		tipFmt := a.tf("quota.remaining", map[string]any{"percent": pct})
+		if metric == quotaMetricUsed {
+			pct = int(math.Round(clampedUsed))
+			tipFmt = a.tf("quota.used", map[string]any{"percent": pct})
+		}
+		shortLbl := shortQuotaGroupPrefix(best.Name) + quotaShortPeriodLabel(lang, period)
+		items = append(items, topBarQuotaItem{
+			PeriodKey:   period,
+			ShortLabel:  shortLbl,
+			Percent:     pct,
+			UsedPercent: clampedUsed,
+			Visual:      resolveQuotaWindowVisual(best.UsedPercent),
+			TooltipLine: a.quotaWindowLabel(*best) + " · " + tipFmt,
+		})
+	}
+	return items
+}
+
+func (a *App) renderQuotaTopBarPillContent(pal components.Palette, items []topBarQuotaItem, showPreviewFallback bool) {
+	if len(items) == 0 {
+		if !showPreviewFallback {
+			ui.Icon(icons.gauge).Style(
+				s.FontSize(15.5),
+				s.TextColor(pal.IconMuted),
+				s.GroupHover(s.TextColor(pal.Text)),
+				components.IconHoverAttr(icons.gauge),
+			)
+			return
+		}
+		// Render realistic preview pills when no live quota data has been fetched yet.
+		metric := a.effectiveQuotaTopBarMetric()
+		lang := a.lang()
+		sampleUsed := map[string]float64{
+			quotaPeriodWeekly:  37,
+			quotaPeriod5h:      4,
+			quotaPeriodDaily:   18,
+			quotaPeriodMonthly: 25,
+		}
+		for _, period := range a.effectiveQuotaTopBarWindows() {
+			used := sampleUsed[period]
+			pct := int(math.Round(100 - used))
+			if metric == quotaMetricUsed {
+				pct = int(math.Round(used))
+			}
+			items = append(items, topBarQuotaItem{
+				PeriodKey:   period,
+				ShortLabel:  "G" + quotaShortPeriodLabel(lang, period),
+				Percent:     pct,
+				UsedPercent: used,
+				Visual:      resolveQuotaWindowVisual(used),
+			})
+		}
+		if len(items) == 0 {
+			ui.Icon(icons.gauge).Style(s.FontSize(14), s.TextColor(pal.IconMuted), s.NoShrink(true))
+			return
+		}
+	}
+
+	worstVis := items[0].Visual
+	for _, it := range items[1:] {
+		if it.Visual.Tier > worstVis.Tier {
+			worstVis = it.Visual
+		}
+	}
+	ui.Icon(icons.gauge).Style(
+		s.FontSize(14),
+		s.TextColor(worstVis.Fill),
+		s.NoShrink(true),
+		components.IconHoverAttr(icons.gauge),
+	)
+	for i, it := range items {
+		if i > 0 {
+			ui.Box().Style(s.Width(1), s.Height(11), s.Background(pal.Border), s.NoShrink(true))
+		}
+		pctColor := pal.Text
+		if it.Visual.Tier != quotaTierHealthy {
+			pctColor = it.Visual.Text
+		}
+		ui.Row().Style(s.Align(s.Center), s.Gap(3.5), s.NoShrink(true)).Children(func() {
+			ui.Text(it.ShortLabel).Style(
+				s.FontSize(11.5),
+				s.FontWeight(components.WeightRegular),
+				s.FontFeatures(components.TabularNums),
+				s.TextColor(pal.TextSecondary),
+				s.SingleLine(true),
+				s.NoShrink(true),
+			)
+			ui.Text(fmt.Sprintf("%d%%", it.Percent)).Style(
+				s.FontSize(11.5),
+				s.FontWeight(components.WeightRegular),
+				s.FontFeatures(components.TabularNums),
+				s.TextColor(pctColor),
+				s.SingleLine(true),
+				s.NoShrink(true),
+			)
+		})
+	}
+}
+
 func (a *App) renderQuotaPopover(pal components.Palette) {
 	open := a.sig.quotaPopoverOpen
 	if open == nil {
 		open = ui.NewSignal(false)
 	}
-	trigger := components.IconButton(pal, a.t("quota.shortcut"), icons.gauge, false).
+	trigger := ui.ButtonBase().Group().
 		Key("agent-usage").
-		Tooltip(a.t("quota.shortcut")).
+		Label(a.t("quota.shortcut")).
+		Tooltip(func() string {
+			if open.Get() {
+				return ""
+			}
+			_ = a.sig.settingsRev.Get()
+			_ = a.sig.tabsRev.Get()
+			_ = a.sig.chatRev.Get()
+			_ = a.sig.locale.Get()
+			items := a.resolveTopBarQuotaItems()
+			if len(items) == 0 {
+				return a.t("quota.shortcut")
+			}
+			lines := make([]string, 0, len(items)+1)
+			lines = append(lines, a.t("quota.shortcut"))
+			for _, it := range items {
+				lines = append(lines, it.TooltipLine)
+			}
+			return strings.Join(lines, "\n")
+		}).
 		Style(
-			s.Width(28),
-			s.Height(28),
-			s.Background(func() s.Color {
-				if open.Get() {
-					return pal.SurfaceActive
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.NoShrink(true),
+			s.Cursor(s.CursorPointer),
+			s.Dynamic(func() s.Attr {
+				_ = a.sig.settingsRev.Get()
+				_ = a.sig.tabsRev.Get()
+				_ = a.sig.chatRev.Get()
+				isOpen := open.Get()
+				hasItems := len(a.resolveTopBarQuotaItems()) > 0
+				if hasItems {
+					base := []s.Attr{
+						s.Height(24),
+						s.Padding(0, 8),
+						s.Radius(components.RadiusPill),
+						s.Gap(5),
+						s.BorderWidth(1),
+					}
+					if isOpen {
+						base = append(base,
+							s.Background(pal.SurfaceActive),
+							s.BorderColor(pal.BorderStrong),
+							s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: pal.ShadowSoft}),
+						)
+					} else {
+						base = append(base,
+							s.Background(s.Transparent),
+							s.BorderColor(s.Transparent),
+							s.Hover(s.Background(pal.SurfaceHover)),
+						)
+					}
+					return s.Of(base...)
 				}
-				return s.Transparent
+				bg := s.Transparent
+				if isOpen {
+					bg = pal.SurfaceActive
+				}
+				return s.Of(
+					s.Width(28),
+					s.Height(28),
+					s.Radius(6),
+					s.Background(bg),
+					s.Hover(s.Background(pal.SurfaceHover)),
+				)
 			}),
+			components.PressScale(0.95),
+			components.HoverTransition,
 		).
 		OnClick(func() {
 			next := !open.Peek()
@@ -63,6 +403,15 @@ func (a *App) renderQuotaPopover(pal components.Palette) {
 			}
 			open.Set(next)
 		})
+	trigger.Children(func() {
+		ui.Dynamic(func() {
+			_ = a.sig.settingsRev.Get()
+			_ = a.sig.tabsRev.Get()
+			_ = a.sig.chatRev.Get()
+			_ = a.sig.locale.Get()
+			a.renderQuotaTopBarPillContent(pal, a.resolveTopBarQuotaItems(), false)
+		})
+	})
 	ui.PopoverBase(trigger, open, func(panel ui.Element) {
 		panel.Key("quota-popover").Style(components.MenuSurface(pal), components.PopoverDownTransition,
 			s.Width(352), s.Padding(14), s.Gap(10)).Children(func() {
@@ -577,6 +926,148 @@ func (a *App) quotaWindowLabel(window agent.QuotaWindow) string {
 		return period
 	}
 	return a.tf("quota.namedWindow", map[string]any{"name": window.Name, "window": period})
+}
+
+func (a *App) renderQuotaTopBarSettingsRow(pal components.Palette) {
+	tok := components.MesoSettingsTokens()
+	type periodOpt struct {
+		key      string
+		labelKey string
+	}
+	opts := []periodOpt{
+		{quotaPeriodWeekly, "quota.topbarWinWeekly"},
+		{quotaPeriod5h, "quota.topbarWin5h"},
+		{quotaPeriodDaily, "quota.topbarWinDaily"},
+		{quotaPeriodMonthly, "quota.topbarWinMonthly"},
+	}
+
+	metricSig := ui.NewSignal(0)
+	if a.effectiveQuotaTopBarMetric() == quotaMetricUsed {
+		metricSig.Set(1)
+	}
+	ui.Effect(func() {
+		_ = a.sig.settingsRev.Get()
+		want := 0
+		if a.effectiveQuotaTopBarMetric() == quotaMetricUsed {
+			want = 1
+		}
+		if metricSig.Peek() != want {
+			metricSig.Set(want)
+		}
+	})
+
+	ui.Column().Key("quota-topbar-config").Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(0.5), s.Background(pal.BorderSubtle))
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(10)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				ui.Text(a.t("quota.topbarSectionTitle")).Style(
+					s.FontSize(13),
+					s.FontWeight(components.WeightMedium),
+					s.TextColor(pal.Text),
+				)
+				ui.Text(a.t("quota.topbarSectionDesc")).Style(
+					s.FontSize(11.5),
+					s.TextColor(pal.TextMuted),
+				)
+			})
+
+			// Multi-select period chips (default: Weekly checked).
+			ui.Dynamic(func() {
+				_ = a.sig.settingsRev.Get()
+				_ = a.sig.locale.Get()
+				ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					for _, opt := range opts {
+						pKey := opt.key
+						lbl := a.t(opt.labelKey)
+						selected := a.isQuotaTopBarWindowSelected(pKey)
+						attrs := []s.Attr{
+							s.Height(28),
+							s.Padding(0, 11),
+							s.Radius(components.RadiusControl),
+							s.BorderWidth(1),
+							s.Gap(5),
+							s.Align(s.Center),
+							s.Cursor(s.CursorPointer),
+							components.PressScale(0.97),
+							components.HoverTransition,
+						}
+						txtCol := pal.TextSecondary
+						if selected {
+							attrs = append(attrs,
+								s.Background(tok.AccentTint),
+								s.BorderColor(tok.AccentSolid.Alpha(0.52)),
+							)
+							txtCol = tok.AccentSolid
+						} else {
+							attrs = append(attrs,
+								s.Background(tok.NestedCardBg),
+								s.BorderColor(pal.Border),
+								s.Hover(s.Background(pal.SurfaceHover)),
+							)
+						}
+						btn := ui.ButtonBase().Key("quota-tb-win-"+pKey).Label(lbl).Style(attrs...).OnClick(func() {
+							a.toggleQuotaTopBarWindow(pKey)
+						})
+						btn.Children(func() {
+							if selected {
+								ui.Icon(icons.check).Style(s.FontSize(11.5), s.TextColor(tok.AccentSolid), s.NoShrink(true))
+							}
+							ui.Text(lbl).Style(
+								s.FontSize(12),
+								s.FontWeight(components.WeightMedium),
+								s.TextColor(txtCol),
+								s.SingleLine(true),
+							)
+						})
+					}
+				})
+			})
+
+			// Percentage metric selector (Remaining vs Used) + live top-bar pill preview.
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10), s.Wrap(true)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+					ui.Text(a.t("quota.topbarMetricLabel")).Style(
+						s.FontSize(12),
+						s.TextColor(pal.TextSecondary),
+						s.SingleLine(true),
+					)
+					components.SegmentedOnChange(pal, metricSig, false, func(idx int) {
+						if idx == 1 {
+							a.setQuotaTopBarMetric(quotaMetricUsed)
+						} else {
+							a.setQuotaTopBarMetric(quotaMetricRemaining)
+						}
+					}, a.t("quota.topbarMetricRemaining"), a.t("quota.topbarMetricUsed"))
+				})
+
+				ui.Dynamic(func() {
+					_ = a.sig.settingsRev.Get()
+					_ = a.sig.locale.Get()
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+						ui.Text(a.t("quota.topbarPreview")).Style(
+							s.FontSize(11.5),
+							s.TextColor(pal.TextMuted),
+							s.SingleLine(true),
+						)
+						ui.Row().Key("quota-tb-preview-pill").Style(
+							s.Height(24),
+							s.Padding(0, 8),
+							s.Radius(components.RadiusPill),
+							s.Gap(5),
+							s.Align(s.Center),
+							s.Background(tok.NestedCardBg),
+							s.BorderWidth(0.5),
+							s.BorderColor(pal.Border),
+						).Children(func() {
+							a.renderQuotaTopBarPillContent(pal, a.resolveTopBarQuotaItems(), true)
+						})
+					})
+				})
+			})
+		})
+	})
 }
 
 func quotaLocalTime(value time.Time) string {

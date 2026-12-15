@@ -8,13 +8,17 @@ require (
 	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/tetratelabs/wazero v1.12.0
 	github.com/wfu/mycode/sdk/plugin-go v0.0.0
+	github.com/wfu/mycode/sdk/relayclient v0.0.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
 )
 
-replace github.com/wfu/mycode/sdk/plugin-go => ./sdk/plugin-go
+replace (
+	github.com/wfu/mycode/sdk/plugin-go => ./sdk/plugin-go
+	github.com/wfu/mycode/sdk/relayclient => ./sdk/relayclient
+)
 
 require (
 	github.com/cloudflare/circl v1.6.5 // indirect
