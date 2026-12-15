@@ -108,7 +108,7 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 		}
 		e.mu.RUnlock()
 
-		if text != "" {
+		if text != "" && in.Workflow == nil {
 			rewritten, handledOnly, cmdErr := e.ApplyPluginComposerCommand(ctx, threadID, worktreePath, text)
 			if cmdErr != nil {
 				return Message{}, cmdErr
@@ -139,7 +139,9 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 			}
 		}
 
-		in.Mentions = e.ResolveMentions(ctx, threadID, worktreePath, text, in.Mentions)
+		if in.Workflow == nil {
+			in.Mentions = e.ResolveMentions(ctx, threadID, worktreePath, text, in.Mentions)
+		}
 		if text == "" && len(in.Mentions) > 0 {
 			text = FormatMentionTokens(in.Mentions)
 			in.Text = text
@@ -212,6 +214,18 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 		return Message{}, ErrQuestionPending
 	}
 
+	if in.Workflow != nil {
+		if err := ctx.Err(); err != nil {
+			e.mu.Unlock()
+			return Message{}, err
+		}
+		// A workflow may only begin in its own empty session, or retry
+		// its last completed run. Never queue behind a user turn.
+		if e.activeRuns[threadID] != nil || len(th.queue) > 0 || in.RetryOf == "" && len(th.Messages) > 0 {
+			e.mu.Unlock()
+			return Message{}, ErrQueueBusy
+		}
+	}
 	userMsg := Message{
 		ID:              "msg-" + randomHex(4),
 		Role:            "user",
@@ -298,8 +312,12 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	}
 	req.SessionMCP = e.buildSessionMCPConfigLocked(th.ID, req.Provider)
 	// Register the turn before Start, which may block or emit events synchronously.
-	attempt := agents.Tasks().Reserve(context.WithoutCancel(ctx))
-	run := &activeRun{messageID: assistantID, handle: attempt.Handle, startedAt: th.UpdatedAt}
+	parent := context.WithoutCancel(ctx)
+	if in.Workflow != nil {
+		parent = in.Workflow.Context()
+	}
+	attempt := agents.Tasks().Reserve(parent)
+	run := &activeRun{workflow: in.Workflow, messageID: assistantID, handle: attempt.Handle, startedAt: th.UpdatedAt}
 	e.activeRuns[threadID] = run
 	e.bgWG.Add(1)
 
@@ -323,6 +341,7 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 		e.mu.Unlock()
 		return fmt.Errorf("%w: %w", errTurnNotSaved, err)
 	}
+	in.Workflow.Begin(userMsg.ID)
 	e.mu.Unlock()
 
 	e.Events().MessageCreated(threadID, &userMsg)
@@ -382,6 +401,7 @@ func (e *Engine) CancelThread(threadID string) error {
 	message.Questions = nil
 	e.persistThreadMessagesLocked(th)
 	e.completeLocked(th.turnReport(*message))
+	run.workflow.Finish(result.Outcome, "", message.Usage, message.UsageSteps, false)
 	runCount, pendCount := e.countsLocked()
 	notifier := e.notifier
 	stopped := cloneThread(th, false)
@@ -544,6 +564,10 @@ func (e *Engine) DeleteThread(ctx context.Context, threadID string, removeWorktr
 		return fmt.Errorf("persist session removal: %w", err)
 	}
 	delete(e.activeRuns, threadID)
+	if run != nil {
+		last := &th.Messages[len(th.Messages)-1]
+		run.workflow.Finish(agent.TurnCancelled, "", last.Usage, last.UsageSteps, true)
+	}
 	e.mu.Unlock()
 
 	run.stop()
@@ -577,6 +601,7 @@ func (e *Engine) ResolveApproval(approvalID, decision string) (Approval, error) 
 
 	if th := e.findThreadLocked(threadID); th != nil {
 		th.Status = e.taskStateLocked(th).Status().Wire()
+		e.reportWorkflowLocked(th)
 		if approvedBool {
 			th.Snippet = "已允许执行，Agent 继续运行中…"
 		} else {
@@ -884,7 +909,7 @@ func (e *Engine) UpdateQueue(ctx context.Context, threadID, messageID, action st
 		}
 		th.queue = slices.Delete(th.queue, idx, idx+1)
 		run := e.activeRuns[threadID]
-		if run != nil && run.handle != nil && run.handle.CanSteer() {
+		if run != nil && run.workflow == nil && run.handle != nil && run.handle.CanSteer() {
 			rawMode := strings.TrimSpace(qm.input.PermissionMode)
 			sameMode := rawMode == "" || e.agentsLocked().Permission(NormalizeProvider(th.Provider), th.PermissionMode, rawMode) == th.PermissionMode
 			if sameMode {
@@ -940,6 +965,7 @@ func (e *Engine) UpdateQueue(ctx context.Context, threadID, messageID, action st
 				PopulateUsageTiming(last, th, last.FinishedAt)
 				last.Questions = nil
 				e.completeLocked(th.turnReport(*last))
+				run.workflow.Finish(agent.TurnCancelled, "", last.Usage, last.UsageSteps, false)
 			}
 		}
 		err := e.startTurnLocked(ctx, th, qm.message, qm.input, qm.attachments, idx)

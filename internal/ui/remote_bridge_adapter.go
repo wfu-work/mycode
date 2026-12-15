@@ -418,13 +418,17 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 	prov := Provider(core.NormalizeProvider(in.Provider))
 	prompt := strings.TrimSpace(in.Prompt)
 	defaults := core.ThreadDefaults{RegisterRepo: d.RegisterRepo}
+	var profile string
 	var eng *core.Engine
 	if err := d.app.runOnUISync(ctx, false, func() {
 		a := d.app
 		eng = a.ensureEngine()
+		profile = a.PrefsPath
 		defaults.PermissionMode = a.defaultModeFor(prov)
 		if strings.EqualFold(strings.TrimSpace(in.WorkspaceMode), "worktree") {
-			defaults.BranchSlug = a.branchSlugForPrompt(prompt)
+			if !in.WorkflowNode {
+				defaults.BranchSlug = a.branchSlugForPrompt(prompt)
+			}
 			eng.SetWorktreeConfig(a.WorktreeRoot, a.RunSetupScript)
 		}
 		if in.RepoPath == "" && a.reposDivergedFromEngine(eng) {
@@ -451,9 +455,17 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 		}
 	}
 
+	// Register a successfully created Git worktree even if the deadline
+	// expired during setup. The executor checks cancellation before sending.
+	if in.WorkflowNode && draft.Workspace == "worktree" {
+		ctx = context.WithoutCancel(ctx)
+	}
 	var created core.Thread
 	if err := d.app.runOnUISync(ctx, true, func() {
 		a := d.app
+		if in.WorkflowNode && (ctx.Err() != nil || a.closing.Load() || a.PrefsPath != profile) {
+			return
+		}
 		th := &Thread{
 			ID: a.nextID("th"), RepoID: draft.RepoID, Title: draft.Title, Branch: draft.Branch, BaseBranch: draft.BaseBranch,
 			WorktreePath: draft.WorktreePath, Workspace: WorkspaceMode(draft.Workspace), Provider: prov,
@@ -483,6 +495,9 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 		created = d.convertThreadLocked(th, nil, true)
 	}); err != nil {
 		return core.Thread{}, err
+	}
+	if created.ID == "" {
+		return core.Thread{}, context.Canceled
 	}
 	return created, nil
 }
@@ -601,7 +616,14 @@ func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string,
 		return core.Message{}, err
 	}
 
-	text, mentionChips, handledOnly, err := d.prepareRemotePrompt(ctx, threadID, worktreePath, text, in.Mentions)
+	var mentionChips []AttachedMention
+	var handledOnly bool
+	var err error
+	// A dependency reply is plain input. Never interpret it as a plugin
+	// invocation or an implicit request to attach additional context.
+	if in.Workflow == nil {
+		text, mentionChips, handledOnly, err = d.prepareRemotePrompt(ctx, threadID, worktreePath, text, in.Mentions)
+	}
 	if err != nil {
 		return core.Message{}, err
 	}
@@ -635,12 +657,24 @@ func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string,
 		if err := d.validateRetry(th, in.RetryOf); err != nil {
 			return err
 		}
+		if in.Workflow != nil {
+			if ctx.Err() != nil || d.app.closing.Load() {
+				return context.Canceled
+			}
+			if busy, _ := threadActiveRun(th); busy || len(th.Queue) > 0 || in.RetryOf == "" && len(th.Messages) > 0 {
+				return core.ErrQueueBusy
+			}
+			if d.app.Runner == nil {
+				return core.ErrWorkflowInvalid
+			}
+		}
 		claimed := false
 		ownership.Do(func() { claimed = true })
 		if !claimed {
 			return core.ErrThreadNotFound
 		}
 		msg := QueuedMessage{
+			workflow:     in.Workflow,
 			retryOf:      in.RetryOf,
 			ID:           d.app.nextID("msg-u"),
 			Text:         text,

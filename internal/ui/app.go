@@ -278,6 +278,9 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 		a.workspaceWriter = newWorkspaceSaver(path, p.WorkspaceRevision)
 	}
 	a.PrefsPath = path
+	if freshWriter {
+		a.ensureEngine().BindWorkflowHost(&desktopRemoteAdapter{app: a}, path)
+	}
 	a.ShowOnboarding = !p.Onboarded
 	a.OnboardingStep = 0
 	a.SidebarHidden = p.Sidebar.Hidden

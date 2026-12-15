@@ -280,6 +280,11 @@ func validateImportBoundary(rel string, isTest bool, pkg string) []string {
 		violations = append(violations, fmt.Sprintf("%s: lifecycle may only import stdlib and internal/agent (forbidden import %q)", rel, pkg))
 	}
 
+	// Scheduling is independent of host state, storage, UI and provider APIs.
+	if !isTest && strings.HasPrefix(rel, "internal/core/workflow/") && !isStdlib(pkg) && pkg != modulePrefix+"internal/contract/task" {
+		violations = append(violations, fmt.Sprintf("%s: workflow may only import stdlib and internal/contract/task (forbidden import %q)", rel, pkg))
+	}
+
 	return violations
 }
 
@@ -325,6 +330,10 @@ func TestValidateImportBoundaryRules(t *testing.T) {
 		{"internal/ui/usage/report.go", false, "mycode/internal/ui", true},
 		{"internal/ui/usage/report_test.go", true, "mycode/internal/ui", false},
 		{"internal/ui/usage_modal_data.go", false, "mycode/internal/ui/usage", false},
+		{"internal/core/workflow/scheduler.go", false, "context", false},
+		{"internal/core/workflow/scheduler.go", false, "mycode/internal/contract/task", false},
+		{"internal/core/workflow/scheduler.go", false, "mycode/internal/agent", true},
+		{"internal/core/workflow/scheduler.go", false, "mycode/internal/storage", true},
 		{"internal/core/lifecycle/state.go", false, "time", false},
 		{"internal/core/lifecycle/state.go", false, "mycode/internal/agent", false},
 		{"internal/core/lifecycle/state.go", false, "mycode/internal/agent/extra", true},

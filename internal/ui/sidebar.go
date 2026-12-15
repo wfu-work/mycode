@@ -547,6 +547,9 @@ func (a *App) renderSidebar(pal components.Palette) {
 				a.sig.locale.Get()
 				lang := a.lang()
 				pe := a.pluginPatchEngine()
+				components.GhostButton(pal, a.t("workflow.title"), icons.branch, pal.Text, false).Key("sidebar-workflows").Style(
+					s.Width(s.Fill), s.Height(32), s.Gap(10), s.Padding(0, 10), s.Justify(s.Start),
+				).OnClick(a.openWorkflowPanel)
 				for _, rawPage := range a.sidebarNavPluginPages() {
 					page := rawPage
 					if pe.IsHidden("v1:sidebar:nav", page.Route) || pe.IsHidden("v1:sidebar:nav", page.PluginID) {

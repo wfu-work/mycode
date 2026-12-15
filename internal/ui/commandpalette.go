@@ -396,6 +396,13 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 		}, a.t("quota.title"))
 
 		addAct(paletteItem{
+			id:    "act-workflows",
+			label: a.t("workflow.title"),
+			icon:  icons.branch,
+			run:   a.openWorkflowPanel,
+		}, a.t("workflow.title"))
+
+		addAct(paletteItem{
 			id:       "act-open-settings",
 			label:    a.t("cmdPalette.settingsItem"),
 			shortcut: settingsKey,

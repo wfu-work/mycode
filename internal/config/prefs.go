@@ -122,6 +122,7 @@ type SavedTurnRecovery struct {
 	InterruptedAt   time.Time `json:"interrupted_at,omitempty"`
 	Reason          string    `json:"reason,omitempty"` // "restart", "daemon_lost", "interrupted"
 	AutoResumeCount int       `json:"auto_resume_count,omitempty"`
+	ManualOnly      bool      `json:"manual_only,omitempty"` // Never replay an orchestration step outside its original graph.
 	Pending         bool      `json:"pending,omitempty"` // true while turn was live when saved
 }
 

@@ -79,7 +79,7 @@ func (a *App) effectiveWorkDir(th *Thread) string {
 }
 
 func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string, images []string, files ...[]string) {
-	useBackground := a.BackgroundRuns && a.background.client != nil && !th.IsDemo && a.PrefsPath != ""
+	useBackground := msg.workflow == nil && a.BackgroundRuns && a.background.client != nil && !th.IsDemo && a.PrefsPath != ""
 	agents := a.agentService()
 	if agents.Runner == nil && !useBackground {
 		return
@@ -115,7 +115,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	baseBranch := th.BaseBranch
 	isDemo := th.IsDemo
 	req := agents.RunRequest(th.agentThread(wtPath), slashCommandPrompt(th, prompt), images, filePaths, "")
-	req.MonitorTasks = true
+	req.MonitorTasks = msg.workflow == nil
 	req.ForkSession = th.ForkPending && strings.TrimSpace(th.SessionID) != ""
 	req.ContextWindow = th.ContextWindowID
 	req.SessionCacheGeneration = a.background.sessionCacheGeneration + th.cacheGeneration
@@ -166,7 +166,8 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 
 	// Install controls before waiting for the durable checkpoint, terminal
 	// release or Git snapshot. None of those waits belongs on the UI thread.
-	attempt := agents.Tasks().Reserve(context.Background())
+	workflowTurn := msg.workflow
+	attempt := agents.Tasks().Reserve(workflowTurn.Context())
 	turnCtx, wrapperHandle := attempt.Context(), attempt.Handle
 	eng := a.ensureEngine()
 	hook := plugin.HookRequest{
@@ -179,6 +180,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 			if th.RunHandle != wrapperHandle {
 				return
 			}
+			workflowTurn.Finish(agent.TurnFailed, "", nil, nil, true)
 			a.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventError, Err: reason}, nil, false)
 			a.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventDone, Outcome: agent.TurnFailed}, nil, false)
 		})
@@ -189,6 +191,19 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 
 	go func() {
 		defer attempt.Release()
+		// A workflow timeout can occur before the runner is attached. Ensure
+		// that its reservation is also cleared on the UI owner in that case.
+		if workflowTurn != nil {
+			defer func() {
+				if workflowTurn.Context().Err() != nil && !a.closing.Load() {
+					a.postOnUI(func() {
+						if th.RunHandle == wrapperHandle {
+							a.stopThreadRun(th, msg)
+						}
+					})
+				}
+			}()
+		}
 		if saved != nil {
 			select {
 			case err := <-saved:
@@ -597,6 +612,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 	case agent.EventUsage:
 		if ev.Usage != nil {
 			applyMessageUsage(msg, th, ev.Usage, time.Now())
+			th.reportWorkflowProgress()
 			if th.ID == a.ActiveThreadID {
 				a.scheduleTopBarPluginRefresh()
 			}
@@ -654,6 +670,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 
 	case agent.EventApproval:
 		th.Status = StatusWaiting
+		th.reportWorkflowProgress()
 		var params []ApprovalParam
 		for _, p := range ev.ApprovalParams {
 			params = append(params, ApprovalParam{Key: p.Key, Value: p.Value})
@@ -706,6 +723,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		a.invalidateLocalImageChecks()
 		state := th.taskState()
 		state.Outcome = core.TurnOutcome(msg.outcome, ev)
+		state.Outcome = msg.workflow.Outcome(state)
 		state.Closing = a.closing.Load()
 		msg.outcome = state.Outcome
 		if msg.outcome != agent.TurnFailed {
@@ -985,8 +1003,12 @@ func (th *Thread) cancelTurn() {
 	th.finishGoalTurn()
 	th.RunHandle = nil
 	if msg := th.runningMessage; msg != nil {
+		if msg.workflow != nil && msg.outcome != agent.TurnInterrupted {
+			msg.recovery = nil
+		}
 		msg.outcome = agent.TurnCancelled
 		msg.finishStream()
+		msg.finishWorkflowTurn()
 		if msg.finishedAt.IsZero() {
 			msg.finishedAt = time.Now()
 		}

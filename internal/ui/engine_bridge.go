@@ -58,6 +58,7 @@ func (a *App) ensureEngine() *core.Engine {
 				eng.SetHookServer(a.HookServer)
 			}
 			eng.SetWorktreeConfig(a.WorktreeRoot, a.RunSetupScript)
+			eng.BindWorkflowHost(&desktopRemoteAdapter{app: a}, a.PrefsPath)
 		}
 		a.Engine = eng
 	}
@@ -1101,6 +1102,7 @@ func (a *App) StartEngineBusSync() {
 						a.markSidebar()
 						a.markTabs()
 						a.markSettings()
+						a.workflowChanged()
 					}
 				})
 				continue
@@ -1132,6 +1134,8 @@ func (a *App) handleEngineBusEvent(ev core.Event) {
 			return
 		}
 		switch ev.Kind {
+		case "workflow.updated":
+			a.workflowChanged()
 		case "diff.updated":
 			a.markDiff()
 			a.markSidebar()

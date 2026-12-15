@@ -86,6 +86,7 @@ func (e *Engine) registerApproval(threadID, assistantID, approvalID, toolName, c
 			relPath = filepath.Base(th.WorktreePath)
 		}
 		th.Status = "waiting"
+		e.reportWorkflowLocked(th)
 		th.Unread = true
 		th.Snippet = "等待批准 " + truncate(command, 36)
 		th.UpdatedAt = time.Now().UTC()
@@ -247,6 +248,9 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 		th.Snippet = "执行失败: " + truncate(ev.Err, 48)
 		pubPayload = map[string]any{"thread_id": threadID, "error": ev.Err}
 	}
+	if ev.Kind == agent.EventUsage || ev.Kind == agent.EventQuestions {
+		e.reportWorkflowLocked(th)
+	}
 	th.UpdatedAt = time.Now().UTC()
 	e.mu.Unlock()
 
@@ -266,6 +270,7 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	th := e.findThreadLocked(threadID)
 	state := e.taskStateLocked(th)
 	state.Outcome = run.outcome
+	state.Outcome = run.workflow.Outcome(state)
 	result := state.Finish(false)
 	delete(e.activeRuns, threadID)
 	e.expireApprovalsLocked(threadID)
@@ -305,6 +310,8 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	th.UpdatedAt = now
 	th.LastActiveUnix = now.Unix()
 	report := th.turnReport(*message)
+	// Keep the final answer separate from presentation snippets and errors.
+	run.workflow.Finish(result.Outcome, message.Text, message.Usage, message.UsageSteps, false)
 	if result.Unread {
 		th.Unread = true
 	}

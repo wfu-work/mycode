@@ -86,6 +86,7 @@ func (a *App) checkpointTurnStart(th *Thread, msg *Message, prompt string, image
 		SessionID:       strings.TrimSpace(th.SessionID),
 		StartedAt:       startedAt,
 		AutoResumeCount: autoCount,
+		ManualOnly:      msg.workflow != nil,
 		Pending:         true,
 	}
 }
@@ -330,7 +331,7 @@ func (a *App) applyRecoveryPolicy(th *Thread, msg *Message) {
 		a.syncThreadTurn(th)
 		return
 	case config.RestartRecoveryAuto:
-		if msg.recovery.AutoResumeCount < 1 && a.canDispatchRecovery(th) {
+		if !msg.recovery.ManualOnly && msg.recovery.AutoResumeCount < 1 && a.canDispatchRecovery(th) {
 			nextCount := msg.recovery.AutoResumeCount + 1
 			msg.recovery.AutoResumeCount = nextCount
 			a.resumeInterruptedTurnInternal(nil, nil, th, msg, true, nextCount)

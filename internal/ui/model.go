@@ -322,6 +322,7 @@ type ApprovalCard struct {
 
 // Message is one user or assistant turn in a worktree conversation.
 type Message struct {
+	workflow           *core.WorkflowTurn
 	execution          config.SavedExecution
 	HandoffFrom        Provider
 	HandoffTo          Provider
@@ -398,6 +399,7 @@ func (m *Message) syncSignals() {
 // QueuedMessage is a pending user prompt waiting to execute once the active
 // agent turn finishes, or ready to interrupt/steer immediately.
 type QueuedMessage struct {
+	workflow       *core.WorkflowTurn
 	paused         bool
 	needsContext   bool
 	retryOf        string

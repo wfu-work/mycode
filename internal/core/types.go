@@ -350,6 +350,7 @@ type MentionRef struct {
 
 // CreateThreadInput describes a remote request to launch a new agent task.
 type CreateThreadInput struct {
+	WorkflowNode   bool         `json:"-"`
 	RepoName       string       `json:"repo_name,omitempty"`
 	RepoPath       string       `json:"repo_path,omitempty"`
 	WorkspaceMode  string       `json:"workspace_mode"` // "worktree", "main", or "quick"
@@ -383,6 +384,7 @@ type UpdateThreadInput struct {
 
 // SendMessageInput describes a follow-up prompt sent to an existing thread.
 type SendMessageInput struct {
+	Workflow        *WorkflowTurn      `json:"-"`
 	RetryOf         string             `json:"retry_of,omitempty"` // Optional predecessor when explicitly retrying a terminal run.
 	Attachments     []AttachmentUpload `json:"attachments,omitempty"`
 	Text            string             `json:"text"`

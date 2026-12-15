@@ -376,6 +376,7 @@ func (a *App) handleHookEvent(ev agent.HookEvent) {
 				return
 			}
 			th.Status = StatusWaiting
+			th.reportWorkflowProgress()
 			th.Messages = append(th.Messages, &Message{
 				ID:   a.nextID("msg-hook"),
 				Text: i18n.T(locale, "reply.hookPushPrompt"),

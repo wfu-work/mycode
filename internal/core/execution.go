@@ -190,17 +190,27 @@ func addSteps(run *task.Run, m *Message) {
 		}
 		run.Steps = append(run.Steps, s)
 	}
+	sum := executionUsage(m.Usage, m.UsageSteps, &run.Steps)
+	if !run.StartedAt.IsZero() && run.FinishedAt.After(run.StartedAt) {
+		sum.DurationMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
+	}
+	run.Usage = sum
+}
+
+func executionUsage(total *MessageUsage, steps []UsageStep, out *[]task.Step) task.Usage {
 	var sum task.Usage
-	for i, u := range m.UsageSteps {
+	for i, u := range steps {
 		id := "llm:" + u.StepID
 		if strings.TrimSpace(u.StepID) == "" {
 			id = "llm-index:" + strconv.Itoa(i+1)
 		}
 		usage := task.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ThinkingTokens: u.ThinkingTokens, TotalTokens: u.TotalTokens, CostUSD: u.CostUSD, DurationMs: u.DurationMs}
-		run.Steps = append(run.Steps, task.Step{ID: id, Kind: "llm", Status: task.Succeeded, Usage: usage})
+		if out != nil {
+			*out = append(*out, task.Step{ID: id, Kind: "llm", Status: task.Succeeded, Usage: usage})
+		}
 		addUsage(&sum, usage)
 	}
-	if u := m.Usage; u != nil {
+	if u := total; u != nil {
 		// Per-turn totals supersede substeps. Some adapters only report
 		// context usage at turn level and currency/tokens at step level.
 		sum.InputTokens = cmp.Or(u.InputTokens, sum.InputTokens)
@@ -211,10 +221,7 @@ func addSteps(run *task.Run, m *Message) {
 		sum.CostUSD = cmp.Or(u.CostUSD, sum.CostUSD)
 		sum.DurationMs = cmp.Or(u.DurationMs, sum.DurationMs)
 	}
-	if !run.StartedAt.IsZero() && run.FinishedAt.After(run.StartedAt) {
-		sum.DurationMs = run.FinishedAt.Sub(run.StartedAt).Milliseconds()
-	}
-	run.Usage = sum
+	return sum
 }
 
 func addUsage(dst *task.Usage, u task.Usage) {

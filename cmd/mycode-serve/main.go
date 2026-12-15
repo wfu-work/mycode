@@ -38,6 +38,11 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "workflow":
+			if err := remote.RunWorkflowCLI(args[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "threads":
 			if err := remote.RunThreadsCLI(args[1:]); err != nil {
 				log.Fatal(err)

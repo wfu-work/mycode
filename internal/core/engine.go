@@ -60,6 +60,7 @@ type queuedMessage struct {
 }
 
 type activeRun struct {
+	workflow   *WorkflowTurn
 	messageID  string
 	handle     *agent.RunHandle
 	outcome    agent.TurnOutcome
@@ -76,6 +77,7 @@ func (r *activeRun) stop() {
 
 // Engine is MyCode's UI-agnostic workspace orchestrator.
 type Engine struct {
+	workflows          *WorkflowService
 	mu                 sync.RWMutex
 	prefsPath          string
 	workspaceWriter    *storage.Writer
@@ -197,6 +199,10 @@ func NewEngine(opts Options) (*Engine, error) {
 		closeCtx:       closeCtx,
 		closeCancel:    closeCancel,
 	}
+	e.workflows = &WorkflowService{host: e, events: e.Events(), stop: make(chan struct{})}
+	if !opts.DisablePersist && opts.PrefsPath != "" {
+		e.BindWorkflowHost(e, opts.PrefsPath)
+	}
 	if !opts.DisableRegistryWatch {
 		e.unsubRegistry = reg.Subscribe(func() {
 			e.Events().Publish("agents.changed", map[string]any{"ts": time.Now().UTC().UnixMilli()})
@@ -241,6 +247,7 @@ func NewEngine(opts Options) (*Engine, error) {
 // drains background workers so no post-close disk writes race with cleanup.
 func (e *Engine) Close() error {
 	e.closeCancel()
+	workflowErr := e.workflows.close()
 	e.mu.Lock()
 	runs := make([]*activeRun, 0, len(e.activeRuns))
 	for id, run := range e.activeRuns {
@@ -270,7 +277,7 @@ func (e *Engine) Close() error {
 		closeErr = hs.Close()
 	}
 	e.bgWG.Wait()
-	return errors.Join(closeErr, saveErr, e.workspaceWriter.Close())
+	return errors.Join(closeErr, saveErr, workflowErr, e.workspaceWriter.Close())
 }
 
 // Bus exposes the engine's incremental event ring buffer for SSE streaming.

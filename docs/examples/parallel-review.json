@@ -1,0 +1,32 @@
+{
+  "title": "离线草稿功能评审",
+  "parallelism": 2,
+  "token_budget": 24000,
+  "cost_budget_usd": 2.5,
+  "nodes": [
+    {
+      "id": "design",
+      "title": "设计评审",
+      "provider": "claude",
+      "prompt": "请只用文字设计一个支持离线保存、联网后同步的草稿功能。列出三项关键设计和取舍。不要访问文件、网络或运行命令。",
+      "timeout_seconds": 180
+    },
+    {
+      "id": "tests",
+      "title": "异常场景",
+      "provider": "codex",
+      "prompt": "请只用文字设计五个离线草稿同步的异常场景和验收条件。不要访问文件、网络或运行命令。",
+      "timeout_seconds": 180,
+      "retries": 1
+    },
+    {
+      "id": "summary",
+      "title": "汇总评审",
+      "provider": "codex",
+      "depends_on": ["design", "tests"],
+      "include_context": true,
+      "prompt": "请对照上游的设计和异常场景，列出遗漏的风险，给出按优先级排列的验收清单。只使用提供的材料，不访问文件或运行命令。",
+      "timeout_seconds": 180
+    }
+  ]
+}

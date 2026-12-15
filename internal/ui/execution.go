@@ -81,6 +81,7 @@ func (a *App) reportTurn(t *Thread, m *Message) {
 		Model: t.ModelLabel, SidebarGroup: t.SidebarGroup, SourcePlugin: t.SourcePlugin, PersonaEntityID: t.PersonaEntityID,
 		Status: t.Status.Wire(), Outcome: m.outcome}
 	a.events().Finish(r)
+	m.finishWorkflowTurn()
 	if a.pluginManager() != nil {
 		if repo := a.repoByID(t.RepoID); repo != nil {
 			r.RepoName = repo.Name

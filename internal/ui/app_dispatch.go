@@ -266,7 +266,9 @@ func (a *App) removeQueuedMessage(t *Thread, idx int) {
 }
 
 func (a *App) trySteerActiveRun(tab *ChatTab, t *Thread, liveMsg *Message, prompt QueuedMessage) bool {
-	if t == nil || t.IsDemo || t.RunHandle == nil || !t.RunHandle.CanSteer() {
+	// A workflow owns one answer and one run ID. Manual text must not
+	// become part of the result forwarded to another agent.
+	if t == nil || t.IsDemo || t.RunHandle == nil || (t.runningMessage != nil && t.runningMessage.workflow != nil) || !t.RunHandle.CanSteer() {
 		return false
 	}
 	text := strings.TrimSpace(prompt.Text)
@@ -482,6 +484,7 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 
 	if a.Runner != nil && !t.IsDemo {
 		reply := &Message{
+			workflow:     msg.workflow,
 			handoff:      msg.handoff,
 			execution:    core.NewExecution(user.ID, string(t.Provider), t.ModelID, t.ModelLabel, msg.retryOf),
 			ID:           a.nextID("msg-a"),
@@ -489,6 +492,7 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 		}
 		t.Messages = append(t.Messages, reply)
 		a.events().MessageCreated(t.ID, nil)
+		msg.workflow.Begin(user.ID)
 		a.launchAgentTurnWithImages(t, reply, agentPrompt, imagePaths, filePaths)
 		return
 	}

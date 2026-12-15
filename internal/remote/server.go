@@ -64,6 +64,10 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("POST /api/v1/devices/push-tokens", s.requireAuth(s.handleRegisterPushTokens))
 	mux.HandleFunc("GET /api/v1/devices", s.requireAuth(s.handleListDevices))
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", s.requireAuth(s.handleRevokeDevice))
+	mux.HandleFunc("POST /api/v1/workflows", s.requireAuth(s.handleWorkflows))
+	mux.HandleFunc("GET /api/v1/workflows", s.requireAuth(s.handleWorkflows))
+	mux.HandleFunc("GET /api/v1/workflows/{id}", s.requireAuth(s.handleWorkflows))
+	mux.HandleFunc("POST /api/v1/workflows/{id}/cancel", s.requireAuth(s.handleWorkflows))
 	s.registerPluginRoutes(mux)
 
 	s.handler = gzipJSONMiddleware(mux)

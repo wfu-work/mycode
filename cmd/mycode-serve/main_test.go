@@ -79,6 +79,11 @@ func TestMyCodeServeBinaryCLI(t *testing.T) {
 		}
 	}
 
+	workflowHelp, err := exec.Command(binPath, "workflow", "--help").CombinedOutput()
+	if err != nil || !strings.Contains(string(workflowHelp), "workflow start") {
+		t.Fatalf("workflow --help: %s, %v", workflowHelp, err)
+	}
+
 	relayHelpOut, err := exec.Command(binPath, "relay", "--help").CombinedOutput()
 	if err != nil {
 		t.Fatalf("relay --help failed: %v\n%s", err, relayHelpOut)

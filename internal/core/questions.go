@@ -129,6 +129,7 @@ func (e *Engine) AnswerQuestion(ctx context.Context, threadID, questionID string
 		// Copy before mutation: thread detail can be encoding a previous snapshot.
 		message.Questions = append(append([]Questionnaire(nil), message.Questions[:i]...), message.Questions[i+1:]...)
 		thread.Status = e.taskStateLocked(thread).Status().Wire()
+		e.reportWorkflowLocked(thread)
 		e.Events().QuestionResolved(threadID)
 		return nil
 	}

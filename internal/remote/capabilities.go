@@ -18,12 +18,14 @@ const (
 // list and therefore does not count as provider support.
 func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, _ PairedDevice) {
 	_, task := s.engine.(executionBackend)
+	_, workflows := s.engine.(core.WorkflowBackend)
 	_, queue := s.engine.(queueBackend)
 	_, quotas := s.engine.(quotaBackend)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"protocol_version": workspaceProtocolVersion,
 		"capabilities": map[string]bool{
 			"task":              task,
+			"workflows":         workflows,
 			"queue":             queue,
 			"quotas":            quotas,
 			"thread_pagination": true,
@@ -39,16 +41,17 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, _ Pa
 
 // Stable wire codes must not depend on localized or wrapped error text.
 var statusCodes = map[int]string{
-	http.StatusBadRequest:          "invalid_request",
-	http.StatusUnauthorized:        "unauthorized",
-	http.StatusForbidden:           "forbidden",
-	http.StatusNotFound:            "not_found",
-	http.StatusConflict:            "conflict",
-	http.StatusTooManyRequests:     "rate_limited",
-	http.StatusUpgradeRequired:     "upgrade_required",
-	http.StatusInternalServerError: "internal_error",
-	http.StatusNotImplemented:      "unsupported",
-	http.StatusServiceUnavailable:  "unavailable",
+	http.StatusBadRequest:            "invalid_request",
+	http.StatusUnauthorized:          "unauthorized",
+	http.StatusForbidden:             "forbidden",
+	http.StatusNotFound:              "not_found",
+	http.StatusConflict:              "conflict",
+	http.StatusRequestEntityTooLarge: "payload_too_large",
+	http.StatusTooManyRequests:       "rate_limited",
+	http.StatusUpgradeRequired:       "upgrade_required",
+	http.StatusInternalServerError:   "internal_error",
+	http.StatusNotImplemented:        "unsupported",
+	http.StatusServiceUnavailable:    "unavailable",
 }
 
 func writeWorkspaceError(w http.ResponseWriter, status int, err error) {

@@ -25,9 +25,10 @@
 - **多 Agent 并行编排（3 核心内置 + 16 迁移插件）**：
   - 永久内置 3 大核心引擎：`claude`（双向 `stream-json` + 交互式 `control_request`）、`codex`（`codex app-server` JSON-RPC 2.0）、`antigravity`（池化 `agy acp`）。
   - 覆盖 14 个声明式 `acp_spec` 引擎（Cursor、Copilot、Cline、Qwen、Kiro、OpenCode、Hermes、Grok、Kimi、DSH、Droid、OhMyPi、CodeBuddy、MiMoCode）与 2 个 Sidecar 引擎（Pi、ZCode）。
+- [**任务编排**](docs/zh-CN/agent-workflows.md) 支持可视化编辑依赖图、多 Agent 并行执行、选择性传递回复、超时重试和全图用量预算。可在桌面配置工作流，也可从命令行运行[三节点示例](docs/examples/parallel-review.json)。
 - **Git Worktree 隔离与跨 Worktree 冲突预警**：每个会话独立工作树与分支，内置 `Unified / Split` Diff 审查、GitHub PR & CI GraphQL 状态追踪，以及零上下文 Hunk 级跨 Worktree 修改重叠预警。
 - **纯 Go 原生图表与公式渲染**：内置 `internal/diagram`，零浏览器依赖直接将 8 种 Mermaid 图表、Graphviz DOT、LaTeX 数学公式与 ASCII 盒线图渲染为原生矢量 SVG。
-- **macOS 后台保活 Worker**：关闭、重启或应用内热更新桌面端时，正在执行的 Agent 会话通过 LaunchAgent 后台 Worker（Unix Socket + JSONL 事件日志）无损续接。
+- **macOS 后台保活 Worker**：关闭、重启或应用内热更新桌面端时，普通 Agent 会话通过 LaunchAgent 后台 Worker（Unix Socket + JSONL 事件日志）无损续接。
 - **安全加固的远程同步与插件平台**：
   - 支持 `mycode` 桌面内嵌同步、无头 `mycode-serve`、`mycode relay` 中继出站隧道（`WSS + yamux`）与直接 APNs 推送。
   - 完整 Ed25519 签名（覆盖规范化 Manifest 与归档全部文件 `files_sha256`）、`wazero` 32 MiB Wasm 沙箱 + SSRF 防护、Sidecar 进程组隔离、AES-256-GCM 静态插件密钥加密、30 秒升级探活失败自动回滚，以及能力令牌鉴权的回环 Hook 服务。

@@ -54,7 +54,7 @@ func TestWorkspaceCapabilitiesV1(t *testing.T) {
 		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &data) != nil || data.Version != spec.Info.Version {
 			t.Fatalf("unexpected capabilities: %d %s", res.Code, res.Body)
 		}
-		for key, want := range map[string]bool{"task": full, "queue": full, "quotas": full, "diff_pagination": true, "thread_pagination": true, "event_replay": true} {
+		for key, want := range map[string]bool{"task": full, "workflows": full, "queue": full, "quotas": full, "diff_pagination": true, "thread_pagination": true, "event_replay": true} {
 			if got, ok := data.Capabilities[key]; !ok || got != want {
 				t.Errorf("capability %q: got %v, want %v", key, data.Capabilities, want)
 			}

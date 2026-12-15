@@ -217,6 +217,7 @@ type AppModalState struct {
 	TabMenu         TabContextMenuState
 	TopBarMenu      TopBarMenuState
 	UsageModal      UsageModalState
+	workflows       workflowPanel
 	repoMenu        repoMenuState
 	sessionMenu     sessionMenuState
 	RenameTab       RenameTabState

@@ -401,6 +401,7 @@ func (a *App) View() {
 			a.renderFontPickerPopover(activePal)
 			a.renderUpdateModal(activePal)
 			a.renderUsageModal(activePal)
+			a.renderWorkflowPanel(activePal)
 			a.renderPluginModals(activePal)
 			a.renderImageLightbox(activePal)
 			a.renderCommandPalette(activePal)

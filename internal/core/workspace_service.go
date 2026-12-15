@@ -204,6 +204,9 @@ func (w WorkspaceService) planThread(ctx context.Context, th *Thread, in CreateT
 	if err != nil {
 		return nil, err
 	}
+	if in.WorkflowNode && (mode != "worktree" || repo.ID != in.RepoName || repo.NonGit) {
+		return nil, ErrRepoNotFound
+	}
 	th.Workspace, th.RepoID, th.RepoName = mode, repo.ID, repo.Name
 	th.BaseBranch = cmp.Or(strings.TrimSpace(in.BaseBranch), repo.DefaultBranch(""))
 	if repo.NonGit {
@@ -214,6 +217,9 @@ func (w WorkspaceService) planThread(ctx context.Context, th *Thread, in CreateT
 		return nil, nil
 	}
 	slug := cmp.Or(defaults.BranchSlug, shortSlug(th.Title))
+	if in.WorkflowNode {
+		slug = "workflow-" + randomHex(6)
+	}
 	if slug == "" {
 		slug = randomHex(3)
 	}

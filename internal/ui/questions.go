@@ -1036,6 +1036,7 @@ func (t *Thread) pendingQuestionCards(m *Message) []*QuestionCardState {
 
 func (t *Thread) refreshRequestStatus() {
 	t.Status = t.taskState().Status()
+	t.reportWorkflowProgress()
 }
 
 func (t *Thread) pendingAsyncQuestions() int {
