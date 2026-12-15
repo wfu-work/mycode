@@ -4,7 +4,7 @@ set -euo pipefail
 # Packages MyCode as a native macOS MyCode.app bundle, compressed .dmg installer,
 # and .zip archive using built-in macOS tools (sips, iconutil, codesign,
 # hdiutil, ditto, and optionally xcrun notarytool + stapler).
-# Downloads the terminal library from the pinned MyGo plugin manifest.
+# Reuse the Makefile cache or download the library. Verify the pin either way.
 #
 # Usage:
 #   ./scripts/package-macos.sh [version] [arch] [out_dir]
@@ -68,8 +68,13 @@ bundle_terminal_library() {
         echo "Invalid libghostty-vt SHA-256 for darwin/${ARCH}" >&2
         return 1
       fi
-      echo "==> Downloading libghostty-vt for darwin/${ARCH}"
-      curl --fail --silent --show-error --location --max-time 120 --output "${TERMINAL_DYLIB}" "${url}"
+      local cached="${ROOT_DIR}/.cache/libghostty-vt-darwin-${ARCH}.dylib"
+      if [[ -f "$cached" ]] && printf '%s  %s\n' "$sha256" "$cached" | shasum -a 256 -c - >/dev/null; then
+        cp "$cached" "$TERMINAL_DYLIB"
+      else
+        echo "==> Downloading libghostty-vt for darwin/${ARCH}"
+        curl --fail --silent --show-error --location --max-time 120 --output "${TERMINAL_DYLIB}" "${url}"
+      fi
       printf '%s  %s\n' "${sha256}" "${TERMINAL_DYLIB}" | shasum -a 256 -c -
       cp "${ROOT_DIR}/assets/licenses/ghostty.txt" "${RESOURCES_DIR}/LICENSE.libghostty-vt"
       return

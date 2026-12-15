@@ -11,6 +11,7 @@ import (
 
 	"mycode/internal/contract/plugin"
 	"mycode/internal/pluginhost"
+	"mycode/internal/pluginhost/signing"
 )
 
 func TestRunKeygenAndResolveSigningKey(t *testing.T) {
@@ -507,4 +508,54 @@ func TestRunPackPrebuiltWasmAndInvalidMagicRejection(t *testing.T) {
 			t.Fatalf("expected invalid wasm magic error for truncated file, got: %v", err)
 		}
 	})
+}
+
+func TestRequireOfficialSigning(t *testing.T) {
+	t.Setenv("MYCODE_REQUIRE_OFFICIAL_SIGNING", "1")
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MYCODE_PLUGIN_TRUSTED_PUBKEYS", hex.EncodeToString(pub))
+	out := filepath.Join(t.TempDir(), "release")
+	// Even an otherwise trusted key or a fabricated public half must be rejected
+	// before any files are created or pruned.
+	root, err := hex.DecodeString(signing.OfficialRootPublicKeyHex)
+	if err != nil || len(root) != ed25519.PublicKeySize {
+		t.Fatal("invalid built-in public key")
+	}
+	for name, cfg := range map[string]packConfig{
+		"missing":          {},
+		"blank":            {SignKeyHex: " "},
+		"ephemeral":        {EphemeralKey: true},
+		"extra trust root": {SignKeyHex: hex.EncodeToString(priv)},
+		"mismatched seed":  {SignKeyHex: hex.EncodeToString(append(priv.Seed(), root...))},
+	} {
+		cfg.OutDir = out
+		if err := runPack(cfg); err == nil || !strings.Contains(err.Error(), "official plugin signing") {
+			t.Fatalf("%s: expected official key rejection, got %v", name, err)
+		}
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("unexpected output after rejection: %v", err)
+	}
+
+	// Simulate a matching built-in key without using a release credential.
+	original := signing.OfficialRootPublicKeyHex
+	t.Cleanup(func() { signing.OfficialRootPublicKeyHex = original })
+	signing.OfficialRootPublicKeyHex = hex.EncodeToString(pub)
+	plugins := t.TempDir()
+	dir := filepath.Join(plugins, "demo-ui")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`{"id":"demo-ui","name":{"en":"Demo UI"},"version":"1.0.0","runtime":"ui_patch","permissions":["ui.patch"]}`)
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range [][]byte{priv.Seed(), priv} {
+		if err := runPack(packConfig{PluginsDir: plugins, OutDir: out, SignKeyHex: hex.EncodeToString(key)}); err != nil {
+			t.Fatalf("matching %d-byte signing key rejected: %v", len(key), err)
+		}
+	}
 }

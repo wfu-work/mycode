@@ -7,15 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. plugins-v1.0.0)"
+        description: "Build only, no publication. Candidate tag (e.g. plugins-v1.0.0)"
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify:
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted && !github.event.forced)
     name: Test SDK, Plugins & Core Boundaries
     runs-on: ubuntu-latest
     steps:
@@ -29,8 +30,8 @@ jobs:
       - name: Run Core archcheck & pluginhost integration tests
         run: CGO_ENABLED=0 go test -count=1 ./tools/archcheck/... ./internal/contract/... ./internal/pluginhost/...
 
-  package-and-release:
-    name: Build, Sign & Publish .mcpkg Catalog
+  package:
+    name: Build and verify .mcpkg catalog
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -42,30 +43,77 @@ jobs:
 
       - name: Resolve release tag
         id: meta
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          pattern='^plugins-v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-(alpha|beta|rc)[.](0|[1-9][0-9]*))?$'
+          [[ "$TAG" =~ $pattern ]] || { echo "Invalid plugin tag" >&2; exit 1; }
           echo "base_url=https://github.com/${{ github.repository }}/releases/download/${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Package universal & multi-OS official .mcpkg archives
         env:
-          MYCODE_PLUGIN_SIGNING_KEY_HEX: ${{ secrets.MYCODE_PLUGIN_SIGNING_KEY_HEX }}
+          MYCODE_REQUIRE_OFFICIAL_SIGNING: ${{ github.event_name == 'push' && '1' || '0' }}
+          MYCODE_PLUGIN_SIGNING_KEY_HEX: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.MYCODE_PLUGIN_SIGNING_KEY_HEX || '' }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && -z "$MYCODE_PLUGIN_SIGNING_KEY_HEX" ]]; then
+            echo "Official plugin releases require their signing key" >&2
+            exit 1
+          fi
           mkdir -p dist/release
           ./scripts/package-plugins.sh --out dist/release --goos darwin  --goarch arm64 --base-url "${{ steps.meta.outputs.base_url }}" --prune
           ./scripts/package-plugins.sh --out dist/release --goos darwin  --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --runtime sidecar --merge-catalog
           ./scripts/package-plugins.sh --out dist/release --goos linux   --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --runtime sidecar --merge-catalog
           ./scripts/package-plugins.sh --out dist/release --goos linux   --goarch arm64 --base-url "${{ steps.meta.outputs.base_url }}" --runtime sidecar --merge-catalog
           ./scripts/package-plugins.sh --out dist/release --goos windows --goarch amd64 --base-url "${{ steps.meta.outputs.base_url }}" --runtime sidecar --merge-catalog
-          (cd dist/release && sha256sum -c SHA256SUMS.txt)
+          (cd dist/release && sha256sum catalog.json >> SHA256SUMS.txt && sha256sum --strict --check SHA256SUMS.txt)
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-catalog
+          path: dist/release/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish verified tag
+    needs: package
+    if: github.event_name == 'push' && github.event.created && !github.event.deleted && !github.event.forced && startsWith(github.ref, 'refs/tags/plugins-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plugin-catalog
+          path: dist/release
+          merge-multiple: true
+      - name: Recheck collected checksums
+        working-directory: dist/release
+        run: sha256sum --strict --check SHA256SUMS.txt
+
+      - name: Check tag target and published versions
+        id: channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ "$(gh api "$repo/commits/$GITHUB_REF_NAME" --jq .sha)" == "$GITHUB_SHA" ]] || {
+            echo "Tag changed during build" >&2
+            exit 1
+          }
+          gh api --paginate "$repo/releases?per_page=100" --jq '.[] | [.tag_name, .draft, .prerelease] | @tsv' > "$RUNNER_TEMP/releases.tsv"
+          if cut -f1 "$RUNNER_TEMP/releases.tsv" | grep -Fx "$GITHUB_REF_NAME" >/dev/null; then
+            echo "Tag already released" >&2
+            exit 1
+          fi
       - name: Publish GitHub Release (never hijacks desktop /releases/latest)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: "MyCode Official Plugins ${{ steps.meta.outputs.tag }}"
+          tag_name: ${{ github.ref_name }}
+          name: "MyCode Official Plugins ${{ github.ref_name }}"
           make_latest: false
-          prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
+          prerelease: ${{ contains(github.ref_name, '-alpha.') || contains(github.ref_name, '-beta.') || contains(github.ref_name, '-rc.') }}
           files: |
             dist/release/*.mcpkg
             dist/release/catalog.json

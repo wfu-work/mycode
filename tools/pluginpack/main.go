@@ -95,6 +95,17 @@ func runPack(cfg packConfig) error {
 		return err
 	}
 
+	if os.Getenv("MYCODE_REQUIRE_OFFICIAL_SIGNING") == "1" {
+		// Extra runtime trust roots must never authorize production signing.
+		// A 64-byte Ed25519 private key also carries a caller-supplied public half.
+		if len(privKey) != ed25519.PrivateKeySize ||
+			!strings.EqualFold(hex.EncodeToString(pubKey), signing.OfficialRootPublicKeyHex) ||
+			!privKey.Equal(ed25519.NewKeyFromSeed(privKey.Seed())) {
+			return fmt.Errorf("official plugin signing requires the private key matching the built-in public key")
+		}
+		cfg.Verify = true
+	}
+
 	allowRuntimes, err := parseRuntimeFilter(cfg.RuntimeFilter)
 	if err != nil {
 		return err

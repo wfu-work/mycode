@@ -81,7 +81,7 @@ func TestExpectedAssetNameAndParseSHA256Sums(t *testing.T) {
 func TestCheckDownloadVerifyAndStageMacOSBundle(t *testing.T) {
 	// Create a synthetic zip containing MyCode.app/Contents/MacOS/MyCode.
 	zipBytes := buildSyntheticZip(t, map[string]string{
-		"MyCode.app/Contents/Info.plist": "<plist/>",
+		"MyCode.app/Contents/Info.plist":   "<plist/>",
 		"MyCode.app/Contents/MacOS/MyCode": "#!/bin/sh\necho updated\n",
 	})
 	sumBytes := sha256.Sum256(zipBytes)
@@ -303,5 +303,99 @@ func writeSyntheticTarGz(t *testing.T, path, name, body string) {
 	}
 	if err := gz.Close(); err != nil {
 		t.Fatalf("gzip close: %v", err)
+	}
+}
+
+func TestStableChannelFiltersCandidates(t *testing.T) {
+	for _, release := range []ghRelease{
+		{TagName: "v2.0.0", Draft: true},
+		{TagName: "v2.0.0", Prerelease: true},
+		{TagName: "v2.0.0-rc.1"}, {TagName: "v2.0.0-"},
+		{TagName: "v02.0.0"}, {TagName: "v2.0"}, {TagName: "plugins-v2.0.0"},
+	} {
+		t.Run(release.TagName, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(release)
+			}))
+			defer s.Close()
+			res, err := (&Client{APIBase: s.URL}).Check(context.Background(), "v1.0.0")
+			if err != nil || !res.NoReleaseYet || res.Release != nil || res.UpdateAvailable {
+				t.Fatalf("unexpected stable update: %+v, %v", res, err)
+			}
+		})
+	}
+}
+
+func TestCheckRejectsDuplicateAssets(t *testing.T) {
+	for _, name := range []string{ChecksumAssetName, ExpectedAssetName("v2.0.0", "linux", "amd64")} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(ghRelease{TagName: "v2.0.0", Assets: []ghAsset{{Name: name}, {Name: name}}})
+		}))
+		client := &Client{APIBase: s.URL, GOOS: "linux", GOARCH: "amd64"}
+		_, err := client.Check(context.Background(), "v1.0.0")
+		s.Close()
+		if err == nil {
+			t.Fatalf("accepted duplicate %s", name)
+		}
+	}
+}
+
+func TestManifestRequiresOneExactEntry(t *testing.T) {
+	sum := strings.Repeat("a", 64)
+	line := sum + "  app.zip\n"
+	for _, body := range []string{
+		line + line, line + "bad *app.zip", sum + "  dir/app.zip",
+		sum + "  app.zip other", line + strings.Repeat("x", 1<<17),
+	} {
+		if _, ok := ParseSHA256Sums(body, "app.zip"); ok {
+			t.Fatal("accepted ambiguous or unreadable checksum manifest")
+		}
+	}
+}
+
+func TestDownloadFailureKeepsPreviousArchive(t *testing.T) {
+	const data = "test archive"
+	name := ExpectedAssetName("v2.0.0", "linux", "amd64")
+	for _, tc := range []struct {
+		name             string
+		size             int64
+		oversizeManifest bool
+	}{
+		{"short", int64(len(data) + 1), false},
+		{"long", int64(len(data) - 1), false},
+		{"oversize", maxArchiveSize + 1, false},
+		{"truncated manifest", int64(len(data)), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/sums" {
+					fmt.Fprintf(w, "%x  %s\n", sha256.Sum256([]byte(data)), name)
+					if tc.oversizeManifest {
+						fmt.Fprint(w, strings.Repeat("\n", 1<<20))
+					}
+					return
+				}
+				w.(http.Flusher).Flush() // chunked response with no Content-Length
+				fmt.Fprint(w, data)
+			}))
+			defer s.Close()
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rel := &Release{AssetName: name, Version: "v2.0.0", AssetSize: tc.size, AssetURL: s.URL + "/zip", ChecksumURL: s.URL + "/sums"}
+			c := &Client{GOOS: "linux", GOARCH: "amd64"}
+			if _, err := c.DownloadAndVerify(context.Background(), rel, dir, nil); err == nil {
+				t.Fatal("accepted inconsistent download")
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("unexpected temporary files: %v %v", entries, err)
+			}
+			if b, err := os.ReadFile(path); err != nil || string(b) != "original" {
+				t.Fatal("previous archive lost")
+			}
+		})
 	}
 }

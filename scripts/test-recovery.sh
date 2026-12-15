@@ -9,8 +9,10 @@ export MYCODE_HOME="$tmp/profile"
 mkdir -m 700 "$MYCODE_HOME"
 printf '%s\n' '{"workspace_name":"rollback-fixture","threads":[{"id":"fixture","title":"sample-session","provider":"codex","messages":[{"id":"entry","text":"synthetic-message","role":"user"}]}]}' > "$MYCODE_HOME/preferences.json"
 bin="$tmp/mycode-serve"
-go build -trimpath -ldflags "-s -w -X main.version=v0.0.0-rc.1" -o "$bin" ./cmd/mycode-serve
-[[ "$("$bin" --version)" == 'mycode-serve v0.0.0-rc.1' ]]
+tag="${MYCODE_CANDIDATE_TAG:-v0.0.0-rc.1}"
+[[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+(-(alpha|beta|rc)[.][0-9]+)?$ ]]
+go build -trimpath -ldflags "-s -w -X main.version=$tag" -o "$bin" ./cmd/mycode-serve
+[[ "$("$bin" --version)" == "mycode-serve $tag" ]]
 "$bin" workspace backup --out "$tmp/before"
 [[ ! -e "$MYCODE_HOME/preferences.json.sqlite" ]]
 "$bin" workspace migrate
@@ -24,7 +26,9 @@ grep -q rollback-fixture "$tmp/export/preferences.json"
 grep -q synthetic-message "$tmp/export/threads/fixture.json"
 # Optional adjacent-version check. Keep the original backup and migrated
 # profile untouched even if the previous binary changes its test copy.
+baseline=(--legacy-json)
 if [[ -n "${MYCODE_PREVIOUS_SERVE:-}" ]]; then
+  baseline=(--previous "$MYCODE_PREVIOUS_SERVE")
   MYCODE_HOME="$tmp/legacy" "$MYCODE_PREVIOUS_SERVE" workspace migrate
   MYCODE_HOME="$tmp/legacy" "$bin" workspace backup --out "$tmp/previous"
   "$bin" workspace restore --from "$tmp/previous" --out "$tmp/previous-copy"
@@ -45,4 +49,5 @@ fi
 grep -q 'SHA-256 mismatch' "$tmp/rejected"
 [[ ! -e "$tmp/broken" ]]
 echo 'Version injection, migration, rollback and tamper rejection passed.'
+python3 -B scripts/rehearse-rollout.py "${baseline[@]}" --candidate "$bin"
 go test -count=10 -run '^Test(WorkflowPauseConcurrentResumeAndCancel|WorkflowResumeAfterRestart|WorkflowResumeAfterOfflineRestore|WorkflowResumeReconcilesCompletedSession|WorkflowListConcurrentDevices|WorkflowPairedDevices|BackupRestoreOfflineLayouts)$' ./internal/core ./internal/remote ./internal/storage
