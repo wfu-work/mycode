@@ -335,7 +335,8 @@ func TestACPCLIWindowsLaunchers(t *testing.T) {
 			t.Setenv("PATH", dir)
 			t.Setenv("PATHEXT", ".EXE;.CMD")
 			t.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
-			spec, err := BuildInteractiveCommand(RunRequest{Provider: tc.provider, SessionID: "mock session"}, true)
+			reg := newTestRegistryWithOfficialPlugins(t, tc.provider)
+			spec, err := reg.BuildInteractiveCommand(RunRequest{Provider: tc.provider, SessionID: "mock session"}, CLIStatus{}, true)
 			want := []string{runtimePath, script, "--resume", "mock session"}
 			if tc.provider == ProviderCline {
 				want = []string{runtimePath, script, "--tui", "--id", "mock session"}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,5 +76,31 @@ func TestWorkflowReadOnlyLegacyAndInterruptedTime(t *testing.T) {
 	history, jobs, err := restoreWorkflows(path)
 	if err != nil || len(history) != 1 || history[0].ResumeAvailable || len(jobs) > 0 || !history[0].FinishedAt.Equal(stamp) {
 		t.Fatalf("legacy data %#v %v", history, err)
+	}
+}
+
+func TestWorkflowHistoryRevisionAndLimits(t *testing.T) {
+	s := new(WorkflowService)
+	first, rev := s.ListSince(0)
+	if first == nil || rev == 0 {
+		t.Fatal("empty history was treated as unchanged")
+	}
+	s.replaceHistoryLocked([]workflow.Snapshot{{ID: "a", Nodes: []workflow.NodeState{{ID: "b", DependsOn: []string{"c"}}}}})
+	views, next := s.ListSince(rev)
+	if next == rev || len(views) != 1 {
+		t.Fatal("missed revision")
+	}
+	views[0].Nodes[0].DependsOn[0] = "mutated"
+	if s.List()[0].Nodes[0].DependsOn[0] != "c" {
+		t.Fatal("history mutated by a reader")
+	}
+	if same, v := s.ListSince(next); same != nil || v != next {
+		t.Fatal("expected an unchanged revision")
+	}
+	if _, err := readWorkflowData(strings.NewReader("[]"), 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readWorkflowData(strings.NewReader("[]x"), 2); err == nil {
+		t.Fatal("accepted truncated history")
 	}
 }

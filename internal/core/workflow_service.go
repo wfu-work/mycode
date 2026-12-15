@@ -36,21 +36,22 @@ var (
 const workflowHistoryLimit = 20
 
 type WorkflowService struct {
-	write          sync.Mutex // Serializes checkpoint transactions without blocking UI readers.
-	mu             sync.Mutex
-	jobs           map[string]workflowJob // Entries are immutable after publication.
-	active         string
-	host           WorkflowHost
-	events         WorkspaceEvents
-	notifyFinished func(WorkflowFinished)
-	history        []workflow.Snapshot
-	cancel         context.CancelFunc
-	closed         bool
-	stop           chan struct{}
-	wg             sync.WaitGroup
-	path           string
-	ready          chan struct{}
-	saveErr        error
+	write           sync.Mutex // Serializes checkpoint transactions without blocking UI readers.
+	mu              sync.Mutex
+	jobs            map[string]workflowJob // Entries are immutable after publication.
+	active          string
+	host            WorkflowHost
+	events          WorkspaceEvents
+	notifyFinished  func(WorkflowFinished)
+	history         []workflow.Snapshot // Immutable once published under mu.
+	historyRevision uint64
+	cancel          context.CancelFunc
+	closed          bool
+	stop            chan struct{}
+	wg              sync.WaitGroup
+	path            string
+	ready           chan struct{}
+	saveErr         error
 }
 
 func (e *Engine) Workflows() *WorkflowService { return e.workflows }
@@ -64,14 +65,30 @@ func (e *Engine) WorkflowTargets(ctx context.Context) (AgentService, WorkspaceSe
 	return e.agentsLocked(), e.workspace, ctx.Err()
 }
 
+func (s *WorkflowService) replaceHistoryLocked(history []workflow.Snapshot) {
+	s.history = history
+	s.historyRevision++
+}
+
 func (s *WorkflowService) List() []workflow.Snapshot {
+	list, _ := s.ListSince(0)
+	return list
+}
+
+// ListSince returns an independent copy or nil if the caller has this revision.
+// Revisions are local to one service. Zero always requests a complete list.
+func (s *WorkflowService) ListSince(previous uint64) ([]workflow.Snapshot, uint64) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]workflow.Snapshot, len(s.history))
-	for i, g := range s.history {
+	history, revision := s.history, s.historyRevision+1
+	s.mu.Unlock()
+	if previous == revision {
+		return nil, revision
+	}
+	out := make([]workflow.Snapshot, len(history))
+	for i, g := range history {
 		out[i] = g.Clone()
 	}
-	return out
+	return out, revision
 }
 
 func (s *WorkflowService) Get(id string) (workflow.Snapshot, error) {

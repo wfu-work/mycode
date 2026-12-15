@@ -40,7 +40,8 @@ func (e *Engine) BindWorkflowHost(host WorkflowHost, prefsPath string) {
 		s.cancel()
 		s.cancel = nil
 	}
-	s.path, s.history, s.jobs, s.active, s.saveErr = path, nil, nil, "", nil
+	s.path, s.jobs, s.active, s.saveErr = path, nil, "", nil
+	s.replaceHistoryLocked(nil)
 	ready := make(chan struct{})
 	s.ready = ready
 	s.wg.Go(func() {
@@ -51,7 +52,8 @@ func (e *Engine) BindWorkflowHost(host WorkflowHost, prefsPath string) {
 		s.mu.Lock()
 		current := s.ready == ready && !s.closed
 		if current {
-			s.history, s.jobs, s.saveErr = history, jobs, err
+			s.jobs, s.saveErr = jobs, err
+			s.replaceHistoryLocked(history)
 		}
 		s.mu.Unlock()
 		if current {
@@ -61,6 +63,15 @@ func (e *Engine) BindWorkflowHost(host WorkflowHost, prefsPath string) {
 			s.changed("")
 		}
 	})
+}
+
+// Reject a valid JSON prefix followed by unexamined bytes beyond the limit.
+func readWorkflowData(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if int64(len(data)) > limit {
+		return nil, errors.New("workflow checkpoint exceeds size limit")
+	}
+	return data, err
 }
 
 func loadWorkflows(path string) ([]workflow.Snapshot, error) {
@@ -79,7 +90,7 @@ func loadWorkflows(path string) ([]workflow.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, 16<<20))
+	data, err := readWorkflowData(file, 16<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +169,7 @@ func restoreWorkflows(path string) ([]workflow.Snapshot, map[string]workflowJob,
 			file.Close()
 			return nil, nil, err
 		}
-		data, err := io.ReadAll(io.LimitReader(file, 20<<20))
+		data, err := readWorkflowData(file, 20<<20)
 		file.Close()
 		if err != nil {
 			return nil, nil, err
@@ -286,7 +297,7 @@ func (s *WorkflowService) commit(ready chan struct{}, job workflowJob, mode work
 				s.active, s.cancel = "", nil
 				g.ResumeAvailable = false
 				history[idx] = g
-				s.history = history
+				s.replaceHistoryLocked(history)
 			}
 		}
 		s.mu.Unlock()
@@ -299,7 +310,7 @@ func (s *WorkflowService) commit(ready chan struct{}, job workflowJob, mode work
 	}
 	delete(s.jobs, evicted)
 	s.jobs[g.ID] = job
-	s.history = history
+	s.replaceHistoryLocked(history)
 	if g.ID == s.active && release {
 		s.active, s.cancel = "", nil
 		s.saveErr = nil // A full checkpoint repaired a transient write failure.

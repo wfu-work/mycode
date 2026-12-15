@@ -82,8 +82,10 @@ func open(path string) (*sql.DB, error) {
 	if err = f.Close(); err != nil {
 		return nil, err
 	}
-	u := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(abs), "/"), RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)"}
-	db, err := driver.Open(u.String())
+	// The WASM SQLite VFS uses native filenames. A file:///C:/ URI would
+	// incorrectly turn a Windows drive into /C:/. Escape the filename only.
+	dsn := "file:" + url.PathEscape(abs) + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)"
+	db, err := driver.Open(dsn)
 	if err != nil {
 		return nil, err
 	}

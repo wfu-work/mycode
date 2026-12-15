@@ -230,3 +230,18 @@ func TestMissingRevisionNeverFallsBackToOlderMirror(t *testing.T) {
 		t.Fatal("overwrote an inconsistent database")
 	}
 }
+
+func TestWorkspaceNativePath(t *testing.T) {
+	_, prefs := profile(t)
+	path := filepath.Join(t.TempDir(), "项目 #1 100% + &", "preferences.json")
+	if err := SaveSettings(path, prefs); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(databasePath(path)); err != nil || info.Size() == 0 {
+		t.Fatalf("missing database at original path: %v", err)
+	}
+	got, err := Load(path)
+	if err != nil || len(got.Threads) != 2 || len(got.Threads[0].Messages) != 1 || got.Threads[0].Messages[0].Text != "original" {
+		t.Fatalf("reopened wrong file: %v", err)
+	}
+}

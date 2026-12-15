@@ -137,7 +137,18 @@ func (p *acpSpecProvider) NormalizePermissionMode(mode PermissionMode) Permissio
 }
 
 func (p *acpSpecProvider) BuildInteractiveCommand(req RunRequest, cli CLIStatus, resolvePath bool) (InteractiveSpec, error) {
-	return BuildInteractiveFromSpec(p.spec.Interactive, p.desc.Binary, req, cli, resolvePath, p.NormalizePermissionMode)
+	spec, err := BuildInteractiveFromSpec(p.spec.Interactive, p.desc.Binary, req, cli, resolvePath, p.NormalizePermissionMode)
+	if err != nil || !resolvePath || cli.InWSL() || runtime.GOOS != "windows" || p.acpSpec.WindowsNPMEntry == nil {
+		return spec, err
+	}
+	// Use the same manifest launcher as non-interactive ACP. Passing a .cmd
+	// wrapper to the terminal would reinterpret spaces and shell characters.
+	bin, args, err := p.resolveCommand(spec.Command[0], spec.Command[1:])
+	if err != nil {
+		return InteractiveSpec{}, err
+	}
+	spec.Command = append([]string{bin}, args...)
+	return spec, nil
 }
 
 func (p *acpSpecProvider) FetchModels(ctx context.Context, cli CLIStatus, workDir string) ([]ModelChoice, error) {

@@ -40,7 +40,14 @@ func (s *Server) handleWorkflows(w http.ResponseWriter, r *http.Request, _ Paire
 	id := r.PathValue("id")
 	if r.Method != http.MethodPost {
 		if id == "" {
-			writeJSON(w, http.StatusOK, workflowList{Workflows: service.List()})
+			data, err := s.workflowLists.load(service)
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, "cannot encode workflows")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "private, no-store")
+			_, _ = w.Write(data)
 			return
 		}
 		view, err := service.Get(id)

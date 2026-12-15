@@ -51,8 +51,24 @@ jobs:
       - name: Full unit & headless UI tests
         run: go test -count=1 ./...
 
+      - name: Concurrent workflow and restart regression
+        run: ./scripts/test-recovery.sh
+
       - name: SDK & official plugins compliance tests
         run: ./scripts/test-plugins.sh
 
       - name: Build headless mycode-serve binary (zero-CGO)
         run: make build-serve VERSION=ci-${{ github.sha }}
+
+  windows:
+    name: Native Windows launchers and recovery
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - shell: pwsh
+        run: ./scripts/test-windows.ps1

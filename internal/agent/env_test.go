@@ -93,6 +93,7 @@ func TestHydrateWindowsPATHFindsPackageManagerCLIs(t *testing.T) {
 		t.Skip("Windows PATH hydration test")
 	}
 
+	reg := newTestRegistryWithOfficialPlugins(t, ProviderOpenCode)
 	for _, tc := range []struct {
 		name     string
 		env      string
@@ -136,14 +137,14 @@ func TestHydrateWindowsPATHFindsPackageManagerCLIs(t *testing.T) {
 			installed := filepath.Join(installDir, tc.binary)
 			writeCLI(installed)
 			HydrateShellPATH()
-			if status := DetectCLIs()[tc.provider]; !status.Installed || status.Path != installed {
+			if status := reg.DetectCLIs(t.Context(), ResolveCLI, nil)[tc.provider]; !status.Installed || status.Path != installed {
 				t.Fatalf("detected %s as %+v, want %q", tc.provider, status, installed)
 			}
 
 			preferred := filepath.Join(pathDir, filepath.Base(tc.binary))
 			writeCLI(preferred)
 			HydrateShellPATH()
-			if status := DetectCLIs()[tc.provider]; !status.Installed || status.Path != preferred {
+			if status := reg.DetectCLIs(t.Context(), ResolveCLI, nil)[tc.provider]; !status.Installed || status.Path != preferred {
 				t.Fatalf("detected %s as %+v, want the existing PATH entry %q", tc.provider, status, preferred)
 			}
 		})

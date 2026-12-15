@@ -103,16 +103,8 @@ func Open(ctx context.Context, dbPath string) (*SQLiteStore, error) {
 		if err != nil {
 			return nil, fmt.Errorf("pluginhost/store: resolve db path: %w", err)
 		}
-		slashPath := filepath.ToSlash(absPath)
-		if !strings.HasPrefix(slashPath, "/") {
-			slashPath = "/" + slashPath
-		}
-		u := url.URL{
-			Scheme:   "file",
-			Path:     slashPath,
-			RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)",
-		}
-		dsn = u.String()
+		// Preserve the native drive prefix when the WASM VFS decodes the URI.
+		dsn = "file:" + url.PathEscape(absPath) + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)"
 	}
 
 	db, err := driver.Open(dsn, func(conn *sqlite3.Conn) error {

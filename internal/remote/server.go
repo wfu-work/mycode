@@ -19,11 +19,12 @@ import (
 
 // Server exposes MyCode's workspace backend over authenticated REST and SSE endpoints.
 type Server struct {
-	engine    WorkspaceBackend
-	auth      *AuthStore
-	handler   http.Handler
-	pairMu    sync.Mutex
-	pairTries map[string][]time.Time
+	engine        WorkspaceBackend
+	auth          *AuthStore
+	handler       http.Handler
+	pairMu        sync.Mutex
+	pairTries     map[string][]time.Time
+	workflowLists workflowListCache
 }
 
 // NewServer constructs an HTTP handler wiring /api/v1/* to backend and auth.

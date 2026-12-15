@@ -11,9 +11,19 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/contract/task"
 	"mycode/internal/core/workflow"
+	"mycode/internal/storage"
 )
 
 func TestWorkflowPauseDrainsLiveTurnAndReleasesHost(t *testing.T) {
+	exerciseWorkflowPauseRestart(t, false)
+}
+
+func TestWorkflowResumeAfterOfflineRestore(t *testing.T) {
+	exerciseWorkflowPauseRestart(t, true)
+}
+
+func exerciseWorkflowPauseRestart(t *testing.T, restore bool) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("MYCODE_HOME", dir)
 	path := filepath.Join(dir, "preferences.json")
@@ -84,6 +94,20 @@ func TestWorkflowPauseDrainsLiveTurnAndReleasesHost(t *testing.T) {
 	}
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if restore {
+		// The new host must recover the private reply, usage and cursor from
+		// the copy alone, without dispatching the completed first node again.
+		root := t.TempDir()
+		backup, restored := filepath.Join(root, "before"), filepath.Join(root, "restored")
+		if err := storage.Backup(path, backup); err != nil {
+			t.Fatal(err)
+		}
+		if err := storage.Restore(backup, restored); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("MYCODE_HOME", restored)
+		path = filepath.Join(restored, "preferences.json")
 	}
 	e = p.open(t, path)
 	s = e.Workflows()
