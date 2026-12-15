@@ -1,0 +1,29 @@
+{
+  "title": "Local workflow smoke",
+  "parallelism": 2,
+  "nodes": [
+    {
+      "id": "a",
+      "provider": "claude",
+      "prompt": "Respond with just the text ALPHA71. Do not call tools, access files or inspect the environment.",
+      "timeout_seconds": 90
+    },
+    {
+      "id": "b",
+      "provider": "codex",
+      "prompt": "Respond with just the text BETA48. Do not call tools, access files or inspect the environment.",
+      "timeout_seconds": 90
+    },
+    {
+      "id": "c",
+      "provider": "codex",
+      "prompt": "Join the two predecessor reply strings with a slash, in node order a/b. Only output the joined text. No tool use, no files, no code.",
+      "depends_on": [
+        "a",
+        "b"
+      ],
+      "include_context": true,
+      "timeout_seconds": 90
+    }
+  ]
+}

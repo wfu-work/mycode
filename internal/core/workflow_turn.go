@@ -95,7 +95,14 @@ func (t *WorkflowTurn) Finish(outcome agent.TurnOutcome, reply string, usage *Me
 func (t *WorkflowTurn) read() (workflow.Result, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return workflow.Result{Progress: t.progress, Reply: t.reply, NoRetry: t.noRetry}, t.done
+	result := workflow.Result{Progress: t.progress, Reply: t.reply, NoRetry: t.noRetry}
+	switch t.progress.Status {
+	case task.Failed:
+		result.Reason = "agent_failed"
+	case task.Interrupted:
+		result.Reason = "interrupted"
+	}
+	return result, t.done
 }
 
 func (e *Engine) reportWorkflowLocked(th *Thread) {

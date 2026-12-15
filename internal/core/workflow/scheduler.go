@@ -12,7 +12,7 @@ import (
 // Initial maps the submitted graph to a detached, prompt-free queue.
 func Initial(spec Spec) Snapshot {
 	out := Snapshot{
-		Title: spec.Title, RepoID: spec.RepoID, Status: task.Queued,
+		Title: spec.Title, RepoID: spec.RepoID, Priority: spec.Priority, Status: task.Queued,
 		Parallelism: cmp.Or(spec.Parallelism, DefaultParallelism),
 		TokenBudget: spec.TokenBudget, CostBudgetUSD: spec.CostBudgetUSD,
 		Nodes: make([]NodeState, len(spec.Nodes)),
@@ -49,30 +49,56 @@ func (s Snapshot) Clone() Snapshot {
 // cancellation and return after their task stops. Until then the attempt
 // retains its slot, including during timeout or budget cancellation.
 func Run(ctx context.Context, spec Spec, execute Executor, notify func(Snapshot)) Snapshot {
+	var publish func(Checkpoint)
+	if notify != nil {
+		publish = func(cp Checkpoint) { notify(cp.Snapshot) }
+	}
+	return RunCheckpoint(ctx, spec, Checkpoint{Snapshot: Initial(spec)}, execute, publish).Snapshot
+}
+
+// RunCheckpoint accepts Initial(spec) or the queued result of PrepareResume.
+// A completed attempt is published before another node can act on its output.
+// The host can synchronously cancel from notify if its durable write fails.
+func RunCheckpoint(ctx context.Context, spec Spec, initial Checkpoint, execute Executor, notify func(Checkpoint)) Checkpoint {
 	parents, err := dependencies(spec)
-	if err != nil || execute == nil {
-		return Snapshot{Status: task.Failed, Reason: "failed"}
+	g := initial.Snapshot
+	if err != nil || execute == nil || g.Status != task.Queued || !g.FinishedAt.IsZero() ||
+		validateState(spec, initial, parents) != nil || !g.canDispatch() {
+		return Checkpoint{Snapshot: Snapshot{ID: g.ID, Status: task.Failed, Reason: "failed", FinishedAt: time.Now().UTC()}}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s := scheduler{
-		ctx: ctx, cancel: cancel, spec: spec.Clone(), state: Initial(spec), parents: parents,
+		ctx: ctx, cancel: cancel, spec: spec.Clone(), state: g.Clone(), parents: parents,
 		execute: execute, events: make(chan update), slots: make([]slot, len(spec.Nodes)),
 	}
-	s.state.Status = task.Running
-	s.state.StartedAt = time.Now().UTC()
+	s.state.Status, s.state.ResumeAvailable = task.Running, false
+	if s.state.StartedAt.IsZero() {
+		s.state.StartedAt = time.Now().UTC()
+	}
+	for i, n := range g.Nodes {
+		s.slots[i].reply = initial.Replies[n.ID]
+	}
 	cancelled := ctx.Done()
+	var ack chan struct{}
 	for {
 		if ctx.Err() != nil {
 			s.halt("cancelled")
 			cancelled = nil // Drain running executors without spinning on a closed channel.
 		}
 		wake := s.schedule()
-		if s.active == 0 && wake.IsZero() {
-			break
+		busy := s.active != 0 || !wake.IsZero()
+		if busy && notify != nil {
+			notify(s.checkpoint())
 		}
-		if notify != nil {
-			notify(s.state.Clone())
+		// The executor reports its reserved thread before sending a prompt.
+		// A failed checkpoint can still cancel it at that boundary.
+		if ack != nil {
+			close(ack)
+			ack = nil
+		}
+		if !busy {
+			break
 		}
 		var retry <-chan time.Time
 		if !wake.IsZero() {
@@ -84,16 +110,28 @@ func Run(ctx context.Context, spec Spec, execute Executor, notify func(Snapshot)
 		case <-retry:
 		case u := <-s.events:
 			s.apply(u)
-			if u.ack != nil {
-				close(u.ack)
+			ack = u.ack
+			if ack == nil && notify != nil && slices.ContainsFunc(s.state.Nodes, func(n NodeState) bool { return n.Status == task.Queued }) {
+				notify(s.checkpoint())
 			}
 		}
 	}
 	s.finish()
+	final := s.checkpoint()
 	if notify != nil {
-		notify(s.state.Clone())
+		notify(final.Clone())
 	}
-	return s.state
+	return final
+}
+
+func (s *scheduler) checkpoint() Checkpoint {
+	cp := Checkpoint{Snapshot: s.state.Clone(), Replies: make(map[string]string)}
+	for i, n := range s.state.Nodes {
+		if n.Status == task.Succeeded {
+			cp.Replies[n.ID] = s.slots[i].reply
+		}
+	}
+	return cp
 }
 
 type scheduler struct {
@@ -109,6 +147,7 @@ type scheduler struct {
 }
 
 type slot struct {
+	attempts int // Current dispatch cycle only, for bounded automatic retries.
 	reply    string
 	retryAt  time.Time
 	current  task.Usage
@@ -170,14 +209,18 @@ func (s *scheduler) start(i int) {
 	node := s.spec.Nodes[i]
 	node.DependsOn = slices.Clone(node.DependsOn)
 	n := &s.state.Nodes[i]
-	s.slots[i] = slot{previous: n.Usage}
+	s.slots[i] = slot{previous: n.Usage, attempts: s.slots[i].attempts + 1}
 	s.active++
 	n.Attempts++
+	if n.StartedAt.IsZero() {
+		n.StartedAt = time.Now().UTC()
+	}
 	a := Attempt{
 		Node: node, Number: n.Attempts, Prompt: s.prompt(i),
 		ThreadID: n.ThreadID, RetryOf: n.RunID,
 	}
-	n.Status, n.Reason, n.RunID = task.Running, "", ""
+	// Retain the latest known run until the host allocates its successor.
+	n.Status, n.Reason = task.Running, ""
 	go s.runAttempt(i, a)
 }
 
@@ -222,10 +265,8 @@ func (s *scheduler) apply(u update) {
 	}
 	if s.ctx.Err() != nil {
 		s.halt("cancelled")
-	} else if s.state.TokenBudget > 0 && s.state.Usage.TotalTokens >= s.state.TokenBudget {
-		s.halt("token_budget")
-	} else if costLimitReached(s.state.Usage.CostUSD, s.state.CostBudgetUSD) {
-		s.halt("cost_budget")
+	} else if reason := s.state.budgetReason(); reason != "" {
+		s.halt(reason)
 	}
 }
 
@@ -241,13 +282,18 @@ func (s *scheduler) complete(i int, r Result) {
 		n.Status, n.Reason = task.Cancelled, "cancelled"
 	default:
 		n.Status, n.Reason = task.Failed, "failed"
-		if r.Reason == "timeout" {
-			n.Reason = "timeout"
+		// Drop raw provider diagnostics, including on paired-device views.
+		switch r.Reason {
+		case "timeout", "agent_failed", "session_changed", "prepare_failed", "dispatch_failed", "interrupted":
+			n.Reason = r.Reason
 		}
-		if !r.NoRetry && n.Attempts <= n.Retries {
+		if attempts := s.slots[i].attempts; !r.NoRetry && attempts <= n.Retries {
 			n.Status = task.Queued
-			s.slots[i].retryAt = time.Now().Add((100 * time.Millisecond) << (n.Attempts - 1))
+			s.slots[i].retryAt = time.Now().Add((100 * time.Millisecond) << (attempts - 1))
 		}
+	}
+	if n.Status != task.Queued {
+		n.FinishedAt = time.Now().UTC()
 	}
 }
 
@@ -263,6 +309,9 @@ func (s *scheduler) halt(reason string) {
 		if n.Status == task.Queued {
 			pending = true
 			n.Status, n.Reason = task.Cancelled, reason
+			if !n.StartedAt.IsZero() {
+				n.FinishedAt = time.Now().UTC()
+			}
 		}
 	}
 	if pending {
@@ -273,6 +322,7 @@ func (s *scheduler) halt(reason string) {
 
 func (s *scheduler) finish() {
 	s.state.FinishedAt = time.Now().UTC()
+	s.state.ResumeAvailable = s.state.canDispatch()
 	if s.state.Reason != "" {
 		s.state.Status = task.Cancelled
 		return

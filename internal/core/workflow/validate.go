@@ -29,6 +29,9 @@ func dependencies(spec Spec) ([][]int, error) {
 	if spec.Parallelism < 0 || spec.Parallelism > MaxParallelism {
 		return nil, fmt.Errorf("parallelism must be between 0 and %d", MaxParallelism)
 	}
+	if spec.Priority < MinPriority || spec.Priority > MaxPriority {
+		return nil, fmt.Errorf("priority must be between %d and %d", MinPriority, MaxPriority)
+	}
 	if spec.TokenBudget < 0 || spec.CostBudgetUSD < 0 || math.IsNaN(spec.CostBudgetUSD) || math.IsInf(spec.CostBudgetUSD, 0) {
 		return nil, errors.New("workflow budgets must be finite and non-negative")
 	}

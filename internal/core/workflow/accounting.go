@@ -10,10 +10,24 @@ import (
 // metric so repeated or incomplete frames never double charge or refund
 // earlier work. Cached and thinking tokens can be subsets of other totals.
 func (s *scheduler) account(i int, u task.Usage) {
+	current := &s.slots[i].current
+	keepMaximum(current, u)
+	usage := *current
+	if usage.TotalTokens == 0 {
+		usage.TotalTokens = sum(usage.InputTokens, usage.OutputTokens)
+	}
+	// A late, incomplete total must not reduce an input+output estimate
+	// already present in a durable checkpoint.
+	next := combined(s.slots[i].previous, usage)
+	next.TotalTokens = max(next.TotalTokens, s.state.Nodes[i].Usage.TotalTokens)
+	s.state.Nodes[i].Usage = next
+	s.state.recount()
+}
+
+func keepMaximum(current *task.Usage, u task.Usage) {
 	if math.IsNaN(u.CostUSD) || math.IsInf(u.CostUSD, 0) {
 		u.CostUSD = 0
 	}
-	current := &s.slots[i].current
 	current.InputTokens = max(current.InputTokens, u.InputTokens)
 	current.OutputTokens = max(current.OutputTokens, u.OutputTokens)
 	current.CachedTokens = max(current.CachedTokens, u.CachedTokens)
@@ -21,17 +35,14 @@ func (s *scheduler) account(i int, u task.Usage) {
 	current.TotalTokens = max(current.TotalTokens, u.TotalTokens)
 	current.CostUSD = max(current.CostUSD, u.CostUSD)
 	current.DurationMs = max(current.DurationMs, u.DurationMs)
+}
 
-	usage := *current
-	if usage.TotalTokens == 0 {
-		usage.TotalTokens = sum(usage.InputTokens, usage.OutputTokens)
-	}
-	s.state.Nodes[i].Usage = combined(s.slots[i].previous, usage)
+func (g *Snapshot) recount() {
 	var total task.Usage
-	for _, n := range s.state.Nodes {
+	for _, n := range g.Nodes {
 		total = combined(total, n.Usage)
 	}
-	s.state.Usage = total
+	g.Usage = total
 }
 
 func combined(a, b task.Usage) task.Usage {

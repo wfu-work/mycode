@@ -277,6 +277,10 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 		}
 		a.workspaceWriter = newWorkspaceSaver(path, p.WorkspaceRevision)
 	}
+	if a.PrefsPath != path && a.workflows.open != nil {
+		a.flushWorkflowDraft()
+		a.workflows.open.Set(false)
+	}
 	a.PrefsPath = path
 	if freshWriter {
 		a.ensureEngine().BindWorkflowHost(&desktopRemoteAdapter{app: a}, path)

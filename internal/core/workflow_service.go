@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 	"sync"
 	"time"
 
@@ -25,14 +27,18 @@ type WorkflowHost interface {
 
 var (
 	ErrWorkflowInvalid  = errors.New("invalid workflow")
-	ErrWorkflowBusy     = errors.New("workflow already running")
+	ErrWorkflowBusy     = errors.New("duplicate workflow or full queue")
+	ErrWorkflowResume   = errors.New("workflow cannot be resumed")
 	ErrWorkflowNotFound = errors.New("workflow not found")
 )
 
 const workflowHistoryLimit = 20
 
 type WorkflowService struct {
+	write   sync.Mutex // Serializes checkpoint transactions without blocking UI readers.
 	mu      sync.Mutex
+	jobs    map[string]workflowJob // Entries are immutable after publication.
+	active  string
 	host    WorkflowHost
 	events  WorkspaceEvents
 	history []workflow.Snapshot
@@ -77,41 +83,115 @@ func (s *WorkflowService) Get(id string) (workflow.Snapshot, error) {
 	return workflow.Snapshot{}, ErrWorkflowNotFound
 }
 
-func (s *WorkflowService) Cancel(id string) error {
+// Spec is a local-only copy for editing. Public clients only receive snapshots.
+func (s *WorkflowService) Spec(id string) (workflow.Spec, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.history) > 0 && s.history[0].ID == id && s.cancel != nil {
+	j, ok := s.jobs[id]
+	if !ok {
+		return workflow.Spec{}, ErrWorkflowNotFound
+	}
+	return j.Spec.Clone(), nil
+}
+
+// WorkflowDesktopSettings belongs to the private worker protocol. Templates
+// cannot choose a permission mode, set a worktree root or enable setup hooks.
+type WorkflowDesktopSettings struct {
+	Modes          map[string]string
+	WorktreeRoot   string
+	RunSetupScript bool
+}
+
+type workflowJob struct {
+	Desktop *WorkflowDesktopSettings `json:"desktop,omitempty"`
+	Spec    workflow.Spec
+	State   workflow.Checkpoint
+}
+
+func (s *WorkflowService) Cancel(id string) error {
+	s.write.Lock()
+	defer s.write.Unlock()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return context.Canceled
+	}
+	if s.active == id && s.cancel != nil {
 		s.cancel()
+		s.mu.Unlock()
 		return nil
 	}
-	for _, g := range s.history {
-		if g.ID == id {
-			return nil
+	job, ok := s.jobs[id]
+	if !ok || job.State.Snapshot.Status != task.Queued {
+		s.mu.Unlock()
+		_, err := s.Get(id)
+		return err
+	}
+	ready := s.ready
+	s.mu.Unlock()
+	job.State = job.State.Clone()
+	g := &job.State.Snapshot
+	g.Status, g.Reason, g.FinishedAt, g.ResumeAvailable = task.Cancelled, "cancelled", time.Now().UTC(), true
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		if n.Status == task.Queued {
+			n.Status, n.Reason, n.FinishedAt = task.Cancelled, "cancelled", g.FinishedAt
 		}
 	}
-	return ErrWorkflowNotFound
+	return s.commit(ready, job, false)
 }
 
 func (s *WorkflowService) Start(ctx context.Context, spec workflow.Spec) (workflow.Snapshot, error) {
 	if err := workflow.Validate(spec); err != nil {
 		return workflow.Snapshot{}, fmt.Errorf("%w: %w", ErrWorkflowInvalid, err)
 	}
+	return s.submit(ctx, spec.Clone(), "", nil)
+}
+
+// StartDesktop is only for the desktop's private local helper. Provider modes
+// are captured on submission, never read from imported or paired-client specs.
+func (s *WorkflowService) StartDesktop(ctx context.Context, spec workflow.Spec, desktop WorkflowDesktopSettings) (workflow.Snapshot, error) {
+	if workflow.Validate(spec) != nil || desktop.Modes == nil {
+		return workflow.Snapshot{}, ErrWorkflowInvalid
+	}
+	desktop.Modes = maps.Clone(desktop.Modes)
+	return s.submit(ctx, spec.Clone(), "", &desktop)
+}
+
+// Resume reuses the same identity, completed predecessors, thread links and
+// accumulated charges. A simultaneous second request cannot replay the graph.
+func (s *WorkflowService) Resume(ctx context.Context, id string) (workflow.Snapshot, error) {
+	if id == "" {
+		return workflow.Snapshot{}, ErrWorkflowNotFound
+	}
+	return s.submit(ctx, workflow.Spec{}, id, nil)
+}
+
+func (s *WorkflowService) submit(ctx context.Context, spec workflow.Spec, id string, desktop *WorkflowDesktopSettings) (workflow.Snapshot, error) {
+	s.mu.Lock()
+	generation := s.ready
+	s.mu.Unlock()
+	if err := s.WaitReady(ctx); err != nil {
+		return workflow.Snapshot{}, err
+	}
 	s.mu.Lock()
 	host, ready := s.host, s.ready
-	closed, busy := s.closed, s.cancel != nil
+	old, ok := s.jobs[id]
 	s.mu.Unlock()
-	if closed {
+	if generation != ready {
 		return workflow.Snapshot{}, context.Canceled
 	}
-	if busy {
-		return workflow.Snapshot{}, ErrWorkflowBusy
-	}
-	if ready != nil {
-		select {
-		case <-ready:
-		case <-ctx.Done():
-			return workflow.Snapshot{}, ctx.Err()
+	if id != "" {
+		if !ok {
+			if _, err := s.Get(id); err != nil {
+				return workflow.Snapshot{}, err
+			}
+			return workflow.Snapshot{}, ErrWorkflowResume
 		}
+		if !old.State.Snapshot.ResumeAvailable {
+			return workflow.Snapshot{}, ErrWorkflowResume
+		}
+		spec, desktop = old.Spec, old.Desktop
 	}
 	agents, workspaces, err := host.WorkflowTargets(ctx)
 	if err != nil {
@@ -121,7 +201,14 @@ func (s *WorkflowService) Start(ctx context.Context, spec workflow.Spec) (workfl
 		return workflow.Snapshot{}, fmt.Errorf("%w: no runner", ErrWorkflowInvalid)
 	}
 	for i, n := range spec.Nodes {
-		if _, ok := agents.Registry.Get(NormalizeProvider(n.Provider)); !ok {
+		provider := NormalizeProvider(n.Provider)
+		if desktop != nil {
+			mode := desktop.Modes[n.Provider]
+			if mode == "" || string(agents.Permission(provider, "", mode)) != mode {
+				return workflow.Snapshot{}, ErrWorkflowInvalid
+			}
+		}
+		if _, ok := agents.Registry.Get(provider); !ok {
 			return workflow.Snapshot{}, fmt.Errorf("%w: unknown provider at node %d", ErrWorkflowInvalid, i+1)
 		}
 	}
@@ -131,65 +218,85 @@ func (s *WorkflowService) Start(ctx context.Context, spec workflow.Spec) (workfl
 			return workflow.Snapshot{}, fmt.Errorf("%w: a registered Git repository is required", ErrWorkflowInvalid)
 		}
 	}
-	spec = spec.Clone()
-	initial := workflow.Initial(spec)
-	initial.ID = "wf-" + randomHex(10)
-	initial.StartedAt = time.Now().UTC()
 
+	if id != "" {
+		old.State, err = reconcileWorkflow(ctx, host, spec, old.State)
+		if err != nil {
+			return workflow.Snapshot{}, ErrWorkflowResume
+		}
+	}
+	s.write.Lock()
+	defer s.write.Unlock()
 	s.mu.Lock()
-	if s.closed || s.ready != ready || ctx.Err() != nil {
+	if s.closed || ready != s.ready || ctx.Err() != nil {
 		s.mu.Unlock()
 		return workflow.Snapshot{}, context.Canceled
-	}
-	if s.cancel != nil {
-		s.mu.Unlock()
-		return workflow.Snapshot{}, ErrWorkflowBusy
 	}
 	if s.saveErr != nil {
 		err := s.saveErr
 		s.mu.Unlock()
 		return workflow.Snapshot{}, err
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
-	previous := s.history
-	s.history = append([]workflow.Snapshot{initial}, previous[:min(len(previous), workflowHistoryLimit-1)]...)
-	path, history := s.path, s.history
-	s.wg.Add(1)
-	s.mu.Unlock()
-
-	// The initial checkpoint precedes any Git operations or agent launches.
-	if err := saveWorkflows(path, history); err != nil {
-		cancel()
-		s.mu.Lock()
-		if s.ready == ready {
-			s.cancel = nil
-			s.history = previous
+	for _, g := range s.history {
+		if g.FinishedAt.IsZero() && reflect.DeepEqual(spec, s.jobs[g.ID].Spec) {
+			s.mu.Unlock()
+			return workflow.Snapshot{}, ErrWorkflowBusy
 		}
-		s.mu.Unlock()
-		s.wg.Done()
+	}
+	current, exists := s.jobs[id]
+	s.mu.Unlock()
+	job := workflowJob{Spec: spec, Desktop: desktop}
+	if id != "" {
+		if !exists || !current.State.Snapshot.ResumeAvailable || current.State.Snapshot.FinishedAt != old.State.Snapshot.FinishedAt {
+			return workflow.Snapshot{}, ErrWorkflowResume
+		}
+		job.State, err = workflow.PrepareResume(spec, old.State)
+		if err != nil {
+			return workflow.Snapshot{}, ErrWorkflowResume
+		}
+	} else {
+		job.State.Snapshot = workflow.Initial(spec)
+		job.State.Snapshot.ID = "wf-" + randomHex(10)
+		job.State.Snapshot.StartedAt = time.Now().UTC()
+	}
+	if err := s.commit(ready, job, true); err != nil {
 		return workflow.Snapshot{}, err
 	}
-	s.changed(initial.ID)
-	go func() {
-		defer s.wg.Done()
+	return job.State.Snapshot.Clone(), nil
+}
+
+// Only one graph occupies a host at a time. Its node limit bounds total
+// concurrency. A higher priority never preempts live turns. Oldest wins ties.
+func (s *WorkflowService) dispatchLocked() {
+	if s.active != "" || s.closed || s.saveErr != nil {
+		return
+	}
+	var next workflowJob
+	for i := len(s.history) - 1; i >= 0; i-- {
+		g := s.history[i]
+		if g.Status == task.Queued && (next.State.Snapshot.ID == "" || g.Priority > next.Spec.Priority) {
+			next = s.jobs[g.ID]
+		}
+	}
+	if next.State.Snapshot.ID == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.active, s.cancel = next.State.Snapshot.ID, cancel
+	host, ready := s.host, s.ready
+	s.wg.Go(func() {
 		defer cancel()
 		run := func(ctx context.Context, a workflow.Attempt, progress func(workflow.Progress)) workflow.Result {
-			return executeWorkflowTurn(ctx, host, spec.RepoID, a, progress, s.stop)
+			return executeWorkflowTurn(ctx, host, next.Spec.RepoID, next.Desktop, a, progress, s.stop)
 		}
-		update := func(g workflow.Snapshot) {
-			// Commit the terminal snapshot once, below.
-			if !g.FinishedAt.IsZero() {
-				return
+		workflow.RunCheckpoint(ctx, next.Spec, next.State, run, func(cp workflow.Checkpoint) {
+			s.write.Lock()
+			defer s.write.Unlock()
+			if err := s.commit(ready, workflowJob{Spec: next.Spec, Desktop: next.Desktop, State: cp}, false); err != nil {
+				cancel()
 			}
-			g.ID, g.StartedAt = initial.ID, initial.StartedAt
-			s.record(g, false)
-		}
-		final := workflow.Run(runCtx, spec, run, update)
-		final.ID, final.StartedAt = initial.ID, initial.StartedAt
-		s.record(final, true)
-	}()
-	return initial.Clone(), nil
+		})
+	})
 }
 
 func (s *WorkflowService) changed(id string) {
@@ -210,12 +317,16 @@ func (s *WorkflowService) close() error {
 	s.closed = true
 	s.mu.Unlock()
 	s.wg.Wait()
+	s.write.Lock()
+	defer s.write.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.saveErr
 }
 
 // The runner remains attached to a regular thread. Only explicitly shared
 // final replies, never tool output or a transcript, reach the next node.
-func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, a workflow.Attempt, progress func(workflow.Progress), stop <-chan struct{}) workflow.Result {
+func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, desktop *WorkflowDesktopSettings, a workflow.Attempt, progress func(workflow.Progress), stop <-chan struct{}) workflow.Result {
 	if ctx.Err() != nil {
 		return workflow.Result{Progress: workflow.Progress{Status: task.Cancelled}}
 	}
@@ -226,12 +337,27 @@ func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, a 
 			mode = "worktree"
 		}
 		in := CreateThreadInput{Title: cmp.Or(a.Node.Title, a.Node.ID), Provider: a.Node.Provider, ModelID: &a.Node.Model,
-			RepoName: repo, WorkspaceMode: mode, WorkflowNode: true}
+			RepoName: repo, WorkspaceMode: mode, workflowSettings: desktop, WorkflowNode: true}
+		if desktop != nil {
+			in.PermissionMode = desktop.Modes[a.Node.Provider]
+		}
 		th, err := host.CreateThread(ctx, in)
 		if err != nil {
-			return workflow.Result{Progress: workflow.Progress{Status: task.Failed}, NoRetry: true}
+			return workflow.Result{Progress: workflow.Progress{Status: task.Failed}, Reason: "prepare_failed", NoRetry: true}
 		}
 		id = th.ID
+	} else {
+		// A queued recovery may have waited behind a long graph. An intervening
+		// user edit must not silently redirect a retry to another model or repo.
+		reader, ok := host.(ThreadPageBackend)
+		if !ok {
+			return workflow.Result{Progress: workflow.Progress{Status: task.Failed}, Reason: "session_changed", NoRetry: true}
+		}
+		th, err := reader.ThreadPage(ctx, id, 1, "")
+		expected := workflow.NodeState{ThreadID: id, Provider: a.Node.Provider, Model: a.Node.Model}
+		if err != nil || !matchesWorkflowThread(th, repo, expected) || desktop != nil && string(th.PermissionMode) != desktop.Modes[a.Node.Provider] {
+			return workflow.Result{Progress: workflow.Progress{Status: task.Failed}, Reason: "session_changed", NoRetry: true}
+		}
 	}
 	p := workflow.Progress{ThreadID: id, Status: task.Running}
 	progress(p)
@@ -249,7 +375,7 @@ func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, a 
 			return result
 		}
 		p.Status = task.Failed
-		return workflow.Result{Progress: p, NoRetry: true}
+		return workflow.Result{Progress: p, Reason: "dispatch_failed", NoRetry: true}
 	}
 	for {
 		select {
@@ -270,4 +396,11 @@ func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, a 
 			return result
 		}
 	}
+}
+
+// Busy prevents the desktop helper from retiring while the scheduler owns work.
+func (s *WorkflowService) Busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active != ""
 }

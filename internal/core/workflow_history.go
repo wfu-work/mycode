@@ -2,11 +2,14 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"time"
 
@@ -37,16 +40,18 @@ func (e *Engine) BindWorkflowHost(host WorkflowHost, prefsPath string) {
 		s.cancel()
 		s.cancel = nil
 	}
-	s.path, s.history, s.saveErr = path, nil, nil
+	s.path, s.history, s.jobs, s.active, s.saveErr = path, nil, nil, "", nil
 	ready := make(chan struct{})
 	s.ready = ready
 	s.wg.Go(func() {
 		defer close(ready)
-		history, err := loadWorkflows(path)
+		s.write.Lock()
+		history, jobs, err := restoreWorkflows(path)
+		s.write.Unlock()
 		s.mu.Lock()
 		current := s.ready == ready && !s.closed
 		if current {
-			s.history, s.saveErr = history, err
+			s.history, s.jobs, s.saveErr = history, jobs, err
 		}
 		s.mu.Unlock()
 		if current {
@@ -70,6 +75,10 @@ func loadWorkflows(path string) ([]workflow.Snapshot, error) {
 		return nil, err
 	}
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
 	data, err := io.ReadAll(io.LimitReader(file, 16<<20))
 	if err != nil {
 		return nil, err
@@ -89,33 +98,89 @@ func loadWorkflows(path string) ([]workflow.Snapshot, error) {
 		}
 		seen[g.ID] = true
 		// Reuse graph validation before using the restored IDs as UI keys.
-		spec := workflow.Spec{Title: g.Title, RepoID: g.RepoID, Parallelism: g.Parallelism, TokenBudget: g.TokenBudget, CostBudgetUSD: g.CostBudgetUSD}
+		spec := workflow.Spec{Title: g.Title, RepoID: g.RepoID, Priority: g.Priority, Parallelism: g.Parallelism, TokenBudget: g.TokenBudget, CostBudgetUSD: g.CostBudgetUSD}
 		for _, n := range g.Nodes {
 			spec.Nodes = append(spec.Nodes, workflow.Node{ID: n.ID, Title: n.Title, Provider: n.Provider, Model: n.Model, DependsOn: n.DependsOn, Retries: n.Retries, TimeoutSeconds: n.TimeoutSeconds, Prompt: "-"})
 		}
 		if err := workflow.Validate(spec); err != nil {
 			return nil, err
 		}
-		if !g.FinishedAt.IsZero() {
-			continue
-		}
-		// A recovered graph has no credentials, prompts or live control
-		// handles. Never replay side effects after losing the host.
-		g.Status, g.Reason, g.FinishedAt = task.Interrupted, "interrupted", time.Now().UTC()
-		for j := range g.Nodes {
-			n := &g.Nodes[j]
-			switch n.Status {
-			case task.Queued, task.Ready:
-				n.Status, n.Reason = task.Skipped, "interrupted"
-			case task.Running, task.Waiting:
-				n.Status, n.Reason = task.Interrupted, "interrupted"
-			}
-		}
+		// Phase four summaries have no executable state.
+		g.ResumeAvailable = false
+		interruptWorkflow(g, info.ModTime())
 	}
 	return history, nil
 }
 
+func interruptWorkflow(g *workflow.Snapshot, at time.Time) {
+	if !g.FinishedAt.IsZero() {
+		return
+	}
+	if at.Before(g.StartedAt) {
+		at = g.StartedAt
+	}
+	g.Status, g.Reason, g.FinishedAt = task.Interrupted, "interrupted", at.UTC()
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		switch n.Status {
+		case task.Queued, task.Ready:
+			n.Status, n.Reason, n.FinishedAt = task.Skipped, "interrupted", g.FinishedAt
+		case task.Running, task.Waiting:
+			n.Status, n.Reason, n.FinishedAt = task.Interrupted, "interrupted", g.FinishedAt
+		}
+	}
+}
+
+// Filenames are fixed-length hashes, never a path supplied by a stored ID.
+func workflowPrivatePath(path, id string) string {
+	return filepath.Join(path+".d", fmt.Sprintf("%x.json", sha256.Sum256([]byte(id))))
+}
+
+// The public index names admitted jobs. Each separate 0600 checkpoint is
+// authoritative if a crash interrupted the subsequent summary refresh.
+func restoreWorkflows(path string) ([]workflow.Snapshot, map[string]workflowJob, error) {
+	history, err := loadWorkflows(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	jobs := make(map[string]workflowJob, len(history))
+	for i, g := range history {
+		file, err := os.Open(workflowPrivatePath(path, g.ID))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		info, err := file.Stat()
+		if err != nil {
+			file.Close()
+			return nil, nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(file, 20<<20))
+		file.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+		var job workflowJob
+		if json.Unmarshal(data, &job) != nil || job.State.Snapshot.ID != g.ID || workflow.ValidateCheckpoint(job.Spec, job.State) != nil {
+			return nil, nil, errors.New("invalid private workflow checkpoint")
+		}
+		v := &job.State.Snapshot
+		interruptWorkflow(v, info.ModTime())
+		_, err = workflow.PrepareResume(job.Spec, job.State)
+		v.ResumeAvailable = err == nil
+		history[i] = *v
+		jobs[g.ID] = job
+	}
+	return history, jobs, nil
+}
+
 func saveWorkflows(path string, history []workflow.Snapshot) error {
+	return saveWorkflowFile(path, history)
+}
+
+func saveWorkflowFile(path string, data any) error {
 	if path == "" {
 		return nil
 	}
@@ -128,7 +193,7 @@ func saveWorkflows(path string, history []workflow.Snapshot) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err = json.NewEncoder(f).Encode(history); err == nil {
+	if err = json.NewEncoder(f).Encode(data); err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
@@ -137,49 +202,94 @@ func saveWorkflows(path string, history []workflow.Snapshot) error {
 	return os.Rename(f.Name(), path)
 }
 
-// Snapshot updates are serialized by the scheduler. Skip disk writes for
-// usage-only changes while still applying budgets and publishing live usage.
-func (s *WorkflowService) record(g workflow.Snapshot, final bool) {
+// Caller owns write. Do not hold mu over fsync or take write in UI reads.
+// Even usage-only updates are checkpointed so recovery cannot refund tokens.
+func (s *WorkflowService) commit(ready chan struct{}, job workflowJob, admit bool) error {
+	g := job.State.Snapshot
 	s.mu.Lock()
-	if len(s.history) == 0 || s.history[0].ID != g.ID {
+	if ready != s.ready || (s.closed && admit) {
 		s.mu.Unlock()
-		return
+		return context.Canceled
 	}
-	prev := s.history[0]
-	changed := final || prev.Status != g.Status || !slices.EqualFunc(prev.Nodes, g.Nodes, func(a, b workflow.NodeState) bool {
-		return a.Status == b.Status && a.Attempts == b.Attempts && a.ThreadID == b.ThreadID && a.RunID == b.RunID
-	})
 	path, history := s.path, slices.Clone(s.history)
-	history[0] = g
-	if !final {
-		s.history = history
-	}
 	s.mu.Unlock()
+	idx := slices.IndexFunc(history, func(v workflow.Snapshot) bool { return v.ID == g.ID })
+	var evicted string
+	if admit {
+		if idx >= 0 {
+			history = slices.Delete(history, idx, idx+1)
+		}
+		if len(history) == workflowHistoryLimit {
+			last := len(history) - 1
+			for last >= 0 && history[last].FinishedAt.IsZero() {
+				last--
+			}
+			if last < 0 {
+				return ErrWorkflowBusy
+			}
+			evicted = history[last].ID
+			history = slices.Delete(history, last, last+1)
+		}
+		history = append([]workflow.Snapshot{g}, history...)
+	} else {
+		if idx < 0 {
+			return ErrWorkflowNotFound
+		}
+		if reflect.DeepEqual(history[idx], g) {
+			return nil
+		}
+		history[idx] = g
+	}
+	if g.Status == task.Succeeded {
+		job.State.Replies = nil
+	}
 	var err error
-	if changed {
-		err = saveWorkflows(path, history)
-	}
-	s.mu.Lock()
-	if len(s.history) == 0 || s.history[0].ID != g.ID {
-		s.mu.Unlock()
-		return
-	}
-	if err != nil {
-		s.saveErr = err
-		s.cancel()
-	}
-	if final {
-		s.history = history
-		s.cancel = nil
+	if path != "" {
+		err = saveWorkflowFile(workflowPrivatePath(path, g.ID), job)
 		if err == nil {
-			s.saveErr = nil
+			err = saveWorkflows(path, history)
+		}
+		if err == nil && evicted != "" {
+			_ = os.Remove(workflowPrivatePath(path, evicted))
 		}
 	}
-	s.mu.Unlock()
-	if err != nil {
-		s.events.Publish("workspace.save_failed", nil)
+	s.mu.Lock()
+	if ready != s.ready {
+		s.mu.Unlock()
+		return context.Canceled
 	}
+	if err != nil {
+		if !admit && g.ID == s.active {
+			s.saveErr = err
+			s.cancel()
+			if !g.FinishedAt.IsZero() {
+				// Release the worker even if the final checkpoint cannot be written.
+				// The last durable checkpoint will be reconciled on restart.
+				s.active, s.cancel = "", nil
+				g.ResumeAvailable = false
+				history[idx] = g
+				s.history = history
+			}
+		}
+		s.mu.Unlock()
+		s.events.Publish("workspace.save_failed", nil)
+		s.changed(g.ID)
+		return err
+	}
+	if s.jobs == nil {
+		s.jobs = make(map[string]workflowJob)
+	}
+	delete(s.jobs, evicted)
+	s.jobs[g.ID] = job
+	s.history = history
+	if g.ID == s.active && !g.FinishedAt.IsZero() {
+		s.active, s.cancel = "", nil
+		s.saveErr = nil // A full final checkpoint repaired a transient write failure.
+	}
+	s.dispatchLocked()
+	s.mu.Unlock()
 	s.changed(g.ID)
+	return nil
 }
 
 // WaitReady is for request handlers. Native views read memory immediately and

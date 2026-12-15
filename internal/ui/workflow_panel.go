@@ -19,6 +19,9 @@ import (
 )
 
 type workflowPanel struct {
+	workflowBackground
+	worktree          workflowTreePanel
+	library           *workflowLibrary
 	open              *ui.Signal[bool]
 	run               *ui.Signal[string]
 	rev, history      *ui.Signal[int]
@@ -54,14 +57,23 @@ func (a *App) openWorkflowPanel() {
 	a.closeModelPicker()
 	w := &a.workflows
 	if w.draft == nil || w.profile != a.PrefsPath {
+		a.flushWorkflowDraft()
 		w.profile = a.PrefsPath
+		w.background = false
 		w.run.Set("")
 		w.choose("")
-		w.draft = a.newWorkflowDraft()
+		a.openWorkflowLibrary(w.profile)
 		w.graphScroll = ui.NewScrollState()
 	}
-	if runs := a.workflowService().List(); len(runs) > 0 && runs[0].FinishedAt.IsZero() {
-		w.run.Set(runs[0].ID)
+	w.library.manage = false
+	w.library.replace = nil
+	w.library.confirmDelete = 0
+	a.refreshWorkflowBackground()
+	for _, g := range a.workflowRuns() {
+		if g.Status == task.Running || g.Status == task.Waiting {
+			w.run.Set(g.ID)
+			break
+		}
 	}
 	w.open.Set(true)
 }
@@ -89,26 +101,48 @@ func (a *App) startWorkflow() {
 		bumpSig(w.rev)
 		return
 	}
+	a.submitWorkflow(spec, "", false)
+}
+
+// Capture the selected host before leaving the UI thread. Cancellations of
+// queued jobs may also have to commit a checkpoint.
+func (a *App) submitWorkflow(spec workflow.Spec, id string, stop bool) {
+	w := &a.workflows
+	if w.submitting || w.profile != a.PrefsPath {
+		return
+	}
 	w.problem = ""
 	w.submitting = true
 	bumpSig(w.rev)
-	service := a.workflowService()
-	profile := w.profile
+	service := a.workflowControl()
+	profile, background := w.profile, w.background
 	go func() {
-		result, err := service.Start(context.Background(), spec)
+		var result workflow.Snapshot
+		var err error
+		switch {
+		case stop:
+			err = service.Cancel(id)
+		case id != "":
+			result, err = service.Resume(context.Background(), id)
+		default:
+			result, err = service.Start(context.Background(), spec)
+		}
 		a.postOnUI(func() {
 			if a.closing.Load() {
 				return
 			}
 			w.submitting = false
-			if profile != w.profile {
+			if profile != w.profile || background != w.background || a.PrefsPath != profile {
 				bumpSig(w.rev)
 				return
 			}
 			switch {
+			case err == nil && stop:
 			case err == nil:
 				w.run.Set(result.ID)
 				w.selected = ""
+			case errors.Is(err, core.ErrWorkflowResume):
+				w.problem = "workflow.resumeError"
 			case errors.Is(err, core.ErrWorkflowBusy):
 				w.problem = "workflow.busy"
 			case errors.Is(err, core.ErrWorkflowInvalid):
@@ -116,6 +150,7 @@ func (a *App) startWorkflow() {
 			default:
 				w.problem = "workflow.startError"
 			}
+			a.refreshWorkflowBackground()
 			bumpSig(w.history)
 			bumpSig(w.rev)
 		})
@@ -129,6 +164,12 @@ func (a *App) renderWorkflowPanel(pal components.Palette) {
 		w.run = ui.NewSignal("")
 	}
 	ui.DialogBase(w.open, func(backdrop, panel ui.Element) {
+		ui.Effect(func() {
+			trackRev(&w.rev)
+			if w.draft != nil && w.library != nil && !w.library.loading && !w.library.loadFailed && w.library.path != "" {
+				a.persistWorkflowDraft(w.library, w.draft.data())
+			}
+		})
 		backdrop.Style(s.Background(s.LightDark(s.RGBA(0, 0, 0, 0.12), s.RGBA(0, 0, 0, 0.42))), s.Align(s.Center), s.Justify(s.Center), components.ModalBackdropTransition)
 		viewport := a.uiCtx.Size()
 		width := func() float32 { return min(1020, viewport.Get().Width-40) }
@@ -140,25 +181,7 @@ func (a *App) renderWorkflowPanel(pal components.Palette) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(56), s.NoShrink(true), s.Padding(0, 18), s.Gap(10), s.Align(s.Center)).Children(func() {
 				ui.Icon(icons.branch).Style(s.FontSize(18), s.TextColor(pal.TextSecondary))
 				ui.Text(a.t("workflow.title")).Style(s.Grow(1), s.FontSize(15), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
-				// Usage updates must not dismiss an open history menu.
-				ui.DynamicOn(func() string {
-					trackRev(&w.history)
-					if runs := a.workflowService().List(); len(runs) > 0 {
-						return runs[0].ID
-					}
-					return ""
-				}, func(_ string) {
-					runs := a.workflowService().List()
-					options := []string{""}
-					names := map[string]string{"": a.t("pr.draft")}
-					for _, g := range runs {
-						options = append(options, g.ID)
-						names[g.ID] = g.StartedAt.Local().Format("01/02 15:04") + "   " + cmp.Or(g.Title, a.t("workflow.title"))
-					}
-					if len(runs) > 0 {
-						ui.SelectNamed(w.run, options, func(id string) string { return names[id] }).Key("workflow-history").Label(a.t("workflow.runs")).Style(workflowSelectStyle(pal), s.Width(240))
-					}
-				})
+				a.renderWorkflowNavigation(pal)
 				components.IconButton(pal, a.t("menu.close"), icons.closeX, false).Key("workflow-close").OnClick(func() { w.open.Set(false) })
 			})
 			components.Divider(pal)
@@ -166,8 +189,19 @@ func (a *App) renderWorkflowPanel(pal components.Palette) {
 				trackRev(&w.rev)
 				_ = a.sig.locale.Get()
 				runID := w.run.Get()
+				if w.library.loading {
+					components.StatusPill(pal.SurfaceMuted, pal.TextSecondary, nil, true, a.t("workflow.loading"))
+					return
+				}
+				if w.library.manage || w.library.replace != nil {
+					a.renderWorkflowTemplates(pal)
+					return
+				}
+				if w.library.loadFailed {
+					workflowLabel(pal, a.t("workflow.loadFailed"))
+				}
 				if runID != "" {
-					g, err := a.workflowService().Get(runID)
+					g, err := a.workflowRun(runID)
 					if err == nil {
 						a.renderWorkflowBody(pal, width()-2, &g)
 						return
@@ -277,15 +311,33 @@ func (a *App) renderWorkflowBody(pal components.Palette, width float32, run *wor
 				}
 				return a.t("workflow.limitsHint")
 			}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(ink))
-			components.PrimaryButton(pal, a.t("workflow.start"), icons.resume).Key("workflow-start").Disabled(w.submitting).OnClick(a.startWorkflow)
+			start := "workflow.start"
+			if w.background {
+				start = "workflow.startBackground"
+			}
+			components.PrimaryButton(pal, a.t(start), icons.resume).Key("workflow-start").Disabled(w.submitting).OnClick(a.startWorkflow)
 		} else {
 			components.GhostButton(pal, a.t("workflow.edit"), icons.arrowLeft, pal.TextSecondary, false).Key("workflow-edit").OnClick(func() { w.run.Set(""); w.choose("") })
-			ui.Box().Style(s.Grow(1))
+			if spec, err := a.workflowSpec(run.ID); err == nil {
+				components.SecondaryButton(pal, a.t("workflow.duplicate"), icons.copyIcon).Key("workflow-copy").OnClick(func() {
+					w.library.replace = draftFromWorkflow(spec)
+					w.choose("")
+				})
+			}
+			if w.problem != "" {
+				ui.Text(a.t(w.problem)).Style(s.FontSize(12), s.TextColor(pal.Danger), s.Grow(1), s.MinWidth(0))
+			} else if run.ResumeAvailable {
+				ui.Text(a.t("workflow.resumeHint")).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.Grow(1), s.MinWidth(0))
+			} else {
+				ui.Box().Style(s.Grow(1))
+			}
 			if run.FinishedAt.IsZero() {
-				components.SecondaryButton(pal, a.t("workflow.stop"), icons.stopSquare).Key("workflow-stop").OnClick(func() {
-					if err := a.workflowService().Cancel(run.ID); err != nil {
-						a.workflowChanged()
-					}
+				components.SecondaryButton(pal, a.t("workflow.stop"), icons.stopSquare).Key("workflow-stop").Disabled(w.submitting).OnClick(func() {
+					a.submitWorkflow(workflow.Spec{}, run.ID, true)
+				})
+			} else if run.ResumeAvailable {
+				components.PrimaryButton(pal, a.t("workflow.resume"), icons.resume).Key("workflow-resume").Disabled(w.submitting).OnClick(func() {
+					a.submitWorkflow(workflow.Spec{}, run.ID, false)
 				})
 			}
 		}
@@ -305,8 +357,9 @@ func (a *App) renderWorkflowLimits(pal components.Palette) {
 					names[r.ID] = r.Name
 				}
 			}
-			ui.SelectNamed(d.repo, ids, func(id string) string { return names[id] }).Key("workflow-repo").Label(a.t("settings.general.kpiWorkspace")).Style(workflowSelectStyle(pal))
+			ui.SelectNamed(d.repo, ids, func(id string) string { return cmp.Or(names[id], id) }).Key("workflow-repo").Label(a.t("settings.general.kpiWorkspace")).Style(workflowSelectStyle(pal))
 		})
+		workflowInputField(pal, "priority", a.t("workflow.priority"), "−10…10", d.priority, 1)
 		workflowInputField(pal, "parallel", a.t("workflow.parallel"), strconv.Itoa(workflow.DefaultParallelism), d.parallel, 1)
 		workflowInputField(pal, "tokens", a.t("workflow.tokens"), a.t("workflow.unlimited"), d.tokens, 1.25)
 		workflowInputField(pal, "cost", a.t("workflow.cost"), a.t("workflow.unlimited"), d.cost, 1.2)
@@ -407,6 +460,7 @@ func (a *App) renderWorkflowUsage(pal components.Palette, run workflow.Snapshot)
 		workflowLabel(pal, tokens+" "+a.t("usageModal.metricTokens"))
 		workflowLabel(pal, cost)
 	})
+	a.workflowMetrics(pal, run)
 }
 
 func (a *App) renderWorkflowNode(pal components.Palette, run workflow.Snapshot, index int) {
@@ -430,7 +484,17 @@ func (a *App) renderWorkflowNode(pal components.Palette, run workflow.Snapshot, 
 				ui.Text(value).Style(s.FontSize(12), s.TextColor(pal.Text), s.FontFeatures(components.TabularNums))
 			})
 		}
-		row("workflow.attempts", fmt.Sprintf("%d / %d", n.Attempts, n.Retries+1))
+		row("workflow.attempts", strconv.Itoa(n.Attempts))
+		if !n.StartedAt.IsZero() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				workflowLabel(pal, a.t("workflow.elapsed"))
+				ui.Box().Style(s.Grow(1))
+				a.workflowElapsed(pal, n.StartedAt, n.FinishedAt)
+			})
+		}
+		if n.Reason != "" {
+			row("workflow.reason", a.workflowReason(n.Reason))
+		}
 		row("usageModal.metricTokens", strconv.Itoa(n.Usage.TotalTokens))
 		row("usageModal.metricCost", fmt.Sprintf("$%.4f", n.Usage.CostUSD))
 	})
@@ -447,7 +511,9 @@ func (a *App) renderWorkflowNode(pal components.Palette, run workflow.Snapshot, 
 			workflowLabel(pal, a.t("workflow.share"))
 		}
 	}
-	if n.ThreadID != "" && a.threadByID(n.ThreadID) != nil {
+	if a.workflows.background {
+		a.renderBackgroundWorkflowNode(pal, run.ID, n)
+	} else if n.ThreadID != "" && a.threadByID(n.ThreadID) != nil {
 		components.SecondaryButton(pal, a.t("workflow.open"), icons.chatIcon).Key("workflow-open-thread").OnClick(func() {
 			a.workflows.open.Set(false)
 			a.ShowSettings = false
@@ -455,4 +521,5 @@ func (a *App) renderWorkflowNode(pal components.Palette, run workflow.Snapshot, 
 			a.Sync()
 		})
 	}
+	a.renderWorkflowWorktree(pal, run, n)
 }

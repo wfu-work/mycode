@@ -508,6 +508,18 @@ func (a *App) renderQuestionCard(
 	qCard *QuestionCardState,
 	isLast bool,
 ) {
+	a.renderQuestionCardWithAction(pal, pane, tab, t, m, qCard, isLast, false, nil)
+}
+
+func (a *App) renderQuestionCardWithAction(
+	pal components.Palette,
+	pane *ChatPane,
+	tab *ChatTab,
+	t *Thread,
+	m *Message,
+	qCard *QuestionCardState,
+	isLast bool, allowCancel bool, action func(bool),
+) {
 	if qCard == nil || len(qCard.Questions) == 0 {
 		return
 	}
@@ -528,6 +540,9 @@ func (a *App) renderQuestionCard(
 		interactive = isLast && !qCard.Submitted && !qCard.Skipped
 	}
 	if t != nil && t.background != nil && qCard.backgroundPending && !qCard.Submitted {
+		interactive = true
+	}
+	if action != nil {
 		interactive = true
 	}
 	total := len(qCard.Questions)
@@ -903,6 +918,8 @@ func (a *App) renderQuestionCard(
 									a.skipAsyncQuestion(t, qCard)
 									a.Sync()
 								})
+						} else if action != nil && allowCancel {
+							components.GhostButton(pal, a.t("rename.cancel"), nil, pal.TextSecondary, false).Key("qskip-" + pane.ID + "-" + cardID).OnClick(func() { action(true) })
 						} else if qCard.Responder != nil {
 							components.GhostButton(pal, a.t("rename.cancel"), nil, pal.TextSecondary, false).
 								Key("qskip-" + pane.ID + "-" + cardID).
@@ -922,6 +939,10 @@ func (a *App) renderQuestionCard(
 						components.PrimaryButton(pal, a.t("chat.questionSubmit"), icons.send).
 							Key("qsub-" + pane.ID + "-" + cardID).
 							OnClick(func() {
+								if action != nil {
+									action(false)
+									return
+								}
 								a.submitQuestionCard(pane, tab, t, qCard)
 							})
 					} else {

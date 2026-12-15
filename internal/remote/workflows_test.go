@@ -63,7 +63,7 @@ func TestWorkflowRoutesRequireAuthAndSupport(t *testing.T) {
 	token := auth.MintEphemeralToken("test")
 	server := NewServer(newCLIStubBackend(), auth)
 	for _, tc := range []struct{ method, suffix string }{
-		{"GET", ""}, {"POST", ""}, {"GET", "/run"}, {"POST", "/run/cancel"},
+		{"GET", ""}, {"POST", ""}, {"GET", "/run"}, {"POST", "/run/cancel"}, {"POST", "/run/resume"},
 	} {
 		checkErrorCode(t, workflowCall(server, "", tc.method, tc.suffix+"?token="+token, ""), 401, "unauthorized")
 		checkErrorCode(t, workflowCall(server, token, tc.method, tc.suffix, ""), 501, "unsupported")
@@ -215,7 +215,7 @@ func TestWorkflowCLIHostExecutionAndCancellation(t *testing.T) {
 	req := runner.next(t)
 	checkErrorCode(t, workflowCall(server, token, "POST", "", workflowInput), 409, "workflow_busy")
 	t.Setenv("MYCODE_ACCESS", "readonly")
-	for _, args := range [][]string{{"start", "-"}, {"cancel", run.ID}} {
+	for _, args := range [][]string{{"start", "-"}, {"cancel", run.ID}, {"resume", run.ID}} {
 		if _, err := runCLI(args...); err == nil || !strings.Contains(err.Error(), "readonly") {
 			t.Fatalf("readonly %v: %v", args, err)
 		}
@@ -240,6 +240,17 @@ func TestWorkflowCLIHostExecutionAndCancellation(t *testing.T) {
 		t.Fatal("host failed to stop working node")
 	}
 	waitWorkflow(t, engine, run.ID, task.Cancelled)
+	out, err = runCLI("resume", "--json", run.ID)
+	if err != nil || !strings.Contains(out, run.ID) || strings.Contains(out, "private draft") {
+		t.Fatalf("resume: %s %v", out, err)
+	}
+	again := runner.next(t)
+	if again.request.ThreadID != req.request.ThreadID {
+		t.Fatal("resume detached original thread")
+	}
+	again.emit(agent.Event{Kind: agent.EventDone})
+	waitWorkflow(t, engine, run.ID, task.Succeeded)
+	checkErrorCode(t, workflowCall(server, token, "POST", "/"+run.ID+"/resume", "{}"), 409, "workflow_not_resumable")
 }
 
 func TestWorkflowCLINoImplicitDispatch(t *testing.T) {

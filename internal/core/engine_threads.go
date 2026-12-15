@@ -577,12 +577,29 @@ func (e *Engine) DeleteThread(ctx context.Context, threadID string, removeWorktr
 
 // ResolveApproval answers an open PreToolUse hook or interactive runner approval gate.
 func (e *Engine) ResolveApproval(approvalID, decision string) (Approval, error) {
+	return e.ResolveThreadApproval("", approvalID, decision)
+}
+
+func (e *Engine) PendingThreadApprovals(threadID string) []Approval {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	var pending []Approval
+	for _, a := range e.approvals {
+		if a.ThreadID == threadID && a.Decision == "" {
+			pending = append(pending, *a)
+		}
+	}
+	return pending
+}
+
+// ResolveThreadApproval checks ownership under the same lock as the decision.
+func (e *Engine) ResolveThreadApproval(expectedThread, approvalID, decision string) (Approval, error) {
 	norm, agentDec, approvedBool := ParseApprovalDecision(decision)
 
 	e.mu.Lock()
 	var target *Approval
 	for _, a := range e.approvals {
-		if a.ID == approvalID {
+		if a.ID == approvalID && (expectedThread == "" || a.ThreadID == expectedThread) {
 			target = a
 			break
 		}

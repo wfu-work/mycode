@@ -15,9 +15,9 @@ import (
 // Signals belong to the editor. The scheduler receives a detached specification
 // so the draft can safely be edited again while an earlier run is in progress.
 type workflowDraft struct {
-	title, repo, parallel, tokens, cost *ui.Signal[string]
-	nodes                               []*workflowNodeDraft
-	serial                              int
+	title, repo, parallel, tokens, cost, priority *ui.Signal[string]
+	nodes                                         []*workflowNodeDraft
+	serial                                        int
 }
 
 type workflowNodeDraft struct {
@@ -30,7 +30,7 @@ type workflowNodeDraft struct {
 
 func (a *App) newWorkflowDraft() *workflowDraft {
 	d := &workflowDraft{
-		title: ui.NewSignal(""), repo: ui.NewSignal(""),
+		title: ui.NewSignal(""), repo: ui.NewSignal(""), priority: ui.NewSignal("0"),
 		parallel: ui.NewSignal(strconv.Itoa(workflow.DefaultParallelism)),
 		tokens:   ui.NewSignal(""), cost: ui.NewSignal(""),
 	}
@@ -39,9 +39,17 @@ func (a *App) newWorkflowDraft() *workflowDraft {
 }
 
 func (d *workflowDraft) add(p Provider, parent string) string {
-	d.serial++
+	// Imported IDs need not be consecutive, and can already include n1.
+	var id string
+	for {
+		d.serial++
+		id = "n" + strconv.Itoa(d.serial)
+		if !slices.ContainsFunc(d.nodes, func(n *workflowNodeDraft) bool { return n.id == id }) {
+			break
+		}
+	}
 	n := &workflowNodeDraft{
-		id:    "n" + strconv.Itoa(d.serial),
+		id:    id,
 		title: ui.NewSignal(""), provider: ui.NewSignal(string(p)), model: ui.NewSignal(""), prompt: ui.NewSignal(""),
 		retries: ui.NewSignal("0"), timeout: ui.NewSignal(""), share: ui.NewSignal(false),
 	}
@@ -111,10 +119,19 @@ func readWorkflowInt(field *ui.Signal[string], fallback int) int {
 }
 
 func (a *App) workflowInput(d *workflowDraft) (workflow.Spec, string, string) {
+	return a.workflowSpecFromDraft(d, true)
+}
+
+func (a *App) workflowSpecFromDraft(d *workflowDraft, forRun bool) (workflow.Spec, string, string) {
 	spec := workflow.Spec{
 		Title:  cmp.Or(strings.TrimSpace(d.title.Peek()), a.t("workflow.title")),
 		RepoID: d.repo.Peek(), Parallelism: readWorkflowInt(d.parallel, workflow.DefaultParallelism), TokenBudget: readWorkflowInt(d.tokens, 0),
 	}
+	priority, err := strconv.Atoi(cmp.Or(strings.TrimSpace(d.priority.Peek()), "0"))
+	if err != nil || priority < workflow.MinPriority || priority > workflow.MaxPriority {
+		return spec, "", "workflow.priorityError"
+	}
+	spec.Priority = priority
 	cost, err := strconv.ParseFloat(strings.ReplaceAll(cmp.Or(strings.TrimSpace(d.cost.Peek()), "0"), ",", "."), 64)
 	if err != nil || math.IsNaN(cost) || math.IsInf(cost, 0) || cost < 0 || spec.TokenBudget < 0 || spec.Parallelism < 1 || spec.Parallelism > workflow.MaxParallelism {
 		return spec, "", "workflow.limitsError"
@@ -129,7 +146,7 @@ func (a *App) workflowInput(d *workflowDraft) (workflow.Spec, string, string) {
 		if node.Prompt == "" || len(node.Prompt) > workflow.MaxPromptBytes {
 			return spec, n.id, "workflow.promptError"
 		}
-		if !a.canSelectAgent(Provider(node.Provider)) {
+		if forRun && !a.canSelectAgent(Provider(node.Provider)) {
 			return spec, n.id, "cli.noAvailableAgent"
 		}
 		if node.Retries < 0 || node.Retries > workflow.MaxRetries || node.TimeoutSeconds < 0 || node.TimeoutSeconds > workflow.MaxTimeoutSeconds {

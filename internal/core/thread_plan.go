@@ -46,11 +46,17 @@ func (e *Engine) PrepareThread(ctx context.Context, in CreateThreadInput, defaul
 	e.mu.RLock()
 	w, root := e.workspace, strings.TrimSpace(e.prefs.WorktreeRoot)
 	e.mu.RUnlock()
+	if in.workflowSettings != nil {
+		root = strings.TrimSpace(in.workflowSettings.WorktreeRoot)
+	}
 	plan, err := w.planThread(ctx, th, in, defaults, root)
 	if err != nil {
 		return nil, err
 	}
 	if plan != nil {
+		if in.workflowSettings != nil {
+			plan.RunSetupScript = &in.workflowSettings.RunSetupScript
+		}
 		th.Branch, th.WorktreePath, _, err = e.CreateWorktree(ctx, *plan)
 		if err != nil {
 			return nil, fmt.Errorf("create worktree: %w", err)

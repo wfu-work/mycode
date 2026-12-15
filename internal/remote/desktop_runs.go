@@ -66,19 +66,22 @@ type DesktopAction struct {
 }
 
 type desktopRuns struct {
-	root        string
-	runner      agent.Runner
-	plugins     *pluginhost.Manager
-	mux         *http.ServeMux
-	hooks       *agent.HookServer
-	mu          sync.Mutex
-	active      map[string]*desktopRun
-	threads     map[string]string
-	hookTokens  map[string]string
-	hookThreads map[string]string
-	closed      bool
-	lastActive  time.Time
-	wg          sync.WaitGroup
+	workflowHost    *core.Engine
+	workflowClients int
+	workflowMu      sync.Mutex
+	root            string
+	runner          agent.Runner
+	plugins         *pluginhost.Manager
+	mux             *http.ServeMux
+	hooks           *agent.HookServer
+	mu              sync.Mutex
+	active          map[string]*desktopRun
+	threads         map[string]string
+	hookTokens      map[string]string
+	hookThreads     map[string]string
+	closed          bool
+	lastActive      time.Time
+	wg              sync.WaitGroup
 }
 
 type desktopQuestionRequest struct {
@@ -118,6 +121,7 @@ func newDesktopRuns(root string, runner agent.Runner) *desktopRuns {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	s.mux.HandleFunc("PUT /runs/{id}", s.start)
+	s.mux.HandleFunc("POST /workflow", s.desktopWorkflow)
 	s.mux.HandleFunc("GET /runs/{id}/events", s.events)
 	s.mux.HandleFunc("POST /runs/{id}/action", s.action)
 	s.mux.HandleFunc("DELETE /runs/{id}", s.acknowledge)
@@ -150,11 +154,15 @@ func (s *desktopRuns) close() {
 	s.mu.Lock()
 	s.closed = true
 	pm := s.plugins
+	e := s.workflowHost
 	s.plugins = nil
 	for _, run := range s.active {
 		run.cancel()
 	}
 	s.mu.Unlock()
+	if e != nil {
+		_ = e.Close()
+	}
 	if pm != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = pm.Close(closeCtx)
@@ -181,7 +189,7 @@ func (s *desktopRuns) retireWhenIdle(ctx context.Context, stop context.CancelFun
 			s.mu.Lock()
 			// Keep a busy service through UI restarts and upgrades. When idle,
 			// launchd can use the current app binary for the next command.
-			idle := len(s.active) == 0 && time.Since(s.lastActive) >= idleTimeout
+			idle := len(s.active) == 0 && s.workflowClients == 0 && (s.workflowHost == nil || !s.workflowHost.Workflows().Busy()) && time.Since(s.lastActive) >= idleTimeout
 			if idle {
 				s.closed = true
 			}

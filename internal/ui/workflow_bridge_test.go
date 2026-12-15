@@ -211,3 +211,35 @@ func TestWorkflowTimeoutAndLostApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowExplicitResumeBothHosts(t *testing.T) {
+	for _, host := range []string{"desktop", "headless"} {
+		t.Run(host, func(t *testing.T) {
+			r := make(scriptedTaskRunner, 3)
+			w := taskTestWorkspace(t, host, r)
+			s := w.(core.WorkflowBackend).Workflows()
+			g, err := s.Start(t.Context(), workflow.Spec{Nodes: []workflow.Node{{ID: "check", Provider: taskTestProvider, Prompt: "inspection"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			initial := r.next(t, "inspection")
+			initial.emit(agent.Event{Kind: agent.EventError, Err: "diagnostic"})
+			initial.emit(agent.Event{Kind: agent.EventDone})
+			initial.close()
+			failed := awaitWorkflowState(t, w, g.ID, workflowFinished)
+			if !failed.ResumeAvailable {
+				t.Fatalf("no recovery %+v", failed)
+			}
+			if _, err = s.Resume(t.Context(), g.ID); err != nil {
+				t.Fatal(err)
+			}
+			again := r.next(t, "inspection")
+			again.emit(agent.Event{Kind: agent.EventDone})
+			again.close()
+			end := awaitWorkflowState(t, w, g.ID, workflowFinished)
+			if end.Status != task.Succeeded || end.Nodes[0].Attempts != 2 || end.Nodes[0].ThreadID != failed.Nodes[0].ThreadID {
+				t.Fatalf("wrong result %+v", end)
+			}
+		})
+	}
+}

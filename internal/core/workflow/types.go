@@ -11,7 +11,8 @@ import (
 
 type Spec struct {
 	Title         string  `json:"title"`
-	RepoID        string  `json:"repo_id,omitempty"` // Empty for quick sessions, otherwise one isolated Git worktree per node.
+	RepoID        string  `json:"repo_id,omitempty"`  // Empty for quick sessions, otherwise one isolated Git worktree per node.
+	Priority      int     `json:"priority,omitempty"` // Higher values start first when the host has capacity.
 	Parallelism   int     `json:"parallelism,omitempty"`
 	TokenBudget   int     `json:"token_budget,omitempty"`
 	CostBudgetUSD float64 `json:"cost_budget_usd,omitempty"`
@@ -31,20 +32,22 @@ type Node struct {
 }
 
 // Snapshot is safe to persist or return to a paired device. Prompts,
-// predecessor replies, process diagnostics and paths stay in their threads.
+// predecessor replies, process diagnostics and paths remain private.
 type Snapshot struct {
-	ID            string      `json:"id"`
-	Title         string      `json:"title"`
-	RepoID        string      `json:"repo_id,omitempty"`
-	Status        task.Status `json:"status"`
-	Reason        string      `json:"reason,omitempty"`
-	StartedAt     time.Time   `json:"started_at"`
-	FinishedAt    time.Time   `json:"finished_at,omitzero"`
-	Parallelism   int         `json:"parallelism"`
-	TokenBudget   int         `json:"token_budget,omitempty"`
-	CostBudgetUSD float64     `json:"cost_budget_usd,omitempty"`
-	Usage         task.Usage  `json:"usage"`
-	Nodes         []NodeState `json:"nodes"`
+	ID              string      `json:"id"`
+	Title           string      `json:"title"`
+	RepoID          string      `json:"repo_id,omitempty"`
+	Priority        int         `json:"priority,omitempty"`
+	ResumeAvailable bool        `json:"resume_available,omitempty"`
+	Status          task.Status `json:"status"`
+	Reason          string      `json:"reason,omitempty"`
+	StartedAt       time.Time   `json:"started_at"`
+	FinishedAt      time.Time   `json:"finished_at,omitzero"`
+	Parallelism     int         `json:"parallelism"`
+	TokenBudget     int         `json:"token_budget,omitempty"`
+	CostBudgetUSD   float64     `json:"cost_budget_usd,omitempty"`
+	Usage           task.Usage  `json:"usage"`
+	Nodes           []NodeState `json:"nodes"`
 }
 
 type NodeState struct {
@@ -57,6 +60,8 @@ type NodeState struct {
 	Status         task.Status `json:"status"`
 	Reason         string      `json:"reason,omitempty"`
 	Attempts       int         `json:"attempts"`
+	StartedAt      time.Time   `json:"started_at,omitzero"`
+	FinishedAt     time.Time   `json:"finished_at,omitzero"`
 	Retries        int         `json:"retries,omitempty"`
 	TimeoutSeconds int         `json:"timeout_seconds,omitempty"`
 	ThreadID       string      `json:"thread_id,omitempty"`
@@ -90,6 +95,8 @@ type Executor func(context.Context, Attempt, func(Progress)) Result
 const (
 	DefaultParallelism = 2
 	MaxParallelism     = 8
+	MinPriority        = -10
+	MaxPriority        = 10
 	MaxNodes           = 32
 	MaxRetries         = 3
 	MaxTimeoutSeconds  = 86400

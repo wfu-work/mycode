@@ -350,6 +350,7 @@ type MentionRef struct {
 
 // CreateThreadInput describes a remote request to launch a new agent task.
 type CreateThreadInput struct {
+	workflowSettings *WorkflowDesktopSettings
 	WorkflowNode   bool         `json:"-"`
 	RepoName       string       `json:"repo_name,omitempty"`
 	RepoPath       string       `json:"repo_path,omitempty"`

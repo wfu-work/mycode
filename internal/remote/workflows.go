@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"mycode/internal/core"
 	"mycode/internal/core/workflow"
@@ -63,7 +64,16 @@ func (s *Server) handleWorkflows(w http.ResponseWriter, r *http.Request, _ Paire
 	}
 	if id != "" {
 		if len(bytes.TrimSpace(body)) > 0 && !decodeWorkflowBody(body, &struct{}{}) {
-			writeJSONError(w, http.StatusBadRequest, "cancel accepts no parameters")
+			writeJSONError(w, http.StatusBadRequest, "workflow action accepts no parameters")
+			return
+		}
+		if strings.HasSuffix(r.Pattern, "/resume") {
+			view, err := service.Resume(r.Context(), id)
+			if err != nil {
+				writeWorkflowError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusAccepted, view)
 			return
 		}
 		if err := service.Cancel(id); err != nil {
@@ -94,7 +104,9 @@ func writeWorkflowError(w http.ResponseWriter, err error) {
 	case errors.Is(err, core.ErrWorkflowNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workflow not found", "code": "workflow_not_found"})
 	case errors.Is(err, core.ErrWorkflowBusy):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "a workflow is already active", "code": "workflow_busy"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "duplicate workflow or full queue", "code": "workflow_busy"})
+	case errors.Is(err, core.ErrWorkflowResume):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "workflow cannot be resumed", "code": "workflow_not_resumable"})
 	case errors.Is(err, core.ErrWorkflowInvalid):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid workflow specification", "code": "workflow_invalid"})
 	case errors.Is(err, core.ErrRepoNotFound):

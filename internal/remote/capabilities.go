@@ -26,6 +26,8 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, _ Pa
 		"capabilities": map[string]bool{
 			"task":              task,
 			"workflows":         workflows,
+			"workflow_resume":   workflows,
+			"workflow_queue":    workflows,
 			"queue":             queue,
 			"quotas":            quotas,
 			"thread_pagination": true,

@@ -20,7 +20,10 @@ func prefix(s string, n int) string {
 }
 
 // A slice of the original string could retain a full multi-megabyte reply.
-func boundedReply(s string) string { return strings.Clone(prefix(s, maxContextBytes)) }
+func boundedReply(s string) string {
+	bounded := strings.ToValidUTF8(prefix(s, maxContextBytes), "\uFFFD")
+	return strings.Clone(prefix(bounded, maxContextBytes))
+}
 
 func (s *scheduler) prompt(i int) string {
 	n := s.spec.Nodes[i]

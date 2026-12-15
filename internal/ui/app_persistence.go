@@ -776,6 +776,7 @@ func expandHome(p string) string {
 // remote sync server, and the Hook server.
 func (a *App) Close() {
 	a.closing.Store(true)
+	a.flushWorkflowDraft()
 	if a.cancelHistory != nil {
 		a.cancelHistory()
 	}

@@ -34,6 +34,8 @@ func TestValidateChecksWholeGraph(t *testing.T) {
 		{"cycle", func(s *Spec) { s.Nodes = append(s.Nodes, node("a", "b"), node("b", "c"), node("c", "a")) }},
 		{"high parallelism", func(s *Spec) { s.Parallelism = MaxParallelism + 1 }},
 		{"negative parallelism", func(s *Spec) { s.Parallelism = -1 }},
+		{"high priority", func(s *Spec) { s.Priority = MaxPriority + 1 }},
+		{"low priority", func(s *Spec) { s.Priority = MinPriority - 1 }},
 		{"negative retries", func(s *Spec) { s.Nodes[0].Retries = -1 }},
 		{"high retries", func(s *Spec) { s.Nodes[0].Retries = MaxRetries + 1 }},
 		{"negative timeout", func(s *Spec) { s.Nodes[0].TimeoutSeconds = -1 }},
