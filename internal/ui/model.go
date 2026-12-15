@@ -8,6 +8,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/core"
+	"mycode/internal/core/lifecycle"
 	"mycode/internal/ui/diff"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -75,12 +76,12 @@ var availableModels = []modelOption{
 }
 
 // ThreadStatus summarizes the live state of an agent running in a worktree.
-type ThreadStatus int
+type ThreadStatus = lifecycle.Status
 
 const (
-	StatusRunning ThreadStatus = iota
-	StatusWaiting
-	StatusReady
+	StatusRunning = lifecycle.Running
+	StatusWaiting = lifecycle.Waiting
+	StatusReady   = lifecycle.Ready
 )
 
 // Repo represents a registered local Git repository, multi-repo parent folder,

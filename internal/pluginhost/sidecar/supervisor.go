@@ -104,15 +104,7 @@ func (c Config) withDefaults() Config {
 }
 
 // ViewRequest is passed to ui.render_view on the sidecar.
-type ViewRequest struct {
-	ViewID    string         `json:"view_id"`
-	Kind      string         `json:"kind"` // "page" | "inspector" | "slot" | "settings"
-	Route     string         `json:"route,omitempty"`
-	PanelID   string         `json:"panel_id,omitempty"`
-	SlotID    sdui.SlotID    `json:"slot_id,omitempty"`
-	ContextID string         `json:"context_id,omitempty"`
-	Params    map[string]any `json:"params,omitempty"`
-}
+type ViewRequest = sdui.ViewRequest
 
 // Process supervises one out-of-process Sidecar plugin instance.
 type Process struct {

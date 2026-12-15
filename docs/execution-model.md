@@ -4,11 +4,11 @@
 
 | 层次 | 标识和范围 |
 | --- | --- |
-| Task | ID 等于会话 ID。空会话为 `ready`。历史范围以当前载入的消息为准。 |
+| Task | ID 等于会话 ID。空会话为 `ready`。任务接口和单会话插件快照按需补读保留的历史。 |
 | Run | ID 等于用户消息 ID，排队到实际运行保持不变。`assistant_id` 指向回复。旧记录缺少用户标识时回退到回复 ID 或当前位置。 |
 | Step | ID 在 Run 内唯一。计划按位置编号，工具、子代理和模型调用优先采用提供方 ID。`parent_id` 对应上级工具。 |
 
-`depends_on` 表示串行顺序。调整队列后会重新计算前驱。队列仅在前次正常完成且无需审批时自动推进。失败、取消或中断会暂停后续执行。工具失败可以由模型处理，整个 Run 的最终结果取自运行器。已被运行器作为实时补充指令接收的消息可能并入当前轮次。任务视图不提供任意跨会话依赖调度。
+`depends_on` 表示串行顺序。调整队列后会重新计算前驱。队列仅在前次正常完成、无需审批或回答阻塞问卷且队首未暂停时自动推进。失败、取消或中断会暂停后续执行。工具失败可以由模型处理，整个 Run 的最终结果取自运行器。已被运行器作为实时补充指令接收的消息可能并入当前轮次。任务视图不提供任意跨会话依赖调度。
 
 ## 重试、取消和恢复
 
@@ -27,4 +27,4 @@
 
 `task.cron` 插件通过同一套会话创建和消息发送逻辑调度任务。无界面服务默认关闭插件主动派发，显式传入 `--allow-plugin-task-dispatch` 后仍需插件拥有 `task.cron` 权限。
 
-共享类型位于 `internal/contract/task`。执行 `go generate ./internal/contract/task` 同步 Go SDK 镜像，`go test ./internal/contract/task` 检查两份定义是否一致。
+共享类型位于 `internal/contract/task`。执行 `go generate ./internal/contract/...` 同步 Go SDK，使用 `go test ./internal/contract/...` 检查生成结果。详见[工作区服务与执行边界](zh-CN/workspace-services.md)。

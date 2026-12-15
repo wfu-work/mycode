@@ -189,18 +189,17 @@ func (d *desktopRemoteAdapter) threadRepoName(th *Thread) string {
 }
 
 func (d *desktopRemoteAdapter) resolveModelLabel(prov Provider, modelID, explicitLabel string) string {
-	if lbl := strings.TrimSpace(explicitLabel); lbl != "" {
-		return lbl
-	}
-	if id := strings.TrimSpace(modelID); id != "" {
-		return id
-	}
-	for _, m := range d.app.providerCatalog() {
-		if m.Provider == prov {
-			return m.Label
+	agents := d.app.agentService()
+	label := agents.ModelLabel(agent.Provider(prov), modelID, explicitLabel)
+	if label == "" && len(agents.Registry.List()) == 0 {
+		// A preview without a configured registry uses the bundled choices.
+		for _, m := range availableModels {
+			if m.Provider == prov {
+				return m.Label
+			}
 		}
 	}
-	return ""
+	return label
 }
 
 func (d *desktopRemoteAdapter) prepareRemotePrompt(ctx context.Context, threadID, worktreePath, rawText string, mentions []core.MentionRef) (text string, chips []AttachedMention, handledOnly bool, err error) {
@@ -257,9 +256,9 @@ func (d *desktopRemoteAdapter) buildSnapshotLocked(includeMessages bool) core.Sn
 	}
 	defaultLabels := make(map[string]string)
 	for _, m := range a.providerCatalog() {
-		defaultLabels[string(m.Provider)] = m.Label
+		defaultLabels[string(m.Provider)] = cmp.Or(a.defaultModelIDFor(m.Provider), m.Label)
 	}
-	agents := a.ensureEngine().BuildAgentCatalog(core.AgentCatalogOptions{
+	agents := a.agentService().Catalog(core.AgentCatalogOptions{
 		CLIStatus:     a.CLIStatus,
 		Enabled:       enabledMap,
 		DefaultModels: defaultLabels,
@@ -306,24 +305,7 @@ func (d *desktopRemoteAdapter) ThreadByID(id string) (core.Thread, error) {
 }
 
 func (d *desktopRemoteAdapter) ThreadPage(ctx context.Context, id string, limit int, before string) (core.Thread, error) {
-	var out core.Thread
-	var path string
-	var page core.MessagePage
-	err := d.withRealThread(ctx, false, id, func(th *Thread) error {
-		path = d.app.PrefsPath
-		page = core.PlanMessagePage(th.history, len(th.Messages), limit, before, func(i int) string {
-			if m := th.Messages[i]; m != nil {
-				return m.ID
-			}
-			return ""
-		})
-		out = d.app.projectUIThreadToCore(th, threadProjectOptions{page: &page, includeMessages: true, includeDiffLines: true, forRemote: true})
-		return nil
-	})
-	if err == nil {
-		err = page.Complete(ctx, path, &out)
-	}
-	return out, err
+	return d.app.sessionService().ThreadPage(ctx, id, limit, before)
 }
 
 func (d *desktopRemoteAdapter) RefreshAllThreadDiffs(ctx context.Context) {
@@ -350,7 +332,7 @@ func (d *desktopRemoteAdapter) RefreshAllThreadDiffs(ctx context.Context) {
 		}(id)
 	}
 	wg.Wait()
-	d.app.publishRemoteEvent("workspace.updated", nil)
+	d.app.events().Publish("workspace.updated", nil)
 }
 
 func (d *desktopRemoteAdapter) threadDiffSource(ctx context.Context, id string, previous *diffInputs) (core.DiffSource, error) {
@@ -428,7 +410,7 @@ func (d *desktopRemoteAdapter) RegisterRepo(ctx context.Context, path string) (c
 	}); err != nil {
 		return core.Repo{}, err
 	}
-	d.app.publishRemoteEvent("workspace.updated", nil)
+	d.app.events().Publish("workspace.updated", nil)
 	return out, nil
 }
 
@@ -490,6 +472,7 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 		a.markSidebar()
 		a.markTabs()
 		a.savePreferences()
+		a.events().ThreadCreated(th.ID, nil)
 		if prompt != "" || len(initialMentions) > 0 || len(in.QuotedFiles) > 0 {
 			a.dispatchQueuedMessage(nil, th, QueuedMessage{
 				Text:         prompt,
@@ -501,7 +484,6 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 	}); err != nil {
 		return core.Thread{}, err
 	}
-	d.app.publishRemoteEvent("thread.created", map[string]string{"thread_id": created.ID})
 	return created, nil
 }
 
@@ -569,7 +551,7 @@ func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in c
 		updated.AttachHistory(prefix.Messages)
 	}
 	if needsPublish {
-		d.app.publishRemoteEvent("thread.updated", map[string]string{"thread_id": id})
+		d.app.events().ThreadUpdated(id)
 	}
 	return updated, nil
 }
@@ -667,7 +649,7 @@ func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string,
 			Attachments:  attachments,
 		}
 		if pm := strings.TrimSpace(in.PermissionMode); pm != "" {
-			msg.PermissionMode = d.app.providerRegistry().NormalizePermissionMode(agent.Provider(th.Provider), core.ParsePermissionMode(pm))
+			msg.PermissionMode = d.app.agentService().Permission(agent.Provider(th.Provider), th.Mode, pm)
 		}
 		out = remoteQueuedMessage(msg)
 		d.app.setThreadUnread(th, false)
@@ -713,6 +695,8 @@ func (d *desktopRemoteAdapter) UpdateQueue(ctx context.Context, threadID, messag
 			}
 		case "remove":
 			d.app.removeQueuedMessage(th, idx)
+		default:
+			return errors.New("unknown queue action")
 		}
 		return nil
 	})
@@ -800,7 +784,6 @@ func (d *desktopRemoteAdapter) CancelThread(id string) error {
 	}); err != nil {
 		return err
 	}
-	d.app.publishRemoteEvent("thread.finished", map[string]string{"thread_id": id})
 	return nil
 }
 
@@ -819,8 +802,10 @@ func (d *desktopRemoteAdapter) ResolveApproval(id, decision string) (core.Approv
 				}
 				for _, ap := range m.Approvals {
 					if ap != nil && (ap.ID == id || (ap.HookApprovalID != "" && ap.HookApprovalID == id)) {
+						if !d.app.resolveApproval(th, m, ap, dec) {
+							return
+						}
 						found = true
-						d.app.resolveApproval(th, m, ap, dec)
 						d.app.markChat()
 						d.app.markSidebar()
 						d.app.savePreferences()
@@ -840,7 +825,6 @@ func (d *desktopRemoteAdapter) ResolveApproval(id, decision string) (core.Approv
 	if !found {
 		return core.Approval{}, core.ErrApprovalNotFound
 	}
-	d.app.publishRemoteEvent("approval.resolved", resolved)
 	return resolved, nil
 }
 
@@ -887,7 +871,7 @@ func (d *desktopRemoteAdapter) CommitAndPush(ctx context.Context, threadID, mess
 		})
 	}
 	_, _ = d.RefreshThreadDiffs(ctx, threadID)
-	d.app.publishRemoteEvent("thread.updated", map[string]string{"thread_id": threadID})
+	d.app.events().ThreadUpdated(threadID)
 	return out, nil
 }
 
@@ -917,7 +901,7 @@ func (d *desktopRemoteAdapter) CreatePR(ctx context.Context, threadID, title, bo
 			d.app.savePreferences()
 		}
 	})
-	d.app.publishRemoteEvent("thread.updated", map[string]string{"thread_id": threadID})
+	d.app.events().ThreadUpdated(threadID)
 	return res, nil
 }
 

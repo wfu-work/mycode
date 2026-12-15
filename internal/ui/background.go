@@ -463,7 +463,7 @@ func (a *App) applyBackgroundSteer(th *Thread, run *backgroundRun, steer remote.
 	th.runningMessage = reply
 	th.refreshRequestStatus()
 	a.savePreferences()
-	a.publishRemoteEvent("message.created", map[string]string{"thread_id": th.ID})
+	a.events().MessageCreated(th.ID, nil)
 }
 
 func backgroundReplies(th *Thread, first *Message) []*Message {

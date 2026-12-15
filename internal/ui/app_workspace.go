@@ -157,94 +157,18 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 		effort = a.defaultEffortFor(model.Provider)
 	}
 	displayLabel := a.composerModelLabel(model.Provider, modelID, effort, false)
-	mode := a.providerRegistry().NormalizePermissionMode(agent.Provider(model.Provider), tab.NewMode)
+	mode := a.agentService().Permission(agent.Provider(model.Provider), tab.NewMode, "")
 
-	// Case 0: Lightweight conversation without a repository or Git worktree.
-	if effectiveMode == NewSessionQuick {
-		isDemo := a.Runner == nil && a.hasOnlyDemoRepos()
-		a.rememberModelSelection(model.Provider, modelID, effort, !isDemo)
-		a.rememberModeSelection(model.Provider, mode, !isDemo)
-		reply := &Message{
-			ID:           a.nextID("msg-a"),
-			ThinkingLive: !isDemo && a.Runner != nil,
-		}
-		th := &Thread{
-			ID:           id,
-			Title:        title,
-			Workspace:    WorkspaceQuick,
-			Provider:     model.Provider,
-			ModelID:      modelID,
-			Effort:       effort,
-			ServiceTier:  tab.NewServiceTier,
-			ModelLabel:   displayLabel,
-			Mode:         mode,
-			Status:       StatusRunning,
-			Elapsed:      "0m 00s",
-			LastActiveAt: time.Now(),
-			IsDemo:       isDemo,
-			Messages: []*Message{
-				{ID: a.nextID("msg-u"), IsUser: true, Text: displayText, SentAt: a.sidebarNow(), Attachments: atts},
-				reply,
-			},
-		}
-		if persona != nil {
-			th.SidebarGroup = persona.GroupKey
-			th.SidebarBadge = persona.Badge
-			th.SourcePlugin = persona.PluginID
-			th.PersonaEntityID = persona.EntityID
-		}
-		if th.IsDemo || a.Runner == nil {
-			reply.Text = a.tf("reply.startedQuickChat", map[string]any{
-				"model": displayLabel,
-			})
-			th.Status = StatusReady
-		}
-		a.Threads = append([]*Thread{th}, a.Threads...)
-		oldBlankScope := ""
-		if tab.ThreadID == "" && tab.ID != "" {
-			oldBlankScope = "tab:" + tab.ID
-		}
-		tab.bindThread(th)
-		if oldBlankScope != "" {
-			a.migrateRightPanelScope(oldBlankScope, "thread:"+th.ID)
-		}
-		tab.NewPrompt = ""
-		tab.NewSessionPersona = nil
-		tab.QuotedRefs = nil
-		tab.MentionChips = nil
-		tab.Attachments = nil
-		tab.clearWorktreeTarget()
-		tab.ForceScrollBottom = true
-		a.ActiveThreadID = th.ID
-		a.ActiveFileIdx = 0
-		if !th.IsDemo {
-			a.savePreferences()
-		}
-		if !th.IsDemo && a.Runner != nil {
-			a.publishRemoteEvent("thread.created", map[string]string{"thread_id": th.ID})
-			a.launchAgentTurnWithImages(th, reply, agentPrompt, imagePaths)
-		}
-		return
+	workspace := WorkspaceQuick
+	repo := Repo{IsDemo: a.Runner == nil && a.hasOnlyDemoRepos()}
+	mainBranch := ""
+	if effectiveMode != NewSessionQuick {
+		workspace = WorkspaceMainRepo
+		repo = a.Repos[tab.NewRepoIdx%len(a.Repos)]
+		mainBranch = toCoreRepo(repo).DefaultBranch(a.DefaultBaseBranch)
 	}
-
-	if len(a.Repos) == 0 {
-		a.toast(a.t("sidebar.addRepoTitle"))
-		return
-	}
-	repo := a.Repos[tab.NewRepoIdx%len(a.Repos)]
 	a.rememberModelSelection(model.Provider, modelID, effort, !repo.IsDemo)
 	a.rememberModeSelection(model.Provider, mode, !repo.IsDemo)
-
-	// Project session: run directly inside the selected project directory (no Git worktree).
-	mainBranch := ""
-	if !repo.NonGit {
-		mainBranch = repo.BaseBranch
-		if mainBranch == "" {
-			if bases := a.repoBranches(repo); len(bases) > 0 {
-				mainBranch = bases[0]
-			}
-		}
-	}
 	reply := &Message{
 		ID:           a.nextID("msg-a"),
 		ThinkingLive: !repo.IsDemo && a.Runner != nil,
@@ -256,7 +180,7 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 		Branch:       mainBranch,
 		BaseBranch:   mainBranch,
 		WorktreePath: repo.Path,
-		Workspace:    WorkspaceMainRepo,
+		Workspace:    workspace,
 		Provider:     model.Provider,
 		ModelID:      modelID,
 		Effort:       effort,
@@ -279,7 +203,9 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 		th.PersonaEntityID = persona.EntityID
 	}
 	if th.IsDemo || a.Runner == nil {
-		if repo.NonGit {
+		if workspace == WorkspaceQuick {
+			reply.Text = a.tf("reply.startedQuickChat", map[string]any{"model": displayLabel})
+		} else if repo.NonGit {
 			reply.Text = a.tf("reply.openedInFolder", map[string]any{
 				"folder": repo.Name,
 				"model":  displayLabel,
@@ -311,15 +237,18 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 	tab.ForceScrollBottom = true
 	a.ActiveThreadID = th.ID
 	a.ActiveFileIdx = 0
-	if !th.IsDemo {
-		a.savePreferences()
+	if th.IsDemo {
+		return
 	}
-	if !th.IsDemo && a.Runner != nil {
-		a.publishRemoteEvent("thread.created", map[string]string{"thread_id": th.ID})
-		a.launchAgentTurnWithImages(th, reply, agentPrompt, imagePaths)
-		if a.threadHasGitDiffs(th) {
-			a.refreshThreadDiffsAsync(th, nil, false)
-		}
+	a.events().ThreadCreated(th.ID, nil)
+	if a.Runner == nil {
+		a.savePreferences()
+		return
+	}
+
+	a.launchAgentTurnWithImages(th, reply, agentPrompt, imagePaths)
+	if a.threadHasGitDiffs(th) {
+		a.refreshThreadDiffsAsync(th, nil, false)
 	}
 }
 
@@ -513,7 +442,7 @@ func (a *App) togglePinThread(id string) {
 	t.Pinned = !t.Pinned
 	if !t.IsDemo {
 		a.savePreferences()
-		a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": t.ID})
+		a.events().ThreadUpdated(t.ID)
 	}
 	a.markSidebar()
 }
@@ -545,7 +474,7 @@ func (a *App) deleteSessionOnly(id string) {
 	a.ActiveFileIdx = 0
 	if !t.IsDemo {
 		a.savePreferences()
-		a.publishRemoteEvent("workspace.updated", map[string]string{"thread_id": id})
+		a.events().Thread("workspace.updated", id)
 	}
 	_ = title
 }
@@ -607,7 +536,7 @@ func (a *App) forgetWorktree(id string) {
 	a.ActiveFileIdx = 0
 	if !isDemo {
 		a.savePreferences()
-		a.publishRemoteEvent("workspace.updated", map[string]string{"thread_id": id})
+		a.events().Thread("workspace.updated", id)
 	}
 }
 

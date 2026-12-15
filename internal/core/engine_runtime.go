@@ -34,7 +34,16 @@ func (e *Engine) handleHookEvent(ev agent.HookEvent) {
 		e.registerApproval(ev.ThreadID, "", ev.ApprovalID, ev.ToolName, ev.Command)
 	case "Stop":
 		e.mu.Lock()
+		// Stop hooks may arrive before the active stream's final usage frame.
+		if e.activeRuns[ev.ThreadID] != nil {
+			e.mu.Unlock()
+			return
+		}
 		if th := e.findThreadLocked(ev.ThreadID); th != nil {
+			if n := len(th.Messages); n > 0 && th.Status == "ready" && th.Messages[n-1].Execution.ID != "" && !th.Messages[n-1].FinishedAt.IsZero() {
+				e.mu.Unlock()
+				return
+			}
 			th.Status = "ready"
 			if ev.Message != "" {
 				th.Snippet = ev.Message
@@ -46,11 +55,7 @@ func (e *Engine) handleHookEvent(ev agent.HookEvent) {
 		thSnap := e.findThreadSnapshotLocked(ev.ThreadID)
 		e.mu.Unlock()
 		if thSnap != nil {
-			e.bus.Publish("thread.status", map[string]any{
-				"thread_id": thSnap.ID,
-				"status":    thSnap.Status,
-				"snippet":   thSnap.Snippet,
-			})
+			e.Events().Status(thSnap.ID, thSnap.Status, thSnap.Snippet)
 			if notifier != nil {
 				notifier.OnThreadStatusChanged(*thSnap, runCount, pendCount)
 			}
@@ -104,7 +109,7 @@ func (e *Engine) registerApproval(threadID, assistantID, approvalID, toolName, c
 	apCopy := *ap
 	e.mu.Unlock()
 
-	e.bus.Publish("approval.requested", apCopy)
+	e.Events().AgentChange(threadID, agent.EventApproval, apCopy)
 	if notifier != nil {
 		notifier.OnApprovalRequested(apCopy, runCount, pendCount)
 	}
@@ -129,7 +134,6 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 	th := e.findThreadLocked(threadID)
 	msg := &th.Messages[len(th.Messages)-1]
 
-	var pubKind string
 	var pubPayload any
 
 	switch ev.Kind {
@@ -143,7 +147,6 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 			th.Title = title
 			e.persistLocked()
 			if th.CustomTitle == "" {
-				pubKind = "thread.updated"
 				pubPayload = map[string]string{"thread_id": threadID}
 			}
 		}
@@ -157,7 +160,6 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 				msg.StepFirstTokenAt = now
 			}
 			run.applyReasoning(msg, ev)
-			pubKind = "message.thinking"
 			pubPayload = map[string]any{"thread_id": threadID, "message_id": assistantID, "text": txt}
 		}
 	case agent.EventText:
@@ -172,7 +174,6 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 		}
 		run.applyText(msg, ev)
 		th.Snippet = truncate(strings.TrimSpace(msg.Text), 64)
-		pubKind = "message.delta"
 		pubPayload = map[string]any{"thread_id": threadID, "message_id": assistantID, "delta": ev.Text}
 	case agent.EventUsage:
 		if ev.Usage != nil {
@@ -184,7 +185,6 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 			th.Unread = true
 			e.persistLocked()
 		}
-		pubKind = "question.updated"
 		pubPayload = map[string]string{"thread_id": threadID}
 	case agent.EventPlan:
 		steps := make([]PlanStep, 0, len(ev.PlanSteps))
@@ -196,18 +196,13 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 			})
 		}
 		msg.PlanSteps = steps
-		pubKind = "message.plan"
 		pubPayload = map[string]any{"thread_id": threadID, "message_id": assistantID, "plan_steps": steps}
 	case agent.EventToolStart, agent.EventToolUpdate, agent.EventToolEnd:
 		if tool, ok := run.applyTool(msg, ev); ok {
 			switch ev.Kind {
 			case agent.EventToolStart:
 				th.Snippet = "执行 " + truncate(tool.Label, 48)
-				pubKind = "tool.started"
-			case agent.EventToolUpdate:
-				pubKind = "tool.updated"
 			case agent.EventToolEnd:
-				pubKind = "tool.finished"
 				e.firePluginHookWithManager(e.plugins, plugin.HookRequest{
 					Stage:        plugin.HookPostToolUse,
 					RepoID:       th.RepoID,
@@ -226,7 +221,6 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 		}
 	case agent.EventToolDiscard:
 		msg.Tools = slices.DeleteFunc(msg.Tools, func(tool ToolCall) bool { return tool.ID == ev.ToolID })
-		pubKind = "thread.updated"
 		pubPayload = map[string]string{"thread_id": threadID}
 	case agent.EventStatus:
 		label := strings.TrimSpace(ev.Text)
@@ -235,7 +229,6 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 		}
 		if label != "" {
 			run.appendActivity(msg, ToolCall{ID: "status-" + randomHex(6), Kind: "status", Label: label, Output: ev.ToolDetail})
-			pubKind = "thread.updated"
 			pubPayload = map[string]string{"thread_id": threadID}
 		}
 	case agent.EventDone:
@@ -251,16 +244,14 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 			}
 			msg.Text += "Error: " + ev.Err
 		}
-		th.Status = "ready"
 		th.Snippet = "执行失败: " + truncate(ev.Err, 48)
-		pubKind = "thread.error"
 		pubPayload = map[string]any{"thread_id": threadID, "error": ev.Err}
 	}
 	th.UpdatedAt = time.Now().UTC()
 	e.mu.Unlock()
 
-	if pubKind != "" {
-		e.bus.Publish(pubKind, pubPayload)
+	if pubPayload != nil {
+		e.Events().AgentChange(threadID, ev.Kind, pubPayload)
 	}
 }
 
@@ -272,18 +263,21 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 		_, _ = e.RefreshThreadDiffs(e.closeCtx, threadID)
 		return
 	}
-	delete(e.activeRuns, threadID)
 	th := e.findThreadLocked(threadID)
-	// A failed or explicitly cancelled turn leaves its follow-ups paused.
-	advance := !e.closed && len(th.queue) > 0 && !th.queue[0].message.QueuePaused && th.Status == "running" && CanAdvanceQueue(run.outcome, e.hasPendingApprovalLocked(threadID))
-	message := &th.Messages[len(th.Messages)-1]
-	if th.Status == "running" || len(message.Questions) > 0 && th.Status == "waiting" && !e.hasPendingApprovalLocked(threadID) {
-		th.Status = "ready"
+	state := e.taskStateLocked(th)
+	state.Outcome = run.outcome
+	result := state.Finish(false)
+	delete(e.activeRuns, threadID)
+	e.expireApprovalsLocked(threadID)
+	if result.Pause {
+		th.pauseQueue()
 	}
+	th.Status = result.Status.Wire()
+	message := &th.Messages[len(th.Messages)-1]
 	message.IsStreaming = false
 	now := time.Now().UTC()
 	message.FinishedAt = now
-	message.Outcome = string(run.outcome)
+	message.Outcome = string(result.Outcome)
 	PopulateUsageTiming(message, th, now)
 	if strings.TrimSpace(message.WorkDuration) == "" {
 		start := message.StartedAt
@@ -307,53 +301,50 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 			}
 		}
 	}
-	message.Questions = slices.DeleteFunc(slices.Clone(message.Questions), func(q Questionnaire) bool { return !q.Async || run.outcome != "" || advance })
+	message.Questions = slices.DeleteFunc(slices.Clone(message.Questions), func(q Questionnaire) bool { return !q.Async || result.Outcome != "" || result.Advance })
 	th.UpdatedAt = now
 	th.LastActiveUnix = now.Unix()
-	if advance {
+	report := th.turnReport(*message)
+	if result.Unread {
+		th.Unread = true
+	}
+	if result.Advance {
+		// The next reservation checkpoints this completion and the dequeue
+		// atomically. Publish before the next start, without a runnable gap.
+		e.completeLocked(report)
 		next := th.queue[0]
 		th.queue = slices.Delete(th.queue, 0, 1)
 		_ = e.startTurnLocked(e.closeCtx, th, next.message, next.input, next.attachments, 0)
 		return
 	}
-	if run.outcome != agent.TurnCancelled {
-		th.Unread = true
-	}
 	e.persistThreadMessagesLocked(th)
+	e.completeLocked(report)
 	thSnap := cloneThread(th, false)
 	runCount, pendCount := e.countsLocked()
 	notifier := e.notifier
 	e.mu.Unlock()
 
-	// Refresh git diffs asynchronously after turn finishes.
 	_, _ = e.RefreshThreadDiffs(e.closeCtx, threadID)
-
-	e.bus.Publish("thread.finished", map[string]any{
-		"thread_id": thSnap.ID,
-		"status":    thSnap.Status,
-		"snippet":   thSnap.Snippet,
-	})
-	replyText := strings.TrimSpace(message.Text)
-	if replyText == "" {
-		replyText = strings.TrimSpace(thSnap.Snippet)
-	}
-	e.firePluginHookAsync(plugin.HookRequest{
-		Stage:        plugin.HookOnTurnCompleted,
-		Outcome:      string(run.outcome),
-		RepoID:       thSnap.RepoID,
-		RepoName:     thSnap.RepoName,
-		ThreadID:     thSnap.ID,
-		SessionID:    thSnap.SessionID,
-		WorktreePath: thSnap.WorktreePath,
-		Branch:       thSnap.Branch,
-		Provider:     thSnap.Provider,
-		Meta: map[string]any{
-			"status": thSnap.Status,
-			"reply":  replyText,
-		},
-	})
 	if notifier != nil {
 		notifier.OnThreadStatusChanged(thSnap, runCount, pendCount)
+	}
+}
+
+func (th *Thread) turnReport(m Message) TurnReport {
+	reply := strings.TrimSpace(m.Text)
+	if reply == "" {
+		reply = th.Snippet
+	}
+	return TurnReport{ThreadID: th.ID, RunID: m.Execution.ID, SessionID: th.SessionID, RepoID: th.RepoID, RepoName: th.RepoName,
+		WorktreePath: th.WorktreePath, Branch: th.Branch, Provider: th.Provider, Model: th.Model, Title: th.DisplayTitle(),
+		SidebarGroup: th.SidebarGroup, SourcePlugin: th.SourcePlugin, PersonaEntityID: th.PersonaEntityID,
+		Status: th.Status, Snippet: th.Snippet, Reply: reply, Outcome: agent.TurnOutcome(m.Outcome)}
+}
+
+func (e *Engine) completeLocked(report TurnReport) {
+	e.Events().Finish(report)
+	if e.plugins != nil {
+		e.firePluginHookWithManager(e.plugins, report.Hook())
 	}
 }
 
@@ -363,7 +354,7 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 
 func (e *Engine) hydrateFromPreferences(p config.Preferences) {
 	repos, threads := HydratePreferences(p, e.prefsPath, e.registryLocked())
-	e.repos = append(e.repos, repos...)
+	e.workspace = WorkspaceService{repos: repos}
 	e.threads = append(e.threads, threads...)
 }
 
@@ -401,8 +392,8 @@ func (e *Engine) persistLocked() error {
 		return nil
 	}
 	reg := e.registryLocked()
-	e.prefs.Repos = make([]config.SavedRepo, 0, len(e.repos))
-	for _, r := range e.repos {
+	e.prefs.Repos = make([]config.SavedRepo, 0, len(e.workspace.repos))
+	for _, r := range e.workspace.repos {
 		e.prefs.Repos = append(e.prefs.Repos, ExportSavedRepo(r))
 	}
 	e.prefs.Threads = make([]config.SavedThread, 0, len(e.threads))
@@ -431,9 +422,9 @@ func (e *Engine) PublishSaveError(err error) {
 		return
 	}
 	if storage.Committed(err) {
-		e.bus.Publish("workspace.mirror_pending", nil)
+		e.Events().Publish("workspace.mirror_pending", nil)
 	} else {
-		e.bus.Publish("workspace.save_failed", nil)
+		e.Events().Publish("workspace.save_failed", nil)
 	}
 }
 
@@ -562,73 +553,6 @@ func CreatePRViaGH(ctx context.Context, worktreePath, baseBranch, title, body st
 		num = "#" + strings.TrimSpace(urlStr[idx+len("/pull/"):])
 	}
 	return PRResult{Number: num, URL: urlStr}, nil
-}
-
-func NormalizeProvider(raw string) agent.Provider {
-	norm := strings.ToLower(strings.TrimSpace(raw))
-	switch norm {
-	case "", "claude":
-		return agent.ProviderClaude
-	case "codex":
-		return agent.ProviderCodex
-	case "antigravity", "agy":
-		return agent.ProviderAntigravity
-	case "opencode":
-		return agent.ProviderOpenCode
-	case "hermes":
-		return agent.ProviderHermes
-	case "zcode":
-		return agent.ProviderZCode
-	case "pi":
-		return agent.ProviderPi
-	case "grok":
-		return agent.ProviderGrok
-	case "mimocode", "mimo":
-		return agent.ProviderMiMoCode
-	case "kimi", "kimi-code", "kimicode":
-		return agent.ProviderKimi
-	case "dsh", "deepseek", "deepseek-harness":
-		return agent.ProviderDSH
-	case "droid", "factory", "factory-droid", "factorydroid":
-		return agent.ProviderDroid
-	case "ohmypi", "oh-my-pi", "oh my pi", "omp":
-		return agent.ProviderOhMyPi
-	case "codebuddy", "codebuddy-code", "cbc":
-		return agent.ProviderCodeBuddy
-	case "cursor", "cursor-agent", "cursor agent":
-		return agent.ProviderCursor
-	case "copilot", "github copilot", "github copilot cli", "github-copilot":
-		return agent.ProviderCopilot
-	case "qwen", "qwen code", "qwen-code", "qwencode":
-		return agent.ProviderQwen
-	case "kiro", "kiro-cli", "kiro cli":
-		return agent.ProviderKiro
-	case "cline":
-		return agent.ProviderCline
-	default:
-		return agent.Provider(norm)
-	}
-}
-
-func ParsePermissionMode(raw string) agent.PermissionMode {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "auto_edit", "autoedit", "auto":
-		return agent.ModeAuto
-	case "plan_only", "plan":
-		return agent.ModePlan
-	case "ask":
-		return agent.ModeAsk
-	default:
-		return agent.PermissionMode(strings.TrimSpace(raw))
-	}
-}
-
-func (e *Engine) savedThreadMode(thread config.SavedThread) agent.PermissionMode {
-	provider := NormalizeProvider(thread.Provider)
-	if thread.ModeKey != "" {
-		return e.registryLocked().NormalizePermissionMode(provider, agent.PermissionMode(thread.ModeKey))
-	}
-	return agent.PermissionModeFromLegacyInt(provider, thread.Mode)
 }
 
 func normalizeDecision(raw string) string {

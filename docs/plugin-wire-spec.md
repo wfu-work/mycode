@@ -2,6 +2,30 @@
 
 This document defines the canonical cross-repository wire protocols and security invariants shared across the MyCode plugin ecosystem (`mycode`, `mycode-server`, and `mycode-app`).
 
+## Maintaining the Go SDK
+
+The Go host owns the shared wire types in [internal/contract](../internal/contract). The [SDK generator](../internal/contract/sdkgen/main.go) publishes selected Go files into [sdk/plugin-go](../sdk/plugin-go), rewriting package names and imports. Both modules stay independently buildable. The generated files are checked in, so plugin authors can install the SDK without the host source tree.
+
+| Contract files | SDK package | Content |
+| --- | --- | --- |
+| `plugin/policy.go`, `plugin/rpc.go`, `plugin/sidecar.go`, `plugin/extensions.go` | `sidecar` | Runtimes, permissions, JSON-RPC envelopes, errors, event frames, hooks, workspace/session snapshots, scheduled tasks and composer extensions |
+| `agentkit/contract.go` | `agentkit` | Provider models, requests, streaming events, commands, questions and quotas |
+| `sdui/sdui.go` | `sdui` | Render requests, events, UI trees, patches, localized labels and validators |
+| `task/contract.go` | `task` | Task, run, step, usage and status declarations |
+
+After editing a shared contract, run these commands in the host repository. Commit the contract and generated SDK files together. For a task-only change, `go generate ./internal/contract/task` still works.
+
+```sh
+export CGO_ENABLED=0
+go generate ./internal/contract/...
+go test -count=1 ./internal/contract/... ./internal/pluginhost/... ./tools/archcheck/...
+(cd sdk/plugin-go && go test -count=1 ./... && go vet ./...)
+```
+
+The drift check compares each generated file with its canonical source after generation in memory. Host storage, callbacks, provider implementations, UI builders and transport loops stay outside the generated files. JSON fixtures exercise existing field names and omitted optional fields across module boundaries.
+
+The Go SDK uses `question` for the prompt in an `agent.event` question item. The host also accepts legacy `prompt` and retains native options, input constraints and form metadata. If both are provided, a non-empty `prompt` wins. The SDK keeps the original twelve-field `UIPatch` layout for plugins using positional literals. `sdui.FormPatch` embeds `UIPatch` and adds the host's existing optional `fields` array. Both types encode the same flat JSON object when no fields are supplied.
+
 ---
 
 ## 1. Canonical Runtime Kinds

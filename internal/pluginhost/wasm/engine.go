@@ -81,15 +81,7 @@ type PluginSpec struct {
 }
 
 // ViewRequest is passed to a plugin's render_ui_view entrypoint.
-type ViewRequest struct {
-	ViewID    string         `json:"view_id"`
-	Kind      string         `json:"kind"` // "page" | "inspector" | "slot" | "settings"
-	Route     string         `json:"route,omitempty"`
-	PanelID   string         `json:"panel_id,omitempty"`
-	SlotID    sdui.SlotID    `json:"slot_id,omitempty"`
-	ContextID string         `json:"context_id,omitempty"`
-	Params    map[string]any `json:"params,omitempty"`
-}
+type ViewRequest = sdui.ViewRequest
 
 type loadedPlugin struct {
 	id                string

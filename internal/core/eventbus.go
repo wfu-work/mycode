@@ -12,6 +12,7 @@ const defaultRingCapacity = 5000
 // can replay missed events via `since=<seq>`, or receive a `resyncRequired`
 // signal if they lagged past the oldest retained event.
 type EventBus struct {
+	lastHint map[string]time.Time
 	mu       sync.RWMutex
 	capacity int
 	ring     []Event

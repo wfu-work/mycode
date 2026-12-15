@@ -569,6 +569,18 @@ func (r *ExecRunner) Registry() *ProviderRegistry {
 	return DefaultRegistry()
 }
 
+// WithRegistry returns a new dispatch view without mutating in-flight runs.
+// Both views share the host's ACP worker pool and its shutdown lifecycle.
+func (r *ExecRunner) WithRegistry(reg *ProviderRegistry) *ExecRunner {
+	if reg == nil {
+		reg = DefaultRegistry()
+	}
+	if r == nil || r.Registry() == reg {
+		return r
+	}
+	return &ExecRunner{acpPool: r.acpPool, registry: reg}
+}
+
 // Close shuts down any idle persistent ACP worker processes held by ExecRunner.
 func (r *ExecRunner) Close() {
 	if r != nil && r.acpPool != nil {

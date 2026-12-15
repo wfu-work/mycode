@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/contract/agentkit"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/pluginhost/sidecar"
 )
@@ -305,11 +306,7 @@ func (p *sidecarAgentProvider) DetectCLI(ctx context.Context, resolve func(strin
 	}
 	if proc, err := p.sidecarProcess(); err == nil && proc.State() == plugin.StateRunning {
 		dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		var resp struct {
-			Installed bool   `json:"installed"`
-			Binary    string `json:"binary,omitempty"`
-			Path      string `json:"path,omitempty"`
-		}
+		var resp agentkit.DetectResult
 		rpcErr := proc.Call(dctx, "agent.detect", map[string]any{"binary": p.desc.Binary}, &resp)
 		cancel()
 		if rpcErr == nil {
@@ -344,10 +341,7 @@ func (p *sidecarAgentProvider) DetectCLI(ctx context.Context, resolve func(strin
 func (p *sidecarAgentProvider) ProbeAuth(ctx context.Context) (agent.AuthStatus, error) {
 	if proc, err := p.sidecarProcess(); err == nil && proc.State() == plugin.StateRunning {
 		pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		var resp struct {
-			State  string `json:"state"`
-			Source string `json:"source,omitempty"`
-		}
+		var resp agentkit.AuthResult
 		rpcErr := proc.Call(pctx, "agent.probe_auth", map[string]any{}, &resp)
 		cancel()
 		if rpcErr == nil && resp.State != "" {
@@ -405,7 +399,7 @@ func (p *sidecarAgentProvider) ListSlashCommands(ctx context.Context, cli agent.
 		return nil, nil
 	}
 	var resp struct {
-		Commands []wireSlashCommand `json:"commands"`
+		Commands []agentkit.SlashCommand `json:"commands"`
 	}
 	if err := proc.Call(ctx, "agent.list_commands", map[string]any{
 		"work_dir":    workDir,
@@ -449,11 +443,7 @@ func (p *sidecarAgentProvider) NormalizePermissionMode(mode agent.PermissionMode
 func (p *sidecarAgentProvider) BuildInteractiveCommand(req agent.RunRequest, cli agent.CLIStatus, resolvePath bool) (agent.InteractiveSpec, error) {
 	if proc, err := p.sidecarProcess(); err == nil && proc.State() == plugin.StateRunning {
 		ictx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		var resp struct {
-			Command []string `json:"command"`
-			Display string   `json:"display"`
-			Env     []string `json:"env,omitempty"`
-		}
+		var resp agentkit.InteractiveSpec
 		rpcErr := proc.Call(ictx, "agent.interactive_spec", map[string]any{
 			"session_id":    req.SessionID,
 			"model":         req.Model,
@@ -680,74 +670,8 @@ func (p *sidecarAgentProvider) Start(ctx context.Context, cli agent.CLIStatus, r
 // Wire JSON Codecs for Sidecar Agent Protocol
 // ---------------------------------------------------------------------------
 
-type wireSlashCommand struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	InputHint   string `json:"input_hint,omitempty"`
-}
-
-type wirePlanStep struct {
-	Title  string `json:"title"`
-	Status string `json:"status"`
-}
-
-type wireApprovalParam struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
-type wireUsageStats struct {
-	InputTokens    int     `json:"input_tokens,omitempty"`
-	OutputTokens   int     `json:"output_tokens,omitempty"`
-	CachedTokens   int     `json:"cached_tokens,omitempty"`
-	ThinkingTokens int     `json:"thinking_tokens,omitempty"`
-	TotalTokens    int     `json:"total_tokens,omitempty"`
-	ContextUsed    int     `json:"context_used,omitempty"`
-	ContextWindow  int     `json:"context_window,omitempty"`
-	CostUSD        float64 `json:"cost_usd,omitempty"`
-}
-
-type wireAgentEvent struct {
-	Kind             string               `json:"kind"`
-	SessionID        string               `json:"session_id,omitempty"`
-	SessionTitle     string               `json:"session_title,omitempty"`
-	Text             string               `json:"text,omitempty"`
-	TextID           string               `json:"text_id,omitempty"`
-	BlockID          string               `json:"block_id,omitempty"`
-	ReplaceBlock     bool                 `json:"replace_block,omitempty"`
-	StatusKey        string               `json:"status_key,omitempty"`
-	StatusArgs       map[string]any       `json:"status_args,omitempty"`
-	ToolID           string               `json:"tool_id,omitempty"`
-	ToolParentID     string               `json:"tool_parent_id,omitempty"`
-	ToolKind         string               `json:"tool_kind,omitempty"`
-	ToolAction       string               `json:"tool_action,omitempty"`
-	ToolTarget       string               `json:"tool_target,omitempty"`
-	ToolSummary      string               `json:"tool_summary,omitempty"`
-	ToolLabel        string               `json:"tool_label,omitempty"`
-	ToolMeta         string               `json:"tool_meta,omitempty"`
-	ToolDetail       string               `json:"tool_detail,omitempty"`
-	ToolFullOutput   string               `json:"tool_full_output,omitempty"`
-	ToolCommand      string               `json:"tool_command,omitempty"`
-	ToolExitCode     *int                 `json:"tool_exit_code,omitempty"`
-	ToolError        bool                 `json:"tool_error,omitempty"`
-	PlanSteps        []wirePlanStep       `json:"plan_steps,omitempty"`
-	QuestionID       string               `json:"question_id,omitempty"`
-	Questions        []agent.QuestionItem `json:"questions,omitempty"`
-	Usage            *wireUsageStats      `json:"usage,omitempty"`
-	ApprovalID       string               `json:"approval_id,omitempty"`
-	ApprovalHeadline string               `json:"approval_headline,omitempty"`
-	ApprovalRisk     string               `json:"approval_risk,omitempty"`
-	ApprovalNote     string               `json:"approval_note,omitempty"`
-	ApprovalParams   []wireApprovalParam  `json:"approval_params,omitempty"`
-	ApprovalOptions  []string             `json:"approval_options,omitempty"`
-	Commands         []wireSlashCommand   `json:"commands,omitempty"`
-	Suggestions      []string             `json:"suggestions,omitempty"`
-	Err              string               `json:"err,omitempty"`
-	Outcome          string               `json:"outcome,omitempty"`
-}
-
 func decodeWireAgentEvent(raw json.RawMessage) (agent.Event, bool) {
-	var w wireAgentEvent
+	var w agentkit.Event
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return agent.Event{}, false
 	}
@@ -779,7 +703,6 @@ func decodeWireAgentEvent(raw json.RawMessage) (agent.Event, bool) {
 		ToolExitCode:     w.ToolExitCode,
 		ToolError:        w.ToolError,
 		QuestionID:       w.QuestionID,
-		Questions:        w.Questions,
 		ApprovalID:       w.ApprovalID,
 		ApprovalHeadline: w.ApprovalHeadline,
 		ApprovalRisk:     w.ApprovalRisk,
@@ -787,6 +710,28 @@ func decodeWireAgentEvent(raw json.RawMessage) (agent.Event, bool) {
 		Suggestions:      w.Suggestions,
 		Err:              w.Err,
 		Outcome:          agent.TurnOutcome(w.Outcome),
+	}
+	if len(w.Questions) > 0 {
+		// Older sidecars send native form metadata with "prompt". The Go
+		// SDK sends "question" and leaves option numbering to the host.
+		var form struct {
+			Questions []agent.QuestionItem `json:"questions"`
+		}
+		if err := json.Unmarshal(raw, &form); err != nil || len(form.Questions) != len(w.Questions) {
+			return agent.Event{}, false
+		}
+		for i, q := range w.Questions {
+			item := &form.Questions[i]
+			if item.Prompt == "" && q.Question != "" {
+				item.Prompt = q.Question
+				for j := range item.Options {
+					if item.Options[j].Number == 0 {
+						item.Options[j].Number = j + 1
+					}
+				}
+			}
+		}
+		ev.Questions = form.Questions
 	}
 	if len(w.PlanSteps) > 0 {
 		ev.PlanSteps = make([]agent.PlanStep, 0, len(w.PlanSteps))

@@ -1,5 +1,7 @@
 package plugin
 
+//go:generate go run ../sdkgen
+
 import (
 	"strings"
 	"testing"

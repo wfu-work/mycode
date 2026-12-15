@@ -415,15 +415,11 @@ func modelLabelFor(p Provider) string {
 }
 
 func (a *App) providerRegistry() *agent.ProviderRegistry {
-	if a != nil {
-		if a.Registry != nil {
-			return a.Registry
-		}
-		if eng := a.engineIfInit(); eng != nil {
-			return eng.Registry()
-		}
+	// Rendering a local model picker should not need the engine lock.
+	if a != nil && a.Registry != nil {
+		return a.Registry
 	}
-	return agent.DefaultRegistry()
+	return a.agentService().Registry
 }
 
 func (a *App) providerRegistered(p Provider) bool {

@@ -677,6 +677,7 @@
   "reply.hookPushNote": "來自本機 Hook 服務（PreToolUse · Bash）的核准回呼。",
   "reply.worktreeFailed": "建立 Git Worktree 失敗：{err}",
   "reply.agentFailed": "Agent 執行失敗：{err}",
+  "reply.turnNotSaved": "本輪任務儲存失敗，未啟動 Agent。",
   "reply.turnFailed": "Agent 回合失敗。",
   "reply.turnCancelled": "Agent 回合已取消。",
   "reply.turnTokenLimit": "Agent 已達到 token 上限。",

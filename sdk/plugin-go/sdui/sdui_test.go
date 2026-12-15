@@ -116,3 +116,11 @@ func TestValidatePatchGuardrails(t *testing.T) {
 		t.Fatal("expected invalid replacement subtree rejection")
 	}
 }
+
+// Compile the pre-FormPatch positional literal used by older SDK clients.
+func TestLegacyPatchLayout(t *testing.T) {
+	p := UIPatch{"p", "plugin", "slot", PatchHideItem, 5, true, "desc", "after", "item", nil, nil, nil}
+	if p.ID != "p" || p.ItemID != "item" || !p.Enabled || p.Target != "slot" {
+		t.Fatalf("changed patch layout: %+v", p)
+	}
+}

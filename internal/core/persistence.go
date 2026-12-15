@@ -444,13 +444,7 @@ func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *
 			branchName = firstNonEmptyStr(st.BaseBranch, "main")
 		}
 	}
-	provider := NormalizeProvider(st.Provider)
-	var permMode agent.PermissionMode
-	if st.ModeKey != "" {
-		permMode = reg.NormalizePermissionMode(provider, agent.PermissionMode(st.ModeKey))
-	} else {
-		permMode = agent.PermissionModeFromLegacyInt(provider, st.Mode)
-	}
+	permMode := AgentService{Registry: reg}.SavedPermission(st)
 	var goal *config.SavedGoal
 	if st.Goal != nil {
 		cp := *st.Goal
@@ -533,15 +527,10 @@ func (e *Engine) HydrateFromPreferences(p config.Preferences) ([]Repo, []*Thread
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	repos, threads := HydratePreferences(p, e.prefsPath, e.registryLocked())
-	e.repos = repos
+	e.workspace = WorkspaceService{repos: repos}
 	e.threads = threads
 
-	outRepos := make([]Repo, len(repos))
-	for i, r := range repos {
-		r.Branches = slices.Clone(r.Branches)
-		r.SubRepos = slices.Clone(r.SubRepos)
-		outRepos[i] = r
-	}
+	outRepos := e.workspace.Repos()
 	outThreads := make([]*Thread, len(threads))
 	for i, th := range threads {
 		cp := *th
@@ -557,8 +546,8 @@ func (e *Engine) HydrateFromPreferences(p config.Preferences) ([]Repo, []*Thread
 func (e *Engine) ExportWorkspace() ([]config.SavedRepo, []config.SavedThread, map[string][]config.SavedMessage) {
 	e.mu.RLock()
 	reg := e.registryLocked()
-	repos := make([]config.SavedRepo, 0, len(e.repos))
-	for _, r := range e.repos {
+	repos := make([]config.SavedRepo, 0, len(e.workspace.repos))
+	for _, r := range e.workspace.repos {
 		repos = append(repos, ExportSavedRepo(r))
 	}
 	threads := make([]config.SavedThread, 0, len(e.threads))

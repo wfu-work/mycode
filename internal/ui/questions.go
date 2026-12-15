@@ -369,7 +369,7 @@ func (a *App) submitQuestionCard(pane *ChatPane, tab *ChatTab, t *Thread, qCard 
 func (a *App) skipAsyncQuestion(t *Thread, card *QuestionCardState) {
 	card.Skipped = true
 	clear(card.Answers)
-	a.publishRemoteEvent("question.resolved", map[string]string{"thread_id": t.ID})
+	a.events().QuestionResolved(t.ID)
 	// A completed reply no longer has a turn-finished event to save this choice.
 	a.savePreferences()
 }
@@ -377,7 +377,7 @@ func (a *App) skipAsyncQuestion(t *Thread, card *QuestionCardState) {
 func (a *App) sendQuestionReply(tab *ChatTab, t *Thread, qCard *QuestionCardState, reply string) {
 	qCard.Submitted = true
 	qCard.Collapsed = true
-	a.publishRemoteEvent("question.resolved", map[string]string{"thread_id": t.ID})
+	a.events().QuestionResolved(t.ID)
 
 	if qCard.ReplyAsMessage && t.Status == StatusRunning && !t.runningMessage.hasPendingQuestionRPC() {
 		prompt := QueuedMessage{Text: reply, asyncAnswer: qCard}
@@ -463,7 +463,7 @@ func (a *App) applyQuestionDecision(thread *Thread, card *QuestionCardState, ans
 	card.Responder = nil
 	thread.refreshRequestStatus()
 	card.bump()
-	a.publishRemoteEvent("question.resolved", map[string]string{"thread_id": thread.ID})
+	a.events().QuestionResolved(thread.ID)
 }
 
 func (card *QuestionCardState) setAnswers(answers []agent.QuestionAnswer, cancel bool) {
@@ -1035,17 +1035,7 @@ func (t *Thread) pendingQuestionCards(m *Message) []*QuestionCardState {
 }
 
 func (t *Thread) refreshRequestStatus() {
-	for _, m := range t.Messages {
-		if m.pendingApproval() != nil || m.hasPendingQuestionRPC() {
-			t.Status = StatusWaiting
-			return
-		}
-	}
-	if busy, _ := threadActiveRun(t); busy {
-		t.Status = StatusRunning
-	} else {
-		t.Status = StatusReady
-	}
+	t.Status = t.taskState().Status()
 }
 
 func (t *Thread) pendingAsyncQuestions() int {

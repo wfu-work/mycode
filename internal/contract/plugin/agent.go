@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"mycode/internal/contract/agentkit"
 	"mycode/internal/contract/sdui"
 )
 
@@ -22,22 +23,9 @@ type AgentCapabilities struct {
 	SupportsAddDirs     bool `json:"supports_add_dirs,omitempty"`
 }
 
-// EffortOptionSpec describes one selectable reasoning effort tier.
-type EffortOptionSpec struct {
-	Level   string `json:"level"`
-	Label   string `json:"label"`
-	ModelID string `json:"model_id,omitempty"`
-}
-
-// ModelChoiceSpec describes one default or discovered LLM model choice for an agent.
-type ModelChoiceSpec struct {
-	ID              string             `json:"id"`
-	Label           string             `json:"label"`
-	TokenMultiplier float64            `json:"token_multiplier,omitempty"`
-	IconKind        string             `json:"icon_kind,omitempty"`
-	DefaultEffort   string             `json:"default_effort,omitempty"`
-	Efforts         []EffortOptionSpec `json:"efforts,omitempty"`
-}
+// Static manifest choices and dynamic agent.list_models results share a schema.
+type EffortOptionSpec = agentkit.EffortOption
+type ModelChoiceSpec = agentkit.ModelChoice
 
 // PermissionChoiceSpec describes one selectable native permission/sandbox mode.
 type PermissionChoiceSpec struct {
@@ -158,19 +146,5 @@ func ValidateAgentSpec(spec AgentManifestSpec, requireACP bool) error {
 	return nil
 }
 
-// QuotaWindow represents one rolling quota window (e.g. 5h or 7d limit) reported by a provider.
-type QuotaWindow struct {
-	Label          string  `json:"label"`
-	UsedPercent    float64 `json:"used_percent"`
-	ResetAtRFC3339 string  `json:"reset_at,omitempty"`
-	Detail         string  `json:"detail,omitempty"`
-}
-
-// QuotaSnapshot is a normalized subscription/balance telemetry payload from an AgentProvider.
-type QuotaSnapshot struct {
-	ProviderID  string        `json:"provider_id"`
-	Plan        string        `json:"plan,omitempty"`
-	BalanceText string        `json:"balance_text,omitempty"`
-	Windows     []QuotaWindow `json:"windows,omitempty"`
-	Error       string        `json:"error,omitempty"`
-}
+type QuotaWindow = agentkit.QuotaWindow
+type QuotaSnapshot = agentkit.QuotaSnapshot

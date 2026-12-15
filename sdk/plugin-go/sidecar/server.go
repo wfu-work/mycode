@@ -17,79 +17,10 @@ import (
 	"sync/atomic"
 
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
-	"github.com/wfu/mycode/sdk/plugin-go/task"
 )
 
-const (
-	CodeParseError       = -32700
-	CodeInvalidRequest   = -32600
-	CodeMethodNotFound   = -32601
-	CodeInvalidParams    = -32602
-	CodeInternalError    = -32603
-	CodePermissionDenied = -32001
-	CodeConflict         = -32002
-	CodeNotFound         = -32003
-)
-
-const maxLineBytes = 16 << 20
-
-type RPCError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func (e *RPCError) Error() string {
-	if e == nil {
-		return ""
-	}
-	return fmt.Sprintf("rpc error (%d): %s", e.Code, e.Message)
-}
-
-type RPCMessage struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method,omitempty"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *RPCError       `json:"error,omitempty"`
-}
-
-// InitParams carries plugin startup configuration sent by MyCode on plugin.init.
-type InitParams struct {
-	PluginID    string         `json:"plugin_id"`
-	Config      map[string]any `json:"config,omitempty"`
-	Permissions []string       `json:"permissions,omitempty"`
-	WorkDir     string         `json:"work_dir,omitempty"`
-}
-
-// HookRequest matches MyCode's internal/contract/plugin.HookRequest JSON ABI.
-type HookRequest struct {
-	Stage        string         `json:"stage"`
-	ThreadID     string         `json:"thread_id,omitempty"`
-	RepoID       string         `json:"repo_id,omitempty"`
-	RepoName     string         `json:"repo_name,omitempty"`
-	WorktreePath string         `json:"worktree_path,omitempty"`
-	Branch       string         `json:"branch,omitempty"`
-	BaseBranch   string         `json:"base_branch,omitempty"`
-	Provider     string         `json:"provider,omitempty"`
-	SessionID    string         `json:"session_id,omitempty"`
-	Prompt       string         `json:"prompt,omitempty"`
-	ToolName     string         `json:"tool_name,omitempty"`
-	ToolCommand  string         `json:"tool_command,omitempty"`
-	ToolOutput   string         `json:"tool_output,omitempty"`
-	Outcome      string         `json:"outcome,omitempty"`
-	Meta         map[string]any `json:"meta,omitempty"`
-}
-
-// HookDecision matches MyCode's internal/contract/plugin.HookDecision JSON ABI.
-type HookDecision struct {
-	Allow         bool           `json:"allow"`
-	BlockCode     string         `json:"block_code,omitempty"`
-	BlockReason   string         `json:"block_reason,omitempty"`
-	MutatedPrompt string         `json:"mutated_prompt,omitempty"`
-	Annotations   []string       `json:"annotations,omitempty"`
-	Meta          map[string]any `json:"meta,omitempty"`
-}
+// HookStage stays assignment-compatible with string for existing SDK clients.
+type HookStage = string
 
 // Handler handles one JSON-RPC request method.
 type Handler func(ctx context.Context, params json.RawMessage) (any, error)
@@ -258,10 +189,7 @@ func (s *Server) EmitStreamFrame(method, streamID string, payload any) error {
 	if err != nil {
 		return err
 	}
-	return s.Notify(method, map[string]any{
-		"stream_id": streamID,
-		"payload":   json.RawMessage(pb),
-	})
+	return s.Notify(method, StreamFrame{StreamID: streamID, Payload: pb})
 }
 
 // Serve runs the JSON-Line read loop until EOF, plugin.shutdown, or ctx cancellation.
@@ -275,7 +203,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
-		line, err := readLineBounded(br, maxLineBytes)
+		line, err := readLineBounded(br, MaxRPCLineBytes)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				break
@@ -654,46 +582,6 @@ func (c *HostClient) Notify(ctx context.Context, title, body string, tone sdui.T
 	return c.Call(ctx, "host.notify", map[string]any{"title": title, "body": body, "tone": tone}, nil)
 }
 
-// RepoSummary mirrors MyCode's plugin.RepoSummary JSON ABI.
-type RepoSummary struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Path       string `json:"path"`
-	BaseBranch string `json:"base_branch,omitempty"`
-	NonGit     bool   `json:"non_git,omitempty"`
-}
-
-// AgentModelSummary mirrors MyCode's plugin.AgentModelSummary JSON ABI.
-type AgentModelSummary struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-}
-
-// EnabledAgentSummary mirrors MyCode's plugin.EnabledAgentSummary JSON ABI.
-type EnabledAgentSummary struct {
-	ID           string              `json:"id"`
-	Name         string              `json:"name"`
-	DefaultModel string              `json:"default_model,omitempty"`
-	Models       []AgentModelSummary `json:"models,omitempty"`
-}
-
-// WorkspaceSnapshot mirrors MyCode's plugin.WorkspaceSnapshot JSON ABI.
-type WorkspaceSnapshot struct {
-	ActiveThreadID     string                `json:"active_thread_id,omitempty"`
-	ActiveWorktreePath string                `json:"active_worktree_path,omitempty"`
-	ActiveChangedFiles map[string]string     `json:"active_changed_files,omitempty"`
-	Repos              []RepoSummary         `json:"repos,omitempty"`
-	EnabledAgents      []EnabledAgentSummary `json:"enabled_agents,omitempty"`
-}
-
-// WorkspaceDirEntry mirrors MyCode's plugin.WorkspaceDirEntry JSON ABI.
-type WorkspaceDirEntry struct {
-	Name    string `json:"name"`
-	RelPath string `json:"rel_path"`
-	IsDir   bool   `json:"is_dir"`
-	Size    int64  `json:"size,omitempty"`
-}
-
 // WorkspaceInfo queries registered workspace repositories (requires workspace.read).
 func (c *HostClient) WorkspaceInfo(ctx context.Context) (*WorkspaceSnapshot, error) {
 	var out WorkspaceSnapshot
@@ -701,66 +589,6 @@ func (c *HostClient) WorkspaceInfo(ctx context.Context) (*WorkspaceSnapshot, err
 		return nil, err
 	}
 	return &out, nil
-}
-
-// SessionUsageStep mirrors MyCode's plugin.SessionUsageStep JSON ABI.
-type SessionUsageStep struct {
-	Index          int     `json:"index"`
-	StepID         string  `json:"step_id,omitempty"`
-	MessageID      string  `json:"message_id,omitempty"`
-	Role           string  `json:"role"`
-	AgentRole      string  `json:"agent_role,omitempty"`
-	IsSubStep      bool    `json:"is_sub_step,omitempty"`
-	Model          string  `json:"model,omitempty"`
-	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
-	DurationMs     int64   `json:"duration_ms,omitempty"`
-	TTFTMs         int64   `json:"ttft_ms,omitempty"`
-	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
-	InputTokens    int     `json:"input_tokens,omitempty"`
-	OutputTokens   int     `json:"output_tokens,omitempty"`
-	CachedTokens   int     `json:"cached_tokens,omitempty"`
-	ThinkingTokens int     `json:"thinking_tokens,omitempty"`
-	TotalTokens    int     `json:"total_tokens,omitempty"`
-	ContextUsed    int     `json:"context_used,omitempty"`
-	ContextWindow  int     `json:"context_window,omitempty"`
-	CostUSD        float64 `json:"cost_usd,omitempty"`
-	TextBytes      int     `json:"text_bytes,omitempty"`
-	ThinkingBytes  int     `json:"thinking_bytes,omitempty"`
-	ToolBytes      int     `json:"tool_bytes,omitempty"`
-	ToolCount      int     `json:"tool_count,omitempty"`
-	MCPToolCount   int     `json:"mcp_tool_count,omitempty"`
-	SubagentCount  int     `json:"subagent_count,omitempty"`
-	SubagentBytes  int     `json:"subagent_bytes,omitempty"`
-	IsCompact      bool    `json:"is_compact,omitempty"`
-}
-
-// SessionSubagentSummary mirrors MyCode's plugin.SessionSubagentSummary JSON ABI.
-type SessionSubagentSummary struct {
-	ID            string `json:"id"`
-	Label         string `json:"label"`
-	Status        string `json:"status"`
-	Meta          string `json:"meta,omitempty"`
-	OutputBytes   int    `json:"output_bytes,omitempty"`
-	ContextUsed   int    `json:"context_used,omitempty"`
-	ContextWindow int    `json:"context_window,omitempty"`
-}
-
-// SessionSnapshot mirrors MyCode's plugin.SessionSnapshot JSON ABI.
-type SessionSnapshot struct {
-	Task           *task.Task               `json:"task,omitempty"`
-	ThreadID       string                   `json:"thread_id,omitempty"`
-	Title          string                   `json:"title,omitempty"`
-	Provider       string                   `json:"provider,omitempty"`
-	SessionID      string                   `json:"session_id,omitempty"`
-	ModelID        string                   `json:"model_id,omitempty"`
-	ModelLabel     string                   `json:"model_label,omitempty"`
-	WorktreePath   string                   `json:"worktree_path,omitempty"`
-	Status         string                   `json:"status,omitempty"`
-	ContextUsed    int                      `json:"context_used,omitempty"`
-	ContextWindow  int                      `json:"context_window,omitempty"`
-	RunningThreads int                      `json:"running_threads,omitempty"`
-	Steps          []SessionUsageStep       `json:"steps,omitempty"`
-	Subagents      []SessionSubagentSummary `json:"subagents,omitempty"`
 }
 
 // SessionInfo queries read-only telemetry for the active or requested thread (requires session.read).
@@ -774,48 +602,6 @@ func (c *HostClient) SessionInfo(ctx context.Context, threadID string) (*Session
 		return nil, err
 	}
 	return &out, nil
-}
-
-// LiveSubagentSummary mirrors MyCode's plugin.LiveSubagentSummary JSON ABI.
-type LiveSubagentSummary struct {
-	ID         string `json:"id"`
-	Index      int    `json:"index"`
-	Label      string `json:"label"`
-	Role       string `json:"role,omitempty"`
-	Status     string `json:"status"` // "running" | "done" | "error"
-	Detail     string `json:"detail,omitempty"`
-	Meta       string `json:"meta,omitempty"`
-	ElapsedSec int64  `json:"elapsed_sec,omitempty"`
-}
-
-// LiveSessionSummary mirrors MyCode's plugin.LiveSessionSummary JSON ABI.
-type LiveSessionSummary struct {
-	ThreadID         string                `json:"thread_id"`
-	RepoName         string                `json:"repo_name,omitempty"`
-	Title            string                `json:"title"`
-	IsActive         bool                  `json:"is_active,omitempty"`
-	Provider         string                `json:"provider,omitempty"`
-	ModelLabel       string                `json:"model_label,omitempty"`
-	Status           string                `json:"status"` // "running" | "waiting" | "ready"
-	PendingApprovals int                   `json:"pending_approvals,omitempty"`
-	StartedAtUnix    int64                 `json:"started_at_unix,omitempty"`
-	UpdatedAtUnix    int64                 `json:"updated_at_unix,omitempty"`
-	ElapsedSec       int64                 `json:"elapsed_sec,omitempty"`
-	ActivityKind     string                `json:"activity_kind,omitempty"`
-	ActivitySummary  string                `json:"activity_summary,omitempty"`
-	TokensPerSec     float64               `json:"tokens_per_sec,omitempty"`
-	ContextPct       int                   `json:"context_pct,omitempty"`
-	Subagents        []LiveSubagentSummary `json:"subagents,omitempty"`
-}
-
-// LiveSessionsSnapshot mirrors MyCode's plugin.LiveSessionsSnapshot JSON ABI.
-type LiveSessionsSnapshot struct {
-	ActiveThreadID   string               `json:"active_thread_id,omitempty"`
-	RunningThreads   int                  `json:"running_threads"`
-	WaitingThreads   int                  `json:"waiting_threads"`
-	RunningSubagents int                  `json:"running_subagents"`
-	TotalSubagents   int                  `json:"total_subagents"`
-	Sessions         []LiveSessionSummary `json:"sessions,omitempty"`
 }
 
 // ListLiveSessions queries the sanitized live status of all workspace sessions (requires session.read).
@@ -842,15 +628,6 @@ func (c *HostClient) ListWorkspaceDir(ctx context.Context, root, relDir string) 
 	return resp.Entries, nil
 }
 
-// RemoteBridgeEndpoint mirrors MyCode's plugin.RemoteBridgeEndpoint JSON ABI.
-type RemoteBridgeEndpoint struct {
-	BaseURL     string `json:"base_url"`
-	Token       string `json:"token"`
-	HostName    string `json:"host_name,omitempty"`
-	Version     string `json:"version,omitempty"`
-	DevicesPath string `json:"devices_path,omitempty"`
-}
-
 // RemoteBridgeEndpoint retrieves the host's private loopback WorkspaceBackend endpoint
 // (requires the high-risk remote.bridge permission).
 func (c *HostClient) RemoteBridgeEndpoint(ctx context.Context) (*RemoteBridgeEndpoint, error) {
@@ -859,26 +636,6 @@ func (c *HostClient) RemoteBridgeEndpoint(ctx context.Context) (*RemoteBridgeEnd
 		return nil, err
 	}
 	return &out, nil
-}
-
-// TaskDispatchRequest mirrors MyCode's plugin.TaskDispatchRequest JSON ABI.
-type TaskDispatchRequest struct {
-	Project           string `json:"project,omitempty"`
-	ThreadID          string `json:"thread_id,omitempty"`
-	Agent             string `json:"agent,omitempty"`
-	Model             string `json:"model,omitempty"`
-	Prompt            string `json:"prompt"`
-	Title             string `json:"title,omitempty"`
-	GroupKey          string `json:"group_key,omitempty"`
-	Badge             string `json:"badge,omitempty"`
-	SourcePlugin      string `json:"source_plugin,omitempty"`
-	PersonaEntityID   string `json:"persona_entity_id,omitempty"`
-	HiddenFromSidebar bool   `json:"hidden_from_sidebar,omitempty"`
-}
-
-// TaskDispatchResult mirrors MyCode's plugin.TaskDispatchResult JSON ABI.
-type TaskDispatchResult struct {
-	ThreadID string `json:"thread_id"`
 }
 
 // TaskDispatch dispatches a scheduled prompt directly to MyCode's desktop workspace

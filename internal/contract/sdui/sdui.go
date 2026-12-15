@@ -372,6 +372,17 @@ type UIPatch struct {
 	Replacement *UINode         `json:"replacement,omitempty"`
 }
 
+// ViewRequest identifies a page, inspector, settings tab, section, popover or slot.
+type ViewRequest struct {
+	ViewID    string         `json:"view_id"`
+	Kind      string         `json:"kind"`
+	Route     string         `json:"route,omitempty"`
+	PanelID   string         `json:"panel_id,omitempty"`
+	SlotID    SlotID         `json:"slot_id,omitempty"`
+	ContextID string         `json:"context_id,omitempty"`
+	Params    map[string]any `json:"params,omitempty"`
+}
+
 // UIEvent is dispatched from MyCode's native UI to PluginHost on user interaction.
 type UIEvent struct {
 	PluginID   string         `json:"plugin_id"`

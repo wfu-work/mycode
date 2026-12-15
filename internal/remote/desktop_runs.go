@@ -266,12 +266,10 @@ func (s *desktopRuns) start(w http.ResponseWriter, r *http.Request) {
 func (s *desktopRuns) execute(ctx context.Context, id string, req agent.RunRequest, run *desktopRun) {
 	defer run.cancel()
 	last := agent.Event{Kind: agent.EventDone, Outcome: agent.TurnInterrupted}
-	var lastMu sync.Mutex
-	handle, err := s.runner.Start(ctx, req, func(ev agent.Event) {
+	service := core.TaskService{Runner: s.runner}
+	attempt, err := service.Start(ctx, req, func(ev agent.Event) {
 		if ev.Kind == agent.EventDone {
-			lastMu.Lock()
 			last = ev
-			lastMu.Unlock()
 			return
 		}
 		run.mu.Lock()
@@ -304,15 +302,13 @@ func (s *desktopRuns) execute(ctx context.Context, id string, req agent.RunReque
 		run.emit(DesktopEvent{Agent: &ev, StructuredQuestion: structured})
 	})
 	run.mu.Lock()
-	run.handle = handle
-	close(run.ready)
-	if err != nil {
-		run.append(DesktopEvent{Agent: &agent.Event{Kind: agent.EventError, Err: err.Error()}})
-		last = agent.Event{Kind: agent.EventDone, Outcome: agent.TurnFailed}
+	if err == nil {
+		run.handle = attempt.Handle
 	}
+	close(run.ready)
 	run.mu.Unlock()
-	if handle != nil {
-		<-handle.Done()
+	if err == nil {
+		attempt.WaitForExit()
 	}
 
 	run.steerMu.Lock()

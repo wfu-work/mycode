@@ -315,12 +315,18 @@ func PermissionOptionFor(p Provider, mode PermissionMode) PermissionOption {
 // PermissionModeFromLegacyInt maps MyCode's older 0/1/2 integer mode encoding
 // into provider-native PermissionMode values when loading old preference files.
 func PermissionModeFromLegacyInt(p Provider, legacy int) PermissionMode {
+	return DefaultRegistry().PermissionModeFromLegacyInt(p, legacy)
+}
+
+// PermissionModeFromLegacyInt resolves legacy preferences against this
+// host's registry, including its privately loaded plugin providers.
+func (r *ProviderRegistry) PermissionModeFromLegacyInt(p Provider, legacy int) PermissionMode {
 	switch legacy {
 	case 1:
-		return NormalizePermissionMode(p, ModeAsk)
+		return r.NormalizePermissionMode(p, ModeAsk)
 	case 2:
-		return NormalizePermissionMode(p, ModePlan)
+		return r.NormalizePermissionMode(p, ModePlan)
 	default:
-		return DefaultPermissionMode(p)
+		return r.DefaultPermissionMode(p)
 	}
 }

@@ -429,7 +429,7 @@ func (a *App) resumeInterruptedTurnInternal(pane *ChatPane, tab *ChatTab, th *Th
 		}
 	}
 	a.nextTurnAutoResumeCount = carryAutoCount
-	a.publishRemoteEvent("message.created", map[string]string{"thread_id": th.ID})
+	a.events().MessageCreated(th.ID, nil)
 	a.launchAgentTurnWithImages(th, reply, prompt, images, files)
 	a.syncThreadTurn(th)
 	a.Sync()

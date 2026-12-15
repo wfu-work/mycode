@@ -1,5 +1,5 @@
 // Package archcheck enforces MyCode's Zero-CGO and unidirectional module
-// architecture boundaries via Go AST import scanning.
+// architecture boundaries via Go AST scanning.
 package archcheck_test
 
 import (
@@ -52,7 +52,11 @@ func TestArchitecturalImportBoundaries(t *testing.T) {
 		rel = filepath.ToSlash(rel)
 		isTest := strings.HasSuffix(rel, "_test.go")
 
-		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		mode := parser.ImportsOnly
+		if checkHostCalls(rel) {
+			mode = parser.SkipObjectResolution
+		}
+		file, err := parser.ParseFile(fset, path, nil, mode)
 		if err != nil {
 			t.Errorf("parse %s: %v", rel, err)
 			return nil
@@ -73,6 +77,9 @@ func TestArchitecturalImportBoundaries(t *testing.T) {
 			for _, violation := range validateImportBoundary(rel, isTest, pkg) {
 				t.Errorf("%s", violation)
 			}
+		}
+		for _, violation := range validateHostCalls(fset, rel, file) {
+			t.Errorf("%s", violation)
 		}
 		return nil
 	})
@@ -267,6 +274,12 @@ func validateImportBoundary(rel string, isTest bool, pkg string) []string {
 		violations = append(violations, fmt.Sprintf("%s: UI features cannot import their application owner %q", rel, pkg))
 	}
 
+	// Rule 15: shared lifecycle decisions must stay independent of both hosts.
+	if !isTest && strings.HasPrefix(rel, "internal/core/lifecycle/") &&
+		!isStdlib(pkg) && pkg != modulePrefix+"internal/agent" {
+		violations = append(violations, fmt.Sprintf("%s: lifecycle may only import stdlib and internal/agent (forbidden import %q)", rel, pkg))
+	}
+
 	return violations
 }
 
@@ -312,6 +325,12 @@ func TestValidateImportBoundaryRules(t *testing.T) {
 		{"internal/ui/usage/report.go", false, "mycode/internal/ui", true},
 		{"internal/ui/usage/report_test.go", true, "mycode/internal/ui", false},
 		{"internal/ui/usage_modal_data.go", false, "mycode/internal/ui/usage", false},
+		{"internal/core/lifecycle/state.go", false, "time", false},
+		{"internal/core/lifecycle/state.go", false, "mycode/internal/agent", false},
+		{"internal/core/lifecycle/state.go", false, "mycode/internal/agent/extra", true},
+		{"internal/core/lifecycle/state.go", false, "mycode/internal/core", true},
+		{"internal/core/lifecycle/state.go", false, "github.com/some/dep", true},
+		{"internal/core/lifecycle/state_test.go", true, "mycode/internal/core", false},
 	}
 	for _, tc := range cases {
 		got := validateImportBoundary(tc.rel, tc.isTest, tc.pkg)

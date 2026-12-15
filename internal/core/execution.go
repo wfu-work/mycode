@@ -10,6 +10,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/contract/task"
+	"mycode/internal/core/lifecycle"
 )
 
 // A queued prompt and the eventual attempt retain the same ID. Capture routing
@@ -23,21 +24,12 @@ func NewExecution(promptID, provider, modelID, modelLabel, retryOf string) confi
 // TurnOutcome folds a runner's terminal events. Some providers send an error
 // followed by a generic Done. The latter must not clear a failed attempt.
 func TurnOutcome(previous agent.TurnOutcome, ev agent.Event) agent.TurnOutcome {
-	if previous != "" {
-		return previous
-	}
-	switch ev.Kind {
-	case agent.EventError, agent.EventGoalFallback:
-		return cmp.Or(ev.Outcome, agent.TurnFailed)
-	case agent.EventDone:
-		return ev.Outcome
-	}
-	return ""
+	return lifecycle.Outcome(previous, ev)
 }
 
 // CanAdvanceQueue applies the same dependency policy to both runtimes.
 func CanAdvanceQueue(outcome agent.TurnOutcome, gated bool) bool {
-	return outcome == "" && !gated
+	return (lifecycle.State{Outcome: outcome, Approval: gated, Queued: true}).Advance()
 }
 
 var ErrInvalidRetry = errors.New("retry_of must identify the latest completed run in an idle thread")
@@ -65,20 +57,9 @@ func ValidateRetry(th *Thread, id string) error {
 	return ErrInvalidRetry
 }
 
-// ExecutionTask returns a detached view without copying diffs or exposing
-// transcript content. The engine lock protects streaming steps and usage.
+// ExecutionTask returns a read-only summary without exposing transcript content.
 func (e *Engine) ExecutionTask(ctx context.Context, id string) (task.Task, error) {
-	if err := ctx.Err(); err != nil {
-		return task.Task{}, err
-	}
-	th, err := e.threadSnapshot(id)
-	if err != nil {
-		return task.Task{}, err
-	}
-	if err := th.ResolveHistory(ctx, e.prefsPath); err != nil {
-		return task.Task{}, err
-	}
-	return BuildTask(&th), nil
+	return e.Sessions().ExecutionTask(ctx, id)
 }
 
 // BuildTask derives history from the same messages and queue used for dispatch.

@@ -9,11 +9,13 @@ import (
 
 // Project saved rows exactly once, like the live tail. The ordered activities
 // include reasoning, while the compatibility tools list excludes it.
-func projectHistory(rows []config.SavedMessage, extra int) []Message {
+func projectHistory(rows []config.SavedMessage, extra int, detail bool) []Message {
 	out := make([]Message, len(rows), len(rows)+extra)
 	for i, row := range rows {
 		out[i] = HydrateSavedMessage(row)
-		presentMessage(&out[i])
+		if detail {
+			presentMessage(&out[i])
+		}
 	}
 	return out
 }
@@ -38,7 +40,7 @@ func (th *Thread) ResolveHistory(ctx context.Context, path string) error {
 		if err != nil {
 			return err
 		}
-		messages = projectHistory(prefix, len(th.Messages))
+		messages = projectHistory(prefix, len(th.Messages), true)
 	}
 	th.AttachHistory(messages)
 	return nil
@@ -81,13 +83,17 @@ func PlanMessagePage(history *config.DeferredHistory, count, limit int, before s
 // Complete runs outside the engine lock or UI callback. th already contains
 // the detached live messages in [Start, End).
 func (p MessagePage) Complete(ctx context.Context, path string, th *Thread) error {
+	return p.complete(ctx, path, th, true)
+}
+
+func (p MessagePage) complete(ctx context.Context, path string, th *Thread, detail bool) error {
 	older := p.prefix + p.Start
 	if p.remaining > 0 {
 		rows, offset, err := storage.ReadPage(ctx, path, th.ID, p.prefix, p.remaining, p.before)
 		if err != nil {
 			return err
 		}
-		th.Messages = append(projectHistory(rows, len(th.Messages)), th.Messages...)
+		th.Messages = append(projectHistory(rows, len(th.Messages), detail), th.Messages...)
 		older = offset
 	}
 	th.TotalMessages = p.total
@@ -97,27 +103,7 @@ func (p MessagePage) Complete(ctx context.Context, path string, th *Thread) erro
 }
 
 func (e *Engine) ThreadPage(ctx context.Context, id string, limit int, before string) (Thread, error) {
-	e.mu.RLock()
-	t := e.findThreadLocked(id)
-	if t == nil {
-		e.mu.RUnlock()
-		return Thread{}, ErrThreadNotFound
-	}
-	p := PlanMessagePage(t.History, len(t.Messages), limit, before, func(i int) string { return t.Messages[i].ID })
-	view := *t
-	view.Messages = t.Messages[p.Start:p.End]
-	var th Thread
-	if p.End == len(t.Messages) {
-		th = e.threadDetailLocked(&view)
-	} else {
-		// A historical page cannot contain the active text question.
-		th = cloneThread(&view, true)
-	}
-	e.mu.RUnlock()
-	if err := p.Complete(ctx, e.prefsPath, &th); err != nil {
-		return Thread{}, err
-	}
-	return th, nil
+	return e.Sessions().ThreadPage(ctx, id, limit, before)
 }
 
 // SelectPage is the fallback for backends that only return full snapshots.

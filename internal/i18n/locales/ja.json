@@ -677,6 +677,7 @@
   "reply.hookPushNote": "ローカル Hook サーバー（PreToolUse · Bash）からの通知です。",
   "reply.worktreeFailed": "Git Worktree の作成に失敗しました: {err}",
   "reply.agentFailed": "Agent の実行に失敗しました: {err}",
+  "reply.turnNotSaved": "このターンを保存できなかったため、エージェントを起動しませんでした。",
   "reply.turnFailed": "エージェントのターンが失敗しました。",
   "reply.turnCancelled": "エージェントのターンをキャンセルしました。",
   "reply.turnTokenLimit": "エージェントがトークンの上限に達しました。",

@@ -16,9 +16,6 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
-	"mycode/internal/contract/sdui"
-	"mycode/internal/git"
-	"mycode/internal/i18n"
 	"mycode/internal/pluginhost"
 	"mycode/internal/storage"
 )
@@ -64,8 +61,7 @@ type queuedMessage struct {
 
 type activeRun struct {
 	messageID  string
-	cancel     context.CancelFunc
-	handle     *agent.RunHandle // Set under Engine.mu while this run still owns the thread.
+	handle     *agent.RunHandle
 	outcome    agent.TurnOutcome
 	startedAt  time.Time
 	textBlocks agent.TextBlocks
@@ -74,7 +70,6 @@ type activeRun struct {
 
 func (r *activeRun) stop() {
 	if r != nil {
-		r.cancel()
 		r.handle.Cancel()
 	}
 }
@@ -88,15 +83,13 @@ type Engine struct {
 	persistErr         error
 	prefs              config.Preferences
 	host               HostInfo
-	repos              []Repo
+	workspace          WorkspaceService
 	threads            []*Thread
 	approvals          []*Approval
 	activeRuns         map[string]*activeRun
 	removingWorktrees  map[string]bool
-	runner             agent.Runner
-	registry           *agent.ProviderRegistry
+	agents             AgentService
 	unsubRegistry      func()
-	hookServer         *agent.HookServer
 	bus                *EventBus
 	notifier           Notifier
 	plugins            *pluginhost.Manager
@@ -195,8 +188,7 @@ func NewEngine(opts Options) (*Engine, error) {
 		prefs:          prefs,
 		host:           BuildHostInfo(hostName, opts.TailscaleHost, ver),
 		activeRuns:     map[string]*activeRun{},
-		runner:         runner,
-		registry:       reg,
+		agents:         AgentService{Runner: runner, Registry: reg},
 		bus:            NewEventBus(defaultRingCapacity),
 		notifier:       opts.Notifier,
 		plugins:        opts.PluginManager,
@@ -207,7 +199,7 @@ func NewEngine(opts Options) (*Engine, error) {
 	}
 	if !opts.DisableRegistryWatch {
 		e.unsubRegistry = reg.Subscribe(func() {
-			e.bus.Publish("agents.changed", map[string]any{"ts": time.Now().UTC().UnixMilli()})
+			e.Events().Publish("agents.changed", map[string]any{"ts": time.Now().UTC().UnixMilli()})
 		})
 	}
 	if e.plugins != nil {
@@ -238,7 +230,7 @@ func NewEngine(opts Options) (*Engine, error) {
 			hookPort = prefs.HookPort
 		}
 		if hs, err := agent.StartHookServer(hookPort, e.handleHookEvent); err == nil {
-			e.hookServer = hs
+			e.agents.HookServer = hs
 		}
 	}
 
@@ -261,7 +253,7 @@ func (e *Engine) Close() error {
 	}
 	e.closed = true
 	saveErr := e.persistErr
-	hs := e.hookServer
+	hs := e.agents.HookServer
 	unsub := e.unsubRegistry
 	e.unsubRegistry = nil
 	e.mu.Unlock()
@@ -290,13 +282,13 @@ func (e *Engine) Bus() *EventBus {
 func (e *Engine) HookServer() *agent.HookServer {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.hookServer
+	return e.agents.HookServer
 }
 
 // SetHookServer attaches or clears the engine's loopback hook server reference.
 func (e *Engine) SetHookServer(hs *agent.HookServer) {
 	e.mu.Lock()
-	e.hookServer = hs
+	e.agents.HookServer = hs
 	e.mu.Unlock()
 }
 
@@ -304,7 +296,7 @@ func (e *Engine) SetHookServer(hs *agent.HookServer) {
 // running on the Engine. When handler is nil, Engine's built-in handleHookEvent is used.
 func (e *Engine) StartHookServer(port string, handler func(agent.HookEvent)) (*agent.HookServer, error) {
 	e.mu.RLock()
-	existing := e.hookServer
+	existing := e.agents.HookServer
 	defaultPort := e.prefs.HookPort
 	e.mu.RUnlock()
 	if existing != nil {
@@ -322,13 +314,13 @@ func (e *Engine) StartHookServer(port string, handler func(agent.HookEvent)) (*a
 		return nil, err
 	}
 	e.mu.Lock()
-	if e.hookServer != nil {
-		cur := e.hookServer
+	if e.agents.HookServer != nil {
+		cur := e.agents.HookServer
 		e.mu.Unlock()
 		_ = hs.Close()
 		return cur, nil
 	}
-	e.hookServer = hs
+	e.agents.HookServer = hs
 	e.mu.Unlock()
 	return hs, nil
 }
@@ -336,7 +328,7 @@ func (e *Engine) StartHookServer(port string, handler func(agent.HookEvent)) (*a
 // SetRunner attaches or replaces the Engine's agent.Runner.
 func (e *Engine) SetRunner(r agent.Runner) {
 	e.mu.Lock()
-	e.runner = r
+	e.agents.Runner = r
 	e.mu.Unlock()
 }
 
@@ -344,7 +336,7 @@ func (e *Engine) SetRunner(r agent.Runner) {
 func (e *Engine) Runner() agent.Runner {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.runner
+	return e.agents.Runner
 }
 
 // WatchRegistry enables forwarding ProviderRegistry changes as "agents.changed"
@@ -355,13 +347,13 @@ func (e *Engine) WatchRegistry() {
 		e.mu.Unlock()
 		return
 	}
-	reg := e.registry
+	reg := e.agents.Registry
 	if reg == nil {
 		reg = agent.DefaultRegistry()
-		e.registry = reg
+		e.agents.Registry = reg
 	}
 	e.unsubRegistry = reg.Subscribe(func() {
-		e.bus.Publish("agents.changed", map[string]any{"ts": time.Now().UTC().UnixMilli()})
+		e.Events().Publish("agents.changed", map[string]any{"ts": time.Now().UTC().UnixMilli()})
 	})
 	e.mu.Unlock()
 }
@@ -373,15 +365,15 @@ func (e *Engine) SetRegistry(reg *agent.ProviderRegistry) {
 		reg = agent.DefaultRegistry()
 	}
 	e.mu.Lock()
-	if e.registry == reg {
+	if e.agents.Registry == reg {
 		e.mu.Unlock()
 		return
 	}
 	oldUnsub := e.unsubRegistry
-	e.registry = reg
+	e.agents = e.agents.WithRegistry(reg)
 	if oldUnsub != nil && !e.closed {
 		e.unsubRegistry = reg.Subscribe(func() {
-			e.bus.Publish("agents.changed", map[string]any{"ts": time.Now().UTC().UnixMilli()})
+			e.Events().Publish("agents.changed", map[string]any{"ts": time.Now().UTC().UnixMilli()})
 		})
 	}
 	pm := e.plugins
@@ -408,18 +400,7 @@ func (e *Engine) ComputeWorktreePath(repoPath, repoName, slug string) string {
 	e.mu.RLock()
 	root := strings.TrimSpace(e.prefs.WorktreeRoot)
 	e.mu.RUnlock()
-	if root == "" {
-		return filepath.Join(repoPath, ".worktrees", slug)
-	}
-	expanded := expandHomeDir(root)
-	repoDir := filepath.Base(repoPath)
-	if repoDir == "" || repoDir == "." || repoDir == "/" {
-		repoDir = shortSlug(repoName)
-		if repoDir == "" {
-			repoDir = "repo"
-		}
-	}
-	return filepath.Join(expanded, repoDir, slug)
+	return worktreePath(root, repoPath, repoName, slug)
 }
 
 // SetHostInfo updates the advertised HostInfo reported by Snapshot().
@@ -440,7 +421,7 @@ func (e *Engine) SetNotifier(n Notifier) {
 func (e *Engine) SetPluginManager(mgr *pluginhost.Manager) {
 	e.mu.Lock()
 	e.plugins = mgr
-	reg := e.registry
+	reg := e.agents.Registry
 	e.mu.Unlock()
 	if mgr != nil && reg != nil {
 		mgr.BindProviderRegistry(reg)
@@ -455,8 +436,8 @@ func (e *Engine) Registry() *agent.ProviderRegistry {
 }
 
 func (e *Engine) registryLocked() *agent.ProviderRegistry {
-	if e.registry != nil {
-		return e.registry
+	if e.agents.Registry != nil {
+		return e.agents.Registry
 	}
 	return agent.DefaultRegistry()
 }
@@ -567,7 +548,7 @@ func (e *Engine) EvaluatePreToolUse(ctx context.Context, ev agent.HookEvent) Pre
 	}
 	e.mu.RLock()
 	thSnap := e.findThreadLocked(ev.ThreadID)
-	hs := e.hookServer
+	hs := e.agents.HookServer
 	hookReq := plugin.HookRequest{
 		Stage:       plugin.HookPreToolUse,
 		ThreadID:    ev.ThreadID,
@@ -601,7 +582,7 @@ func (e *Engine) EvaluatePreToolUse(ctx context.Context, ev agent.HookEvent) Pre
 		if hs != nil && ev.ApprovalID != "" {
 			hs.ResolveApproval(ev.ApprovalID, false)
 		}
-		e.bus.Publish("hook.blocked", map[string]any{
+		e.Events().Publish("hook.blocked", map[string]any{
 			"thread_id":    ev.ThreadID,
 			"tool_name":    ev.ToolName,
 			"command":      ev.Command,
@@ -635,156 +616,15 @@ func (e *Engine) firePluginHookWithManager(pm *pluginhost.Manager, req plugin.Ho
 	}()
 }
 
-// WorkspaceSnapshot returns a sanitized read-only workspace summary for plugin callbacks.
-func (e *Engine) WorkspaceSnapshot() *plugin.WorkspaceSnapshot {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	repos := make([]plugin.RepoSummary, 0, len(e.repos))
-	for _, r := range e.repos {
-		repos = append(repos, plugin.RepoSummary{
-			ID:         r.ID,
-			Name:       r.Name,
-			Path:       r.Path,
-			BaseBranch: r.BaseBranch,
-			NonGit:     r.NonGit,
-		})
-	}
-	return &plugin.WorkspaceSnapshot{Repos: repos}
-}
-
-func subRepoRelPaths(info git.RepoInfo) []string {
-	if len(info.SubRepos) == 0 {
-		return nil
-	}
-	rels := make([]string, 0, len(info.SubRepos))
-	for _, sub := range info.SubRepos {
-		if rel := strings.TrimSpace(sub.RelPath); rel != "" {
-			rels = append(rels, rel)
-		}
-	}
-	return rels
-}
-
-// Repos returns a shallow snapshot of registered workspace repositories.
-func (e *Engine) Repos() []Repo {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	out := make([]Repo, len(e.repos))
-	for i, r := range e.repos {
-		r.Branches = slices.Clone(r.Branches)
-		r.SubRepos = slices.Clone(r.SubRepos)
-		out[i] = r
-	}
-	return out
-}
-
-// SyncRepos replaces the Engine's tracked real repositories (used by embedded
-// desktop mode to keep Engine state synchronized with desktop preferences).
-func (e *Engine) SyncRepos(repos []Repo) {
-	cloned := make([]Repo, len(repos))
-	for i, r := range repos {
-		r.Branches = slices.Clone(r.Branches)
-		r.SubRepos = slices.Clone(r.SubRepos)
-		cloned[i] = r
-	}
-	e.mu.Lock()
-	e.repos = cloned
-	e.mu.Unlock()
-}
-
-// RemoveRepo unregisters repoID from the Engine's repository list.
-func (e *Engine) RemoveRepo(repoID string) bool {
-	e.mu.Lock()
-	previous := e.repos
-	e.repos = slices.DeleteFunc(slices.Clone(previous), func(r Repo) bool { return r.ID == repoID })
-	removed := len(e.repos) != len(previous)
-	if removed {
-		if err := e.persistLocked(); !storage.Committed(err) {
-			e.repos = previous
-			removed = false
-		}
-	}
-	e.mu.Unlock()
-	return removed
-}
-
-// UpsertRepo inserts or updates a repository from an inspected git.RepoInfo.
-// When idHint is non-empty and the repo is new, idHint is used as its ID.
-func (e *Engine) UpsertRepo(info git.RepoInfo, idHint string) (Repo, bool) {
-	repo, created, _ := e.upsertRepo(info, idHint)
-	return repo, created
-}
-
-func (e *Engine) upsertRepo(info git.RepoInfo, idHint string) (Repo, bool, error) {
-	subRels := subRepoRelPaths(info)
-	e.mu.Lock()
-	for i := range e.repos {
-		if filepath.Clean(e.repos[i].Path) == filepath.Clean(info.Root) {
-			previous := e.repos[i]
-			e.repos[i].Name = info.Name
-			e.repos[i].BaseBranch = info.BaseBranch
-			e.repos[i].Branches = slices.Clone(info.Branches)
-			e.repos[i].NonGit = !info.IsGit
-			e.repos[i].SubRepos = subRels
-			e.repos[i].RemoteHost = info.RemoteHost
-			e.repos[i].RemoteSlug = info.RemoteSlug
-			rep := e.repos[i]
-			if err := e.persistLocked(); !storage.Committed(err) {
-				e.repos[i] = previous
-				e.mu.Unlock()
-				return Repo{}, false, fmt.Errorf("persist repository: %w", err)
-			}
-			e.mu.Unlock()
-			return rep, false, nil
-		}
-	}
-	id := strings.TrimSpace(idHint)
-	if id == "" {
-		id = "repo-" + randomHex(4)
-	}
-	repo := Repo{
-		ID:         id,
-		Name:       info.Name,
-		Path:       info.Root,
-		BaseBranch: info.BaseBranch,
-		Branches:   slices.Clone(info.Branches),
-		NonGit:     !info.IsGit,
-		SubRepos:   subRels,
-		RemoteHost: info.RemoteHost,
-		RemoteSlug: info.RemoteSlug,
-	}
-	e.repos = append(e.repos, repo)
-	if err := e.persistLocked(); !storage.Committed(err) {
-		e.repos = e.repos[:len(e.repos)-1]
-		e.mu.Unlock()
-		return Repo{}, false, fmt.Errorf("persist repository: %w", err)
-	}
-	e.mu.Unlock()
-
-	e.bus.Publish("repo.added", repo)
-	return repo, true, nil
-}
-
-// RegisterRepo inspects and registers a local Git repository, multi-repo
-// parent folder, or plain non-Git directory if not already tracked.
-func (e *Engine) RegisterRepo(ctx context.Context, dir string) (Repo, error) {
-	info, err := git.InspectWorkspace(ctx, dir)
-	if err != nil {
-		return Repo{}, err
-	}
-	repo, _, err := e.upsertRepo(info, "")
-	return repo, err
-}
-
 // Snapshot returns a consistent copy of all repos, threads, pending/recent approvals, and current event seq.
 func (e *Engine) Snapshot() Snapshot {
 	// WSL CLI discovery may need to start a distribution. Keep it outside the
 	// engine lock so a snapshot cannot stall active turns and approvals.
-	cliMap := e.Registry().DetectLocalCLIs(context.Background())
+	agents := e.agentCatalog(context.Background())
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	repos := slices.Clone(e.repos)
+	repos := e.workspace.Repos()
 	threads := make([]Thread, 0, len(e.threads))
 	for _, t := range e.threads {
 		threads = append(threads, cloneThread(t, false))
@@ -796,7 +636,7 @@ func (e *Engine) Snapshot() Snapshot {
 	return Snapshot{
 		Host:      e.host,
 		Repos:     repos,
-		Agents:    e.agentCatalogLocked(cliMap),
+		Agents:    agents,
 		Threads:   threads,
 		Approvals: approvals,
 		EventSeq:  e.bus.Seq(),
@@ -944,131 +784,4 @@ func (e *Engine) ListDirectoryEntries(dir string, includeFiles bool) (DirListing
 func isGitDir(path string) bool {
 	_, err := os.Stat(filepath.Join(path, ".git"))
 	return err == nil
-}
-
-// AgentCatalogOptions parameterizes BuildAgentCatalog for callers (such as
-// desktop UI) that supply live model catalogs, localized labels, or custom
-// enabled-agent maps.
-type AgentCatalogOptions struct {
-	CLIStatus     map[agent.Provider]agent.CLIStatus
-	Enabled       map[string]bool
-	DefaultModels map[string]string
-	Locale        string
-	Translate     func(string) string
-	ModelsFor     func(agent.Provider) []agent.ModelChoice
-}
-
-// BuildAgentCatalog projects the Engine's ProviderRegistry into sorted AgentInfo
-// DTOs shared by headless mycode serve and desktop remote snapshots.
-func (e *Engine) BuildAgentCatalog(opts AgentCatalogOptions) []AgentInfo {
-	return buildAgentCatalog(e.Registry(), opts)
-}
-
-func (e *Engine) agentCatalogLocked(cliMap map[agent.Provider]agent.CLIStatus) []AgentInfo {
-	enabledSet := map[string]bool{}
-	for _, id := range e.prefs.EnabledAgents {
-		enabledSet[strings.ToLower(strings.TrimSpace(id))] = true
-	}
-	reg := e.registry
-	if reg == nil {
-		reg = agent.DefaultRegistry()
-	}
-	return buildAgentCatalog(reg, AgentCatalogOptions{
-		CLIStatus:     cliMap,
-		Enabled:       enabledSet,
-		DefaultModels: e.prefs.DefaultModels,
-		Locale:        e.prefs.Locale,
-	})
-}
-
-func buildAgentCatalog(reg *agent.ProviderRegistry, opts AgentCatalogOptions) []AgentInfo {
-	descs := reg.Descriptors()
-	locale := opts.Locale
-	translate := opts.Translate
-	if translate == nil {
-		translate = func(key string) string { return i18n.T(locale, key) }
-	}
-
-	out := make([]AgentInfo, 0, len(descs))
-	for _, d := range descs {
-		idStr := string(d.ID)
-		enabled := !d.BuiltIn || len(opts.Enabled) == 0
-		if v, exists := opts.Enabled[idStr]; exists {
-			enabled = v
-		}
-		installed := opts.CLIStatus[d.ID].Installed
-		defModel := ""
-		if opts.DefaultModels != nil {
-			defModel = opts.DefaultModels[idStr]
-		}
-		var models []agent.ModelChoice
-		if opts.ModelsFor != nil {
-			models = opts.ModelsFor(d.ID)
-		}
-		if len(models) == 0 {
-			models = d.DefaultModels
-		}
-		if len(models) == 0 {
-			models = reg.DefaultModels(d.ID)
-		}
-		perms := d.Permissions
-		if len(perms) == 0 {
-			perms = reg.PermissionChoices(d.ID)
-		}
-		descText := d.Description.Resolve(locale, "")
-		if descText == "" && d.DescKey != "" {
-			descText = translate(d.DescKey)
-		}
-		out = append(out, AgentInfo{
-			ID:           idStr,
-			PluginID:     d.PluginID,
-			BuiltIn:      d.BuiltIn,
-			Core:         d.Core,
-			Name:         d.Name,
-			Label:        d.Label,
-			Description:  descText,
-			Enabled:      enabled,
-			Installed:    installed,
-			DefaultModel: defModel,
-			Models:       ConvertAgentModels(models),
-			Permissions:  convertPermissionOptions(perms, locale, translate),
-		})
-	}
-	return out
-}
-
-// ConvertPermissionChoices uses the same choices as the desktop composer.
-func ConvertPermissionChoices(provider agent.Provider, translate func(string) string) []PermissionOption {
-	return convertPermissionOptions(agent.PermissionChoices(provider), "en", translate)
-}
-
-// ConvertPermissionChoicesWithRegistry resolves permission choices from reg
-// (supporting both built-in and dynamically loaded plugin agent providers).
-func ConvertPermissionChoicesWithRegistry(reg *agent.ProviderRegistry, provider agent.Provider, locale string, translate func(string) string) []PermissionOption {
-	if reg == nil {
-		reg = agent.DefaultRegistry()
-	}
-	choices := reg.PermissionChoices(provider)
-	if len(choices) == 0 {
-		choices = agent.PermissionChoices(provider)
-	}
-	return convertPermissionOptions(choices, locale, translate)
-}
-
-func convertPermissionOptions(choices []agent.PermissionOption, locale string, translate func(string) string) []PermissionOption {
-	out := make([]PermissionOption, 0, len(choices))
-	for _, choice := range choices {
-		label := ""
-		if choice.LabelKey != "" && translate != nil {
-			label = translate(choice.LabelKey)
-		}
-		if label == "" && len(choice.LabelText) > 0 {
-			label = sdui.LocalizedText(choice.LabelText).Resolve(locale, string(choice.ID))
-		}
-		if label == "" {
-			label = string(choice.ID)
-		}
-		out = append(out, PermissionOption{ID: choice.ID, Label: label})
-	}
-	return out
 }

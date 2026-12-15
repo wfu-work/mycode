@@ -11,15 +11,7 @@ import (
 )
 
 // ViewRequest describes a page, inspector panel, settings tab, or named slot render request.
-type ViewRequest struct {
-	ViewID    string         `json:"view_id"`
-	Kind      string         `json:"kind"` // "page" | "inspector" | "slot" | "settings"
-	Route     string         `json:"route,omitempty"`
-	PanelID   string         `json:"panel_id,omitempty"`
-	SlotID    sdui.SlotID    `json:"slot_id,omitempty"`
-	ContextID string         `json:"context_id,omitempty"`
-	Params    map[string]any `json:"params,omitempty"`
-}
+type ViewRequest = sdui.ViewRequest
 
 // InProcessHandler allows registering Go plugins directly inside Manager (L0) for
 // Core built-in adapters, progressive migration, and deterministic unit tests while

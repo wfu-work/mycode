@@ -10,49 +10,24 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+
+	"mycode/internal/contract/plugin"
 )
 
-// Standard and host-defined JSON-RPC 2.0 error codes.
+// Preserve the transport API while using the shared envelope.
+type RPCError = plugin.RPCError
+type RPCMessage = plugin.RPCMessage
+
 const (
-	CodeParseError       = -32700
-	CodeInvalidRequest   = -32600
-	CodeMethodNotFound   = -32601
-	CodeInvalidParams    = -32602
-	CodeInternalError    = -32603
-	CodePermissionDenied = -32001
-	CodeConflict         = -32002
-	CodeNotFound         = -32003
+	CodeParseError       = plugin.CodeParseError
+	CodeInvalidRequest   = plugin.CodeInvalidRequest
+	CodeMethodNotFound   = plugin.CodeMethodNotFound
+	CodeInvalidParams    = plugin.CodeInvalidParams
+	CodeInternalError    = plugin.CodeInternalError
+	CodePermissionDenied = plugin.CodePermissionDenied
+	CodeConflict         = plugin.CodeConflict
+	CodeNotFound         = plugin.CodeNotFound
 )
-
-const maxRPCLineBytes = 16 << 20 // 16 MiB per JSON-Line frame
-
-// RPCError models a JSON-RPC 2.0 error object.
-type RPCError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func (e *RPCError) Error() string {
-	if e == nil {
-		return ""
-	}
-	return fmt.Sprintf("rpc error (%d): %s", e.Code, e.Message)
-}
-
-// RPCMessage is a framed JSON-RPC 2.0 message transported as a single JSON line.
-type RPCMessage struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method,omitempty"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *RPCError       `json:"error,omitempty"`
-}
-
-type streamFrameParams struct {
-	StreamID string          `json:"stream_id"`
-	Payload  json.RawMessage `json:"payload"`
-}
 
 type activeStream struct {
 	ch     chan json.RawMessage
@@ -248,7 +223,7 @@ func (c *rpcConn) UnregisterStream(streamID string) {
 
 func (c *rpcConn) readLoop() {
 	for {
-		line, err := readBoundedLine(c.reader, maxRPCLineBytes)
+		line, err := readBoundedLine(c.reader, plugin.MaxRPCLineBytes)
 		if err != nil {
 			c.closeWithErr(err)
 			return
@@ -321,7 +296,7 @@ func (c *rpcConn) handleReverse(req RPCMessage) {
 }
 
 func (c *rpcConn) dispatchStreamEvent(params json.RawMessage) {
-	var p streamFrameParams
+	var p plugin.StreamFrame
 	if err := json.Unmarshal(params, &p); err != nil || p.StreamID == "" {
 		return
 	}

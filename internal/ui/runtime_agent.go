@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"mycode/internal/agent"
@@ -25,7 +24,7 @@ func (a *App) startRealWorktreeAndAgent(repo Repo, th *Thread, msg *Message, pro
 }
 
 func (a *App) startRealWorktreeAndAgentWithImages(repo Repo, th *Thread, msg *Message, prompt string, images []string) {
-	a.publishRemoteEvent("thread.created", map[string]string{"thread_id": th.ID})
+	a.events().ThreadCreated(th.ID, nil)
 	runSetup := a.RunSetupScript
 	eng := a.ensureEngine()
 	go func() {
@@ -81,7 +80,8 @@ func (a *App) effectiveWorkDir(th *Thread) string {
 
 func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string, images []string, files ...[]string) {
 	useBackground := a.BackgroundRuns && a.background.client != nil && !th.IsDemo && a.PrefsPath != ""
-	if a.Runner == nil && !useBackground {
+	agents := a.agentService()
+	if agents.Runner == nil && !useBackground {
 		return
 	}
 	th.cancelTurn()
@@ -103,7 +103,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	th.Elapsed = "0m 00s"
 	msg.ThinkingLive = true
 	msg.activityComplete = false
-	a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
+	a.events().Status(th.ID, th.Status.Wire(), "")
 
 	var filePaths []string
 	for _, list := range files {
@@ -114,24 +114,11 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	isMultiRepo, multiSubRepos := a.threadMultiSubRepos(th)
 	baseBranch := th.BaseBranch
 	isDemo := th.IsDemo
-	req := agent.RunRequest{
-		MonitorTasks: true,
-		Provider:     agent.Provider(th.Provider),
-		WorktreePath: wtPath,
-		Prompt:       slashCommandPrompt(th, prompt),
-		Images:       images,
-		Files:        filePaths,
-		SessionID:    th.SessionID,
-		ForkSession:  th.ForkPending && strings.TrimSpace(th.SessionID) != "",
-		Model:        th.ModelID,
-		Effort:       th.Effort,
-		ServiceTier:  th.ServiceTier,
-		Mode:         th.Mode,
-		ThreadID:     th.ID,
-
-		ContextWindow:          th.ContextWindowID,
-		SessionCacheGeneration: a.background.sessionCacheGeneration + th.cacheGeneration,
-	}
+	req := agents.RunRequest(th.agentThread(wtPath), slashCommandPrompt(th, prompt), images, filePaths, "")
+	req.MonitorTasks = true
+	req.ForkSession = th.ForkPending && strings.TrimSpace(th.SessionID) != ""
+	req.ContextWindow = th.ContextWindowID
+	req.SessionCacheGeneration = a.background.sessionCacheGeneration + th.cacheGeneration
 	if !req.ForkSession && th.SessionID != "" && (th.Provider == ProviderClaude || th.Provider == ProviderCodex && th.pendingGoal != "") {
 		req.SessionGoal = th.goal
 	}
@@ -141,14 +128,11 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 		req.Prompt = h.prompt(req.Prompt)
 		req.HandoffSnapshot = h.snapshot
 	}
-	if hs := a.hookServer(); hs != nil {
-		req.HookURL = hs.ThreadURL(th.ID)
-	}
 	if a.ProxyMode != config.ProxyModeSystem {
 		req.Environment = config.ApplyProxyEnv(os.Environ(), a.ProxyMode, a.ProxyURL, a.NoProxy)
 	}
 
-	th.TerminalLogs = append(th.TerminalLogs, fmt.Sprintf("$ %s %q", a.providerRegistry().BinaryName(req.Provider), prompt))
+	th.TerminalLogs = append(th.TerminalLogs, fmt.Sprintf("$ %s %q", agents.Registry.BinaryName(req.Provider), prompt))
 
 	startedAt := th.StartedAt
 	if msg != nil && msg.startedAt.IsZero() {
@@ -172,123 +156,66 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 		a.launchBackgroundRun(th, msg, req, terminalDone, captureBaseline)
 		return
 	}
-	if !th.IsDemo && a.PrefsPath != "" {
-		a.savePreferences()
+	var saved chan error
+	var saveFailed string
+	if !isDemo && a.PrefsPath != "" {
+		saved = make(chan error, 1)
+		saveFailed = a.t("reply.turnNotSaved")
+		a.savePreferencesAfter(func(err error) { saved <- err })
 	}
 
-	// Snapshot the worktree's pre-turn diff strictly before spawning the agent CLI
-	// (in the same goroutine to guarantee happens-before ordering without blocking
-	// the UI frame). Wrapping cancellation lets Stop abort even during snapshot capture.
-	runner := a.Runner
-	turnCtx, cancelTurn := context.WithCancel(context.Background())
-	turnDone := make(chan struct{})
-	var (
-		handleMu    sync.Mutex
-		childHandle *agent.RunHandle
-		cancelled   bool
-		closeOnce   sync.Once
-	)
-	finishTurn := func() {
-		closeOnce.Do(func() { close(turnDone) })
+	// Install controls before waiting for the durable checkpoint, terminal
+	// release or Git snapshot. None of those waits belongs on the UI thread.
+	attempt := agents.Tasks().Reserve(context.Background())
+	turnCtx, wrapperHandle := attempt.Context(), attempt.Handle
+	eng := a.ensureEngine()
+	hook := plugin.HookRequest{
+		Stage: plugin.HookPrePrompt, RepoID: th.RepoID, ThreadID: req.ThreadID,
+		SessionID: req.SessionID, WorktreePath: req.WorktreePath, Branch: th.Branch,
+		BaseBranch: baseBranch, Provider: string(req.Provider), Prompt: req.Prompt,
 	}
-	wrapperHandle := agent.NewInteractiveRunHandle(func() {
-		handleMu.Lock()
-		cancelled = true
-		ch := childHandle
-		handleMu.Unlock()
-		cancelTurn()
-		if ch != nil {
-			ch.Cancel()
-		}
-	}, turnDone, func(approvalID string, decision agent.ApprovalDecision) bool {
-		handleMu.Lock()
-		ch := childHandle
-		handleMu.Unlock()
-		if ch != nil {
-			return ch.ResolveApproval(approvalID, decision)
-		}
-		return false
-	}).WithTaskStop(func(id string) bool {
-		handleMu.Lock()
-		ch := childHandle
-		handleMu.Unlock()
-		return ch.StopTask(id)
-	}).WithUserInputResolver(func(questionID string, answer string) bool {
-		handleMu.Lock()
-		ch := childHandle
-		handleMu.Unlock()
-		if ch != nil {
-			return ch.ResolveUserInput(questionID, answer)
-		}
-		return false
-	}).WithSteer(func(steerPrompt string, steerImages []string) bool {
-		handleMu.Lock()
-		ch := childHandle
-		handleMu.Unlock()
-		if ch != nil {
-			return ch.Steer(steerPrompt, steerImages)
-		}
-		return false
-	}).WithSteerCheck(func() bool {
-		handleMu.Lock()
-		ch := childHandle
-		handleMu.Unlock()
-		return ch != nil && ch.CanSteer()
-	})
+	fail := func(reason string) {
+		a.postOnUI(func() {
+			if th.RunHandle != wrapperHandle {
+				return
+			}
+			a.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventError, Err: reason}, nil, false)
+			a.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventDone, Outcome: agent.TurnFailed}, nil, false)
+		})
+	}
 	th.RunHandle = wrapperHandle
 	th.runningMessage = msg
 	a.scheduleTopBarPluginRefreshDebounced()
 
 	go func() {
+		defer attempt.Release()
+		if saved != nil {
+			select {
+			case err := <-saved:
+				if err != nil {
+					fail(saveFailed)
+					return
+				}
+			case <-turnCtx.Done():
+				return
+			}
+		}
 		// The TUI may still be writing its transcript while the PTY shuts down.
 		if terminalDone != nil {
 			select {
 			case <-terminalDone:
 			case <-turnCtx.Done():
-				finishTurn()
 				return
 			}
 		}
 		baseline := captureBaseline(turnCtx)
-
-		handleMu.Lock()
-		aborted := cancelled || turnCtx.Err() != nil
-		handleMu.Unlock()
-		if aborted {
-			finishTurn()
+		if turnCtx.Err() != nil {
 			return
 		}
-
-		// Stage: pre_prompt (can block or mutate prompt before launching the agent CLI).
-		if mutated, allowed, reason := a.ensureEngine().EvaluatePrePrompt(turnCtx, plugin.HookRequest{
-			Stage:        plugin.HookPrePrompt,
-			RepoID:       th.RepoID,
-			ThreadID:     req.ThreadID,
-			SessionID:    req.SessionID,
-			WorktreePath: req.WorktreePath,
-			Branch:       th.Branch,
-			BaseBranch:   baseBranch,
-			Provider:     string(req.Provider),
-			Prompt:       req.Prompt,
-		}); !allowed {
-			a.postOnUI(func() {
-				if th.RunHandle != wrapperHandle {
-					return
-				}
-				th.finishGoalTurn()
-				th.RunHandle = nil
-				th.runningMessage = nil
-				msg.outcome = agent.TurnFailed
-				msg.lastError = reason
-				msg.finishStream()
-				msg.Text = reason
-				th.Status = StatusReady
-				a.pendingToast = reason
-				a.syncThreadTurn(th)
-			})
-			finishTurn()
+		if mutated, allowed, reason := eng.EvaluatePrePrompt(turnCtx, hook); !allowed {
+			fail(reason)
 			return
-		} else if mutated != req.Prompt {
+		} else {
 			req.Prompt = mutated
 		}
 
@@ -315,49 +242,15 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 				}
 			})
 		}
-		handle, err := runner.Start(turnCtx, req, func(ev agent.Event) {
+		err := attempt.Start(req, func(ev agent.Event) {
 			batch, joined := deltas.add(&ev)
 			if joined {
 				return
 			}
 			postEvent(ev, batch)
-			// Queue the final update before signaling completion so a caller can
-			// drain it with the next frame after RunHandle.Done().
-			if ev.Kind == agent.EventDone {
-				finishTurn()
-			}
 		})
-		if err != nil {
-			a.postOnUI(func() {
-				if th.RunHandle != wrapperHandle {
-					return
-				}
-				th.finishGoalTurn()
-				th.RunHandle = nil
-				th.runningMessage = nil
-				msg.outcome = agent.TurnFailed
-				msg.lastError = err.Error()
-				msg.finishStream()
-				msg.Text = i18n.Tf(a.currentLocaleTag(), "reply.agentFailed", map[string]any{"err": msg.lastError})
-				th.Status = StatusReady
-				a.markThreadUnreadAuto(th, true, true)
-				th.TerminalLogs = append(th.TerminalLogs, "✕ "+msg.lastError)
-				a.pendingToast = i18n.Tf(a.currentLocaleTag(), "toast.agentError", map[string]any{"err": msg.lastError})
-				if a.NotifyError {
-					a.notifyThreadFailed(th, msg, msg.lastError)
-				}
-				a.syncThreadTurn(th)
-			})
-			finishTurn()
-			return
-		}
-
-		handleMu.Lock()
-		childHandle = handle
-		abortedAfterStart := cancelled
-		handleMu.Unlock()
-		if abortedAfterStart && handle != nil {
-			handle.Cancel()
+		if err == nil {
+			attempt.Wait(turnCtx)
 		}
 	}()
 }
@@ -394,19 +287,12 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		return
 	}
 	defer func() {
-		if th != nil {
-			switch ev.Kind {
-			case agent.EventText, agent.EventThinking, agent.EventToolUpdate:
-				a.publishRemoteDelta(th.ID)
-			case agent.EventDone:
-				a.publishRemoteEvent("thread.finished", map[string]string{"thread_id": th.ID})
-			case agent.EventQuestions:
-				a.publishRemoteEvent("question.updated", map[string]string{"thread_id": th.ID})
-			case agent.EventApproval:
-				a.publishRemoteEvent("approval.requested", map[string]string{"thread_id": th.ID})
-			case agent.EventToolStart, agent.EventToolEnd, agent.EventToolDiscard, agent.EventPlan, agent.EventStatus, agent.EventError:
-				a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
+		if th != nil && ev.Kind != agent.EventSessionInfo {
+			var detail any
+			if ev.Kind == agent.EventApproval && ev.ApprovalID != "" {
+				detail = map[string]string{"thread_id": th.ID, "id": ev.ApprovalID}
 			}
+			a.events().AgentChange(th.ID, ev.Kind, detail)
 		}
 		a.syncAgentEvent(th, msg, ev.Kind)
 	}()
@@ -710,66 +596,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 
 	case agent.EventUsage:
 		if ev.Usage != nil {
-			now := time.Now()
-			if ev.Usage.Step != nil {
-				recordMessageUsageStep(msg, th, ev.Usage.Step, now)
-			}
-			ctxUsed := ev.Usage.ContextUsed
-			ctxWin := ev.Usage.ContextWindow
-			if ctxUsed == 0 && ev.Usage.Step != nil {
-				ctxUsed = ev.Usage.Step.ContextUsed
-			}
-			if ctxWin == 0 && ev.Usage.Step != nil {
-				ctxWin = ev.Usage.Step.ContextWindow
-			}
-			if ctxWin == 0 && th.Provider == ProviderCodeBuddy && th.ContextOptions != nil {
-				ctxWin = th.ContextWindow
-			}
-			if !ev.Usage.StepOnly {
-				inTok := ev.Usage.InputTokens
-				outTok := ev.Usage.OutputTokens
-				cachedTok := ev.Usage.CachedTokens
-				thinkTok := ev.Usage.ThinkingTokens
-				totalTok := ev.Usage.TotalTokens
-				costUSD := ev.Usage.CostUSD
-				if msg.Usage != nil {
-					if ctxUsed == 0 {
-						ctxUsed = msg.Usage.ContextUsed
-					}
-					if ctxWin == 0 {
-						ctxWin = msg.Usage.ContextWindow
-					}
-					if inTok == 0 && outTok == 0 && cachedTok == 0 && thinkTok == 0 {
-						inTok = msg.Usage.InputTokens
-						outTok = msg.Usage.OutputTokens
-						cachedTok = msg.Usage.CachedTokens
-						thinkTok = msg.Usage.ThinkingTokens
-					}
-					if totalTok == 0 {
-						totalTok = msg.Usage.TotalTokens
-					}
-					if costUSD == 0 {
-						costUSD = msg.Usage.CostUSD
-					}
-				}
-				msg.Usage = &MessageUsage{
-					InputTokens:    inTok,
-					OutputTokens:   outTok,
-					CachedTokens:   cachedTok,
-					ThinkingTokens: thinkTok,
-					TotalTokens:    totalTok,
-					ContextUsed:    ctxUsed,
-					ContextWindow:  ctxWin,
-					CostUSD:        costUSD,
-				}
-				populateUsageTiming(msg, th, now)
-			}
-			if ctxUsed > 0 {
-				th.ContextUsed = ctxUsed
-			}
-			if ctxWin > 0 {
-				th.ContextWindow = ctxWin
-			}
+			applyMessageUsage(msg, th, ev.Usage, time.Now())
 			if th.ID == a.ActiveThreadID {
 				a.scheduleTopBarPluginRefresh()
 			}
@@ -795,7 +622,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				if a.CommandPalette.Open {
 					a.markOverlays()
 				}
-				a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
+				a.events().ThreadUpdated(th.ID)
 			}
 		}
 
@@ -870,7 +697,6 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 
 	case agent.EventBackgroundTasks:
 		th.updateTasks(msg, ev.Tasks)
-		a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
 	case agent.EventTurnCompleted:
 		msg.completeActivity()
 		a.invalidateLocalImageChecks()
@@ -878,7 +704,10 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 	case agent.EventDone:
 		th.tasks = nil
 		a.invalidateLocalImageChecks()
-		msg.outcome = core.TurnOutcome(msg.outcome, ev)
+		state := th.taskState()
+		state.Outcome = core.TurnOutcome(msg.outcome, ev)
+		state.Closing = a.closing.Load()
+		msg.outcome = state.Outcome
 		if msg.outcome != agent.TurnFailed {
 			msg.handoff = nil
 		}
@@ -927,9 +756,11 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		th.RunHandle = nil
 		th.runningMessage = nil
 		th.LastActiveAt = time.Now()
-		th.Status = StatusReady
-		if th.pendingApproval() != nil {
-			th.Status = StatusWaiting
+		result := state.Finish(th.pendingApproval() != nil)
+		msg.outcome = result.Outcome
+		th.Status = result.Status
+		if result.Pause {
+			th.pauseQueue()
 		}
 		locale := a.currentLocaleTag()
 		var interruptedReason string
@@ -961,8 +792,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		// A queued follow-up keeps the session running until its final turn settles.
 		a.scheduleTopBarPluginRefresh()
 		// Explicitly cancelled turns should not trigger a new unread indicator.
-		if msg.outcome != agent.TurnCancelled &&
-			(len(th.Queue) == 0 || th.Queue[0].paused || msg.outcome != "" || th.pendingApproval() != nil) {
+		if result.Unread {
 			a.markThreadUnreadAuto(th, false, false)
 		}
 		if !th.IsDemo {
@@ -971,32 +801,8 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				a.refreshThreadDiffsWithBaselineAsync(th, msg, baseline, false)
 			}
 		}
-		replyText := ""
-		if msg != nil {
-			replyText = strings.TrimSpace(msg.Text)
-			if replyText == "" {
-				replyText = strings.TrimSpace(msg.lastError)
-			}
-		}
-		a.firePluginHookAsync(plugin.HookRequest{
-			Stage:        plugin.HookOnTurnCompleted,
-			RepoID:       th.RepoID,
-			ThreadID:     th.ID,
-			SessionID:    th.SessionID,
-			WorktreePath: th.WorktreePath,
-			Branch:       th.Branch,
-			Provider:     string(th.Provider),
-			Outcome:      string(msg.outcome),
-			Meta: map[string]any{
-				"reply":             replyText,
-				"title":             th.displayTitle(),
-				"model":             th.ModelLabel,
-				"sidebar_group":     th.SidebarGroup,
-				"source_plugin":     th.SourcePlugin,
-				"persona_entity_id": th.PersonaEntityID,
-			},
-		})
-		if len(th.Queue) > 0 && !th.Queue[0].paused && core.CanAdvanceQueue(msg.outcome, th.pendingApproval() != nil) {
+		a.reportTurn(th, msg)
+		if result.Advance {
 			next := th.Queue[0]
 			th.Queue = th.Queue[1:]
 			a.dispatchQueuedMessage(nil, th, next)
@@ -1030,7 +836,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 	}
 	// Claude may announce tasks before turn completion, Codex after it.
 	// Drain exactly one queued prompt when both signals have arrived.
-	if !wasMonitoring && th.monitoringTasks() && len(th.Queue) > 0 && !th.Queue[0].paused && core.CanAdvanceQueue(msg.outcome, th.pendingApproval() != nil) {
+	if !wasMonitoring && th.monitoringTasks() && len(th.Queue) > 0 && th.completion(msg.outcome, a.closing.Load()).Advance {
 		if a.continueWithTasks(nil, th, th.Queue[0]) {
 			th.Queue = th.Queue[1:]
 			a.publishQueue(th)
@@ -1197,7 +1003,14 @@ func (a *App) stopThreadRun(th *Thread, m *Message) {
 	if th.runningMessage != nil {
 		m = th.runningMessage
 	}
+	if m == nil && th.RunHandle == nil {
+		return
+	}
+	result := th.completion(agent.TurnCancelled, false)
 	th.cancelTurn()
+	if result.Pause {
+		th.pauseQueue()
+	}
 	if m != nil {
 		m.outcome = agent.TurnCancelled
 		m.finishStream()
@@ -1206,10 +1019,12 @@ func (a *App) stopThreadRun(th *Thread, m *Message) {
 		}
 		a.appendAgentStatus(m, a.t("reply.agentStopped"))
 	}
-	th.Status = StatusReady
+	th.Status = result.Status
 	th.TerminalLogs = append(th.TerminalLogs, "■ "+a.t("reply.agentStopped"))
 	a.scheduleTopBarPluginRefreshDebounced()
 	if !th.IsDemo {
 		a.savePreferences()
 	}
+	a.events().Status(th.ID, th.Status.Wire(), "")
+	a.reportTurn(th, m)
 }

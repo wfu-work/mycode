@@ -21,6 +21,8 @@ MYCODE_HOME="$PWD/legacy-copy" /path/to/old/mycode
 
 ## 运行与持久化边界
 
+四个共享服务的职责、任务状态、事件顺序与 SDK 验证命令见[工作区服务与执行边界](workspace-services.md)。
+
 | 模块 | 责任 |
 | --- | --- |
 | [core.Workspace](../../internal/core/workspace.go) | 两种宿主共同实现工作区接口。共享项目选择、线程创建规则、原始 Diff 分页、执行状态和事件游标。 |

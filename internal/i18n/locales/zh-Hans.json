@@ -677,6 +677,7 @@
   "reply.hookPushNote": "来自本地 Hook 服务（PreToolUse · Bash）的审批回调。",
   "reply.worktreeFailed": "创建 Git Worktree 失败：{err}",
   "reply.agentFailed": "Agent 运行失败：{err}",
+  "reply.turnNotSaved": "本轮任务保存失败，未启动 Agent。",
   "reply.turnFailed": "Agent 回合失败。",
   "reply.turnCancelled": "Agent 回合已取消。",
   "reply.turnTokenLimit": "Agent 已达到 token 上限。",

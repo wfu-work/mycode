@@ -713,6 +713,7 @@
   "reply.hookPushNote": "Triggered by local Hook server (PreToolUse · Bash).",
   "reply.worktreeFailed": "Failed to create Git worktree: {err}",
   "reply.agentFailed": "Agent run failed: {err}",
+  "reply.turnNotSaved": "Could not save this turn. The agent did not start.",
   "reply.turnFailed": "The agent turn failed.",
   "reply.turnCancelled": "The agent turn was cancelled.",
   "reply.turnTokenLimit": "The agent reached its token limit.",

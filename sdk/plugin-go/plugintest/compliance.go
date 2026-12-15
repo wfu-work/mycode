@@ -49,17 +49,6 @@ type ManifestDoc struct {
 	} `json:"slots,omitempty"`
 }
 
-var validRuntimes = map[string]bool{
-	"in_process": true, "wasm": true, "sidecar": true, "acp_spec": true, "ui_patch": true,
-}
-
-var validPermissions = map[string]bool{
-	"agent.provider": true, "workspace.hook": true, "composer.ext": true, "command.palette": true,
-	"workspace.read": true, "workspace.write": true, "session.read": true,
-	"kv.storage": true, "net.http_outbound": true, "task.cron": true, "notify.send": true, "device.bridge": true, "remote.bridge": true, "ssh.remote": true,
-	"ui.slot": true, "ui.patch": true, "ui.theme": true,
-}
-
 // ValidateManifestFile parses and validates manifest.json plus any referenced brand SVG file.
 func ValidateManifestFile(t *testing.T, manifestPath string) ManifestDoc {
 	t.Helper()
@@ -85,24 +74,25 @@ func ValidateManifest(m ManifestDoc, baseDir string) error {
 	if strings.TrimSpace(m.Version) == "" {
 		return fmt.Errorf("manifest %q missing version", m.ID)
 	}
-	if !validRuntimes[m.Runtime] {
+	runtime := sidecar.RuntimeKind(m.Runtime)
+	if !sidecar.ValidRuntime(runtime) {
 		return fmt.Errorf("manifest %q unsupported runtime %q", m.ID, m.Runtime)
 	}
-	if (m.Runtime == "wasm" || m.Runtime == "sidecar") && strings.TrimSpace(m.Entrypoint) == "" {
+	if (runtime == sidecar.RuntimeWasm || runtime == sidecar.RuntimeSidecar) && strings.TrimSpace(m.Entrypoint) == "" {
 		return fmt.Errorf("manifest %q requires entrypoint for runtime %q", m.ID, m.Runtime)
 	}
-	permSet := map[string]bool{}
+	permSet := map[sidecar.Permission]bool{}
 	for _, p := range m.Permissions {
-		if !validPermissions[p] {
+		if !sidecar.ValidPermission(sidecar.Permission(p)) {
 			return fmt.Errorf("manifest %q unknown permission %q", m.ID, p)
 		}
-		permSet[p] = true
+		permSet[sidecar.Permission(p)] = true
 	}
-	if m.Runtime == "acp_spec" {
+	if runtime == sidecar.RuntimeACPSpec {
 		if m.Agent == nil || m.Agent.ACP == nil || len(m.Agent.ACP.Args) == 0 {
 			return fmt.Errorf("acp_spec manifest %q requires agent.acp.args", m.ID)
 		}
-		if !permSet["agent.provider"] {
+		if !permSet[sidecar.PermAgentProvider] {
 			return fmt.Errorf("acp_spec manifest %q requires agent.provider permission", m.ID)
 		}
 	}
@@ -119,6 +109,11 @@ func ValidateManifest(m ManifestDoc, baseDir string) error {
 			if !strings.Contains(string(svgBytes), "<svg") {
 				return fmt.Errorf("manifest %q brand_svg_file %q is not valid SVG", m.ID, m.Agent.BrandSVGFile)
 			}
+		}
+	}
+	for _, hook := range m.Hooks {
+		if !sidecar.ValidHookStage(hook) {
+			return fmt.Errorf("manifest %q unknown hook stage %q", m.ID, hook)
 		}
 	}
 	for _, p := range m.Patches {

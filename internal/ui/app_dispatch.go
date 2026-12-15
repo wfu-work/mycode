@@ -144,7 +144,7 @@ func (a *App) publishQueue(t *Thread) {
 	if !t.IsDemo {
 		a.savePreferences()
 	}
-	a.publishRemoteEvent("thread.queue", map[string]string{"thread_id": t.ID})
+	a.events().QueueChanged(t.ID)
 }
 
 // steerMessageInTab interrupts the active turn on tab's thread (when busy) and
@@ -321,7 +321,7 @@ func (a *App) trySteerActiveRun(tab *ChatTab, t *Thread, liveMsg *Message, promp
 			tab.ForceScrollBottom = true
 		}
 		a.savePreferences()
-		a.publishRemoteEvent("message.created", map[string]string{"thread_id": t.ID})
+		a.events().MessageCreated(t.ID, nil)
 		if a.uiCtx != nil && prompt.asyncAnswer == nil {
 			a.uiCtx.Toast(a.t("toast.steeredMessage"))
 		}
@@ -397,6 +397,7 @@ func (a *App) cancelActiveTurnForSteer(t *Thread, liveMsg *Message) {
 		liveMsg.finishStream()
 	}
 	t.Status = StatusReady
+	a.reportTurn(t, liveMsg)
 	t.TerminalLogs = append(t.TerminalLogs, "↯ interrupted by steered prompt")
 }
 
@@ -487,8 +488,7 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 			ThinkingLive: true,
 		}
 		t.Messages = append(t.Messages, reply)
-		a.savePreferences()
-		a.publishRemoteEvent("message.created", map[string]string{"thread_id": t.ID})
+		a.events().MessageCreated(t.ID, nil)
 		a.launchAgentTurnWithImages(t, reply, agentPrompt, imagePaths, filePaths)
 		return
 	}

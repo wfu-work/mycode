@@ -1,5 +1,7 @@
 package sdui
 
+//go:generate go run ../sdkgen
+
 import (
 	"strings"
 	"testing"

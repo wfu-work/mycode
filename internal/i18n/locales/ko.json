@@ -677,6 +677,7 @@
   "reply.hookPushNote": "로컬 Hook 서버(PreToolUse · Bash)에서 트리거되었습니다.",
   "reply.worktreeFailed": "Git Worktree 생성 실패: {err}",
   "reply.agentFailed": "Agent 실행 실패: {err}",
+  "reply.turnNotSaved": "이번 턴을 저장할 수 없어 에이전트를 시작하지 않았습니다.",
   "reply.turnFailed": "에이전트 턴이 실패했습니다.",
   "reply.turnCancelled": "에이전트 턴이 취소되었습니다.",
   "reply.turnTokenLimit": "에이전트가 토큰 한도에 도달했습니다.",

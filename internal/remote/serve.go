@@ -222,15 +222,13 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 		WorkspaceProvider: func(context.Context) (*plugin.WorkspaceSnapshot, error) {
 			return eng.WorkspaceSnapshot(), nil
 		},
-		SessionProvider: func(_ context.Context, threadID string) (*plugin.SessionSnapshot, error) {
-			return eng.SessionSnapshot(threadID), nil
-		},
+		SessionProvider: eng.SessionSnapshotContext,
 		LiveSessionsProvider: func(context.Context) (*plugin.LiveSessionsSnapshot, error) {
 			return eng.LiveSessionsSnapshot(""), nil
 		},
 		OnPluginsChanged: func() {
 			if eng.Bus() != nil {
-				eng.Bus().Publish("plugins.changed", map[string]any{"ok": true})
+				eng.Events().Publish("plugins.changed", map[string]any{"ok": true})
 			}
 		},
 	})

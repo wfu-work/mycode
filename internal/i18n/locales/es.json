@@ -677,6 +677,7 @@
   "reply.hookPushNote": "Activado por el servidor local de Hooks (PreToolUse · Bash).",
   "reply.worktreeFailed": "Error al crear Git worktree: {err}",
   "reply.agentFailed": "Error al ejecutar el agente: {err}",
+  "reply.turnNotSaved": "No se pudo guardar este turno. El agente no se inició.",
   "reply.turnFailed": "El turno del agente falló.",
   "reply.turnCancelled": "Se canceló el turno del agente.",
   "reply.turnTokenLimit": "El agente alcanzó su límite de tokens.",

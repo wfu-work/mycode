@@ -162,13 +162,11 @@ func (a *App) defaultEffortFor(p Provider) string {
 }
 
 func (a *App) defaultModeFor(p Provider) agent.PermissionMode {
-	reg := a.providerRegistry()
-	if p != "" && a.DefaultModes != nil {
-		if saved := a.DefaultModes[p]; saved != "" {
-			return reg.NormalizePermissionMode(agent.Provider(p), saved)
-		}
+	var saved agent.PermissionMode
+	if p != "" {
+		saved = a.DefaultModes[p]
 	}
-	return reg.DefaultPermissionMode(agent.Provider(p))
+	return a.agentService().Permission(agent.Provider(p), saved, "")
 }
 
 func providerDisplayName(p Provider) string {

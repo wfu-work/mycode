@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -220,39 +221,15 @@ func ApplyUsageStats(msg *Message, th *Thread, stats *agent.UsageStats, now time
 // snapshot for requestedThreadID (falling back to activeThreadID or the first
 // thread) across both headless mycode-serve and Desktop MyCode.
 func BuildSessionSnapshot(threads []*Thread, activeThreadID, requestedThreadID string) *plugin.SessionSnapshot {
-	snap := &plugin.SessionSnapshot{}
-	var target, active, first *Thread
-	wantID := strings.TrimSpace(requestedThreadID)
-	actID := strings.TrimSpace(activeThreadID)
+	th, running := SelectSession(SessionQuery{ID: requestedThreadID, View: SessionTelemetry}, threads, activeThreadID, sessionHeader)
+	return buildSessionSnapshot(th, running)
+}
 
-	for _, t := range threads {
-		if t == nil {
-			continue
-		}
-		if first == nil {
-			first = t
-		}
-		if t.Status == "running" {
-			snap.RunningThreads++
-		}
-		if wantID != "" && t.ID == wantID {
-			target = t
-		}
-		if actID != "" && t.ID == actID {
-			active = t
-		}
-	}
-	th := target
-	if th == nil {
-		th = active
-	}
-	if th == nil {
-		th = first
-	}
+func buildSessionSnapshot(th *Thread, running int) *plugin.SessionSnapshot {
+	snap := &plugin.SessionSnapshot{RunningThreads: running}
 	if th == nil {
 		return snap
 	}
-
 	snap.ThreadID = th.ID
 	execution := BuildTask(th)
 	snap.Task = &execution
@@ -691,24 +668,21 @@ func BuildLiveSessionsSnapshot(threads []*Thread, activeThreadID string, now tim
 	return snap
 }
 
-// SessionSnapshot returns a sanitized read-only session.read telemetry snapshot
-// for threadID (or the first thread when threadID is empty).
+// SessionSnapshotContext lets session.read callers cancel history reads and
+// distinguish an unavailable transcript from a complete result.
+func (e *Engine) SessionSnapshotContext(ctx context.Context, threadID string) (*plugin.SessionSnapshot, error) {
+	return e.Sessions().Snapshot(ctx, threadID)
+}
+
+// SessionSnapshot retains the legacy best-effort fallback to the resident tail.
 func (e *Engine) SessionSnapshot(threadID string) *plugin.SessionSnapshot {
+	snap, err := e.SessionSnapshotContext(e.closeCtx, threadID)
+	if err == nil {
+		return snap
+	}
 	e.mu.RLock()
-	snap := BuildSessionSnapshot(e.threads, "", threadID)
-	th := e.findThreadLocked(snap.ThreadID)
-	if th == nil || th.History == nil {
-		e.mu.RUnlock()
-		return snap
-	}
-	copy := cloneThread(th, true)
-	e.mu.RUnlock()
-	if err := copy.ResolveHistory(e.closeCtx, e.prefsPath); err != nil {
-		return snap
-	}
-	full := BuildSessionSnapshot([]*Thread{&copy}, "", copy.ID)
-	full.RunningThreads = snap.RunningThreads
-	return full
+	defer e.mu.RUnlock()
+	return BuildSessionSnapshot(e.threads, "", threadID)
 }
 
 // LiveSessionsSnapshot returns a sanitized read-only snapshot of all tracked

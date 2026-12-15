@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/core"
 	"mycode/internal/storage"
@@ -150,5 +151,45 @@ func TestLegacyLongHistoryRetainedAcrossTurnAndReload(t *testing.T) {
 		if err != nil || len(got.Threads) != 1 || len(got.Threads[0].Messages) != 101 || got.Threads[0].Messages[0].Text != "turn 0" || got.Threads[0].Messages[100].Text != "new turn" {
 			t.Fatalf("truncated history after editing: %v", err)
 		}
+	}
+}
+
+func TestStaleDesktopRefusesLocalLaunch(t *testing.T) {
+	t.Setenv("MYCODE_HOME", t.TempDir())
+	path, err := config.DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp()
+	a.DisableLiveTerminal()
+	defer a.Close()
+	p := config.DefaultPreferences()
+	a.ApplyPreferences(path, p)
+	a.SavePreferences()
+	p, err = storage.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveSettings(path, p); err != nil {
+		t.Fatal(err)
+	}
+	a.NotifyError = false
+	runner := make(scriptedTaskRunner, 1)
+	a.SetRunner(runner)
+	a.BackgroundRuns = false
+	msg := &Message{ID: "reply"}
+	th := &Thread{ID: "stale", Provider: ProviderCodex, Workspace: "quick", Messages: []*Message{msg}}
+	a.Threads = []*Thread{th}
+	a.testMu.Lock()
+	a.launchAgentTurn(th, msg, "must not launch")
+	done := th.RunHandle.Done()
+	a.testMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("unsaved launch did not release the reservation")
+	}
+	if len(runner) != 0 || th.RunHandle != nil || th.Status != StatusReady || msg.outcome != agent.TurnFailed || msg.lastError != a.t("reply.turnNotSaved") {
+		t.Fatalf("launches=%d status=%v outcome=%q error=%q", len(runner), th.Status, msg.outcome, msg.lastError)
 	}
 }

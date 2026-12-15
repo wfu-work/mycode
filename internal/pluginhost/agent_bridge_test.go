@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/wfu/mycode/sdk/plugin-go/agentkit"
+
 	"mycode/internal/agent"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
@@ -493,5 +495,32 @@ func TestAgentBridgeSidecarStreamingApprovalAndCancel(t *testing.T) {
 	}
 	if cancelOutcome != agent.TurnCancelled {
 		t.Fatalf("expected TurnCancelled outcome, got %q", cancelOutcome)
+	}
+}
+
+func TestSDKAndLegacyAgentQuestions(t *testing.T) {
+	ev := sdk.Event{Kind: "questions", QuestionID: "q1", Questions: []sdk.QuestionItem{{
+		Header: "Tool", Question: "Choose tools", MultiSelect: true, Options: []sdk.QuestionOption{{Label: "A"}, {Label: "B", Description: "Second tool"}},
+	}}}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := decodeWireAgentEvent(raw)
+	if !ok || got.Kind != agent.EventQuestions || got.QuestionID != "q1" || len(got.Questions) != 1 {
+		t.Fatalf("SDK event: %+v", got)
+	}
+	q := got.Questions[0]
+	if q.Prompt != "Choose tools" || !q.MultiSelect || len(q.Options) != 2 || q.Options[1].Number != 2 || q.Options[1].Description != "Second tool" {
+		t.Fatalf("SDK prompt: %+v", q)
+	}
+	legacy := json.RawMessage(`{"kind":"questions","questions":[{"prompt":"Existing prompt","required":true,"options":[{"number":4,"label":"keep","recommended":true}]},{"prompt":"Date","text_input":{"placeholder":"Tomorrow"}}]}`)
+	got, ok = decodeWireAgentEvent(legacy)
+	if !ok || len(got.Questions) != 2 {
+		t.Fatalf("legacy event: %+v", got)
+	}
+	q = got.Questions[0]
+	if q.Prompt != "Existing prompt" || !q.Required || len(q.Options) != 1 || q.Options[0].Number != 4 || !q.Options[0].Recommended || got.Questions[1].TextInput == nil || got.Questions[1].TextInput.Placeholder != "Tomorrow" {
+		t.Fatalf("legacy metadata: %+v", got.Questions)
 	}
 }

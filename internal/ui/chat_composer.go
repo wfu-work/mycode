@@ -509,7 +509,10 @@ func (a *App) applyApprovalDecision(t *Thread, m *Message, ap *ApprovalCard, dec
 	}
 
 	t.refreshRequestStatus()
-	a.publishRemoteEvent("approval.resolved", map[string]string{"thread_id": t.ID, "id": ap.ID})
+	if decision == agent.ApprovalAllowAlways {
+		outcome = "always_allowed"
+	}
+	a.events().Publish("approval.resolved", map[string]string{"thread_id": t.ID, "id": firstNonEmptyStr(ap.HookApprovalID, ap.ID), "decision": outcome})
 }
 
 func (a *App) denyToolCall(t *Thread, m *Message, ap *ApprovalCard) {

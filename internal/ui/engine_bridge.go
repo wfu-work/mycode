@@ -73,7 +73,12 @@ func (a *App) SetRegistry(reg *agent.ProviderRegistry) {
 	}
 	a.Registry = reg
 	if eng := a.ensureEngine(); eng != nil && reg != nil {
+		local, builtin := a.Runner.(*agent.ExecRunner)
+		syncRunner := builtin && eng.Runner() == local
 		eng.SetRegistry(reg)
+		if syncRunner {
+			a.Runner = eng.Runner()
+		}
 	}
 }
 
@@ -90,15 +95,7 @@ func (a *App) SetRunner(r agent.Runner) {
 }
 
 func (a *App) runner() agent.Runner {
-	if a == nil {
-		return nil
-	}
-	if eng := a.engineIfInit(); eng != nil {
-		if r := eng.Runner(); r != nil {
-			return r
-		}
-	}
-	return a.Runner
+	return a.agentService().Runner
 }
 
 func (a *App) setPlugins(mgr *pluginhost.Manager) {
@@ -138,15 +135,7 @@ func (a *App) setHookServer(hs *agent.HookServer) {
 }
 
 func (a *App) hookServer() *agent.HookServer {
-	if a == nil {
-		return nil
-	}
-	if eng := a.engineIfInit(); eng != nil {
-		if hs := eng.HookServer(); hs != nil {
-			return hs
-		}
-	}
-	return a.HookServer
+	return a.agentService().HookServer
 }
 
 func (a *App) syncEngineWorktreeConfig() {
@@ -206,52 +195,20 @@ func repoToGitInfo(r Repo) git.RepoInfo {
 	}
 }
 
-// syncEngineRepos bulk-reconciles Desktop's non-demo repository entries into the
-// embedded core.Engine (used on preference hydration or when legacy tests assign
-// App.Repos directly). Incremental mutations go through Engine.UpsertRepo / RemoveRepo.
-func (a *App) syncEngineRepos() {
-	eng := a.ensureEngine()
-	if eng == nil {
-		return
-	}
+func (a *App) workspaceRepos() []core.Repo {
 	repos := make([]core.Repo, 0, len(a.Repos))
 	for _, r := range a.Repos {
-		if r.IsDemo {
-			continue
+		if !r.IsDemo {
+			repos = append(repos, toCoreRepo(r))
 		}
-		repos = append(repos, toCoreRepo(r))
 	}
-	eng.SyncRepos(repos)
+	return repos
 }
 
+func (a *App) syncEngineRepos() { a.ensureEngine().SyncRepos(a.workspaceRepos()) }
+
 func (a *App) reposDivergedFromEngine(eng *core.Engine) bool {
-	if eng == nil {
-		return false
-	}
-	engRepos := eng.Repos()
-	realCount := 0
-	for _, r := range a.Repos {
-		if !r.IsDemo {
-			realCount++
-		}
-	}
-	if realCount != len(engRepos) {
-		return true
-	}
-	byID := make(map[string]core.Repo, len(engRepos))
-	for _, er := range engRepos {
-		byID[er.ID] = er
-	}
-	for _, r := range a.Repos {
-		if r.IsDemo {
-			continue
-		}
-		er, ok := byID[r.ID]
-		if !ok || er.Name != r.Name || filepath.Clean(er.Path) != filepath.Clean(r.Path) || er.BaseBranch != r.BaseBranch || er.NonGit != r.NonGit {
-			return true
-		}
-	}
-	return false
+	return eng != nil && !eng.Workspaces().Matches(a.workspaceRepos())
 }
 
 // WorkspaceSnapshot returns a sanitized read-only snapshot of registered repos
@@ -260,9 +217,7 @@ func (a *App) WorkspaceSnapshot(ctx context.Context) (*plugin.WorkspaceSnapshot,
 	var snap *plugin.WorkspaceSnapshot
 	build := func() {
 		eng := a.ensureEngine()
-		if a.reposDivergedFromEngine(eng) {
-			a.syncEngineRepos()
-		}
+		eng.SyncRepos(a.workspaceRepos())
 		snap = eng.WorkspaceSnapshot()
 		if snap == nil {
 			snap = &plugin.WorkspaceSnapshot{}
@@ -320,32 +275,7 @@ func (a *App) WorkspaceSnapshot(ctx context.Context) (*plugin.WorkspaceSnapshot,
 // SessionSnapshot returns a sanitized read-only telemetry snapshot of the active
 // (or requested) thread for plugins holding the session.read permission.
 func (a *App) SessionSnapshot(ctx context.Context, threadID string) (*plugin.SessionSnapshot, error) {
-	var snap *plugin.SessionSnapshot
-	var target core.Thread
-	var path string
-	build := func() {
-		snap = a.buildSessionSnapshot(threadID)
-		if th := a.threadByID(snap.ThreadID); th != nil && th.history != nil {
-			target = a.projectUIThreadToCore(th, threadProjectOptions{includeMessages: true})
-			path = a.PrefsPath
-		}
-	}
-	if a.Win != nil {
-		if err := a.runOnUISync(ctx, false, build); err != nil {
-			return nil, err
-		}
-	} else {
-		build()
-	}
-	if target.History != nil {
-		if err := target.ResolveHistory(ctx, path); err != nil {
-			return nil, err
-		}
-		full := core.BuildSessionSnapshot([]*core.Thread{&target}, "", target.ID)
-		full.RunningThreads = snap.RunningThreads
-		return full, nil
-	}
-	return snap, nil
+	return a.sessionService().Snapshot(ctx, threadID)
 }
 
 // LiveSessionsSnapshot returns a sanitized read-only snapshot of all workspace
@@ -649,13 +579,7 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 	if th == nil {
 		return core.Thread{}
 	}
-	status := "ready"
-	switch th.Status {
-	case StatusRunning:
-		status = "running"
-	case StatusWaiting:
-		status = "waiting"
-	}
+	status := th.Status.Wire()
 	if opts.includeActiveRun && status == "ready" && th.RunHandle != nil {
 		status = "running"
 	}
@@ -1051,7 +975,8 @@ func (a *App) buildLiveSessionsSnapshot() *plugin.LiveSessionsSnapshot {
 }
 
 func (a *App) buildSessionSnapshot(threadID string) *plugin.SessionSnapshot {
-	return core.BuildSessionSnapshot(a.projectThreadsForSnapshot(false), a.ActiveThreadID, threadID)
+	c := a.captureSessionLocked(core.SessionQuery{ID: threadID, View: core.SessionTelemetry})
+	return c.ResidentSnapshot()
 }
 
 func firstNonEmptyStr(vals ...string) string {
@@ -1075,7 +1000,13 @@ func populateUsageTiming(msg *Message, th *Thread, now time.Time) {
 }
 
 func recordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now time.Time) {
-	if msg == nil || step == nil {
+	if step != nil {
+		applyMessageUsage(msg, th, &agent.UsageStats{Step: step, StepOnly: true}, now)
+	}
+}
+
+func applyMessageUsage(msg *Message, th *Thread, stats *agent.UsageStats, now time.Time) {
+	if msg == nil || stats == nil {
 		return
 	}
 	cm := core.Message{
@@ -1084,6 +1015,7 @@ func recordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 		StepStartedAt:    msg.stepStartedAt,
 		StepFirstTokenAt: msg.stepFirstTokenAt,
 		UsageSteps:       msg.UsageSteps,
+		Usage:            msg.Usage,
 	}
 	var ct *core.Thread
 	if th != nil {
@@ -1091,10 +1023,20 @@ func recordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 			ModelID:       th.ModelID,
 			Model:         th.ModelLabel,
 			ContextWindow: th.ContextWindow,
+			ContextUsed:   th.ContextUsed,
 			StartedAt:     th.StartedAt,
 		}
 	}
-	core.RecordMessageUsageStep(&cm, ct, step, now)
+	if th != nil && th.Provider == ProviderCodeBuddy && th.ContextOptions != nil && stats.ContextWindow == 0 && (stats.Step == nil || stats.Step.ContextWindow == 0) {
+		copy := *stats
+		copy.ContextWindow = th.ContextWindow
+		stats = &copy
+	}
+	core.ApplyUsageStats(&cm, ct, stats, now)
+	if ct != nil {
+		th.ContextUsed, th.ContextWindow = ct.ContextUsed, ct.ContextWindow
+	}
+	msg.Usage = cm.Usage
 	msg.UsageSteps = cm.UsageSteps
 	msg.stepStartedAt = cm.StepStartedAt
 	msg.stepFirstTokenAt = cm.StepFirstTokenAt

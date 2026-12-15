@@ -631,7 +631,7 @@ func (s *Server) handlePluginUIEvent(w http.ResponseWriter, r *http.Request, _ P
 
 func (s *Server) publishPluginsChanged() {
 	if s.engine != nil && s.engine.Bus() != nil {
-		s.engine.Bus().Publish("plugins.changed", map[string]any{"ok": true})
+		s.engine.Bus().Events().Publish("plugins.changed", map[string]any{"ok": true})
 	}
 }
 

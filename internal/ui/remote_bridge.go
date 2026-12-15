@@ -50,9 +50,6 @@ type remoteSyncState struct {
 	qrSVG        *ui.SVG
 	errMsg       string
 
-	lastDeltaMu sync.Mutex
-	lastDeltaAt map[string]time.Time
-
 	// Private loopback-only bridge granted exclusively to plugins holding
 	// the high-risk `remote.bridge` permission (e.g. mycode-mobile-sync).
 	localBridgeSrv   *http.Server
@@ -1094,40 +1091,8 @@ func (a *App) RemotePairingURL() string {
 	return a.remote.pairingURL
 }
 
-// publishRemoteEvent broadcasts an immediate real-time SSE update to all paired phones
-// through the embedded core.Engine EventBus.
-func (a *App) publishRemoteEvent(kind string, payload any) {
-	eng := a.engineIfInit()
-	if eng == nil {
-		return
-	}
-	eng.Bus().Publish(kind, payload)
-}
-
-// publishRemoteDelta broadcasts streaming text/thinking deltas throttled to ~80ms
-// per thread so mobile UI stays live and smooth without saturating SSE.
-func (a *App) publishRemoteDelta(threadID string) {
-	eng := a.engineIfInit()
-	if eng == nil || threadID == "" {
-		return
-	}
-	bus := eng.Bus()
-
-	now := time.Now()
-	a.remote.lastDeltaMu.Lock()
-	if a.remote.lastDeltaAt == nil {
-		a.remote.lastDeltaAt = make(map[string]time.Time)
-	}
-	if prev, ok := a.remote.lastDeltaAt[threadID]; ok && now.Sub(prev) < 80*time.Millisecond {
-		a.remote.lastDeltaMu.Unlock()
-		return
-	}
-	a.remote.lastDeltaAt[threadID] = now
-	a.remote.lastDeltaMu.Unlock()
-
-	bus.Publish("message.delta", map[string]any{
-		"thread_id": threadID,
-	})
+func (a *App) events() core.WorkspaceEvents {
+	return a.engineIfInit().Events()
 }
 
 // runOnUISync executes fn safely on the MyGo UI thread and waits for completion.

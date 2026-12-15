@@ -729,7 +729,7 @@ func (a *App) applyCustomTitle(th *Thread, tab *ChatTab, title string) {
 	if th != nil {
 		th.CustomTitle = trimmed
 		bumpSig(th.sessionRev)
-		a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
+		a.events().ThreadUpdated(th.ID)
 		a.markSidebar()
 	} else if tab != nil {
 		tab.CustomTitle = trimmed
@@ -907,7 +907,7 @@ func (a *App) setThreadUnread(th *Thread, unread bool) {
 	if !th.IsDemo {
 		a.savePreferences()
 	}
-	a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
+	a.events().ThreadUpdated(th.ID)
 }
 
 // markThreadUnreadAuto flags a background thread as unread when it is not
@@ -927,7 +927,7 @@ func (a *App) markThreadUnreadAuto(th *Thread, persist, publish bool) {
 		a.savePreferences()
 	}
 	if publish {
-		a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": th.ID})
+		a.events().ThreadUpdated(th.ID)
 	}
 }
 

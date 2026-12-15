@@ -204,7 +204,7 @@ func (a *App) refreshThreadDiffsWithBaselineAsync(th *Thread, attachToMsg *Messa
 				a.onDiffRefreshDone()
 			}
 			if changed {
-				a.publishRemoteEvent("diff.updated", map[string]string{"thread_id": th.ID})
+				a.events().Thread("diff.updated", th.ID)
 			}
 		})
 	}()
@@ -398,12 +398,13 @@ func (a *App) handleHookEvent(ev agent.HookEvent) {
 				a.notifyThreadApproval(th, ev.ApprovalID, headline, ev.Message, nil)
 			}
 			a.markThreadUnreadAuto(th, true, false)
-			a.publishRemoteEvent("approval.requested", map[string]string{"thread_id": th.ID, "id": ev.ApprovalID})
+			a.events().Publish("approval.requested", map[string]string{"thread_id": th.ID, "id": ev.ApprovalID})
 			a.syncThreadTurn(th)
 
 		case "stop":
 			// The stream runner owns completion while it still has a live turn.
-			if th.RunHandle != nil {
+			last := latestAssistantMessage(th)
+			if th.RunHandle != nil || (last != nil && last.execution.ID != "" && !last.finishedAt.IsZero() && th.Status == StatusReady && th.AgentTerm == nil) {
 				return
 			}
 			if th.Status == StatusRunning {
@@ -412,9 +413,9 @@ func (a *App) handleHookEvent(ev agent.HookEvent) {
 			a.markThreadUnreadAuto(th, true, true)
 			a.refreshThreadDiffsAsync(th, nil, false)
 			if a.NotifyComplete {
-				a.notifyThreadCompleted(th, latestAssistantMessage(th))
+				a.notifyThreadCompleted(th, last)
 			}
-			a.publishRemoteEvent("thread.finished", map[string]string{"thread_id": th.ID})
+			a.events().Finish(core.TurnReport{ThreadID: th.ID, Status: th.Status.Wire()})
 			a.syncThreadTurn(th)
 
 		default:

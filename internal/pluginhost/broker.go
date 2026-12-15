@@ -9,8 +9,6 @@ import (
 
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
-	"mycode/internal/pluginhost/sidecar"
-	"mycode/internal/pluginhost/wasm"
 )
 
 const (
@@ -443,29 +441,13 @@ func (m *Manager) dispatchRenderView(ctx context.Context, pl *plugin.InstalledPl
 		if !m.wasm.HasExport(pl.ID, "render_ui_view") {
 			return &sdui.UIResponse{}, nil
 		}
-		return m.wasm.RenderUIView(ctx, pl.ID, wasm.ViewRequest{
-			ViewID:    req.ViewID,
-			Kind:      req.Kind,
-			Route:     req.Route,
-			PanelID:   req.PanelID,
-			SlotID:    req.SlotID,
-			ContextID: req.ContextID,
-			Params:    req.Params,
-		})
+		return m.wasm.RenderUIView(ctx, pl.ID, req)
 	case plugin.RuntimeSidecar:
 		proc, ok := m.sidecars.Get(pl.ID)
 		if !ok {
 			return nil, fmt.Errorf("%w: sidecar %q", ErrPluginNotRunning, pl.ID)
 		}
-		return proc.RenderView(ctx, sidecar.ViewRequest{
-			ViewID:    req.ViewID,
-			Kind:      req.Kind,
-			Route:     req.Route,
-			PanelID:   req.PanelID,
-			SlotID:    req.SlotID,
-			ContextID: req.ContextID,
-			Params:    req.Params,
-		})
+		return proc.RenderView(ctx, req)
 	default:
 		return &sdui.UIResponse{}, nil
 	}

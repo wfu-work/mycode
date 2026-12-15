@@ -677,6 +677,7 @@
   "reply.hookPushNote": "Ausgelöst durch den lokalen Hook-Server (PreToolUse · Bash).",
   "reply.worktreeFailed": "Git-Worktree konnte nicht erstellt werden: {err}",
   "reply.agentFailed": "Agent-Ausführung fehlgeschlagen: {err}",
+  "reply.turnNotSaved": "Diese Runde konnte nicht gespeichert werden. Der Agent wurde nicht gestartet.",
   "reply.turnFailed": "Der Agentendurchlauf ist fehlgeschlagen.",
   "reply.turnCancelled": "Der Agentendurchlauf wurde abgebrochen.",
   "reply.turnTokenLimit": "Der Agent hat sein Tokenlimit erreicht.",

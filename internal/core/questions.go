@@ -128,10 +128,8 @@ func (e *Engine) AnswerQuestion(ctx context.Context, threadID, questionID string
 		}
 		// Copy before mutation: thread detail can be encoding a previous snapshot.
 		message.Questions = append(append([]Questionnaire(nil), message.Questions[:i]...), message.Questions[i+1:]...)
-		if !message.hasPendingQuestion() && thread.Status == "waiting" && !e.hasPendingApprovalLocked(threadID) {
-			thread.Status = "running"
-		}
-		e.bus.Publish("question.resolved", map[string]string{"thread_id": threadID})
+		thread.Status = e.taskStateLocked(thread).Status().Wire()
+		e.Events().QuestionResolved(threadID)
 		return nil
 	}
 	return ErrQuestionClosed
@@ -194,9 +192,7 @@ func (e *Engine) applyQuestionLocked(thread *Thread, message *Message, ev agent.
 		}
 	}
 	message.Questions = pending
-	if !message.hasPendingQuestion() && thread.Status == "waiting" && !e.hasPendingApprovalLocked(thread.ID) {
-		thread.Status = "running"
-	}
+	thread.Status = e.taskStateLocked(thread).Status().Wire()
 }
 
 func (m *Message) takeAsyncAnswer(id string, in AnswerQuestionInput) (string, error) {

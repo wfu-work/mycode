@@ -191,9 +191,7 @@ func (a *App) cleanupThreadViewState(th *Thread) {
 		return
 	}
 	a.viewState.deleteThread(th)
-	a.remote.lastDeltaMu.Lock()
-	delete(a.remote.lastDeltaAt, th.ID)
-	a.remote.lastDeltaMu.Unlock()
+	a.events().ForgetHints(th.ID)
 	for msg, update := range a.sig.streamMessages {
 		if update.thread == th {
 			delete(a.sig.streamMessages, msg)
@@ -208,8 +206,6 @@ func (a *App) resetViewStates() {
 	}
 	a.viewState.reset()
 	a.diagramCache.reset()
-	a.remote.lastDeltaMu.Lock()
-	a.remote.lastDeltaAt = nil
-	a.remote.lastDeltaMu.Unlock()
+	a.events().ForgetHints("")
 	clear(a.sig.streamMessages)
 }
