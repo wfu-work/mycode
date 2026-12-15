@@ -946,6 +946,12 @@ func (g *mobileGateway) Status() gatewayStatus {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	if g.auth != nil && (g.pairingCode == "" || !g.auth.HasValidPairingCode(g.pairingCode)) {
+		g.pairingCode = g.auth.CreatePairingCode(10 * time.Minute)
+		g.qrURI = ""
+		g.qrDataURI = ""
+	}
+
 	relayEffective := ""
 	if g.cfg.RelayEnabled && g.cfg.RelayURL != "" {
 		if g.cfg.RelayHostID != "" {
@@ -1216,6 +1222,7 @@ func (g *mobileGateway) resolveHostInfo(ctx context.Context) map[string]any {
 	hostID := ""
 	hostName := ""
 	version := ""
+	hostOS := ""
 	tsHost := tailscale
 	if ep != nil {
 		hostName = strings.TrimSpace(ep.HostName)
@@ -1229,6 +1236,7 @@ func (g *mobileGateway) resolveHostInfo(ctx context.Context) map[string]any {
 						HostName      string `json:"host_name"`
 						TailscaleHost string `json:"tailscale_host"`
 						Version       string `json:"version"`
+						OS            string `json:"os"`
 					}
 					_ = json.NewDecoder(resp.Body).Decode(&health)
 					resp.Body.Close()
@@ -1244,6 +1252,9 @@ func (g *mobileGateway) resolveHostInfo(ctx context.Context) map[string]any {
 					if health.Version != "" {
 						version = health.Version
 					}
+					if health.OS != "" {
+						hostOS = health.OS
+					}
 				}
 			}
 		}
@@ -1254,11 +1265,15 @@ func (g *mobileGateway) resolveHostInfo(ctx context.Context) map[string]any {
 	if hostName == "" {
 		hostName = "MyCode Host"
 	}
+	if hostOS == "" {
+		hostOS = runtime.GOOS
+	}
 	return map[string]any{
 		"id":             hostID,
 		"name":           hostName,
 		"tailscale_host": tsHost,
 		"version":        version,
+		"os":             hostOS,
 		"online":         true,
 	}
 }

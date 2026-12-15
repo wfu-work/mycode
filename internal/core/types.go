@@ -17,6 +17,7 @@ type HostInfo struct {
 	Name          string `json:"name"`
 	TailscaleHost string `json:"tailscale_host"`
 	Version       string `json:"version"`
+	OS            string `json:"os,omitempty"`
 	Online        bool   `json:"online"`
 }
 
@@ -214,17 +215,19 @@ type Thread struct {
 	Deleted         int                  `json:"deleted"`
 	PRNumber        string               `json:"pr_number,omitempty"`
 	PRURL           string               `json:"pr_url,omitempty"`
-	Messages        []Message            `json:"messages,omitempty"`
-	CanManageQueue  bool                 `json:"can_manage_queue,omitempty"`
+	Messages         []Message            `json:"messages,omitempty"`
+	TotalMessages    int                  `json:"total_messages,omitempty"`
+	HasOlderMessages bool                 `json:"has_older_messages,omitempty"`
+	CanManageQueue   bool                 `json:"can_manage_queue,omitempty"`
 	QueuedMessages  []Message            `json:"queued_messages"`
 	Diffs           []DiffFile           `json:"diffs,omitempty"`
 	PermissionMode  agent.PermissionMode `json:"permission_mode,omitempty"`
 	ContextUsed     int                  `json:"context_used,omitempty"`
 	ContextWindow   int                  `json:"context_window,omitempty"`
 	StartedAt       time.Time                `json:"started_at,omitzero"`
-	CustomTitle     string                   `json:"-"`
+	CustomTitle     string                   `json:"custom_title,omitempty"`
 	ServiceTier     string                   `json:"-"`
-	Pinned          bool                     `json:"-"`
+	Pinned          bool                     `json:"pinned,omitempty"`
 	Goal            *config.SavedGoal        `json:"-"`
 	HandoffSource   string                   `json:"-"`
 	HandoffGoal     string                   `json:"-"`
@@ -294,11 +297,13 @@ type AgentInfo struct {
 	Permissions  []PermissionOption `json:"permissions,omitempty"`
 }
 
-// DirEntry describes one subdirectory returned by the host directory browser.
+// DirEntry describes one subdirectory or file returned by the host file browser.
 type DirEntry struct {
 	Name      string `json:"name"`
 	Path      string `json:"path"`
+	IsDir     bool   `json:"is_dir,omitempty"`
 	IsGitRepo bool   `json:"is_git_repo"`
+	Size      int64  `json:"size,omitempty"`
 }
 
 // DirListing is returned by GET /api/v1/fs/list for remote directory picking.
@@ -350,6 +355,7 @@ type CreateThreadInput struct {
 	Effort         string       `json:"effort,omitempty"`
 	Prompt            string       `json:"prompt"`
 	Title             string       `json:"title,omitempty"`
+	QuotedFiles       []string     `json:"quoted_files,omitempty"`
 	Mentions          []MentionRef `json:"mentions,omitempty"`
 	PermissionMode    string       `json:"permission_mode,omitempty"`
 	SidebarGroup      string       `json:"sidebar_group,omitempty"`
@@ -359,12 +365,14 @@ type CreateThreadInput struct {
 	HiddenFromSidebar bool         `json:"hidden_from_sidebar,omitempty"`
 }
 
-// UpdateThreadInput updates the model settings or the shared unread state.
+// UpdateThreadInput updates thread metadata (unread, custom title, pinned) and/or model settings.
 type UpdateThreadInput struct {
-	Unread     *bool  `json:"unread,omitempty"`
-	ModelID    string `json:"model_id"`
-	ModelLabel string `json:"model_label,omitempty"`
-	Effort     string `json:"effort,omitempty"`
+	Unread     *bool   `json:"unread,omitempty"`
+	Title      *string `json:"title,omitempty"`
+	Pinned     *bool   `json:"pinned,omitempty"`
+	ModelID    string  `json:"model_id,omitempty"`
+	ModelLabel string  `json:"model_label,omitempty"`
+	Effort     string  `json:"effort,omitempty"`
 }
 
 // SendMessageInput describes a follow-up prompt sent to an existing thread.

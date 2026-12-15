@@ -1132,6 +1132,7 @@ func (a *App) handleEngineBusEvent(ev core.Event) {
 			"approval.requested", "approval.resolved", "question.updated", "question.resolved", "hook.blocked":
 			a.markChat()
 			a.markSidebar()
+			a.markTabs()
 		case "agents.changed":
 			a.markSettings()
 			a.markChat()

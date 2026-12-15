@@ -2,14 +2,18 @@ package remote
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"mycode/internal/contract/plugin"
+	"mycode/internal/contract/sdui"
 	"mycode/internal/pluginhost"
 )
 
@@ -40,6 +44,9 @@ func (s *Server) registerPluginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/plugins/{id}", s.requireAuth(s.handleUninstallPlugin))
 	mux.HandleFunc("GET /api/v1/plugins/{id}/logs", s.requireAuth(s.handlePluginLogs))
 	mux.HandleFunc("POST /api/v1/plugins/{id}/rpc", s.requireAuth(s.handlePluginRPC))
+	mux.HandleFunc("GET /api/v1/plugins/ui/slots", s.requireAuth(s.handlePluginUISlots))
+	mux.HandleFunc("GET /api/v1/plugins/{id}/ui/view", s.requireAuth(s.handlePluginUIView))
+	mux.HandleFunc("POST /api/v1/plugins/{id}/ui/event", s.requireAuth(s.handlePluginUIEvent))
 }
 
 func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
@@ -376,6 +383,250 @@ func (s *Server) handlePluginRPC(w http.ResponseWriter, r *http.Request, _ Paire
 		raw = json.RawMessage(`{}`)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": raw})
+}
+
+func (s *Server) handlePluginUISlots(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	contextID := strings.TrimSpace(r.URL.Query().Get("context_id"))
+	if pm == nil || pm.SafeMode() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"safe_mode":  pm != nil && pm.SafeMode(),
+			"context_id": contextID,
+			"slots":      []sdui.SlotContribution{},
+		})
+		return
+	}
+
+	rawSlotIDs := strings.TrimSpace(r.URL.Query().Get("slot_ids"))
+	if rawSlotIDs == "" {
+		rawSlotIDs = strings.TrimSpace(r.URL.Query().Get("slot_id"))
+	}
+	if rawSlotIDs == "" {
+		rawSlotIDs = string(sdui.SlotTopBarRightActions) + "," + string(sdui.SlotSidebarFooterWidgets)
+	}
+	wantSlots := make(map[sdui.SlotID]bool)
+	for _, part := range strings.Split(rawSlotIDs, ",") {
+		sid := sdui.SlotID(strings.TrimSpace(part))
+		if sid == "" {
+			continue
+		}
+		if sdui.IsProtectedSurface(string(sid)) {
+			writeJSONError(w, http.StatusForbidden, "slot targets protected security surface")
+			return
+		}
+		wantSlots[sid] = true
+	}
+	if len(wantSlots) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"safe_mode":  false,
+			"context_id": contextID,
+			"slots":      []sdui.SlotContribution{},
+		})
+		return
+	}
+
+	filterPluginID := strings.TrimSpace(r.URL.Query().Get("plugin_id"))
+	list, err := pm.List(r.Context())
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+
+	out := make([]sdui.SlotContribution, 0)
+	for _, pl := range list {
+		if !pl.Enabled {
+			continue
+		}
+		if filterPluginID != "" && pl.ID != filterPluginID {
+			continue
+		}
+		hasUIPerm := false
+		for _, p := range pl.GrantedPermissions {
+			if p == plugin.PermUISlot {
+				hasUIPerm = true
+				break
+			}
+		}
+		if !hasUIPerm {
+			continue
+		}
+		for _, decl := range pl.Manifest.Slots {
+			if !wantSlots[decl.SlotID] {
+				continue
+			}
+			slotCtx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+			contrib, renderErr := pm.RenderSlot(slotCtx, pl.ID, decl.SlotID, contextID)
+			cancel()
+			if renderErr != nil || contrib == nil || !contrib.Enabled {
+				continue
+			}
+			out = append(out, *contrib)
+		}
+	}
+
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].SlotID != out[j].SlotID {
+			return out[i].SlotID < out[j].SlotID
+		}
+		if out[i].Priority != out[j].Priority {
+			return out[i].Priority < out[j].Priority
+		}
+		return out[i].PluginID < out[j].PluginID
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"safe_mode":  false,
+		"context_id": contextID,
+		"slots":      out,
+	})
+}
+
+func (s *Server) handlePluginUIView(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSONError(w, http.StatusBadRequest, "plugin id is required")
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+	viewID := strings.TrimSpace(r.URL.Query().Get("view_id"))
+	contextID := strings.TrimSpace(r.URL.Query().Get("context_id"))
+
+	// Resolve default kind / view_id from manifest when omitted by client.
+	if kind == "" || viewID == "" {
+		if list, err := pm.List(r.Context()); err == nil {
+			for _, pl := range list {
+				if pl.ID != id {
+					continue
+				}
+				if kind == "" {
+					switch {
+					case len(pl.Manifest.Pages) > 0:
+						kind = "page"
+					case len(pl.Manifest.InspectorPanels) > 0:
+						kind = "inspector"
+					case len(pl.Manifest.SettingsTabs) > 0:
+						kind = "settings"
+					default:
+						kind = "popover"
+					}
+				}
+				if viewID == "" {
+					switch kind {
+					case "page":
+						if len(pl.Manifest.Pages) > 0 {
+							viewID = pl.Manifest.Pages[0].Route
+						}
+					case "inspector":
+						if len(pl.Manifest.InspectorPanels) > 0 {
+							viewID = pl.Manifest.InspectorPanels[0].ID
+						}
+					case "settings":
+						if len(pl.Manifest.SettingsTabs) > 0 {
+							viewID = pl.Manifest.SettingsTabs[0].ID
+						}
+					}
+				}
+				break
+			}
+		}
+	}
+	if kind == "" {
+		kind = "page"
+	}
+
+	var (
+		resp        *sdui.UIResponse
+		canonicalID string
+		err         error
+	)
+	switch kind {
+	case "page":
+		route := strings.TrimPrefix(viewID, "page:")
+		canonicalID = "page:" + route
+		resp, err = pm.RenderPage(r.Context(), id, route)
+	case "popover":
+		if viewID == "" {
+			viewID = "popover:default"
+		}
+		canonicalID = viewID
+		resp, err = pm.RenderPopover(r.Context(), id, viewID, contextID)
+	case "inspector":
+		panelID := strings.TrimPrefix(viewID, "inspector:")
+		canonicalID = "inspector:" + panelID
+		resp, err = pm.RenderInspectorPanel(r.Context(), id, panelID, contextID)
+	case "settings":
+		tabID := strings.TrimPrefix(viewID, "settings:")
+		canonicalID = "settings:" + tabID
+		resp, err = pm.RenderSettingsTab(r.Context(), id, tabID)
+	default:
+		writeJSONError(w, http.StatusBadRequest, "unsupported view kind: "+kind)
+		return
+	}
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	if resp == nil {
+		resp = &sdui.UIResponse{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"plugin_id": id,
+		"kind":      kind,
+		"view_id":   canonicalID,
+		"response":  resp,
+	})
+}
+
+func (s *Server) handlePluginUIEvent(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	pm := s.pluginManager()
+	if pm == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSONError(w, http.StatusBadRequest, "plugin id is required")
+		return
+	}
+	var body struct {
+		ViewID     string         `json:"view_id"`
+		ActionID   string         `json:"action_id"`
+		ContextID  string         `json:"context_id,omitempty"`
+		FormValues map[string]any `json:"form_values,omitempty"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if strings.TrimSpace(body.ActionID) == "" {
+		writeJSONError(w, http.StatusBadRequest, "action_id is required")
+		return
+	}
+	ev := sdui.UIEvent{
+		PluginID:   id,
+		ViewID:     strings.TrimSpace(body.ViewID),
+		ActionID:   strings.TrimSpace(body.ActionID),
+		ContextID:  strings.TrimSpace(body.ContextID),
+		FormValues: body.FormValues,
+	}
+	resp, err := pm.DispatchUIEvent(r.Context(), ev)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	if resp == nil {
+		resp = &sdui.UIResponse{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"plugin_id": id,
+		"view_id":   ev.ViewID,
+		"response":  resp,
+	})
 }
 
 func (s *Server) publishPluginsChanged() {

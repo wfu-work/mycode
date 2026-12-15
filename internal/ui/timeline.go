@@ -49,8 +49,44 @@ func (m *Message) activityGroups(reply replyProse, hideHooks bool) []activityGro
 			items = slices.Insert(items, min(len(items), c.toolIndex+i), anchor)
 		}
 	}
+	// Backward compatibility for historical completed turns where a provider
+	// backfilled reasoning after streaming the final answer (anchoring it at
+	// len(m.Text) with no prose or tools after it). Re-anchor those stranded
+	// trailing reasoning blocks back to the preceding activity boundary (or 0)
+	// so they collapse cleanly under the top "Worked for Xs" work log instead
+	// of dangling naked underneath the final answer.
+	var adjustedOffsets map[*ToolCallItem]int
+	if !m.ThinkingLive && len(cards) == 0 && len(items) > 0 && strings.TrimSpace(m.Text) != "" {
+		trailStart := len(items)
+		for trailStart > 0 {
+			it := items[trailStart-1]
+			if it == nil || it.Kind != "reasoning" {
+				break
+			}
+			off := min(len(m.Text), max(0, it.textOffset))
+			if strings.TrimSpace(m.Text[off:]) != "" {
+				break
+			}
+			trailStart--
+		}
+		if trailStart < len(items) {
+			anchor := 0
+			if trailStart > 0 && items[trailStart-1] != nil {
+				anchor = min(len(m.Text), max(0, items[trailStart-1].textOffset))
+			}
+			adjustedOffsets = make(map[*ToolCallItem]int, len(items)-trailStart)
+			for i := trailStart; i < len(items); i++ {
+				adjustedOffsets[items[i]] = anchor
+			}
+		}
+	}
 	prose := core.TurnProse{Before: reply.before, After: reply.after, QuestionEnd: reply.questionEnd}
-	groups := core.GroupActivities(m.Text, prose, items, len(cards) > 0, func(item *ToolCallItem) int { return item.textOffset })
+	groups := core.GroupActivities(m.Text, prose, items, len(cards) > 0, func(item *ToolCallItem) int {
+		if off, ok := adjustedOffsets[item]; ok {
+			return off
+		}
+		return item.textOffset
+	})
 	if len(groups) == 0 {
 		return nil
 	}

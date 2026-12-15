@@ -280,6 +280,26 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	now := time.Now().UTC()
 	message.FinishedAt = now
 	PopulateUsageTiming(message, th, now)
+	if strings.TrimSpace(message.WorkDuration) == "" {
+		start := message.StartedAt
+		if start.IsZero() {
+			start = th.StartedAt
+		}
+		var dur time.Duration
+		if message.Usage != nil && message.Usage.DurationMs > 0 {
+			dur = time.Duration(message.Usage.DurationMs) * time.Millisecond
+		} else if !start.IsZero() && now.After(start) {
+			dur = now.Sub(start)
+		}
+		if dur > 0 {
+			sec := max(1, int(dur.Seconds()))
+			if sec >= 60 {
+				message.WorkDuration = fmt.Sprintf("%dm %ds", sec/60, sec%60)
+			} else {
+				message.WorkDuration = fmt.Sprintf("%ds", sec)
+			}
+		}
+	}
 	message.Questions = slices.DeleteFunc(slices.Clone(message.Questions), func(q Questionnaire) bool { return !q.Async || run.outcome != "" || advance })
 	th.UpdatedAt = now
 	th.LastActiveUnix = now.Unix()

@@ -41,10 +41,20 @@ type pagedDiffBackend interface {
 	ThreadFileDiffPage(ctx context.Context, id, file string, offset, limit int) (core.DiffFile, error)
 }
 
+type listEntriesBackend interface {
+	ListDirectoryEntries(dir string, includeFiles bool) (core.DirListing, error)
+}
+
+type quotaBackend interface {
+	AccountQuotas(ctx context.Context, refresh bool) core.AccountQuotasSnapshot
+}
+
 var (
-	_ WorkspaceBackend = (*core.Engine)(nil)
-	_ queueBackend     = (*core.Engine)(nil)
-	_ pagedDiffBackend = (*core.Engine)(nil)
+	_ WorkspaceBackend   = (*core.Engine)(nil)
+	_ queueBackend       = (*core.Engine)(nil)
+	_ pagedDiffBackend   = (*core.Engine)(nil)
+	_ listEntriesBackend = (*core.Engine)(nil)
+	_ quotaBackend       = (*core.Engine)(nil)
 )
 
 // DefaultAuthPath returns the shared paired-devices store path used by both

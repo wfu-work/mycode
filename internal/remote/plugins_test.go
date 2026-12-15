@@ -399,3 +399,182 @@ func TestBackgroundWorkerReloadsPluginAgentIntoRegistry(t *testing.T) {
 		t.Fatalf("expected test-acp in background worker ProviderRegistry after reload, got %v, %v", prov, ok)
 	}
 }
+
+func TestRemotePluginSDUIRoutes(t *testing.T) {
+	ctx := context.Background()
+	pm, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleHeadlessServe,
+	})
+	if err != nil {
+		t.Fatalf("new plugin manager: %v", err)
+	}
+	defer pm.Close(ctx)
+	if err := pm.Start(ctx); err != nil {
+		t.Fatalf("start plugin manager: %v", err)
+	}
+
+	var lastContextID string
+	var lastAction string
+	if err := pm.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 "mock-telemetry",
+		Enabled:            true,
+		GrantedPermissions: []plugin.Permission{plugin.PermUISlot},
+		Manifest: plugin.Manifest{
+			ID:          "mock-telemetry",
+			Name:        sdui.LocalizedText{"en": "Mock Telemetry", "zh-Hans": "模拟监控"},
+			Version:     "1.0.0",
+			Runtime:     plugin.RuntimeInProcess,
+			Permissions: []plugin.Permission{plugin.PermUISlot},
+			Pages: []sdui.PageDeclaration{
+				{ID: "overview", Route: "overview", Title: sdui.LocalizedText{"en": "Overview"}},
+			},
+			Slots: []sdui.SlotDeclaration{
+				{SlotID: sdui.SlotTopBarRightActions, Priority: 10},
+				{SlotID: sdui.SlotSidebarFooterWidgets, Priority: 20},
+			},
+		},
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(_ context.Context, req pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			lastContextID = req.ContextID
+			if req.Kind == "slot" {
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:       "mock-pill",
+						Kind:     sdui.NodeButton,
+						ActionID: "toggle_popover",
+						Tone:     sdui.ToneAccent,
+						Props: map[string]any{
+							"variant":      "capsule",
+							"label":        "42%",
+							"ring_percent": 42.0,
+							"metric_key":   sdui.MetricKeyContextUsage,
+						},
+					},
+				}, nil
+			}
+			return &sdui.UIResponse{
+				Root: &sdui.UINode{
+					ID:   "mock-root",
+					Kind: sdui.NodeColumn,
+					Children: []sdui.UINode{
+						{ID: "mock-txt", Kind: sdui.NodeText, Props: map[string]any{"text": req.ViewID + ":" + req.ContextID}},
+					},
+				},
+			}, nil
+		},
+		HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			lastAction = ev.ActionID
+			return &sdui.UIResponse{
+				Toast: &sdui.ToastMessage{Text: "Refreshed", Tone: sdui.ToneSuccess},
+				Root: &sdui.UINode{
+					ID:   "mock-updated",
+					Kind: sdui.NodeText,
+					Props: map[string]any{
+						"text": "updated:" + ev.ActionID,
+					},
+				},
+			}, nil
+		},
+	}); err != nil {
+		t.Fatalf("register in-process ui plugin: %v", err)
+	}
+
+	eng, err := core.NewEngine(core.Options{
+		PrefsPath:     filepath.Join(t.TempDir(), "prefs.json"),
+		PluginManager: pm,
+	})
+	if err != nil {
+		t.Fatalf("new engine: %v", err)
+	}
+	defer eng.Close()
+	auth, err := NewAuthStore(filepath.Join(t.TempDir(), "auth.json"))
+	if err != nil {
+		t.Fatalf("new auth store: %v", err)
+	}
+	code := auth.CreatePairingCode(5 * time.Minute)
+	_, token, err := auth.ExchangePairingCode(code, "Phone")
+	if err != nil {
+		t.Fatalf("exchange pairing code: %v", err)
+	}
+	srv := NewServer(eng, auth)
+
+	doReq := func(method, target string, body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, target, &buf)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Unauthenticated rejected.
+	unauth := httptest.NewRecorder()
+	srv.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/api/v1/plugins/ui/slots", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth slots, got %d", unauth.Code)
+	}
+
+	// 2. Protected surface slot rejected.
+	protRec := doReq(http.MethodGet, "/api/v1/plugins/ui/slots?slot_id=security:approval_gate", nil)
+	if protRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for protected slot, got %d body=%s", protRec.Code, protRec.Body.String())
+	}
+
+	// 3. Slots endpoint returns both topbar & sidebar slots with context_id forwarded.
+	slotsRec := doReq(http.MethodGet, "/api/v1/plugins/ui/slots?slot_ids=topbar.right.actions,sidebar.footer.widgets&context_id=th-99", nil)
+	if slotsRec.Code != http.StatusOK {
+		t.Fatalf("slots status=%d body=%s", slotsRec.Code, slotsRec.Body.String())
+	}
+	var slotsPayload struct {
+		SafeMode  bool                    `json:"safe_mode"`
+		ContextID string                  `json:"context_id"`
+		Slots     []sdui.SlotContribution `json:"slots"`
+	}
+	if err := json.Unmarshal(slotsRec.Body.Bytes(), &slotsPayload); err != nil {
+		t.Fatalf("decode slots: %v", err)
+	}
+	if slotsPayload.SafeMode || slotsPayload.ContextID != "th-99" || len(slotsPayload.Slots) != 2 {
+		t.Fatalf("unexpected slots payload: %+v", slotsPayload)
+	}
+	if lastContextID != "th-99" {
+		t.Fatalf("expected context_id th-99 forwarded, got %q", lastContextID)
+	}
+
+	// 4. View endpoint auto-resolves default page when kind/view_id omitted.
+	viewRec := doReq(http.MethodGet, "/api/v1/plugins/mock-telemetry/ui/view?context_id=th-99", nil)
+	if viewRec.Code != http.StatusOK {
+		t.Fatalf("view status=%d body=%s", viewRec.Code, viewRec.Body.String())
+	}
+	var viewPayload struct {
+		PluginID string          `json:"plugin_id"`
+		Kind     string          `json:"kind"`
+		ViewID   string          `json:"view_id"`
+		Response sdui.UIResponse `json:"response"`
+	}
+	if err := json.Unmarshal(viewRec.Body.Bytes(), &viewPayload); err != nil {
+		t.Fatalf("decode view: %v", err)
+	}
+	if viewPayload.Kind != "page" || viewPayload.ViewID != "page:overview" || viewPayload.Response.Root == nil {
+		t.Fatalf("unexpected view payload: %+v", viewPayload)
+	}
+
+	// 5. Event endpoint dispatches UIEvent and returns updated UIResponse.
+	evRec := doReq(http.MethodPost, "/api/v1/plugins/mock-telemetry/ui/event", map[string]any{
+		"view_id":    "page:overview",
+		"action_id":  "refresh_now",
+		"context_id": "th-99",
+	})
+	if evRec.Code != http.StatusOK {
+		t.Fatalf("event status=%d body=%s", evRec.Code, evRec.Body.String())
+	}
+	if lastAction != "refresh_now" || !strings.Contains(evRec.Body.String(), "updated:refresh_now") {
+		t.Fatalf("unexpected event response: lastAction=%q body=%s", lastAction, evRec.Body.String())
+	}
+}

@@ -31,6 +31,138 @@ func (d *desktopRemoteAdapter) ListDirectory(dir string) (core.DirListing, error
 	return core.ListDirectory(dir)
 }
 
+func (d *desktopRemoteAdapter) ListDirectoryEntries(dir string, includeFiles bool) (core.DirListing, error) {
+	return core.ListDirectoryWithOptions(dir, includeFiles)
+}
+
+func (d *desktopRemoteAdapter) AccountQuotas(ctx context.Context, refresh bool) core.AccountQuotasSnapshot {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	shouldWait := false
+	_ = d.app.runOnUISync(ctx, refresh, func() {
+		a := d.app
+		if refresh {
+			a.refreshAgentQuotas(true)
+			shouldWait = d.hasInFlightQuotaProbesLocked()
+			return
+		}
+		needsInitial := false
+		for p, on := range a.quota.tracked {
+			if on && a.CLIStatus[agent.Provider(p)].Installed && a.quota.entries[p] == nil {
+				needsInitial = true
+				break
+			}
+		}
+		if needsInitial {
+			a.refreshAgentQuotas(false)
+			shouldWait = d.hasInFlightQuotaProbesLocked()
+		}
+	})
+
+	if shouldWait {
+		waitCap := 10 * time.Second
+		if !refresh {
+			waitCap = 5 * time.Second
+		}
+		deadline := time.NewTimer(waitCap)
+		ticker := time.NewTicker(120 * time.Millisecond)
+		defer deadline.Stop()
+		defer ticker.Stop()
+	waitLoop:
+		for {
+			select {
+			case <-ctx.Done():
+				break waitLoop
+			case <-deadline.C:
+				break waitLoop
+			case <-ticker.C:
+				inFlight := false
+				if err := d.app.runOnUISync(ctx, false, func() {
+					inFlight = d.hasInFlightQuotaProbesLocked()
+				}); err != nil || !inFlight {
+					break waitLoop
+				}
+			}
+		}
+	}
+
+	var out core.AccountQuotasSnapshot
+	_ = d.app.runOnUISync(ctx, false, func() {
+		out = d.buildAccountQuotasLocked()
+	})
+	if out.Providers == nil {
+		out.Providers = []core.AccountQuotaProvider{}
+	}
+	return out
+}
+
+func (d *desktopRemoteAdapter) hasInFlightQuotaProbesLocked() bool {
+	a := d.app
+	for p, on := range a.quota.tracked {
+		if !on || !a.CLIStatus[agent.Provider(p)].Installed {
+			continue
+		}
+		if entry := a.quota.entries[p]; entry != nil && entry.cancel != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *desktopRemoteAdapter) buildAccountQuotasLocked() core.AccountQuotasSnapshot {
+	a := d.app
+	now := time.Now()
+	providers := make([]core.AccountQuotaProvider, 0, len(a.quota.tracked))
+	for _, model := range a.providerCatalog() {
+		p := model.Provider
+		if !a.quota.tracked[p] {
+			continue
+		}
+		installed := a.CLIStatus[agent.Provider(p)].Installed
+		item := core.AccountQuotaProvider{
+			Provider:  string(p),
+			Name:      model.Name,
+			Installed: installed,
+			Tracked:   true,
+			Status:    "unavailable",
+		}
+		if !installed {
+			providers = append(providers, item)
+			continue
+		}
+		entry := a.quota.entries[p]
+		retryAt := a.quota.retryAt[p]
+		switch {
+		case retryAt.After(now):
+			item.Status = "rate_limited"
+			rt := retryAt.UTC()
+			item.RetryAt = &rt
+		case entry == nil || entry.cancel != nil:
+			item.Status = "loading"
+		case errors.Is(entry.err, agent.ErrQuotaUnavailable):
+			item.Status = "unavailable"
+		case entry.err != nil:
+			item.Status = "failed"
+		default:
+			item.Status = "ok"
+		}
+		if entry != nil {
+			if !entry.checkedAt.IsZero() {
+				ct := entry.checkedAt.UTC()
+				item.CheckedAt = &ct
+			}
+			if len(entry.reading.Windows) > 0 || len(entry.reading.Details) > 0 {
+				item.Plan = entry.reading.Plan
+				item.Windows = core.ConvertQuotaWindows(entry.reading.Windows)
+				item.Details = slices.Clone(entry.reading.Details)
+			}
+		}
+		providers = append(providers, item)
+	}
+	return core.AccountQuotasSnapshot{Providers: providers}
+}
+
 func (d *desktopRemoteAdapter) withRealThread(ctx context.Context, write bool, id string, fn func(th *Thread) error) error {
 	var fnErr error
 	found := false
@@ -388,8 +520,12 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 		a.markSidebar()
 		a.markTabs()
 		a.savePreferences()
-		if prompt != "" || len(initialMentions) > 0 {
-			a.dispatchQueuedMessage(nil, th, QueuedMessage{Text: prompt, MentionChips: initialMentions})
+		if prompt != "" || len(initialMentions) > 0 || len(in.QuotedFiles) > 0 {
+			a.dispatchQueuedMessage(nil, th, QueuedMessage{
+				Text:         prompt,
+				QuotedRefs:   slices.Clone(in.QuotedFiles),
+				MentionChips: initialMentions,
+			})
 		}
 		created = d.convertThreadLocked(th, nil, true)
 	}); err != nil {
@@ -400,28 +536,50 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 }
 
 func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in core.UpdateThreadInput) (core.Thread, error) {
+	hasMetaPatch := in.Unread != nil || in.Title != nil || in.Pinned != nil
+	hasModelPatch := !hasMetaPatch ||
+		strings.TrimSpace(in.ModelID) != "" ||
+		strings.TrimSpace(in.ModelLabel) != "" ||
+		strings.TrimSpace(in.Effort) != ""
+	needsPublish := false
 	var updated core.Thread
 	err := d.withRealThread(ctx, true, id, func(th *Thread) error {
 		if in.Unread != nil {
 			d.app.setThreadUnread(th, *in.Unread)
-			updated = d.convertThreadLocked(th, nil, false)
-			return nil
 		}
-		th.setModelID(strings.TrimSpace(in.ModelID))
-		th.ModelLabel = d.resolveModelLabel(th.Provider, th.ModelID, in.ModelLabel)
-		th.Effort = strings.TrimSpace(in.Effort)
-		d.app.rememberModelSelection(th.Provider, th.ModelID, th.Effort, true)
-		d.app.markChat()
-		d.app.markTabs()
-		d.app.markSidebar()
-		d.app.savePreferences()
-		updated = d.convertThreadLocked(th, nil, true)
+		if in.Title != nil {
+			th.CustomTitle = strings.TrimSpace(*in.Title)
+			bumpSig(th.sessionRev)
+			d.app.markSidebar()
+			d.app.markTabs()
+			needsPublish = true
+		}
+		if in.Pinned != nil {
+			th.Pinned = *in.Pinned
+			d.app.markSidebar()
+			d.app.markTabs()
+			needsPublish = true
+		}
+		if hasModelPatch {
+			th.setModelID(strings.TrimSpace(in.ModelID))
+			th.ModelLabel = d.resolveModelLabel(th.Provider, th.ModelID, in.ModelLabel)
+			th.Effort = strings.TrimSpace(in.Effort)
+			d.app.rememberModelSelection(th.Provider, th.ModelID, th.Effort, true)
+			d.app.markChat()
+			d.app.markTabs()
+			d.app.markSidebar()
+			needsPublish = true
+		}
+		if needsPublish {
+			d.app.savePreferences()
+		}
+		updated = d.convertThreadLocked(th, nil, hasModelPatch)
 		return nil
 	})
 	if err != nil {
 		return core.Thread{}, err
 	}
-	if in.Unread == nil {
+	if needsPublish {
 		d.app.publishRemoteEvent("thread.updated", map[string]string{"thread_id": id})
 	}
 	return updated, nil
@@ -461,7 +619,7 @@ func (d *desktopRemoteAdapter) DeleteThread(ctx context.Context, id string, remo
 
 func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string, in core.SendMessageInput) (core.Message, error) {
 	text := strings.TrimSpace(in.Text)
-	if text == "" && len(in.Attachments) == 0 && len(in.Mentions) == 0 {
+	if text == "" && len(in.Attachments) == 0 && len(in.Mentions) == 0 && len(in.QuotedFiles) == 0 {
 		return core.Message{}, errors.New("message text is required")
 	}
 	var worktreePath string

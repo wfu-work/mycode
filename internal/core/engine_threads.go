@@ -178,10 +178,11 @@ func (e *Engine) CreateThread(ctx context.Context, in CreateThreadInput) (Thread
 
 	e.bus.Publish("thread.created", created)
 
-	if prompt != "" || len(in.Mentions) > 0 {
+	if prompt != "" || len(in.Mentions) > 0 || len(in.QuotedFiles) > 0 {
 		if _, err := e.SendMessage(ctx, th.ID, SendMessageInput{
-			Text:     prompt,
-			Mentions: in.Mentions,
+			Text:        prompt,
+			QuotedFiles: in.QuotedFiles,
+			Mentions:    in.Mentions,
 		}); err != nil {
 			return created, err
 		}
@@ -197,7 +198,7 @@ func (e *Engine) SendMessage(ctx context.Context, threadID string, in SendMessag
 
 func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessageInput, questionID string, answer AnswerQuestionInput) (Message, error) {
 	text := strings.TrimSpace(in.Text)
-	if text == "" && questionID == "" && len(in.Attachments) == 0 && len(in.Mentions) == 0 {
+	if text == "" && questionID == "" && len(in.Attachments) == 0 && len(in.Mentions) == 0 && len(in.QuotedFiles) == 0 {
 		return Message{}, errors.New("message text is required")
 	}
 
@@ -499,27 +500,36 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		e.mu.Unlock()
 		return Thread{}, ErrThreadNotFound
 	}
+	hasMetaPatch := in.Unread != nil || in.Title != nil || in.Pinned != nil
+	hasModelPatch := !hasMetaPatch ||
+		strings.TrimSpace(in.ModelID) != "" ||
+		strings.TrimSpace(in.ModelLabel) != "" ||
+		strings.TrimSpace(in.Effort) != ""
+
 	if in.Unread != nil {
 		th.Unread = *in.Unread
-		e.persistLocked()
-		updated := cloneThread(th, false)
-		e.mu.Unlock()
-		e.bus.Publish("thread.updated", map[string]string{"thread_id": threadID})
-		return updated, nil
 	}
-	if th.ModelID != strings.TrimSpace(in.ModelID) {
-		th.ServiceTier = ""
+	if in.Title != nil {
+		th.CustomTitle = strings.TrimSpace(*in.Title)
 	}
-	th.ModelID = strings.TrimSpace(in.ModelID)
-	if lbl := strings.TrimSpace(in.ModelLabel); lbl != "" {
-		th.Model = lbl
-	} else if th.ModelID != "" {
-		th.Model = th.ModelID
+	if in.Pinned != nil {
+		th.Pinned = *in.Pinned
 	}
-	th.Effort = strings.TrimSpace(in.Effort)
-	th.UpdatedAt = time.Now().UTC()
+	if hasModelPatch {
+		if th.ModelID != strings.TrimSpace(in.ModelID) {
+			th.ServiceTier = ""
+		}
+		th.ModelID = strings.TrimSpace(in.ModelID)
+		if lbl := strings.TrimSpace(in.ModelLabel); lbl != "" {
+			th.Model = lbl
+		} else if th.ModelID != "" {
+			th.Model = th.ModelID
+		}
+		th.Effort = strings.TrimSpace(in.Effort)
+		th.UpdatedAt = time.Now().UTC()
+	}
 	e.persistLocked()
-	updated := cloneThread(th, true)
+	updated := cloneThread(th, hasModelPatch)
 	e.mu.Unlock()
 
 	e.bus.Publish("thread.updated", map[string]any{"thread_id": threadID})

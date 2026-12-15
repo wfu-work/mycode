@@ -221,6 +221,13 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 		dotted := propBool(node.Props, "dotted", false)
 		asPill := propBool(node.Props, "pill", false) || propBool(node.Props, "badge", false)
 		hasDivider := propBool(node.Props, "divider", false)
+		copyText := strings.TrimSpace(propString(node.Props, "copy_text", opts.Locale))
+		if copyText == "" && propBool(node.Props, "copyable", false) {
+			trimmed := strings.TrimSpace(vLabel)
+			if trimmed != "" && trimmed != "—" && trimmed != "-" {
+				copyText = trimmed
+			}
+		}
 		valAttrs := []s.Attr{s.FontSize(12.5), s.TextColor(toneTextColor(pal, node.Tone)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.FontFeatures(components.TabularNums)}
 		if propBool(node.Props, "mono", false) {
 			valAttrs = append(valAttrs, s.Font(pal.EffectiveMonoFont()), s.FontSize(12))
@@ -267,12 +274,53 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 					ui.Text(kLabel).Style(s.FontSize(12.5), s.TextColor(pal.TextSecondary), s.SingleLine(true))
 				}
 			})
-			if asPill {
-				bg, fg := toneColors(pal, node.Tone)
-				components.Badge(bg, fg, vLabel)
-			} else {
-				ui.Text(vLabel).Style(valAttrs...)
-			}
+			ui.Row().Style(s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.MinWidth(0), s.Shrink(1)).Children(func() {
+				if asPill {
+					bg, fg := toneColors(pal, node.Tone)
+					components.Badge(bg, fg, vLabel)
+				} else {
+					ui.Text(vLabel).Style(valAttrs...)
+				}
+				if copyText != "" && opts.OnCopyText != nil {
+					copyTip := opts.CopyLabel
+					if copyTip == "" {
+						copyTip = "Copy"
+					}
+					btnLabel := copyTip
+					if kLabel != "" {
+						btnLabel = copyTip + " " + kLabel
+					}
+					copyBtn := ui.ButtonBase().Group().
+						Key(key + "-copy").
+						Label(btnLabel).
+						Tooltip(copyTip).
+						Style(
+							s.Width(22),
+							s.Height(22),
+							s.Radius(6),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.NoShrink(true),
+							s.Cursor(s.CursorPointer),
+							s.Hover(s.Background(pal.SurfaceHover)),
+							components.PressScale(0.92),
+							components.HoverTransition,
+						).
+						OnClick(func() {
+							opts.OnCopyText(copyText)
+						})
+					copyBtn.Children(func() {
+						if svg, _, ok := resolveSDUIIcon("copy", pal); ok {
+							ui.Icon(svg).Style(
+								s.FontSize(12.5),
+								s.TextColor(pal.TextMuted),
+								s.GroupHover(s.TextColor(pal.Text)),
+								components.HoverTransition,
+							)
+						}
+					})
+				}
+			})
 		})
 
 	case contractsdui.NodeListItem:

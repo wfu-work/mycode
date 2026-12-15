@@ -151,6 +151,7 @@ func (a *App) setAgentQuotaTracking(provider Provider, enabled bool) {
 	a.refreshAgentQuotas(false)
 	a.markSettings()
 	a.markChat()
+	a.publishRemoteEvent("quotas.updated", nil)
 }
 
 func (a *App) clearAgentQuota(provider Provider) {
@@ -254,6 +255,7 @@ func (a *App) probeAgentQuota(status agent.CLIStatus, previous *quotaEntry, read
 			}
 			a.refreshAgentQuotas(false)
 			a.markSettings()
+			a.publishRemoteEvent("quotas.updated", nil)
 		})
 	}()
 }

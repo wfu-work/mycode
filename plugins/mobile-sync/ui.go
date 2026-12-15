@@ -233,8 +233,8 @@ func renderPairConnectTab(st gatewayStatus, activeChannelBadge any, activeChanne
 	pairCardChildren := []sdui.UINode{
 		sdui.Inset(
 			"ms-cred-inset",
-			sdui.KeyValueL("ms-kv-url", sdui.Bi("当前连接地址", "Connection URL"), activeURL, true, urlTone, true),
-			sdui.KeyValueL("ms-kv-code", sdui.Bi("本机 8 位解锁码（10 分钟有效）", "8-Char Host Unlock Code (10m)"), codeVal, true, codeTone, false),
+			withCopyable(sdui.KeyValueL("ms-kv-url", sdui.Bi("当前连接地址", "Connection URL"), activeURL, true, urlTone, true), st.PairingURL),
+			withCopyable(sdui.KeyValueL("ms-kv-code", sdui.Bi("本机 8 位解锁码（10 分钟有效）", "8-Char Host Unlock Code (10m)"), codeVal, true, codeTone, false), st.PairingCode),
 		),
 		actionRow,
 		sdui.TextL(
@@ -412,9 +412,9 @@ func renderRelayNetworkTab(st gatewayStatus) []sdui.UINode {
 		relayChildren = append(relayChildren,
 			sdui.Inset(
 				"ms-relay-live-inset",
-				sdui.KeyValueL("ms-kv-relay-srv", sdui.Bi("中转服务器", "Relay Server"), nonEmptyOr(st.RelayServerURL, "—"), true, sdui.ToneNeutral, true),
-				sdui.KeyValueL("ms-kv-relay-entry", sdui.Bi("公网访问入口", "Public Relay Entry"), nonEmptyOr(st.RelayURL, "—"), true, sdui.ToneAccent, true),
-				sdui.KeyValueL("ms-kv-relay-hid", sdui.Bi("中转主机标识", "Relay Host ID"), nonEmptyOr(st.RelayHostID, "—"), true, sdui.ToneNeutral, false),
+				withCopyable(sdui.KeyValueL("ms-kv-relay-srv", sdui.Bi("中转服务器", "Relay Server"), nonEmptyOr(st.RelayServerURL, "—"), true, sdui.ToneNeutral, true), st.RelayServerURL),
+				withCopyable(sdui.KeyValueL("ms-kv-relay-entry", sdui.Bi("公网访问入口", "Public Relay Entry"), nonEmptyOr(st.RelayURL, "—"), true, sdui.ToneAccent, true), st.RelayURL),
+				withCopyable(sdui.KeyValueL("ms-kv-relay-hid", sdui.Bi("中转主机标识", "Relay Host ID"), nonEmptyOr(st.RelayHostID, "—"), true, sdui.ToneNeutral, false), st.RelayHostID),
 				sdui.KeyValueL("ms-kv-tel-state", sdui.Bi("跨设备 Token 汇总上报", "Token Usage Rollup Sync"), telStateVal, false, telTone, false),
 			),
 			relaySummaryBtns,
@@ -435,11 +435,12 @@ func renderRelayNetworkTab(st gatewayStatus) []sdui.UINode {
 	} else {
 		// Disconnected / onboarding state: show bind form directly
 		if strings.TrimSpace(st.RelayServerURL) != "" || strings.TrimSpace(st.RelayURL) != "" {
+			savedRelaySrv := nonEmptyOr(st.RelayServerURL, st.RelayURL)
 			relayChildren = append(relayChildren,
 				sdui.Inset(
 					"ms-relay-live-inset",
-					sdui.KeyValueL("ms-kv-relay-srv", sdui.Bi("已保存中转服务器", "Saved Relay Server"), nonEmptyOr(st.RelayServerURL, st.RelayURL), true, sdui.ToneNeutral, true),
-					sdui.KeyValueL("ms-kv-relay-hid", sdui.Bi("中转主机标识", "Relay Host ID"), nonEmptyOr(st.RelayHostID, "—"), true, sdui.ToneNeutral, false),
+					withCopyable(sdui.KeyValueL("ms-kv-relay-srv", sdui.Bi("已保存中转服务器", "Saved Relay Server"), savedRelaySrv, true, sdui.ToneNeutral, true), savedRelaySrv),
+					withCopyable(sdui.KeyValueL("ms-kv-relay-hid", sdui.Bi("中转主机标识", "Relay Host ID"), nonEmptyOr(st.RelayHostID, "—"), true, sdui.ToneNeutral, false), st.RelayHostID),
 				),
 				fitRow(
 					"ms-relay-ctrl-btns", 8, "start", "center",
@@ -474,10 +475,12 @@ func renderRelayNetworkTab(st gatewayStatus) []sdui.UINode {
 
 	// Secondary Card: LAN Listener, Tailscale & Custom Forwarding
 	var lanVal any = sdui.Bi("未启动", "Stopped")
+	lanCopyVal := ""
 	lanTone := sdui.ToneNeutral
 	lanActionLbl := sdui.Bi("开启局域网", "Start LAN")
 	if st.Running {
-		lanVal = nonEmptyOr(st.LANURL, st.ListenAddr)
+		lanCopyVal = nonEmptyOr(st.LANURL, st.ListenAddr)
+		lanVal = lanCopyVal
 		lanTone = sdui.ToneSuccess
 		lanActionLbl = sdui.Bi("停止局域网", "Stop LAN")
 	}
@@ -500,12 +503,12 @@ func renderRelayNetworkTab(st gatewayStatus) []sdui.UINode {
 		sdui.Inset(
 			"ms-direct-inset",
 			sdui.Row("ms-lan-direct-row", 8, "between", "center",
-				sdui.KeyValuePill("ms-kv-lan-state", sdui.Bi("局域网实时同步", "Local LAN Sync"), lanVal, lanTone, false),
+				withCopyable(sdui.KeyValuePill("ms-kv-lan-state", sdui.Bi("局域网实时同步", "Local LAN Sync"), lanVal, lanTone, false), lanCopyVal),
 				sdui.ButtonL("ms-btn-lan-toggle-card", lanActionLbl, "secondary", "toggle_sync"),
 			),
 			sdui.Divider("ms-direct-div"),
 			sdui.Row("ms-ts-row", 8, "between", "center",
-				sdui.KeyValuePill("ms-kv-ts", sdui.Bi("Tailscale 组网", "Tailscale Tailnet"), tsValue, tsTone, false),
+				withCopyable(sdui.KeyValuePill("ms-kv-ts", sdui.Bi("Tailscale 组网", "Tailscale Tailnet"), tsValue, tsTone, false), st.TailscaleURL),
 				sdui.ButtonL("ms-btn-ts", sdui.Bi("重新检测", "Re-detect"), "secondary", "detect_tailscale"),
 			),
 		),
@@ -645,4 +648,17 @@ func relayToggleLabel(st gatewayStatus) sdui.LocalizedText {
 		return sdui.Bi("断开中转", "Disconnect Relay")
 	}
 	return sdui.Bi("连接中转", "Connect Relay")
+}
+
+func withCopyable(node sdui.UINode, raw string) sdui.UINode {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "—" || trimmed == "-" {
+		return node
+	}
+	if node.Props == nil {
+		node.Props = map[string]any{}
+	}
+	node.Props["copyable"] = true
+	node.Props["copy_text"] = trimmed
+	return node
 }

@@ -952,3 +952,24 @@ func TestNormalizeCustomURLAndLANHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusAutoRotatesExpiredPairingCode(t *testing.T) {
+	auth, err := newDeviceAuthStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := newMobileGateway(nil)
+	gw.auth = auth
+	gw.pairingCode = "DEADBEEF"
+	auth.mu.Lock()
+	auth.tickets["DEADBEEF"] = pairingTicket{code: "DEADBEEF", expiresAt: time.Now().Add(-time.Minute)}
+	auth.mu.Unlock()
+
+	st := gw.Status()
+	if st.PairingCode == "" || st.PairingCode == "DEADBEEF" {
+		t.Fatalf("expected Status() to rotate expired pairing code, got %q", st.PairingCode)
+	}
+	if !auth.HasValidPairingCode(st.PairingCode) {
+		t.Fatalf("rotated pairing code %q is not valid in auth store", st.PairingCode)
+	}
+}

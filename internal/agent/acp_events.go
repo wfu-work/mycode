@@ -509,13 +509,18 @@ func (p *acpTurnProcessor) finalizePromptResult(
 				fallback = p.cfg.FallbackThinking(sid, preTurnState)
 			}
 			if len(fallback) > 0 {
-				for _, th := range fallback {
-					p.emit(Event{Kind: EventThinking, Text: th})
+				for i, th := range fallback {
+					p.emit(Event{
+						Kind:    EventThinking,
+						BlockID: fmt.Sprintf("acp-fallback-think-%03d", i),
+						Text:    th,
+					})
 				}
 			} else {
 				p.emit(Event{
-					Kind: EventThinking,
-					Text: fmt.Sprintf("Reasoning completed (%d thinking tokens)", pr.Usage.ThoughtTokens),
+					Kind:    EventThinking,
+					BlockID: "acp-fallback-think-000",
+					Text:    fmt.Sprintf("Reasoning completed (%d thinking tokens)", pr.Usage.ThoughtTokens),
 				})
 			}
 		}

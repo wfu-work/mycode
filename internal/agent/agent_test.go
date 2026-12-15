@@ -201,6 +201,23 @@ func TestParseAntigravityStreamLoadsRealThinkingFromTranscript(t *testing.T) {
 	if thinkings[1] != "Full un-truncated reasoning trace from transcript_full.jsonl." {
 		t.Fatalf("unexpected step 3 full thinking: %q", thinkings[1])
 	}
+
+	// Verify ordered BlockIDs place retroactive step DONE thinking strictly before that step's streamed text.
+	var stepThinkBlock, stepTextBlock string
+	parse2 := newAntigravityParser()
+	parse2(`{"event":"step_update","step_update":{"conversation_id":"conv-real-thinking","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Answer prose."}}`, func(e Event) {
+		if e.Kind == EventText {
+			stepTextBlock = e.BlockID
+		}
+	})
+	parse2(`{"event":"step_update","step_update":{"conversation_id":"conv-real-thinking","step_index":1,"state":"DONE","step_type":"agent_response","duration_seconds":1.8,"usage":{"thinking_tokens":140}}}`, func(e Event) {
+		if e.Kind == EventThinking {
+			stepThinkBlock = e.BlockID
+		}
+	})
+	if stepThinkBlock == "" || stepTextBlock == "" || stepThinkBlock >= stepTextBlock {
+		t.Fatalf("expected retroactive thinking BlockID < text BlockID, got think=%q text=%q", stepThinkBlock, stepTextBlock)
+	}
 }
 
 func TestHookServerBlockingApproval(t *testing.T) {

@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("POST /api/v1/pair", s.handlePair)
 
 	mux.HandleFunc("GET /api/v1/snapshot", s.requireAuth(s.handleSnapshot))
+	mux.HandleFunc("GET /api/v1/quotas", s.requireAuth(s.handleGetQuotas))
 	mux.HandleFunc("GET /api/v1/events", s.requireAuth(s.handleEventsSSE))
 	mux.HandleFunc("GET /api/v1/desktop/subscribe", s.requireAuth(s.handleDesktopSubscribe))
 	mux.HandleFunc("POST /api/v1/desktop/rpc", s.requireAuth(s.handleDesktopRPC))
@@ -63,7 +65,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", s.requireAuth(s.handleRevokeDevice))
 	s.registerPluginRoutes(mux)
 
-	s.handler = mux
+	s.handler = gzipJSONMiddleware(mux)
 	return s
 }
 
@@ -142,9 +144,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	snap := s.engine.Snapshot()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
+		"host_id":        snap.Host.ID,
 		"host_name":      snap.Host.Name,
 		"tailscale_host": snap.Host.TailscaleHost,
 		"version":        snap.Host.Version,
+		"os":             snap.Host.OS,
 		"event_seq":      snap.EventSeq,
 		"time":           time.Now().UTC(),
 	})
@@ -189,8 +193,37 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, _ Paired
 	writeJSON(w, http.StatusOK, s.engine.Snapshot())
 }
 
+func (s *Server) handleGetQuotas(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+	if qb, ok := s.engine.(quotaBackend); ok {
+		snap := qb.AccountQuotas(r.Context(), refresh)
+		if snap.Providers == nil {
+			snap.Providers = []core.AccountQuotaProvider{}
+		}
+		writeJSON(w, http.StatusOK, snap)
+		return
+	}
+	writeJSON(w, http.StatusOK, core.AccountQuotasSnapshot{
+		Providers: []core.AccountQuotaProvider{},
+	})
+}
+
 func (s *Server) handleListDir(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
-	listing, err := s.engine.ListDirectory(r.URL.Query().Get("path"))
+	dirPath := r.URL.Query().Get("path")
+	includeFiles := r.URL.Query().Get("include_files") == "1" || strings.EqualFold(r.URL.Query().Get("include_files"), "true")
+	var (
+		listing core.DirListing
+		err     error
+	)
+	if includeFiles {
+		if lb, ok := s.engine.(listEntriesBackend); ok {
+			listing, err = lb.ListDirectoryEntries(dirPath, true)
+		} else {
+			listing, err = core.ListDirectoryWithOptions(dirPath, true)
+		}
+	} else {
+		listing, err = s.engine.ListDirectory(dirPath)
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -239,10 +272,50 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ Paire
 		writeJSONError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	query := r.URL.Query()
+	totalMessages := len(th.Messages)
+	th.TotalMessages = totalMessages
+	th.HasOlderMessages = false
+	if tailRaw := strings.TrimSpace(query.Get("tail")); tailRaw != "" {
+		if tail, parseErr := strconv.Atoi(tailRaw); parseErr == nil && tail > 0 {
+			if tail > 500 {
+				tail = 500
+			}
+			end := totalMessages
+			if beforeID := strings.TrimSpace(query.Get("before")); beforeID != "" {
+				end = 0
+				for idx, msg := range th.Messages {
+					if msg.ID == beforeID {
+						end = idx
+						break
+					}
+				}
+			}
+			start := end - tail
+			if start < 0 {
+				start = 0
+			}
+			sliced := make([]core.Message, end-start)
+			copy(sliced, th.Messages[start:end])
+			th.Messages = sliced
+			th.HasOlderMessages = start > 0
+		}
+	}
 	for i := range th.Messages {
 		message := &th.Messages[i]
 		for _, image := range messageImages(th, *message) {
 			message.Images = append(message.Images, image.MessageImage)
+		}
+	}
+	if query.Get("include_diff_lines") == "0" {
+		for i := range th.Diffs {
+			if len(th.Diffs[i].Lines) > 0 {
+				if th.Diffs[i].TotalLines < len(th.Diffs[i].Lines) {
+					th.Diffs[i].TotalLines = len(th.Diffs[i].Lines)
+				}
+				th.Diffs[i].Lines = nil
+				th.Diffs[i].Truncated = true
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, th)
@@ -637,6 +710,78 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		zw, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return zw
+	},
+}
+
+type gzipJSONResponseWriter struct {
+	http.ResponseWriter
+	zw          *gzip.Writer
+	wroteHeader bool
+	compressing bool
+}
+
+func (g *gzipJSONResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
+}
+
+func (g *gzipJSONResponseWriter) WriteHeader(code int) {
+	if g.wroteHeader {
+		return
+	}
+	g.wroteHeader = true
+	ct := strings.ToLower(g.Header().Get("Content-Type"))
+	if code != http.StatusNoContent && code != http.StatusNotModified &&
+		strings.HasPrefix(ct, "application/json") &&
+		g.Header().Get("Content-Encoding") == "" {
+		g.Header().Del("Content-Length")
+		g.Header().Set("Content-Encoding", "gzip")
+		g.Header().Add("Vary", "Accept-Encoding")
+		zw := gzipWriterPool.Get().(*gzip.Writer)
+		zw.Reset(g.ResponseWriter)
+		g.zw = zw
+		g.compressing = true
+	}
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipJSONResponseWriter) Write(p []byte) (int, error) {
+	if !g.wroteHeader {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.compressing && g.zw != nil {
+		return g.zw.Write(p)
+	}
+	return g.ResponseWriter.Write(p)
+}
+
+func (g *gzipJSONResponseWriter) Close() {
+	if g.zw != nil {
+		_ = g.zw.Close()
+		g.zw.Reset(io.Discard)
+		gzipWriterPool.Put(g.zw)
+		g.zw = nil
+	}
+}
+
+func gzipJSONMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") ||
+			strings.EqualFold(r.Header.Get("Upgrade"), "websocket") ||
+			r.URL.Path == "/api/v1/events" ||
+			r.URL.Path == "/api/v1/desktop/subscribe" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		gw := &gzipJSONResponseWriter{ResponseWriter: w}
+		defer gw.Close()
+		next.ServeHTTP(gw, r)
+	})
 }
 
 // ServeWithGracefulShutdown runs srv until ctx is canceled, then drains in-flight

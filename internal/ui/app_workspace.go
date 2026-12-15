@@ -513,6 +513,7 @@ func (a *App) togglePinThread(id string) {
 	t.Pinned = !t.Pinned
 	if !t.IsDemo {
 		a.savePreferences()
+		a.publishRemoteEvent("thread.updated", map[string]string{"thread_id": t.ID})
 	}
 	a.markSidebar()
 }

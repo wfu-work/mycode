@@ -3,6 +3,7 @@ package remote
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -669,5 +670,305 @@ func TestFailedPairingWritePreservesPreviousAuthorization(t *testing.T) {
 	}
 	if _, err := store.Authenticate(token); err != nil {
 		t.Fatal("in-memory state diverged from disk")
+	}
+}
+
+func TestPatchThreadRenameAndPinPreservesModel(t *testing.T) {
+	tmp := t.TempDir()
+	eng, err := core.NewEngine(core.Options{
+		PrefsPath:     filepath.Join(tmp, "prefs.json"),
+		HostName:      "Lab Mini",
+		TailscaleHost: "lab-mini.tail.ts.net",
+		Version:       "v0.4.0",
+		HookPort:      "0",
+		Runner:        stubRunner{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+
+	modelID := "claude-sonnet-4-6"
+	created, err := eng.CreateThread(context.Background(), core.CreateThreadInput{
+		WorkspaceMode: "quick",
+		Provider:      "claude",
+		Title:         "Initial Title",
+		ModelID:       &modelID,
+		ModelLabel:    "Claude Sonnet 4.6",
+		Effort:        "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	auth, err := NewAuthStore(filepath.Join(tmp, "remote-devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := auth.ExchangePairingCodeForClient(auth.CreatePairingCode(time.Minute), "Phone", "phone-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(NewServer(eng, auth))
+	defer ts.Close()
+
+	patch := func(body string) core.Thread {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPatch, ts.URL+"/api/v1/threads/"+created.ID, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PATCH status = %d", resp.StatusCode)
+		}
+		var out core.Thread
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	renamed := patch(`{"title":"Custom Mobile Title"}`)
+	if renamed.Title != "Custom Mobile Title" || renamed.CustomTitle != "Custom Mobile Title" {
+		t.Fatalf("unexpected renamed thread: title=%q custom=%q", renamed.Title, renamed.CustomTitle)
+	}
+	if renamed.ModelID != "claude-sonnet-4-6" || renamed.Effort != "high" {
+		t.Fatalf("rename clobbered model settings: model=%q effort=%q", renamed.ModelID, renamed.Effort)
+	}
+
+	pinned := patch(`{"pinned":true}`)
+	if !pinned.Pinned || pinned.Title != "Custom Mobile Title" || pinned.ModelID != "claude-sonnet-4-6" {
+		t.Fatalf("unexpected pinned thread: %+v", pinned)
+	}
+
+	unpinned := patch(`{"pinned":false,"title":""}`)
+	if unpinned.Pinned || unpinned.CustomTitle != "" || unpinned.Title == "Custom Mobile Title" {
+		t.Fatalf("expected reset title & unpinned, got title=%q custom=%q pinned=%v", unpinned.Title, unpinned.CustomTitle, unpinned.Pinned)
+	}
+}
+
+func TestGetThreadLiteStripsDiffLinesAndSupportsGzip(t *testing.T) {
+	auth, err := NewAuthStore(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := auth.ExchangePairingCodeForClient(auth.CreatePairingCode(time.Minute), "Phone", "p-lite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := imageThreadBackend{
+		thread: core.Thread{
+			ID:    "th-lite",
+			Title: "Big Diff Thread",
+			Diffs: []core.DiffFile{
+				{
+					ID:    "f1",
+					Name:  "big.go",
+					Path:  "big.go",
+					Added: 2,
+					Lines: []core.DiffLine{
+						{Kind: "addition", LineNumber: 1, Text: "line 1"},
+						{Kind: "addition", LineNumber: 2, Text: "line 2"},
+					},
+				},
+			},
+		},
+	}
+	srv := NewServer(stub, auth)
+
+	// 1. include_diff_lines=0 strips Lines and marks Truncated while keeping TotalLines.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/threads/th-lite?include_diff_lines=0", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip Content-Encoding, got %q", rec.Header().Get("Content-Encoding"))
+	}
+	gr, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gr.Close()
+	var got core.Thread
+	if err := json.NewDecoder(gr).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Diffs) != 1 || len(got.Diffs[0].Lines) != 0 || got.Diffs[0].TotalLines != 2 || !got.Diffs[0].Truncated {
+		t.Fatalf("expected stripped diff lines with metadata, got %+v", got.Diffs)
+	}
+}
+
+func TestListDirectoryIncludeFilesAndQuotedOnlySend(t *testing.T) {
+	tmp := t.TempDir()
+	sampleDir := filepath.Join(tmp, "workspace")
+	if err := os.MkdirAll(filepath.Join(sampleDir, "sub"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sampleDir, "README.md"), []byte("hello"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sampleDir, ".git"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	eng, err := core.NewEngine(core.Options{
+		PrefsPath:     filepath.Join(tmp, "prefs.json"),
+		HostName:      "Lab Mini",
+		TailscaleHost: "lab-mini.tail.ts.net",
+		Version:       "v0.4.0",
+		HookPort:      "0",
+		Runner:        stubRunner{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+
+	auth, err := NewAuthStore(filepath.Join(tmp, "remote-devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := auth.ExchangePairingCodeForClient(auth.CreatePairingCode(time.Minute), "Phone", "phone-fs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(NewServer(eng, auth))
+	defer ts.Close()
+
+	fetchList := func(query string) core.DirListing {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/fs/list?"+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("fs/list status = %d", resp.StatusCode)
+		}
+		var out core.DirListing
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	dirsOnly := fetchList("path=" + sampleDir)
+	if len(dirsOnly.Entries) != 1 || dirsOnly.Entries[0].Name != "sub" || !dirsOnly.Entries[0].IsDir {
+		t.Fatalf("dirsOnly unexpected entries: %+v", dirsOnly.Entries)
+	}
+
+	withFiles := fetchList("path=" + sampleDir + "&include_files=1")
+	if len(withFiles.Entries) != 2 {
+		t.Fatalf("withFiles expected 2 entries (sub + README.md), got %+v", withFiles.Entries)
+	}
+	if withFiles.Entries[0].Name != "sub" || !withFiles.Entries[0].IsDir {
+		t.Fatalf("expected dir first, got %+v", withFiles.Entries[0])
+	}
+	if withFiles.Entries[1].Name != "README.md" || withFiles.Entries[1].IsDir || withFiles.Entries[1].Size != 5 {
+		t.Fatalf("expected README.md file second, got %+v", withFiles.Entries[1])
+	}
+
+	// Verify CreateThread forwards quoted_files even when prompt is empty.
+	created, err := eng.CreateThread(context.Background(), core.CreateThreadInput{
+		WorkspaceMode: "quick",
+		Provider:      "claude",
+		Prompt:        "",
+		QuotedFiles:   []string{"git-diff"},
+	})
+	if err != nil {
+		t.Fatalf("CreateThread with quoted_files failed: %v", err)
+	}
+	if len(created.Messages) == 0 {
+		t.Fatalf("expected initial turn created for quoted_files")
+	}
+}
+
+type pagedThreadBackend struct {
+	WorkspaceBackend
+	thread core.Thread
+}
+
+func (b *pagedThreadBackend) ThreadByID(id string) (core.Thread, error) {
+	if id != b.thread.ID {
+		return core.Thread{}, core.ErrThreadNotFound
+	}
+	cp := b.thread
+	cp.Messages = append([]core.Message(nil), b.thread.Messages...)
+	return cp, nil
+}
+
+func TestGetThreadTailPaginationAndBeforeCursor(t *testing.T) {
+	msgs := []core.Message{
+		{ID: "m1", Role: "user", Text: "one"},
+		{ID: "m2", Role: "assistant", Text: "two"},
+		{ID: "m3", Role: "user", Text: "three"},
+		{ID: "m4", Role: "assistant", Text: "four"},
+		{ID: "m5", Role: "user", Text: "five"},
+	}
+	server := &Server{engine: &pagedThreadBackend{thread: core.Thread{ID: "t-page", Messages: msgs}}}
+
+	fetch := func(query string) core.Thread {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/threads/t-page"+query, nil)
+		req.SetPathValue("id", "t-page")
+		rec := httptest.NewRecorder()
+		server.handleGetThread(rec, req, PairedDevice{})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var out core.Thread
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Page 1: latest 2 messages (m4, m5)
+	p1 := fetch("?tail=2&include_diff_lines=0")
+	if len(p1.Messages) != 2 || p1.Messages[0].ID != "m4" || p1.Messages[1].ID != "m5" {
+		t.Fatalf("page1 unexpected messages: %+v", p1.Messages)
+	}
+	if !p1.HasOlderMessages || p1.TotalMessages != 5 {
+		t.Fatalf("page1 metadata mismatch: hasOlder=%v total=%d", p1.HasOlderMessages, p1.TotalMessages)
+	}
+
+	// Page 2: 2 messages strictly before m4 -> (m2, m3)
+	p2 := fetch("?tail=2&before=m4")
+	if len(p2.Messages) != 2 || p2.Messages[0].ID != "m2" || p2.Messages[1].ID != "m3" {
+		t.Fatalf("page2 unexpected messages: %+v", p2.Messages)
+	}
+	if !p2.HasOlderMessages || p2.TotalMessages != 5 {
+		t.Fatalf("page2 metadata mismatch: hasOlder=%v total=%d", p2.HasOlderMessages, p2.TotalMessages)
+	}
+
+	// Page 3: remaining message before m2 -> (m1), no older left
+	p3 := fetch("?tail=2&before=m2")
+	if len(p3.Messages) != 1 || p3.Messages[0].ID != "m1" {
+		t.Fatalf("page3 unexpected messages: %+v", p3.Messages)
+	}
+	if p3.HasOlderMessages || p3.TotalMessages != 5 {
+		t.Fatalf("page3 metadata mismatch: hasOlder=%v total=%d", p3.HasOlderMessages, p3.TotalMessages)
+	}
+
+	// Unpaginated default returns all 5 messages
+	full := fetch("")
+	if len(full.Messages) != 5 || full.HasOlderMessages || full.TotalMessages != 5 {
+		t.Fatalf("full fetch mismatch: len=%d hasOlder=%v total=%d", len(full.Messages), full.HasOlderMessages, full.TotalMessages)
 	}
 }

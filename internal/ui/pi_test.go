@@ -190,3 +190,120 @@ func TestPiRecoveredActivitySamePosition(t *testing.T) {
 	}
 	assertOrder(restored.Threads[0].Messages[0])
 }
+
+func TestRetroactiveThinkingAndHistoricalTrailingReasoningCollapseUnderWorkLog(t *testing.T) {
+	// 1. Live ACP/Antigravity retroactive fallback thinking emitted AFTER streamed reply prose.
+	t.Run("acp-retroactive-fallback-thinking", func(t *testing.T) {
+		app, tester := newHeadlessApp(false, "zh-Hans")
+		defer app.Close()
+		th := app.activeThread()
+		th.Provider = ProviderAntigravity
+		th.Status = StatusRunning
+		msg := &Message{ID: "agy-retro-1", ThinkingLive: true, WorkDuration: "6s"}
+		th.Messages = []*Message{msg}
+
+		// Reply text streams first (no BlockID), then finalizePromptResult emits fallback thinking with ordered BlockID.
+		app.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventText, Text: "我可以帮你处理软件开发与日常工程中的各类任务。"}, nil, false)
+		app.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventThinking, BlockID: "acp-fallback-think-000", Text: "先分析用户意图并列举核心工程能力。"}, nil, false)
+		app.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventTurnCompleted}, nil, false)
+		app.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventDone}, nil, false)
+		msg.WorkDuration = "6s"
+		app.markChat()
+		tester.Advance(time.Second)
+
+		if groups := msg.activityGroups(replyProse{before: msg.Text}, false); len(groups) != 0 {
+			t.Fatalf("expected retroactive thinking anchored at 0 (no interleaved groups), got %+v", groups)
+		}
+		// Collapsed by default: "工作了 6s" and reply are visible, but standalone "推理" pill must NOT dangle below reply!
+		if !tester.HasText("工作了 6s") || !tester.HasText("我可以帮你处理软件开发与日常工程中的各类任务。") {
+			t.Fatalf("expected work header and reply visible, got %v", tester.Texts())
+		}
+		if tester.HasText("推理") {
+			t.Fatalf("expected reasoning hidden inside collapsed worklog, not dangling below reply; texts=%v", tester.Texts())
+		}
+		// Click "工作了 6s" -> expands reasoning strictly ABOVE the reply prose!
+		if err := tester.Click("工作了 6s"); err != nil {
+			t.Fatalf("click 工作了 6s: %v", err)
+		}
+		tester.Advance(300 * time.Millisecond)
+		reasonRect, hasReason := tester.Find("先分析用户意图并列举核心工程能力。")
+		replyRect, hasReply := tester.Find("我可以帮你处理软件开发与日常工程中的各类任务。")
+		if !hasReason || !hasReply || reasonRect.Y >= replyRect.Y {
+			t.Fatalf("expected expanded reasoning strictly above reply (reason=%v found=%v, reply=%v found=%v)", reasonRect, hasReason, replyRect, hasReply)
+		}
+	})
+
+	// 2. Historical persisted turn whose trailing reasoning was previously saved with textOffset == len(m.Text).
+	t.Run("historical-stranded-trailing-reasoning", func(t *testing.T) {
+		app, tester := newHeadlessApp(false, "zh-Hans")
+		defer app.Close()
+		th := app.activeThread()
+		th.Provider = ProviderAntigravity
+		th.Status = StatusReady
+		replyText := "我是 Antigravity，由 Google DeepMind 团队设计的智能编程助手。"
+		msg := &Message{
+			ID:               "agy-hist-1",
+			Text:             replyText,
+			WorkDuration:     "29s",
+			timelineRecorded: true,
+			Reasoning:        &ReasoningBlock{ID: "rs-hist", Duration: "29s", Steps: []string{"历史保存的内部思考过程。"}},
+			Tools: &ToolCallGroup{
+				ID: "tg-hist",
+				Items: []*ToolCallItem{
+					{ID: "rs-hist-item", Kind: "reasoning", Label: "Reasoning", Detail: "历史保存的内部思考过程。", textOffset: len(replyText)},
+				},
+			},
+		}
+		th.Messages = []*Message{msg}
+		app.markChat()
+		tester.Advance(time.Second)
+
+		if groups := msg.activityGroups(replyProse{before: msg.Text}, false); len(groups) != 0 {
+			t.Fatalf("expected stranded historical trailing reasoning normalized into worklog, got %+v", groups)
+		}
+		if tester.HasText("推理") {
+			t.Fatalf("expected historical stranded reasoning collapsed under 工作了 29s, not shown below reply; texts=%v", tester.Texts())
+		}
+		if err := tester.Click("工作了 29s"); err != nil {
+			t.Fatalf("click 工作了 29s: %v", err)
+		}
+		tester.Advance(300 * time.Millisecond)
+		reasonRect, hasReason := tester.Find("历史保存的内部思考过程。")
+		replyRect, hasReply := tester.Find(replyText)
+		if !hasReason || !hasReply || reasonRect.Y >= replyRect.Y {
+			t.Fatalf("expected expanded historical reasoning strictly above reply (reason=%v found=%v, reply=%v found=%v)", reasonRect, hasReason, replyRect, hasReply)
+		}
+	})
+
+	// 3. Antigravity stream-json multi-step: step 1 & step 3 thinking both anchor before their own step's text.
+	t.Run("antigravity-multistep-blockid-ordering", func(t *testing.T) {
+		app := &App{}
+		app.DisableLiveTerminal()
+		msg := &Message{ID: "agy-multi-1", ThinkingLive: true}
+		th := &Thread{Provider: ProviderAntigravity, IsDemo: true, Messages: []*Message{msg}}
+		for _, ev := range []agent.Event{
+			{Kind: agent.EventText, BlockID: "agy-000001-1-text", Text: "First step reply."},
+			{Kind: agent.EventThinking, BlockID: "agy-000001-0-think", Text: "Step 1 thought."},
+			{Kind: agent.EventToolStart, BlockID: "agy-000002-0-tool", ToolID: "agy-step-2", ToolAction: agent.ToolActionRead, ToolTarget: "main.go"},
+			{Kind: agent.EventToolEnd, ToolID: "agy-step-2"},
+			{Kind: agent.EventText, BlockID: "agy-000003-1-text", Text: "Final step reply."},
+			{Kind: agent.EventThinking, BlockID: "agy-000003-0-think", Text: "Step 3 thought."},
+			{Kind: agent.EventDone},
+		} {
+			app.applyAgentEvent(th, msg, ev, nil, false)
+		}
+		groups := msg.activityGroups(replyProse{before: msg.Text}, false)
+		if len(groups) != 2 {
+			t.Fatalf("expected 2 groups (step 1 thought at 0; step 2 tool + step 3 thought before final reply), got %+v", groups)
+		}
+		if groups[0].prose != "" || len(groups[0].items) != 1 || groups[0].items[0].Kind != "reasoning" {
+			t.Fatalf("expected step 1 thought before first prose, got %+v", groups[0])
+		}
+		if groups[1].prose != "First step reply." || len(groups[1].items) != 2 {
+			t.Fatalf("expected tool + step 3 thought between first and final reply, got %+v", groups[1])
+		}
+		if groups[1].end >= len(msg.Text) {
+			t.Fatalf("expected final step reply rendered AFTER step 3 thought, end=%d len=%d", groups[1].end, len(msg.Text))
+		}
+	})
+}

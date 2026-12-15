@@ -189,28 +189,33 @@ func newAntigravityParser() func(string, func(Event)) {
 				return
 
 			case "agent_response":
+				thinkBlock := fmt.Sprintf("agy-%06d-0-think", max(0, su.StepIndex))
+				textBlock := fmt.Sprintf("agy-%06d-1-text", max(0, su.StepIndex))
 				if th := firstNonEmpty(su.ThinkingDelta, su.Thinking, su.ThoughtDelta, su.Thought, su.ReasoningDelta, su.Reasoning); th != "" {
 					emittedRealThinking = true
 					emittedThinkingSteps[su.StepIndex] = true
-					emit(Event{Kind: EventThinking, Text: th})
+					emit(Event{Kind: EventThinking, BlockID: thinkBlock, Text: th})
 				}
 				if su.TextDelta != "" {
 					streamedText = true
-					emit(Event{Kind: EventText, Text: su.TextDelta})
+					emit(Event{Kind: EventText, BlockID: textBlock, Text: su.TextDelta})
 				}
 				// Antigravity CLI's `--output-format stream-json` omits thought prose from
 				// `step_update` and only reports `usage.thinking_tokens`, while writing the
 				// full `thinking` text to the conversation's `transcript.jsonl` on step DONE.
+				// Emitting with thinkBlock (< textBlock) anchors retroactive thinking before
+				// this step's streamed reply prose instead of at the end of the reply.
 				if strings.EqualFold(su.State, "DONE") && su.Usage != nil && su.Usage.ThinkingTokens > 0 && !emittedThinkingSteps[su.StepIndex] {
 					emittedThinkingSteps[su.StepIndex] = true
 					convID := firstNonEmpty(su.ConversationID, lastConvID)
 					if realThinking := readAgyStepThinking(convID, su.StepIndex); realThinking != "" {
 						emittedRealThinking = true
-						emit(Event{Kind: EventThinking, Text: realThinking})
+						emit(Event{Kind: EventThinking, BlockID: thinkBlock, Text: realThinking})
 					} else if !emittedRealThinking {
 						emit(Event{
-							Kind: EventThinking,
-							Text: fmt.Sprintf("Reasoning completed (%.1fs · %d thinking tokens)", su.DurationSeconds, su.Usage.ThinkingTokens),
+							Kind:    EventThinking,
+							BlockID: thinkBlock,
+							Text:    fmt.Sprintf("Reasoning completed (%.1fs · %d thinking tokens)", su.DurationSeconds, su.Usage.ThinkingTokens),
 						})
 					}
 				}
@@ -232,6 +237,7 @@ func newAntigravityParser() func(string, func(Event)) {
 					startedTools[toolID] = true
 					emit(Event{
 						Kind:       EventToolStart,
+						BlockID:    fmt.Sprintf("agy-%06d-0-tool", max(0, su.StepIndex)),
 						ToolID:     toolID,
 						ToolKind:   "subagent",
 						ToolAction: ToolActionSubagent,
@@ -292,6 +298,7 @@ func newAntigravityParser() func(string, func(Event)) {
 					startedTools[toolID] = true
 					emit(Event{
 						Kind:        EventToolStart,
+						BlockID:     fmt.Sprintf("agy-%06d-0-tool", max(0, su.StepIndex)),
 						ToolID:      toolID,
 						ToolKind:    sem.Kind,
 						ToolAction:  sem.Action,
@@ -345,13 +352,14 @@ func newAntigravityParser() func(string, func(Event)) {
 				}
 				if rp.Usage != nil && rp.Usage.ThinkingTokens > 0 && !emittedRealThinking && len(emittedThinkingSteps) == 0 {
 					emit(Event{
-						Kind: EventThinking,
-						Text: fmt.Sprintf("Reasoning completed (%.1fs · %d thinking tokens)", rp.DurationSeconds, rp.Usage.ThinkingTokens),
+						Kind:    EventThinking,
+						BlockID: "agy-000000-0-think",
+						Text:    fmt.Sprintf("Reasoning completed (%.1fs · %d thinking tokens)", rp.DurationSeconds, rp.Usage.ThinkingTokens),
 					})
 				}
 				if rp.Response != "" && !streamedText {
 					streamedText = true
-					emit(Event{Kind: EventText, Text: rp.Response})
+					emit(Event{Kind: EventText, BlockID: "agy-000000-1-text", Text: rp.Response})
 				}
 				if rp.Usage != nil && rp.Usage.TotalTokens > 0 {
 					emit(Event{

@@ -1195,3 +1195,74 @@ func TestCapsuleBreathingDotPulse(t *testing.T) {
 		t.Fatalf("expected deduplicated segmented capsule without running dot not to animate")
 	}
 }
+
+func TestKeyValueRowCopyableIcon(t *testing.T) {
+	pal := components.NewPalette(true)
+	var copied []string
+	root := &contractsdui.UINode{
+		ID:   "kv-copy-root",
+		Kind: contractsdui.NodeColumn,
+		Children: []contractsdui.UINode{
+			{
+				ID:   "kv-url",
+				Kind: contractsdui.NodeKeyValueRow,
+				Tone: contractsdui.ToneAccent,
+				Props: map[string]any{
+					"label":     "当前连接地址",
+					"value":     "https://mycode.navfirst.com/h/host-123",
+					"mono":      true,
+					"copyable":  true,
+					"copy_text": "https://mycode.navfirst.com/h/host-123",
+				},
+			},
+			{
+				ID:   "kv-lan",
+				Kind: contractsdui.NodeKeyValueRow,
+				Tone: contractsdui.ToneSuccess,
+				Props: map[string]any{
+					"label":    "局域网实时同步",
+					"value":    "http://172.20.10.5:8420",
+					"pill":     true,
+					"copyable": true,
+				},
+			},
+			{
+				ID:   "kv-empty",
+				Kind: contractsdui.NodeKeyValueRow,
+				Props: map[string]any{
+					"label":    "中转主机标识",
+					"value":    "—",
+					"copyable": true,
+				},
+			},
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().SetTheme(components.UITheme(pal))
+		RenderNode(RenderOptions{
+			Palette:   pal,
+			Locale:    "zh-Hans",
+			ScopeKey:  "kv-copy-test",
+			PluginID:  "mycode-mobile-sync",
+			ViewID:    "settings:mobile",
+			CopyLabel: "复制",
+			OnCopyText: func(text string) {
+				copied = append(copied, text)
+			},
+		}, root)
+	}, 620, 240)
+
+	if err := tester.Click("复制 当前连接地址"); err != nil {
+		t.Fatalf("click copy url icon: %v", err)
+	}
+	if err := tester.Click("复制 局域网实时同步"); err != nil {
+		t.Fatalf("click copy lan pill icon: %v", err)
+	}
+	if _, ok := tester.Find("复制 中转主机标识"); ok {
+		t.Fatalf("expected placeholder \"—\" row not to mount copy button")
+	}
+	if len(copied) != 2 || copied[0] != "https://mycode.navfirst.com/h/host-123" || copied[1] != "http://172.20.10.5:8420" {
+		t.Fatalf("unexpected copied values: %q", copied)
+	}
+}

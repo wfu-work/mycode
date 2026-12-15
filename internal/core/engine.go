@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -103,6 +104,29 @@ type Engine struct {
 	closeCtx          context.Context
 	closeCancel       context.CancelFunc
 	bgWG              sync.WaitGroup
+	quotaMu           sync.Mutex
+	quotaEntries      map[agent.Provider]*engineQuotaEntry
+	quotaRetryAt      map[agent.Provider]time.Time
+}
+
+// detectHostOS returns the canonical OS or Linux distro identifier matching
+// mycode-server (`darwin`, `windows`, `ubuntu`, `debian`, `arch`, `linux`).
+func detectHostOS() string {
+	if runtime.GOOS != "linux" {
+		return runtime.GOOS
+	}
+	if raw, err := os.ReadFile("/etc/os-release"); err == nil {
+		lower := strings.ToLower(string(raw))
+		switch {
+		case strings.Contains(lower, "id=ubuntu") || strings.Contains(lower, "id=\"ubuntu\""):
+			return "ubuntu"
+		case strings.Contains(lower, "id=debian") || strings.Contains(lower, "id=\"debian\""):
+			return "debian"
+		case strings.Contains(lower, "id=arch") || strings.Contains(lower, "id=\"arch\"") || strings.Contains(lower, "manjaro"):
+			return "arch"
+		}
+	}
+	return "linux"
 }
 
 // BuildHostInfo constructs a canonical HostInfo descriptor from host name,
@@ -122,6 +146,7 @@ func BuildHostInfo(hostName, advertisedURL, version string) HostInfo {
 		Name:          name,
 		TailscaleHost: adv,
 		Version:       ver,
+		OS:            detectHostOS(),
 		Online:        true,
 	}
 }
@@ -787,6 +812,11 @@ func (e *Engine) RefreshAllThreadDiffs(ctx context.Context) {
 // directory) and marks which directories are Git repositories so mobile users
 // can browse and pick any folder on the host Mac.
 func ListDirectory(dir string) (DirListing, error) {
+	return ListDirectoryWithOptions(dir, false)
+}
+
+// ListDirectoryWithOptions lists subdirectories of dir (and optionally files when includeFiles is true).
+func ListDirectoryWithOptions(dir string, includeFiles bool) (DirListing, error) {
 	target := strings.TrimSpace(dir)
 	if target == "" || target == "~" {
 		home, err := os.UserHomeDir()
@@ -807,26 +837,46 @@ func ListDirectory(dir string) (DirListing, error) {
 	}
 
 	var dirs []DirEntry
+	var files []DirEntry
 	for _, ent := range entries {
 		name := ent.Name()
-		if strings.HasPrefix(name, ".") {
+		if !includeFiles {
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+		} else if name == ".git" || name == ".DS_Store" {
 			continue
 		}
 		full := filepath.Join(abs, name)
 		isDir := ent.IsDir()
+		var size int64
 		if !isDir && ent.Type()&os.ModeSymlink != 0 {
-			if st, statErr := os.Stat(full); statErr == nil && st.IsDir() {
-				isDir = true
+			if st, statErr := os.Stat(full); statErr == nil {
+				isDir = st.IsDir()
+				if !isDir {
+					size = st.Size()
+				}
+			}
+		} else if !isDir && includeFiles {
+			if info, infoErr := ent.Info(); infoErr == nil {
+				size = info.Size()
 			}
 		}
-		if !isDir {
-			continue
+		if isDir {
+			dirs = append(dirs, DirEntry{
+				Name:      name,
+				Path:      full,
+				IsDir:     true,
+				IsGitRepo: isGitDir(full),
+			})
+		} else if includeFiles {
+			files = append(files, DirEntry{
+				Name:  name,
+				Path:  full,
+				IsDir: false,
+				Size:  size,
+			})
 		}
-		dirs = append(dirs, DirEntry{
-			Name:      name,
-			Path:      full,
-			IsGitRepo: isGitDir(full),
-		})
 	}
 	sort.Slice(dirs, func(i, j int) bool {
 		if dirs[i].IsGitRepo != dirs[j].IsGitRepo {
@@ -834,6 +884,12 @@ func ListDirectory(dir string) (DirListing, error) {
 		}
 		return strings.ToLower(dirs[i].Name) < strings.ToLower(dirs[j].Name)
 	})
+	if includeFiles && len(files) > 0 {
+		sort.Slice(files, func(i, j int) bool {
+			return strings.ToLower(files[i].Name) < strings.ToLower(files[j].Name)
+		})
+		dirs = append(dirs, files...)
+	}
 
 	parent := filepath.Dir(abs)
 	if parent == abs {
@@ -850,6 +906,11 @@ func ListDirectory(dir string) (DirListing, error) {
 // ListDirectory implements remote.WorkspaceBackend by delegating to core.ListDirectory.
 func (e *Engine) ListDirectory(dir string) (DirListing, error) {
 	return ListDirectory(dir)
+}
+
+// ListDirectoryEntries lists directories and optionally regular files for mobile context pickers.
+func (e *Engine) ListDirectoryEntries(dir string, includeFiles bool) (DirListing, error) {
+	return ListDirectoryWithOptions(dir, includeFiles)
 }
 
 func isGitDir(path string) bool {

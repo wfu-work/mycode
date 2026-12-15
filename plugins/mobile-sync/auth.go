@@ -95,6 +95,19 @@ func (s *deviceAuthStore) CreatePairingCode(ttl time.Duration) string {
 	return code
 }
 
+func (s *deviceAuthStore) HasValidPairingCode(code string) bool {
+	norm := strings.ToUpper(strings.TrimSpace(code))
+	if norm == "" {
+		return false
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneExpiredLocked(now)
+	tk, ok := s.tickets[norm]
+	return ok && !now.After(tk.expiresAt)
+}
+
 func (s *deviceAuthStore) ExchangePairingCode(code, deviceName, clientID string) (PairedDevice, string, error) {
 	norm := strings.ToUpper(strings.TrimSpace(code))
 	now := time.Now().UTC()
