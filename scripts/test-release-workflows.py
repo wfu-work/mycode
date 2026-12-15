@@ -28,6 +28,41 @@ def fixture(command, folder, **variables):
 
 
 class ReleaseChecks(unittest.TestCase):
+    def test_distribution_inputs(self):
+        desktop, mobile, server = map(workflow, REPOS)
+        self.assertEqual((ROOT / "scripts/macos-distribution.sh").read_bytes(),
+                         (REPOS[2] / "scripts/release/macos-distribution.sh").read_bytes())
+        for jobs, name in [(desktop, "build-macos"), (server, "build-macos"),
+                           (desktop, "build-windows"), (mobile, "android"), (mobile, "ios")]:
+            with self.subTest(job=name):
+                step = next(s for s in jobs[name]["steps"] if "package-" in s.get("run", ""))
+                env = step["env"]
+                keys = [value for value in env.values() if "secrets." in value]
+                self.assertTrue(keys)
+                for value in keys:
+                    self.assertIn("github.event_name == 'push'", value)
+                    self.assertIn("startsWith(github.ref, 'refs/tags/')", value)
+                if name.startswith("build-"):
+                    self.assertIn("github.event_name == 'push' && '1' || '0'",
+                                  env["MYCODE_REQUIRE_DISTRIBUTION"])
+                if name == "build-macos":
+                    for key in ("MACOS_CERTIFICATE_P12", "APPLE_TEAM_ID", "APPLE_SIGNING_IDENTITY"):
+                        self.assertIn("secrets." + key, env[key])
+                    if jobs is desktop:
+                        self.assertEqual(env["MYCODE_PACKAGE_SERVE"], "1")
+                elif name == "build-windows":
+                    self.assertIn("-IncludeServe", step["run"])
+                    self.assertIn("secrets.WINDOWS_CERTIFICATE_PFX", env["WINDOWS_CERTIFICATE_PFX"])
+                elif name == "android":
+                    self.assertIn("vars.ANDROID_SIGNER_SHA256", env["ANDROID_SIGNER_SHA256"])
+
+        steps = mobile["publish"]["steps"]
+        def position(fragment):
+            return next(i for i, s in enumerate(steps) if fragment in s.get("run", ""))
+        self.assertLess(position("check_mobile_builds.py"), position("upload-testflight.sh"))
+        self.assertLess(position("verify-ios-package.sh"), position("upload-testflight.sh"))
+        self.assertIn("steps.builds.outputs.record", steps[-1]["with"]["body"])
+
     def test_version_inputs(self):
         for repo, name, prefix in [(ROOT, "release", ""), (REPOS[2], "release", ""),
                                    (ROOT, "release-plugins", "plugins-")]:
@@ -116,15 +151,20 @@ class ReleaseChecks(unittest.TestCase):
                         digest = hashlib.sha256(b"fixture").hexdigest()
                         (assets / sums).write_text(f"{digest}  {name}\n")
 
-                def collect():
+                def collect(event="push"):
                     cwd = root / step.get("working-directory", ".")
-                    return fixture(cmd, cwd, TAG=TAG, RELEASE_TAG=TAG, VERSION=TAG[1:])
+                    return fixture(cmd, cwd, TAG=TAG, RELEASE_TAG=TAG, VERSION=TAG[1:],
+                                   GITHUB_EVENT_NAME=event)
 
                 missing = assets / names[0]
                 missing.unlink()
                 self.assertNotEqual(collect().returncode, 0)
                 missing.write_bytes(b"fixture")
-                result = collect()
+                if names[0].endswith("-unsigned.ipa"):
+                    self.assertNotEqual(collect("push").returncode, 0)
+                    result = collect("workflow_dispatch")
+                else:
+                    result = collect()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 manifest = (assets / "SHA256SUMS.txt").read_text().splitlines()
                 self.assertCountEqual([line.split()[1] for line in manifest], names)

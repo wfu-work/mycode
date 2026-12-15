@@ -230,7 +230,9 @@ func TestCIResultSharesTurnHeader(t *testing.T) {
 			duration := a.workCompletedLabel(msg)
 			header, hasHeader := tester.Find(duration)
 			status, hasStatus := tester.Find(a.ciLabel(check))
-			if !hasHeader || !hasStatus || status.Center().Y < header.Y || status.Center().Y > header.Y+header.H || status.X < header.X+header.W {
+			// Adjacent layout edges can differ by a float32 rounding unit after scaling.
+			const edgeTolerance = 0.01
+			if !hasHeader || !hasStatus || status.Center().Y < header.Y || status.Center().Y > header.Y+header.H || status.X+edgeTolerance < header.X+header.W {
 				t.Fatalf("expected CI next to work duration, got header=%v status=%v", header, status)
 			}
 			if err := tester.Click(duration); err != nil || !msg.WorkOpen || a.prs.panel != nil {

@@ -25,8 +25,8 @@
     <!-- Icon Id keeps the .ico extension to satisfy Windows Installer Icon table validation. -->
     <Icon Id="MyCode.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="MyCode.ico" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/xiaoxi/mycode" />
-    <Property Id="ARPHELPLINK" Value="https://github.com/xiaoxi/mycode/issues" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/wfu-work/mycode" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/wfu-work/mycode/issues" />
     <Property Id="ARPCOMMENTS" Value="Parallel AI coding agents in isolated Git worktrees" />
 
     <!-- Per-user install under %LocalAppData%\Programs\MyCode so in-app self-updates work without UAC. -->

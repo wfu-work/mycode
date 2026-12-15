@@ -5,6 +5,7 @@ $cases = [ordered]@{
   "agent" = "TestHydrateWindowsPATHFindsPackageManagerCLIs|TestDetectWindowsCodex|TestACPCLIWindowsLaunchers|TestCommonWindowsCLIDirsIncludesStandardToolchains|TestEnsureWindowsPATHEXTAddsMissingExecutableExts"
   "ui" = "TestParseWindowsFileRef|TestWindowsBackgroundCommandsAreWindowless"
   "process" = "TestShellCommandUsesWindowsShell|TestPOSIXShellFromGitInstallation"
+  "updater" = "TestCheckDownloadVerifyAndStageMacOSBundle|TestStageUpdateTarGzAndDetectAppBundle|TestStableChannelFiltersCandidates|TestCheckRejectsDuplicateAssets|TestManifestRequiresOneExactEntry|TestDownloadFailureKeepsPreviousArchive"
   "storage" = "TestWorkspaceNativePath|TestMigrateAndDowngrade|TestBackupRestoreOfflineLayouts|TestBackupLockAndNewDirectoryRequired"
   "pluginhost/store" = "TestSQLiteStoreMultiConnectionWALConcurrency"
   "core" = "TestWorkflowPauseDrainsLiveTurnAndReleasesHost|TestWorkflowPauseWhileRunningCanResumeOrStop|TestWorkflowPauseConcurrentResumeAndCancel"

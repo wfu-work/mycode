@@ -681,10 +681,9 @@ func TestChatLinkColors(t *testing.T) {
 			frame := tester.Image()
 
 			pal := components.NewPalette(mode.dark)
-			neutralBlueLead := max(
-				max(0, int(pal.Background.B)-max(int(pal.Background.R), int(pal.Background.G))),
-				max(0, int(pal.Text.B)-max(int(pal.Text.R), int(pal.Text.G))),
-			)
+			// Measure the link hue in short runs. Empty space in a wide row
+			// has a different blue bias than its text on a light background.
+			contrast := int(pal.Link.B) - max(int(pal.Link.R), int(pal.Link.G))
 
 			for _, row := range []struct {
 				text string
@@ -702,21 +701,25 @@ func TestChatLinkColors(t *testing.T) {
 					continue
 				}
 				bounds := image.Rect(int(rect.X), int(rect.Y), int(math.Ceil(float64(rect.X+rect.W))), int(math.Ceil(float64(rect.Y+rect.H))))
-				var red, green, blue int
+				// Average over neighboring pixels so subpixel AA on neutral
+				// glyphs cannot count as blue ink. Require multiple samples.
+				ink := 0
 				for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-					for x := bounds.Min.X; x < bounds.Max.X; x++ {
-						pixel := frame.RGBAAt(x, y)
-						red += int(pixel.R)
-						green += int(pixel.G)
-						blue += int(pixel.B)
+					for x := bounds.Min.X; x+2 < bounds.Max.X; x++ {
+						var red, green, blue int
+						for dx := 0; dx < 3; dx++ {
+							pixel := frame.RGBAAt(x+dx, y)
+							red += int(pixel.R)
+							green += int(pixel.G)
+							blue += int(pixel.B)
+						}
+						if blue-max(red, green) > max(48, contrast/2) {
+							ink++
+						}
 					}
 				}
-				// ClearType's colored glyph edges balance out across neutral text.
-				// Subtract the canvas/body neutral cool tint (e.g. #232325 / #F2F2F5)
-				// so only genuine blue link ink leads both other channels.
-				blueLead := (blue - max(red, green)) - neutralBlueLead*bounds.Dx()*bounds.Dy()
-				if (blueLead > 4*bounds.Dx()) != row.blue {
-					t.Errorf("chat row %q has a blue channel lead of %d, want blue text: %t", row.text, blueLead, row.blue)
+				if (ink >= 8) != row.blue {
+					t.Errorf("chat row %q has %d blue samples, want blue text: %t", row.text, ink, row.blue)
 				}
 			}
 			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {

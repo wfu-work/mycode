@@ -61,30 +61,27 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Test distribution guardrails without signing material
+        run: bash scripts/test-macos-distribution.sh
+
       - name: Package MyCode.app, .zip & .dmg
         env:
           MYCODE_REQUIRE_OFFICIAL_SIGNING: ${{ github.event_name == 'push' && '1' || '0' }}
           MYCODE_PLUGIN_SIGNING_KEY_HEX: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.MYCODE_PLUGIN_SIGNING_KEY_HEX || '' }}
+          MYCODE_REQUIRE_DISTRIBUTION: ${{ github.event_name == 'push' && '1' || '0' }}
+          MACOS_CERTIFICATE_P12: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
           APPLE_SIGNING_IDENTITY: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.APPLE_SIGNING_IDENTITY || '' }}
-          APPLE_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.APPLE_ID || '' }}
           APPLE_TEAM_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.APPLE_ID || '' }}
           APPLE_APP_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.APPLE_APP_PASSWORD || '' }}
           APPLE_API_KEY_P8: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.APPLE_API_KEY_P8 || '' }}
           APPLE_API_KEY_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.APPLE_API_KEY_ID || '' }}
           APPLE_API_ISSUER_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.APPLE_API_ISSUER_ID || '' }}
+          MYCODE_PACKAGE_SERVE: "1"
         run: |
           mkdir -p dist
           ./scripts/package-macos.sh "${{ needs.verify.outputs.tag }}" "${{ matrix.arch }}" dist
-
-      - name: Build headless mycode-serve
-        run: |
-          stage="$(mktemp -d)"
-          CGO_ENABLED=0 GOOS=darwin GOARCH="${{ matrix.arch }}" go build -trimpath \
-            -ldflags "-s -w -X main.version=${{ needs.verify.outputs.tag }}" \
-            -o "${stage}/mycode-serve" ./cmd/mycode-serve
-          cp LICENSE "${stage}/LICENSE"
-          tar -C "${stage}" -czf "dist/mycode-serve-${{ needs.verify.outputs.tag }}-darwin-${{ matrix.arch }}.tar.gz" mycode-serve LICENSE
-          rm -rf "${stage}"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -141,28 +138,33 @@ jobs:
 
       - name: Verify native launchers and recovery
         shell: pwsh
-        run: ./scripts/test-windows.ps1
+        run: |
+          ./scripts/test-windows.ps1
+          ./scripts/test-windows-package.ps1
+
+      - name: Ensure Windows packaging tools
+        shell: pwsh
+        run: |
+          if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix --version 5.0.2
+            if ($LASTEXITCODE) { throw "WiX installation failed" }
+          }
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and
+              -not (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.3.3 -y --no-progress
+            if ($LASTEXITCODE) { throw "Inno Setup installation failed" }
+          }
 
       - name: Package MyCode Windows artifacts
         shell: pwsh
         env:
+          MYCODE_REQUIRE_DISTRIBUTION: ${{ github.event_name == 'push' && '1' || '0' }}
           WINDOWS_CERTIFICATE_PFX: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.WINDOWS_CERTIFICATE_PFX || '' }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          .\scripts\package-windows.ps1 -Version "${{ needs.verify.outputs.tag }}" -Arch amd64 -OutDir dist
-
-      - name: Build headless mycode-serve.exe
-        shell: pwsh
-        run: |
-          $env:CGO_ENABLED = "0"
-          $env:GOOS = "windows"
-          $env:GOARCH = "amd64"
-          $stage = Join-Path $env:RUNNER_TEMP "mycode-serve-win"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          go build -trimpath -ldflags "-s -w -X main.version=${{ needs.verify.outputs.tag }}" -o (Join-Path $stage "mycode-serve.exe") ./cmd/mycode-serve
-          Copy-Item LICENSE (Join-Path $stage "LICENSE")
-          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "dist/mycode-serve-${{ needs.verify.outputs.tag }}-windows-amd64.zip" -Force
+          .\scripts\package-windows.ps1 -Version "${{ needs.verify.outputs.tag }}" -Arch amd64 -OutDir dist -IncludeServe
 
       - uses: actions/upload-artifact@v4
         with:

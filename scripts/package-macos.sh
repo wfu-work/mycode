@@ -39,11 +39,15 @@ if [[ ! "${PLIST_VERSION}" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
   PLIST_VERSION="0.0.0"
 fi
 
+source "$ROOT_DIR/scripts/macos-distribution.sh"
 WORK_DIR="$(mktemp -d)"
 cleanup() {
+  macos_cleanup
   rm -rf "${WORK_DIR}"
 }
 trap cleanup EXIT
+SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
+macos_prepare "$WORK_DIR" "$SIGN_IDENTITY"
 
 APP_NAME="MyCode"
 APP_DIR="${WORK_DIR}/${APP_NAME}.app"
@@ -175,65 +179,13 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
-IS_DEVELOPER_ID=false
-if [[ -n "${SIGN_IDENTITY}" && "${SIGN_IDENTITY}" != "-" ]]; then
-  IS_DEVELOPER_ID=true
+# Sign nested code first to preserve the helper's own entitlements.
+macos_sign "$TERMINAL_DYLIB"
+if [[ -f "$SPEECH_HELPER" ]]; then
+  macos_sign "$SPEECH_HELPER" --entitlements "$ENTITLEMENTS"
 fi
-
-# Resolve optional Apple notarization credentials (supports API key or Apple ID).
-NOTARY_ARGS=()
-if [[ "${IS_DEVELOPER_ID}" == "true" ]]; then
-  if [[ -n "${APPLE_API_KEY_P8:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER_ID:-}" ]]; then
-    API_KEY_FILE="${WORK_DIR}/AuthKey.p8"
-    if [[ -f "${APPLE_API_KEY_P8}" ]]; then
-      cp "${APPLE_API_KEY_P8}" "${API_KEY_FILE}"
-    elif [[ "${APPLE_API_KEY_P8}" == *"BEGIN PRIVATE KEY"* ]]; then
-      # The same secret serves iOS, which also accepts inline PEM.
-      printf '%s\n' "${APPLE_API_KEY_P8}" > "${API_KEY_FILE}"
-    else
-      printf '%s' "${APPLE_API_KEY_P8}" | base64 --decode > "${API_KEY_FILE}"
-    fi
-    chmod 600 "${API_KEY_FILE}"
-    NOTARY_ARGS=(--key "${API_KEY_FILE}" --key-id "${APPLE_API_KEY_ID}" --issuer "${APPLE_API_ISSUER_ID}")
-  elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
-    NOTARY_ARGS=(--apple-id "${APPLE_ID}" --team-id "${APPLE_TEAM_ID}" --password "${APPLE_APP_PASSWORD}")
-  fi
-fi
-
-notarize_file() {
-  local target="$1"
-  echo "==> Submitting $(basename "${target}") for Apple notarization"
-  xcrun notarytool submit "${target}" "${NOTARY_ARGS[@]}" --wait
-}
-
-if [[ "${IS_DEVELOPER_ID}" == "true" ]]; then
-  echo "==> Signing ${APP_NAME}.app with Developer ID (Hardened Runtime)"
-  # codesign --deep leaves code under Resources unsigned.
-  codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${TERMINAL_DYLIB}"
-  if [[ -f "${SPEECH_HELPER}" ]]; then
-    codesign --force --options runtime --timestamp \
-      --entitlements "${ENTITLEMENTS}" \
-      --sign "${SIGN_IDENTITY}" \
-      "${SPEECH_HELPER}"
-  fi
-  codesign --force --deep --options runtime --timestamp \
-    --entitlements "${ENTITLEMENTS}" \
-    --sign "${SIGN_IDENTITY}" \
-    "${APP_DIR}"
-else
-  echo "==> Ad-hoc signing ${APP_NAME}.app (no APPLE_SIGNING_IDENTITY configured)"
-  codesign --force --sign - "${TERMINAL_DYLIB}"
-  if [[ -f "${SPEECH_HELPER}" ]]; then
-    codesign --force --sign - "${SPEECH_HELPER}"
-  fi
-  codesign --force --deep --sign - "${APP_DIR}"
-fi
-codesign --verify --strict "${TERMINAL_DYLIB}"
-if [[ -f "${SPEECH_HELPER}" ]]; then
-  codesign --verify --strict "${SPEECH_HELPER}"
-fi
-codesign --verify --deep --strict "${APP_DIR}"
+macos_sign "$APP_DIR" --entitlements "$ENTITLEMENTS"
+codesign --verify --deep --strict "$APP_DIR"
 
 ZIP_PATH="${OUT_DIR}/${APP_NAME}-${VERSION}-macos-${ARCH}.zip"
 DMG_PATH="${OUT_DIR}/${APP_NAME}-${VERSION}-macos-${ARCH}.dmg"
@@ -243,7 +195,7 @@ echo "==> Creating ${ZIP_PATH}"
 ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "${ZIP_PATH}"
 
 if [[ "${#NOTARY_ARGS[@]}" -gt 0 ]]; then
-  notarize_file "${ZIP_PATH}"
+  macos_notarize "${ZIP_PATH}"
   echo "==> Stapling notarization ticket to ${APP_NAME}.app"
   xcrun stapler staple "${APP_DIR}"
   xcrun stapler validate "${APP_DIR}"
@@ -264,15 +216,30 @@ hdiutil create \
   -format UDZO \
   "${DMG_PATH}" >/dev/null
 
-if [[ "${IS_DEVELOPER_ID}" == "true" ]]; then
+if [[ "$SIGN_IDENTITY" != - ]]; then
   echo "==> Signing $(basename "${DMG_PATH}") with Developer ID"
-  codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_PATH}"
+  codesign --force "${MAC_SIGN_ARGS[@]}" "$DMG_PATH"
+  codesign --verify --strict "$DMG_PATH"
   if [[ "${#NOTARY_ARGS[@]}" -gt 0 ]]; then
-    notarize_file "${DMG_PATH}"
+    macos_notarize "${DMG_PATH}"
     echo "==> Stapling notarization ticket to $(basename "${DMG_PATH}")"
     xcrun stapler staple "${DMG_PATH}"
     xcrun stapler validate "${DMG_PATH}"
   fi
+fi
+
+if [[ "${MYCODE_PACKAGE_SERVE:-0}" == 1 ]]; then
+  stage="$WORK_DIR/serve"
+  mkdir "$stage"
+  (cd "$ROOT_DIR" && CGO_ENABLED=0 GOOS=darwin GOARCH="$ARCH" go build -trimpath \
+    -ldflags "-s -w -X main.version=$VERSION" -o "$stage/mycode-serve" ./cmd/mycode-serve)
+  macos_sign "$stage/mycode-serve"
+  if [[ "${#NOTARY_ARGS[@]}" -gt 0 ]]; then
+    ditto -c -k --keepParent "$stage/mycode-serve" "$WORK_DIR/serve.zip"
+    macos_notarize "$WORK_DIR/serve.zip"
+  fi
+  cp "$ROOT_DIR/LICENSE" "$stage/LICENSE"
+  tar -C "$stage" -czf "$OUT_DIR/mycode-serve-$VERSION-darwin-$ARCH.tar.gz" mycode-serve LICENSE
 fi
 
 echo "==> Packaged:"

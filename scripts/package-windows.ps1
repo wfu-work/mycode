@@ -11,6 +11,11 @@
     - MyCode-<version>-windows-<arch>.zip         (portable & in-app updater target)
     - MyCode-<version>-windows-<arch>-setup.exe   (Inno Setup installer)
     - MyCode-<version>-windows-<arch>.msi         (WiX v5 MSI installer)
+    - mycode-serve-<version>-windows-<arch>.zip   (with -IncludeServe)
+
+  Set MYCODE_REQUIRE_DISTRIBUTION=1 for mandatory signed and timestamped outputs.
+  WINDOWS_CERTIFICATE_PFX can be a path or a Base64 payload. An optional password
+  is read from WINDOWS_CERTIFICATE_PASSWORD.
 
 .EXAMPLE
   .\scripts\package-windows.ps1 -Version v0.1.0 -Arch amd64 -OutDir dist
@@ -19,21 +24,21 @@
 param(
     [string]$Version = "dev",
     [string]$Arch = "amd64",
-    [string]$OutDir = ""
+    [string]$OutDir = "",
+    [switch]$IncludeServe
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-function Invoke-Checked {
-    param(
-        [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter(Mandatory = $false)][string[]]$Arguments = @()
-    )
-    & $FilePath @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "Command failed with exit code ${LASTEXITCODE}: $FilePath $($Arguments -join ' ')"
-    }
+. (Join-Path $PSScriptRoot "windows/authenticode.ps1")
+
+$distribution = $env:MYCODE_REQUIRE_DISTRIBUTION -eq "1" -or (
+    $env:GITHUB_ACTIONS -eq "true" -and $env:GITHUB_EVENT_NAME -eq "push" -and
+    $env:GITHUB_REF -like "refs/tags/*"
+)
+if ($distribution -and [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PFX)) {
+    throw "WINDOWS_CERTIFICATE_PFX is required for Windows distribution."
 }
 
 function Find-Executable {
@@ -133,33 +138,17 @@ New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
 $SysoPath = Join-Path $RootDir ("rsrc_windows_{0}.syso" -f $GoArch)
-$SignCertPath = $null
+$signingCert = $null
 $SignToolPath = $null
 
-function Invoke-SignIfConfigured {
-    param([Parameter(Mandatory = $true)][string]$TargetPath)
-    if (-not $SignCertPath) {
-        return
-    }
-    $TimestampUrl = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
-    Write-Host "==> Signing $(Split-Path -Leaf $TargetPath)"
-    $signArgs = @(
-        "sign",
-        "/fd", "SHA256",
-        "/td", "SHA256",
-        "/tr", $TimestampUrl,
-        "/f", $SignCertPath
-    )
-    if ($env:WINDOWS_CERTIFICATE_PASSWORD) {
-        $signArgs += @("/p", $env:WINDOWS_CERTIFICATE_PASSWORD)
-    }
-    $signArgs += $TargetPath
-    Invoke-Checked -FilePath $SignToolPath -Arguments $signArgs
-}
-
+$pfxSource = $env:WINDOWS_CERTIFICATE_PFX
+$pfxPassword = $env:WINDOWS_CERTIFICATE_PASSWORD
 try {
-    # Optional Authenticode signing setup (no-op unless WINDOWS_CERTIFICATE_PFX is set).
-    if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PFX)) {
+    # Child tools (including Go dependencies) must never inherit signing material.
+    $env:WINDOWS_CERTIFICATE_PFX = $null
+    $env:WINDOWS_CERTIFICATE_PASSWORD = $null
+    $signingCert = Get-MyCodeSigningCertificate -Pfx $pfxSource -Password $pfxPassword -Required:$distribution
+    if ($signingCert) {
         $SignToolPath = Find-Executable -Name "signtool"
         if (-not $SignToolPath) {
             $kitSignTools = @(Get-ChildItem -Path (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin") -Filter "signtool.exe" -Recurse -ErrorAction SilentlyContinue |
@@ -172,21 +161,8 @@ try {
         if (-not $SignToolPath) {
             throw "WINDOWS_CERTIFICATE_PFX is set, but signtool.exe could not be found."
         }
-        $isCertFile = $false
-        if ($env:WINDOWS_CERTIFICATE_PFX.Length -le 260) {
-            try {
-                $isCertFile = Test-Path -LiteralPath $env:WINDOWS_CERTIFICATE_PFX -ErrorAction SilentlyContinue
-            } catch {
-                $isCertFile = $false
-            }
-        }
-        if ($isCertFile) {
-            $SignCertPath = (Resolve-Path -LiteralPath $env:WINDOWS_CERTIFICATE_PFX).Path
-        } else {
-            $SignCertPath = Join-Path $WorkDir "codesign.pfx"
-            [System.IO.File]::WriteAllBytes($SignCertPath, [System.Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX))
-        }
     }
+    $signOptions = @{ Certificate = $signingCert; SignTool = $SignToolPath; Required = $distribution }
 
     # 1. Generate multi-resolution MyCode.ico from assets/icon.png.
     $IconPng = Join-Path $RootDir "assets\icon.png"
@@ -277,6 +253,13 @@ try {
         $terminalOverlay = New-TerminalOverlay -RootDir $RootDir -WorkDir $WorkDir -GoArch $GoArch
         $ldflags = "-s -w -H=windowsgui -X main.version=$Version"
         Invoke-Checked -FilePath "go" -Arguments @("build", "-trimpath", "-tags", "mycode_release", "-overlay", $terminalOverlay, "-ldflags", $ldflags, "-o", $ExePath, ".")
+        if ($IncludeServe) {
+            $serveExe = Join-Path $StageDir "mycode-serve.exe"
+            Invoke-Checked -FilePath "go" -Arguments @(
+                "build", "-trimpath", "-ldflags", "-s -w -X main.version=$Version",
+                "-o", $serveExe, "./cmd/mycode-serve"
+            )
+        }
     } finally {
         $env:CGO_ENABLED = $prevCgo
         $env:GOOS = $prevGoos
@@ -284,7 +267,7 @@ try {
         Pop-Location
     }
 
-    Invoke-SignIfConfigured -TargetPath $ExePath
+    Invoke-MyCodeSigning @signOptions -TargetPath $ExePath
 
     # 4. Package portable .zip (in-app updater target).
     $LicensePath = Join-Path $StageDir "LICENSE"
@@ -301,6 +284,13 @@ try {
     }
     Write-Host "==> Creating $ZipPath"
     Compress-Archive -LiteralPath $ExePath, $LicensePath -DestinationPath $ZipPath -CompressionLevel Optimal
+
+    if ($IncludeServe) {
+        Invoke-MyCodeSigning @signOptions -TargetPath $serveExe
+        $serveZip = Join-Path $OutDir ("mycode-serve-{0}-windows-{1}.zip" -f $Version, $GoArch)
+        $serveLicense = Join-Path $RootDir "LICENSE"
+        Compress-Archive -LiteralPath $serveExe, $serveLicense -DestinationPath $serveZip -CompressionLevel Optimal -Force
+    }
 
     # 5. Package Inno Setup installer (.exe).
     $SetupBaseName = "MyCode-{0}-windows-{1}-setup" -f $Version, $GoArch
@@ -336,7 +326,7 @@ try {
         "/DOutputBaseFilename=$SetupBaseName",
         $IssPath
     )
-    Invoke-SignIfConfigured -TargetPath $SetupPath
+    Invoke-MyCodeSigning @signOptions -TargetPath $SetupPath
 
     # 6. Package WiX v5 MSI installer (.msi).
     $MsiPath = Join-Path $OutDir ("MyCode-{0}-windows-{1}.msi" -f $Version, $GoArch)
@@ -355,11 +345,16 @@ try {
         "-d", "IconPath=$IconPath",
         "-o", $MsiPath
     )
-    Invoke-SignIfConfigured -TargetPath $MsiPath
+    Invoke-MyCodeSigning @signOptions -TargetPath $MsiPath
 
     Write-Host "==> Packaged:"
-    Get-Item -LiteralPath $ZipPath, $SetupPath, $MsiPath | Format-Table Name, Length -AutoSize
+    $outputs = @($ZipPath, $SetupPath, $MsiPath)
+    if ($IncludeServe) { $outputs += $serveZip }
+    Get-Item -LiteralPath $outputs | Format-Table -Property @("Name", "Length") -AutoSize
 } finally {
+    $env:WINDOWS_CERTIFICATE_PFX = $pfxSource
+    $env:WINDOWS_CERTIFICATE_PASSWORD = $pfxPassword
+    if ($signingCert) { $signingCert.Dispose() }
     if (Test-Path -LiteralPath $SysoPath) {
         Remove-Item -LiteralPath $SysoPath -Force -ErrorAction SilentlyContinue
     }
