@@ -174,10 +174,158 @@ func (a *App) workDurationFor(m *Message) string {
 	if strings.TrimSpace(m.WorkDuration) != "" {
 		return strings.TrimSpace(m.WorkDuration)
 	}
+	if !m.startedAt.IsZero() && !m.finishedAt.IsZero() && m.finishedAt.After(m.startedAt) {
+		return formatElapsedDuration(m.finishedAt.Sub(m.startedAt))
+	}
 	if m.Reasoning != nil && strings.TrimSpace(m.Reasoning.Duration) != "" {
 		return strings.TrimSpace(m.Reasoning.Duration)
 	}
 	return "1s"
+}
+
+func parseWorkDurationSeconds(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false
+	}
+	var totalMs int64
+	found := false
+	i := 0
+	for i < len(s) {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		var val int64
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			val = val*10 + int64(s[i]-'0')
+			i++
+		}
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		unitStart := i
+		for i < len(s) && ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z')) {
+			i++
+		}
+		switch strings.ToLower(s[unitStart:i]) {
+		case "h":
+			totalMs += val * 3600 * 1000
+		case "m":
+			totalMs += val * 60 * 1000
+		case "s":
+			totalMs += val * 1000
+		case "ms":
+			totalMs += val
+		default:
+			return 0, false
+		}
+		found = true
+	}
+	if !found {
+		return 0, false
+	}
+	return max(1, int(totalMs/1000)), true
+}
+
+func formatCompletedWorkDurationForLocale(locale, raw string) string {
+	sec, ok := parseWorkDurationSeconds(raw)
+	if !ok {
+		return strings.TrimSpace(raw)
+	}
+	h := sec / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	switch locale {
+	case "zh-Hans":
+		var b strings.Builder
+		if h > 0 {
+			fmt.Fprintf(&b, "%d小时", h)
+		}
+		if m > 0 {
+			fmt.Fprintf(&b, "%d分钟", m)
+		}
+		if s > 0 || b.Len() == 0 {
+			fmt.Fprintf(&b, "%d秒", s)
+		}
+		return b.String()
+	case "zh-Hant":
+		var b strings.Builder
+		if h > 0 {
+			fmt.Fprintf(&b, "%d小時", h)
+		}
+		if m > 0 {
+			fmt.Fprintf(&b, "%d分鐘", m)
+		}
+		if s > 0 || b.Len() == 0 {
+			fmt.Fprintf(&b, "%d秒", s)
+		}
+		return b.String()
+	case "ja":
+		var b strings.Builder
+		if h > 0 {
+			fmt.Fprintf(&b, "%d時間", h)
+		}
+		if m > 0 {
+			fmt.Fprintf(&b, "%d分", m)
+		}
+		if s > 0 || b.Len() == 0 {
+			fmt.Fprintf(&b, "%d秒", s)
+		}
+		return b.String()
+	case "ko":
+		parts := make([]string, 0, 3)
+		if h > 0 {
+			parts = append(parts, fmt.Sprintf("%d시간", h))
+		}
+		if m > 0 {
+			parts = append(parts, fmt.Sprintf("%d분", m))
+		}
+		if s > 0 || len(parts) == 0 {
+			parts = append(parts, fmt.Sprintf("%d초", s))
+		}
+		return strings.Join(parts, " ")
+	default:
+		parts := make([]string, 0, 3)
+		if h > 0 {
+			parts = append(parts, fmt.Sprintf("%dh", h))
+		}
+		if m > 0 {
+			parts = append(parts, fmt.Sprintf("%dm", m))
+		}
+		if s > 0 || len(parts) == 0 {
+			parts = append(parts, fmt.Sprintf("%ds", s))
+		}
+		return strings.Join(parts, " ")
+	}
+}
+
+func (a *App) workCompletedLabel(m *Message) string {
+	dur := formatCompletedWorkDurationForLocale(a.currentLocaleTag(), a.workDurationFor(m))
+	return a.tf("chat.workedFor", map[string]any{"duration": dur})
+}
+
+func (a *App) workStartTimeFor(t *Thread, m *Message, fallback time.Time) time.Time {
+	if m != nil && !m.startedAt.IsZero() {
+		return m.startedAt
+	}
+	if t != nil && !t.StartedAt.IsZero() {
+		return t.StartedAt
+	}
+	return fallback
+}
+
+func (a *App) workThinkingLabel(start, now time.Time) string {
+	var elapsed time.Duration
+	if !start.IsZero() && now.After(start) {
+		elapsed = now.Sub(start)
+	}
+	return a.tf("chat.thinkingLive", map[string]any{"duration": formatElapsedDuration(elapsed)})
 }
 
 // Keep the clicked header under the pointer when details expand. Only a user
@@ -190,11 +338,12 @@ func (a *App) markChatDisclosure(pane *ChatPane) {
 }
 
 // renderWorkLog renders the Orca-style collapsible turn work-log:
-// Level 0: "Worked for Xs ⌄" + full-width subtle hairline.
+// Level 0: "Completed in Xs ⌄" / live "Thinking Xs..." + full-width subtle hairline.
 // Level 1: "🔧 Used X tools, edited Y files, ran Z commands ⌄"
 // Level 2: Single vertical left guide rail containing interleaved "🧠 Reasoning"
 // prose (inline Markdown) and tool/command items (scrollable monospace cards).
 func (a *App) renderWorkLog(pal components.Palette, pane *ChatPane, t *Thread, m *Message) {
+	liveFallbackStart := a.sidebarNow()
 	items := func() []*ToolCallItem {
 		if m.Tools == nil {
 			return nil
@@ -254,7 +403,7 @@ func (a *App) renderWorkLog(pal components.Palette, pane *ChatPane, t *Thread, m
 					a.markChatDisclosure(pane)
 				}
 			}
-			a.renderWorkStatus(pal, pane, t, m, expanded.Get(), toggle)
+			a.renderWorkStatus(pal, pane, t, m, liveFallbackStart, expanded.Get(), toggle)
 		})
 
 		ui.Show(expanded, func() {
@@ -281,24 +430,73 @@ func (a *App) renderWorkLog(pal components.Palette, pane *ChatPane, t *Thread, m
 	})
 }
 
-func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread, m *Message, expanded bool, toggle func()) {
+func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread, m *Message, fallbackStart time.Time, expanded bool, toggle func()) {
 	ui.Row().Style(
 		style.Width(style.Fill), style.Padding(0, 0, 6, 0),
 		style.BorderColor(pal.BorderSubtle), style.Align(style.Center), style.BorderWidth(0, 0, 1, 0),
 	).Children(func() {
-		label := a.t("chat.working")
 		trackRev(&t.turnRev)
-		if m.activityComplete && m.ThinkingLive && len(t.tasks) > 0 {
-			label = a.t("chat.replyComplete")
+		replyWaitingTasks := m.activityComplete && m.ThinkingLive && len(t.tasks) > 0
+		var staticLabel string
+		var liveLabel *ui.Signal[string]
+		switch {
+		case !m.ThinkingLive:
+			staticLabel = a.workCompletedLabel(m)
+		case replyWaitingTasks:
+			staticLabel = a.t("chat.replyComplete")
+		default:
+			start := a.workStartTimeFor(t, m, fallbackStart)
+			liveLabel = ui.NewSignal(a.workThinkingLabel(start, a.sidebarNow()))
+			if a.uiCtx != nil {
+				var cancel func()
+				stopped := false
+				var tick func()
+				tick = func() {
+					if stopped || !m.ThinkingLive {
+						return
+					}
+					now := a.sidebarNow()
+					liveLabel.Set(a.workThinkingLabel(start, now))
+					nextDelay := time.Second
+					if !start.IsZero() && now.After(start) {
+						rem := now.Sub(start) % time.Second
+						if rem > 0 {
+							nextDelay = time.Second - rem
+							if nextDelay < 50*time.Millisecond {
+								nextDelay = time.Second
+							}
+						}
+					}
+					cancel = a.uiCtx.After(nextDelay, tick)
+				}
+				initialDelay := time.Second
+				if now := a.sidebarNow(); !start.IsZero() && now.After(start) {
+					if rem := now.Sub(start) % time.Second; rem > 0 {
+						initialDelay = time.Second - rem
+						if initialDelay < 50*time.Millisecond {
+							initialDelay = time.Second
+						}
+					}
+				}
+				cancel = a.uiCtx.After(initialDelay, tick)
+				ui.OnCleanup(func() {
+					stopped = true
+					if cancel != nil {
+						cancel()
+					}
+				})
+			}
 		}
-		if !m.ThinkingLive {
-			label = a.tf("chat.workedFor", map[string]any{"duration": a.workDurationFor(m)})
-		}
+
 		content := func() {
 			if m.ThinkingLive {
-				components.TextShimmer(pal, label, false, 12, 400)
+				if liveLabel != nil {
+					components.TextShimmer(pal, liveLabel, false, 12, 400)
+				} else {
+					components.TextShimmer(pal, staticLabel, false, 12, 400)
+				}
 			} else {
-				ui.Text(label).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
+				ui.Text(staticLabel).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
 			}
 			if toggle != nil {
 				ui.Box().Key("work-hdr-chevron-"+m.ID).Style(
@@ -322,7 +520,12 @@ func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread
 				style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Padding(3, 6, 3, 2),
 				style.Radius(6), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer),
 				style.Hover(style.Background(pal.SurfaceHover)), components.HoverTransition,
-			).Label(label)
+			)
+			if liveLabel != nil {
+				button.Label(liveLabel)
+			} else {
+				button.Label(staticLabel)
+			}
 			button.Children(content)
 			button.OnClick(toggle)
 		}

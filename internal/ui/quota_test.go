@@ -580,3 +580,146 @@ func TestQuotaTopBarMultiSelectAndMetricPersistence(t *testing.T) {
 		t.Fatalf("expected reloaded empty selection to stay icon-only, got %v", got)
 	}
 }
+
+func TestAgentQuotaInlineRefreshButton(t *testing.T) {
+	for _, tc := range []struct {
+		name, locale   string
+		codexRefresh   string
+		claudeRefresh  string
+		antigravBtn    string
+		updatedUsedTxt string
+	}{
+		{
+			name:           "zh",
+			locale:         "zh-Hans",
+			codexRefresh:   "刷新 Codex 的额度",
+			claudeRefresh:  "刷新 Claude 的额度",
+			antigravBtn:    "刷新 Antigravity 的额度",
+			updatedUsedTxt: "已用 42%",
+		},
+		{
+			name:           "en",
+			locale:         "en",
+			codexRefresh:   "Refresh usage for Codex",
+			claudeRefresh:  "Refresh usage for Claude",
+			antigravBtn:    "Refresh usage for Antigravity",
+			updatedUsedTxt: "42% used",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, tester := newHeadlessApp(false, tc.locale)
+			t.Cleanup(app.Close)
+			app.CLIStatus = agentQuotaTestCLIs()
+			app.quota.tracked = map[Provider]bool{
+				ProviderCodex:  true,
+				ProviderClaude: true,
+			}
+			now := time.Now()
+			app.quota.entries = map[Provider]*quotaEntry{
+				ProviderCodex: {
+					checkedAt: now.Add(-2 * time.Minute),
+					reading: agent.Quota{
+						Plan:    "Starter",
+						Windows: []agent.QuotaWindow{{Minutes: 10080, UsedPercent: 10}},
+					},
+				},
+				ProviderClaude: {
+					checkedAt: now.Add(-2 * time.Minute),
+					reading: agent.Quota{
+						Plan:    "Max",
+						Windows: []agent.QuotaWindow{{Minutes: 10080, UsedPercent: 20}},
+					},
+				},
+			}
+			started := make(chan agent.Provider, 4)
+			release := make(chan struct{})
+			app.quota.read = func(_ context.Context, status agent.CLIStatus) (agent.Quota, error) {
+				started <- status.Provider
+				<-release
+				return agent.Quota{
+					Plan:    "Pro Plus",
+					Windows: []agent.QuotaWindow{{Minutes: 10080, UsedPercent: 42}},
+				}, nil
+			}
+
+			app.SettingsSection = settingsSecAgents
+			app.OpenSettings()
+			tester.Frame()
+
+			if _, ok := tester.Find(tc.codexRefresh); !ok {
+				t.Fatalf("missing inline quota refresh button %q", tc.codexRefresh)
+			}
+			if _, ok := tester.Find(tc.claudeRefresh); !ok {
+				t.Fatalf("missing inline quota refresh button %q", tc.claudeRefresh)
+			}
+			if _, ok := tester.Find(tc.antigravBtn); ok {
+				t.Fatalf("unexpected inline quota refresh button %q for untracked agent", tc.antigravBtn)
+			}
+
+			if err := tester.Click(tc.codexRefresh); err != nil {
+				t.Fatalf("click %q failed: %v", tc.codexRefresh, err)
+			}
+			select {
+			case got := <-started:
+				if got != agent.ProviderCodex {
+					t.Fatalf("clicked Codex refresh but probed %s", got)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for Codex quota refresh probe")
+			}
+
+			tester.Frame()
+			if !app.isRefreshingAgentQuota(ProviderCodex) {
+				t.Fatal("expected Codex quota probe to report refreshing while in-flight")
+			}
+			if app.canRefreshAgentQuota(ProviderCodex) {
+				t.Fatal("expected Codex refresh button disabled while in-flight")
+			}
+			if !app.canRefreshAgentQuota(ProviderClaude) {
+				t.Fatal("expected Claude refresh button to stay enabled while only Codex refreshes")
+			}
+			if !tester.HasText(app.t("quota.loading")) {
+				t.Fatalf("expected loading status %q while Codex refreshes", app.t("quota.loading"))
+			}
+
+			// Clicking again while in-flight must not start a duplicate probe.
+			_ = tester.Click(tc.codexRefresh)
+			select {
+			case dup := <-started:
+				t.Fatalf("unexpected duplicate probe for %s while in-flight", dup)
+			default:
+			}
+
+			close(release)
+			frameUntil(t, tester, "updated codex quota", func() bool {
+				entry := app.quota.entries[ProviderCodex]
+				return entry != nil && entry.cancel == nil && entry.reading.Plan == "Pro Plus"
+			})
+			if !tester.HasExactText(tc.updatedUsedTxt) || !tester.HasText("Pro Plus") {
+				t.Fatalf("expected updated quota (%q, Pro Plus) rendered after refresh", tc.updatedUsedTxt)
+			}
+			if !app.canRefreshAgentQuota(ProviderCodex) {
+				t.Fatal("expected Codex refresh button re-enabled after completion")
+			}
+			select {
+			case other := <-started:
+				t.Fatalf("unexpected extra probe for %s; only Codex should have refreshed", other)
+			default:
+			}
+
+			// Rate-limit cooldown must disable Codex's inline refresh button.
+			app.quota.retryAt = map[Provider]time.Time{ProviderCodex: time.Now().Add(10 * time.Minute)}
+			app.markSettings()
+			tester.Frame()
+			if app.canRefreshAgentQuota(ProviderCodex) {
+				t.Fatal("expected Codex refresh disabled during rate-limit cooldown")
+			}
+			_ = tester.Click(tc.codexRefresh)
+			select {
+			case p := <-started:
+				t.Fatalf("probed %s during rate-limit cooldown", p)
+			default:
+			}
+		})
+	}
+}

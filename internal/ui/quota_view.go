@@ -563,17 +563,63 @@ func (a *App) renderQuotaControlsStyled(pal components.Palette, embedded bool) {
 	})
 }
 
+func (a *App) isRefreshingAgentQuota(p Provider) bool {
+	entry := a.quota.entries[p]
+	return entry != nil && entry.cancel != nil
+}
+
+func (a *App) canRefreshAgentQuota(p Provider) bool {
+	if !a.quota.tracked[p] || !a.CLIStatus[agent.Provider(p)].Installed {
+		return false
+	}
+	if a.quota.retryAt[p].After(time.Now()) {
+		return false
+	}
+	return !a.isRefreshingAgentQuota(p)
+}
+
 func (a *App) canRefreshQuota() bool {
-	now := time.Now()
 	for p := range a.quota.tracked {
-		if !a.CLIStatus[agent.Provider(p)].Installed || a.quota.retryAt[p].After(now) {
-			continue
-		}
-		if entry := a.quota.entries[p]; entry == nil || entry.cancel == nil {
+		if a.canRefreshAgentQuota(p) {
 			return true
 		}
 	}
 	return false
+}
+
+func (a *App) renderAgentQuotaRefreshButton(pal components.Palette, model modelOption) {
+	provider := model.Provider
+	refreshing := a.isRefreshingAgentQuota(provider)
+	canRefresh := a.canRefreshAgentQuota(provider)
+	btn := ui.ButtonBase().Group().
+		Key("quota-refresh-" + string(provider)).
+		Label(a.tf("quota.refreshAgent", map[string]any{"agent": model.Name})).
+		Tooltip(a.t("quota.refresh")).
+		Disabled(!canRefresh).
+		Style(
+			s.Width(24),
+			s.Height(24),
+			s.Radius(7),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Cursor(s.CursorPointer),
+			s.NoShrink(true),
+			s.TextColor(pal.TextMuted),
+			s.Hover(s.Background(pal.SurfaceHover), s.TextColor(pal.Text)),
+			s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault)),
+			components.PressScale(0.94),
+			components.HoverTransition,
+		).
+		OnClick(func() {
+			a.refreshAgentQuota(provider, true)
+		})
+	btn.Children(func() {
+		if refreshing {
+			ui.Spinner().Style(s.FontSize(11.5), s.TextColor(pal.TextMuted))
+		} else {
+			ui.Icon(icons.refresh).Style(s.FontSize(12), components.IconHoverAttr(icons.refresh))
+		}
+	})
 }
 
 func (a *App) renderAgentQuota(pal components.Palette, model modelOption, installed bool) {
@@ -675,9 +721,18 @@ func (a *App) renderAgentQuotaWithHeader(pal components.Palette, model modelOpti
 							})
 						})
 					}
-					label := a.tf("quota.toggle", map[string]any{"agent": model.Name})
-					components.Switch(pal, "quota-switch-"+string(provider), trackedSig, label, func(enabled bool) {
-						a.setAgentQuotaTracking(provider, enabled)
+					ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+						ui.Dynamic(func() {
+							_ = a.sig.settingsRev.Get()
+							inst := installed || a.CLIStatus[agent.Provider(provider)].Installed
+							if a.quota.tracked[provider] && inst {
+								a.renderAgentQuotaRefreshButton(pal, model)
+							}
+						})
+						label := a.tf("quota.toggle", map[string]any{"agent": model.Name})
+						components.Switch(pal, "quota-switch-"+string(provider), trackedSig, label, func(enabled bool) {
+							a.setAgentQuotaTracking(provider, enabled)
+						})
 					})
 				})
 				ui.Dynamic(func() {

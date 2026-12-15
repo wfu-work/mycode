@@ -302,12 +302,12 @@ func TestInlineBlocksAndTerminalTray(t *testing.T) {
 	app.activeTab().chatScroll().ScrollTo(0, 0)
 	tester.Frame()
 
-	// Expand the unified "Worked for 4s" work-log, then expand the nested "Reasoning" item inside the vertical rail.
-	if err := tester.Click("Worked for 4s"); err != nil {
-		t.Fatalf("click Worked for 4s toggle: %v", err)
+	// Expand the unified "Completed in 4s" work-log, then expand the nested "Reasoning" item inside the vertical rail.
+	if err := tester.Click("Completed in 4s"); err != nil {
+		t.Fatalf("click Completed in 4s toggle: %v", err)
 	}
 	if !assistant.WorkOpen {
-		t.Fatalf("expected work-log expanded after clicking Worked for 4s")
+		t.Fatalf("expected work-log expanded after clicking Completed in 4s")
 	}
 	if err := tester.Click("Reasoning"); err != nil {
 		t.Fatalf("click nested Reasoning item: %v", err)
@@ -1616,8 +1616,8 @@ func TestRepoAndBranchDropdownPickersAndLocalizedTools(t *testing.T) {
 	tester.Frame()
 
 	// Expand unified Chinese work-log -> verify categorized tool summary & nested 推理 + multiline tool output.
-	if err := tester.Click("工作了 4s"); err != nil {
-		t.Fatalf("expected localized Chinese work-log header 工作了 4s: %v", err)
+	if err := tester.Click("已完成用时4秒"); err != nil {
+		t.Fatalf("expected localized Chinese work-log header 已完成用时4秒: %v", err)
 	}
 	if err := tester.Click("推理"); err != nil {
 		t.Fatalf("expand 推理 inside work-log: %v", err)
@@ -2893,15 +2893,15 @@ func TestLiveWorkLogCanCollapseAndReExpandDuringExecution(t *testing.T) {
 		t.Fatalf("expected tool rail re-expanded after clicking right side of header")
 	}
 
-	// 3. Collapse and re-expand outer Level-0 "工作中…" header while still running.
-	clickDuringOutput(t, tester, "工作中…", func() {
+	// 3. Collapse and re-expand outer Level-0 "正在思考1s..." header while still running.
+	clickDuringOutput(t, tester, "正在思考1s...", func() {
 		app.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventToolUpdate, ToolID: "tc-live-3", ToolDetail: "Sample output"}, nil, false)
 	})
 	if tester.HasText(updatedSummary) {
-		t.Fatalf("expected outer live work-log collapsed after clicking 工作中…")
+		t.Fatalf("expected outer live work-log collapsed after clicking 正在思考1s...")
 	}
-	if err := tester.Click("工作中…"); err != nil {
-		t.Fatalf("click 工作中… to re-expand outer live work-log: %v", err)
+	if err := tester.Click("正在思考1s..."); err != nil {
+		t.Fatalf("click 正在思考1s... to re-expand outer live work-log: %v", err)
 	}
 	if !tester.HasText(updatedSummary) {
 		t.Fatalf("expected outer live work-log re-expanded after second click")

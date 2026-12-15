@@ -44,7 +44,7 @@ func TestWorkStatusChevronHoverOnly(t *testing.T) {
 			a.Sync()
 			tester.Frame()
 
-			label := a.tf("chat.workedFor", map[string]any{"duration": "36s"})
+			label := a.workCompletedLabel(reply)
 			hdrRect, ok := tester.Find(label)
 			if !ok {
 				t.Fatalf("work status header %q not found", label)
@@ -235,6 +235,146 @@ func TestAssistantFooterCompletionTimeAndTokenBreakdown(t *testing.T) {
 			}
 			if _, ok := tester.Find(wantSummary); !ok {
 				t.Fatalf("expected readable usage summary %q in assistant footer, texts=%v", wantSummary, tester.Texts())
+			}
+		})
+	}
+}
+
+func TestWorkStatusLiveThinkingTickerAndCompletedDuration(t *testing.T) {
+	t.Run("duration-formatting", func(t *testing.T) {
+		zhCases := []struct {
+			raw  string
+			want string
+		}{
+			{"1s", "1秒"},
+			{"41s", "41秒"},
+			{"2m 0s", "2分钟"},
+			{"13m 52s", "13分钟52秒"},
+			{"1h 13m 52s", "1小时13分钟52秒"},
+			{"1h 0m 5s", "1小时5秒"},
+			{"1h 0m 0s", "1小时"},
+		}
+		for _, tc := range zhCases {
+			if got := formatCompletedWorkDurationForLocale("zh-Hans", tc.raw); got != tc.want {
+				t.Errorf("formatCompletedWorkDurationForLocale(zh-Hans, %q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		}
+		if got := formatCompletedWorkDurationForLocale("zh-Hant", "13m 52s"); got != "13分鐘52秒" {
+			t.Errorf("zh-Hant 13m 52s = %q, want 13分鐘52秒", got)
+		}
+		if got := formatCompletedWorkDurationForLocale("en", "13m 52s"); got != "13m 52s" {
+			t.Errorf("en 13m 52s = %q, want 13m 52s", got)
+		}
+		if got := formatCompletedWorkDurationForLocale("en", "1h 0m 5s"); got != "1h 5s" {
+			t.Errorf("en 1h 0m 5s = %q, want 1h 5s", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		locale       string
+		live1s       string
+		live2s       string
+		live65s      string
+		done13m52s   string
+		done41s      string
+	}{
+		{
+			locale:     "zh-Hans",
+			live1s:     "正在思考1s...",
+			live2s:     "正在思考2s...",
+			live65s:    "正在思考1m 5s...",
+			done13m52s: "已完成用时13分钟52秒",
+			done41s:    "已完成用时41秒",
+		},
+		{
+			locale:     "en",
+			live1s:     "Thinking 1s...",
+			live2s:     "Thinking 2s...",
+			live65s:    "Thinking 1m 5s...",
+			done13m52s: "Completed in 13m 52s",
+			done41s:    "Completed in 41s",
+		},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			a, tester := newHeadlessApp(true, tc.locale)
+			defer a.Close()
+
+			start := time.Date(2026, 12, 15, 22, 30, 0, 0, time.UTC)
+			now := start
+			a.nowFunc = func() time.Time { return now }
+
+			th := a.activeThread()
+			th.Status = StatusRunning
+			th.StartedAt = start
+			reply := &Message{
+				ID:           "a-live-think",
+				ThinkingLive: true,
+				startedAt:    start,
+			}
+			th.Messages = []*Message{
+				{ID: "u-live-think", IsUser: true, Text: "拉取最新代码", SentAt: start},
+				reply,
+			}
+			a.Sync()
+			tester.Frame()
+
+			hdrRect, ok := tester.Find(tc.live1s)
+			if !ok {
+				t.Fatalf("expected initial live label %q, texts=%v", tc.live1s, tester.Texts())
+			}
+
+			// Verify shimmer sweeps pixels across frames while live.
+			imgA := tester.Image()
+			tester.Advance(450 * time.Millisecond)
+			imgB := tester.Image()
+			diffPixels := 0
+			b := imgA.Bounds()
+			x0, x1 := max(b.Min.X, int(hdrRect.X)), min(b.Max.X, int(hdrRect.X+hdrRect.W))
+			y0, y1 := max(b.Min.Y, int(hdrRect.Y)), min(b.Max.Y, int(hdrRect.Y+hdrRect.H))
+			for y := y0; y < y1; y++ {
+				for x := x0; x < x1; x++ {
+					r1, g1, b1, a1 := imgA.At(x, y).RGBA()
+					r2, g2, b2, a2 := imgB.At(x, y).RGBA()
+					if r1 != r2 || g1 != g2 || b1 != b2 || a1 != a2 {
+						diffPixels++
+					}
+				}
+			}
+			if diffPixels < 10 {
+				t.Fatalf("expected live thinking label shimmer to animate pixels, got %d diff pixels", diffPixels)
+			}
+
+			// Advance clock to 2s and trigger the 1s UI timer.
+			now = start.Add(2 * time.Second)
+			tester.Advance(time.Second)
+			if _, ok := tester.Find(tc.live2s); !ok {
+				t.Fatalf("expected live label %q after 2s, texts=%v", tc.live2s, tester.Texts())
+			}
+
+			// Advance clock to 65s and trigger the next 1s UI timer.
+			now = start.Add(65 * time.Second)
+			tester.Advance(time.Second)
+			if _, ok := tester.Find(tc.live65s); !ok {
+				t.Fatalf("expected live label %q after 65s, texts=%v", tc.live65s, tester.Texts())
+			}
+
+			// Finish turn after 13m 52s total duration.
+			reply.WorkDuration = "13m 52s"
+			reply.finishedAt = start.Add(13*time.Minute + 52*time.Second)
+			reply.finishStream()
+			th.Status = StatusReady
+			a.markChat()
+			tester.Frame()
+			if _, ok := tester.Find(tc.done13m52s); !ok {
+				t.Fatalf("expected completed label %q, texts=%v", tc.done13m52s, tester.Texts())
+			}
+
+			// Also verify < 60s completed label.
+			reply.WorkDuration = "41s"
+			a.markChat()
+			tester.Frame()
+			if _, ok := tester.Find(tc.done41s); !ok {
+				t.Fatalf("expected completed label %q, texts=%v", tc.done41s, tester.Texts())
 			}
 		})
 	}

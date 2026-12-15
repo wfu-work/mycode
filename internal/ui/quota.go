@@ -167,50 +167,77 @@ func (a *App) clearAgentQuota(provider Provider) {
 	}
 }
 
-func (a *App) refreshAgentQuotas(force bool) {
-	read := a.quota.read
+func (a *App) resolveQuotaReader() func(context.Context, agent.CLIStatus) (agent.Quota, error) {
 	if a.quota.closed {
+		return nil
+	}
+	if a.quota.read != nil {
+		return a.quota.read
+	}
+	if a.Win == nil {
+		return nil
+	}
+	return a.providerRegistry().ReadQuota
+}
+
+func (a *App) maybeProbeAgentQuota(
+	p Provider,
+	force bool,
+	now time.Time,
+	read func(context.Context, agent.CLIStatus) (agent.Quota, error),
+) (started bool, nextDue time.Time) {
+	status := a.CLIStatus[agent.Provider(p)]
+	entry := a.quota.entries[p]
+	eligible := a.quota.tracked[p] && status.Installed
+	if entry != nil && (!eligible || entry.cliPath != status.Path) {
+		a.clearAgentQuota(p)
+		entry = nil
+	}
+	if !eligible || (entry != nil && entry.cancel != nil) {
+		return false, time.Time{}
+	}
+
+	due := a.quota.retryAt[p]
+	if !force && entry != nil {
+		if regular := entry.checkedAt.Add(quotaPollInterval); regular.After(due) {
+			due = regular
+		}
+	}
+	if due.After(now) {
+		return false, due
+	}
+
+	delete(a.quota.retryAt, p)
+	status.Provider = agent.Provider(p)
+	a.probeAgentQuota(status, entry, read)
+	return true, time.Time{}
+}
+
+func (a *App) refreshAgentQuota(p Provider, force bool) {
+	read := a.resolveQuotaReader()
+	if read == nil {
 		return
 	}
+	if started, _ := a.maybeProbeAgentQuota(p, force, time.Now(), read); started {
+		a.markSettings()
+	}
+}
+
+func (a *App) refreshAgentQuotas(force bool) {
+	read := a.resolveQuotaReader()
 	if read == nil {
-		if a.Win == nil {
-			return
-		}
-		read = a.providerRegistry().ReadQuota
+		return
 	}
 	now := time.Now()
 	var soonest time.Time
 	started := false
 	for _, model := range a.providerCatalog() {
-		p := model.Provider
-		status := a.CLIStatus[agent.Provider(p)]
-		entry := a.quota.entries[p]
-		eligible := a.quota.tracked[p] && status.Installed
-		if entry != nil && (!eligible || entry.cliPath != status.Path) {
-			a.clearAgentQuota(p)
-			entry = nil
+		ok, due := a.maybeProbeAgentQuota(model.Provider, force, now, read)
+		if ok {
+			started = true
+		} else if !due.IsZero() && (soonest.IsZero() || due.Before(soonest)) {
+			soonest = due
 		}
-		if !eligible || (entry != nil && entry.cancel != nil) {
-			continue
-		}
-
-		due := a.quota.retryAt[p]
-		if !force && entry != nil {
-			if regular := entry.checkedAt.Add(quotaPollInterval); regular.After(due) {
-				due = regular
-			}
-		}
-		if due.After(now) {
-			if soonest.IsZero() || due.Before(soonest) {
-				soonest = due
-			}
-			continue
-		}
-
-		delete(a.quota.retryAt, p)
-		status.Provider = agent.Provider(p)
-		a.probeAgentQuota(status, entry, read)
-		started = true
 	}
 	a.scheduleQuotaPoll(soonest)
 	if started {

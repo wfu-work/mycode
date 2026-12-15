@@ -905,17 +905,19 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 			})
 		})
 
+		liveFallbackStart := a.sidebarNow()
 		ui.Show(func() bool { return len(groups.Get()) > 0 }, func() {
 			ui.Dynamic(func() {
 				_ = a.sig.chatRev.Get()
 				_ = doneSig.Get()
 				_ = a.sig.locale.Get()
-				a.renderWorkStatus(pal, pane, t, m, false, nil)
+				a.renderWorkStatus(pal, pane, t, m, liveFallbackStart, false, nil)
 			})
 		}, func() {
 			ui.Show(func() bool {
 				a.trackChat(&m.activityRev)
-				return m.ThinkingLive || m.Reasoning != nil || m.Tools != nil
+				_ = doneSig.Get()
+				return m.ThinkingLive || m.Reasoning != nil || m.Tools != nil || strings.TrimSpace(m.WorkDuration) != ""
 			}, func() {
 				a.renderWorkLog(pal, pane, t, m)
 			}, func() {

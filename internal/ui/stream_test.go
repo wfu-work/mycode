@@ -1294,7 +1294,7 @@ func TestPersistedCodexDirectivesCleanedOnRestoreAndRender(t *testing.T) {
 	}
 
 	// Expand the work-log to verify the migrated status entries appear inside it.
-	if err := tester.Click("Worked for 12s"); err != nil {
+	if err := tester.Click("Completed in 12s"); err != nil {
 		t.Fatalf("failed to expand work-log: %v", err)
 	}
 	tester.Frame()

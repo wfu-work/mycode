@@ -286,14 +286,16 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 			start = th.StartedAt
 		}
 		var dur time.Duration
-		if message.Usage != nil && message.Usage.DurationMs > 0 {
-			dur = time.Duration(message.Usage.DurationMs) * time.Millisecond
-		} else if !start.IsZero() && now.After(start) {
+		if !start.IsZero() && now.After(start) {
 			dur = now.Sub(start)
+		} else if message.Usage != nil && message.Usage.DurationMs > 0 {
+			dur = time.Duration(message.Usage.DurationMs) * time.Millisecond
 		}
 		if dur > 0 {
 			sec := max(1, int(dur.Seconds()))
-			if sec >= 60 {
+			if sec >= 3600 {
+				message.WorkDuration = fmt.Sprintf("%dh %dm %ds", sec/3600, (sec%3600)/60, sec%60)
+			} else if sec >= 60 {
 				message.WorkDuration = fmt.Sprintf("%dm %ds", sec/60, sec%60)
 			} else {
 				message.WorkDuration = fmt.Sprintf("%ds", sec)

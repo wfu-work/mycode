@@ -227,7 +227,7 @@ func TestCIResultSharesTurnHeader(t *testing.T) {
 			a.Sync()
 			tester.Frame()
 			tester.Advance(300 * time.Millisecond)
-			duration := a.tf("chat.workedFor", map[string]any{"duration": "12s"})
+			duration := a.workCompletedLabel(msg)
 			header, hasHeader := tester.Find(duration)
 			status, hasStatus := tester.Find(a.ciLabel(check))
 			if !hasHeader || !hasStatus || status.Center().Y < header.Y || status.Center().Y > header.Y+header.H || status.X < header.X+header.W {
@@ -265,7 +265,7 @@ func TestCIHeaderNarrowSplit(t *testing.T) {
 	if !ok1 || !ok2 || !ok3 || first.Y+first.H > second.Y || second.Y+second.H > body.Y || second.X+second.W > body.X+body.W+1 {
 		t.Fatalf("multiple CI results should wrap inside the focused turn header: %v %v body=%v", first, second, body)
 	}
-	duration, ok := tester.Find(a.tf("chat.workedFor", map[string]any{"duration": msg.WorkDuration}))
+	duration, ok := tester.Find(a.workCompletedLabel(msg))
 	if !ok || duration.W < body.W/3 {
 		t.Fatalf("CI crowded out the work duration in a narrow pane: %v in %v", duration, body)
 	}

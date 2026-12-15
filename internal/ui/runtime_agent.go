@@ -909,8 +909,12 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				msg.PlanOpen = false
 			}
 		}
-		if !th.StartedAt.IsZero() && msg.WorkDuration == "" {
-			msg.WorkDuration = formatElapsedSince(th.StartedAt)
+		start := msg.startedAt
+		if start.IsZero() {
+			start = th.StartedAt
+		}
+		if !start.IsZero() && msg.WorkDuration == "" {
+			msg.WorkDuration = formatElapsedSince(start)
 		}
 		th.finishGoalTurn()
 		th.RunHandle = nil

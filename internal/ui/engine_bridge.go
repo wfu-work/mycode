@@ -399,11 +399,18 @@ func projectUIMessageToCore(th *Thread, m *Message, opts threadProjectOptions) c
 	if m.IsUser {
 		role = "user"
 	}
+	startedAt := m.startedAt
+	if startedAt.IsZero() && m.ThinkingLive && th != nil && !th.StartedAt.IsZero() {
+		startedAt = th.StartedAt
+	}
+	if !startedAt.IsZero() {
+		startedAt = startedAt.UTC()
+	}
 	cm := core.Message{
 		ID:               m.ID,
 		Role:             role,
 		Text:             m.Text,
-		StartedAt:        m.startedAt,
+		StartedAt:        startedAt,
 		IsStreaming:      m.ThinkingLive,
 		HandoffFrom:      string(m.HandoffFrom),
 		HandoffTo:        string(m.HandoffTo),

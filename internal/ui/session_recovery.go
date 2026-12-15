@@ -527,13 +527,27 @@ func (a *App) renderRecoveryCard(pal components.Palette, pane *ChatPane, tab *Ch
 	})
 }
 
-func formatElapsedSince(start time.Time) string {
-	if start.IsZero() {
-		return ""
+func formatElapsedSeconds(sec int) string {
+	sec = max(1, sec)
+	if sec >= 3600 {
+		h := sec / 3600
+		m := (sec % 3600) / 60
+		s := sec % 60
+		return fmt.Sprintf("%dh %dm %ds", h, m, s)
 	}
-	sec := max(1, int(time.Since(start).Seconds()))
 	if sec >= 60 {
 		return fmt.Sprintf("%dm %ds", sec/60, sec%60)
 	}
 	return fmt.Sprintf("%ds", sec)
+}
+
+func formatElapsedDuration(d time.Duration) string {
+	return formatElapsedSeconds(int(d / time.Second))
+}
+
+func formatElapsedSince(start time.Time) string {
+	if start.IsZero() {
+		return ""
+	}
+	return formatElapsedDuration(time.Since(start))
 }
