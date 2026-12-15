@@ -37,7 +37,7 @@ func TestWorkflowSaveFailureReleasesWorker(t *testing.T) {
 			g.Status = task.Running
 			g.Nodes[0].Status, g.Nodes[0].Attempts = task.Running, 1
 			write := func() error {
-				return s.commit(nil, workflowJob{Spec: spec, State: workflow.Checkpoint{Snapshot: g.Clone()}}, false)
+				return s.commit(nil, workflowJob{Spec: spec, State: workflow.Checkpoint{Snapshot: g.Clone()}}, workflowUpdate)
 			}
 			if write() == nil || ctx.Err() == nil {
 				t.Fatal("continued dispatch on failed checkpoint")

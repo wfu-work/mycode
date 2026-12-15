@@ -68,6 +68,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("GET /api/v1/workflows", s.requireAuth(s.handleWorkflows))
 	mux.HandleFunc("GET /api/v1/workflows/{id}", s.requireAuth(s.handleWorkflows))
 	mux.HandleFunc("POST /api/v1/workflows/{id}/cancel", s.requireAuth(s.handleWorkflows))
+	mux.HandleFunc("POST /api/v1/workflows/{id}/pause", s.requireAuth(s.handleWorkflows))
 	mux.HandleFunc("POST /api/v1/workflows/{id}/resume", s.requireAuth(s.handleWorkflows))
 	s.registerPluginRoutes(mux)
 
@@ -608,13 +609,14 @@ func (s *Server) handleCreatePR(w http.ResponseWriter, r *http.Request, _ Paired
 func (s *Server) handleRegisterPushTokens(w http.ResponseWriter, r *http.Request, dev PairedDevice) {
 	var body struct {
 		APNSDeviceToken       string `json:"apns_device_token"`
+		WorkflowNotifications *bool  `json:"workflow_notifications"`
 		LiveActivityPushToken string `json:"live_activity_push_token"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if err := s.auth.UpdatePushTokens(dev.ID, body.APNSDeviceToken, body.LiveActivityPushToken); err != nil {
+	if err := s.auth.updatePushSettings(dev.ID, body.APNSDeviceToken, body.LiveActivityPushToken, body.WorkflowNotifications); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

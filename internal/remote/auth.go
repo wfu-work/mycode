@@ -31,6 +31,7 @@ type PairedDevice struct {
 	Name                  string    `json:"name"`
 	TokenHash             string    `json:"token_hash"`
 	APNSDeviceToken       string    `json:"apns_device_token,omitempty"`
+	WorkflowNotifications bool      `json:"workflow_notifications,omitempty"`
 	LiveActivityPushToken string    `json:"live_activity_push_token,omitempty"`
 	PairedAt              time.Time `json:"paired_at"`
 	LastSeenAt            time.Time `json:"last_seen_at"`
@@ -227,11 +228,21 @@ func (s *AuthStore) Authenticate(rawToken string) (PairedDevice, error) {
 // UpdatePushTokens stores the device's APNs device token and/or ActivityKit
 // Live Activity remote push token.
 func (s *AuthStore) UpdatePushTokens(deviceID, apnsToken, liveActivityToken string) error {
+	return s.updatePushSettings(deviceID, apnsToken, liveActivityToken, nil)
+}
+
+// A device must opt into workflow pushes explicitly. ActivityKit updates from
+// older clients carry no preference and must not change the existing setting.
+func (s *AuthStore) updatePushSettings(deviceID, apnsToken, liveActivityToken string, workflows *bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	dev, ok := s.devices[deviceID]
 	if !ok {
 		return ErrUnauthorized
+	}
+	previous := *dev
+	if workflows != nil {
+		dev.WorkflowNotifications = *workflows
 	}
 	if t := strings.TrimSpace(apnsToken); t != "" {
 		dev.APNSDeviceToken = t
@@ -240,7 +251,11 @@ func (s *AuthStore) UpdatePushTokens(deviceID, apnsToken, liveActivityToken stri
 		dev.LiveActivityPushToken = t
 	}
 	dev.LastSeenAt = time.Now().UTC()
-	return s.persistLocked()
+	if err := s.persistLocked(); err != nil {
+		*dev = previous
+		return err
+	}
+	return nil
 }
 
 // ListDevices returns all paired devices with token hashes redacted.
@@ -270,6 +285,27 @@ func (s *AuthStore) SnapshotPushTargets() []PairedDevice {
 		out = append(out, *d)
 	}
 	return out
+}
+
+// A reinstalled phone can have multiple pairings for the same token. Use
+// the newest pairing's preference for both delivery and capability discovery.
+func (s *AuthStore) workflowPushTargets() map[string]PairedDevice {
+	targets := make(map[string]PairedDevice)
+	for _, d := range s.SnapshotPushTargets() {
+		if d.APNSDeviceToken == "" {
+			continue
+		}
+		curr, ok := targets[d.APNSDeviceToken]
+		if !ok || d.PairedAt.After(curr.PairedAt) || (d.PairedAt.Equal(curr.PairedAt) && d.ID > curr.ID) {
+			targets[d.APNSDeviceToken] = d
+		}
+	}
+	for token, dev := range targets {
+		if !dev.WorkflowNotifications {
+			delete(targets, token)
+		}
+	}
+	return targets
 }
 
 // RevokeDevice removes deviceID immediately so its bearer token is rejected.

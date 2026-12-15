@@ -38,6 +38,7 @@ type Snapshot struct {
 	Title           string      `json:"title"`
 	RepoID          string      `json:"repo_id,omitempty"`
 	Priority        int         `json:"priority,omitempty"`
+	Paused          bool        `json:"paused,omitempty"`
 	ResumeAvailable bool        `json:"resume_available,omitempty"`
 	Status          task.Status `json:"status"`
 	Reason          string      `json:"reason,omitempty"`

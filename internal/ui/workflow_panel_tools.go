@@ -49,6 +49,9 @@ func (a *App) renderWorkflowNavigation(pal components.Palette) {
 		for _, g := range a.workflowRuns() {
 			key.WriteString(g.ID)
 			key.WriteString(string(g.Status))
+			if g.Paused {
+				key.WriteString("paused")
+			}
 			key.WriteByte(0)
 		}
 		return key.String()
@@ -62,7 +65,9 @@ func (a *App) renderWorkflowNavigation(pal components.Palette) {
 		for _, g := range runs {
 			ids = append(ids, g.ID)
 			status, _ := a.workflowStatus(pal, g.Status)
-			if g.Status == task.Queued {
+			if g.Paused {
+				status = a.t("workflow.paused")
+			} else if g.Status == task.Queued {
 				status += " #" + strconv.Itoa(workflowQueuePosition(g, runs))
 			}
 			names[g.ID] = status + "   " + cmp.Or(g.Title, a.t("workflow.title")) + "   " + g.StartedAt.Local().Format("01/02 15:04")
@@ -221,7 +226,7 @@ func workflowQueuePosition(g workflow.Snapshot, runs []workflow.Snapshot) int {
 			older = true
 			continue
 		}
-		if other.Status == task.Queued && (other.Priority > g.Priority || (older && other.Priority == g.Priority)) {
+		if !other.Paused && other.Status == task.Queued && (other.Priority > g.Priority || (older && other.Priority == g.Priority)) {
 			position++
 		}
 	}
@@ -240,7 +245,7 @@ func (a *App) workflowMetrics(pal components.Palette, g workflow.Snapshot) {
 		workflowLabel(pal, a.t("workflow.elapsed"))
 		a.workflowElapsed(pal, g.StartedAt, g.FinishedAt)
 		workflowLabel(pal, a.t("workflow.priority")+"  "+strconv.Itoa(g.Priority))
-		if g.Status == task.Queued {
+		if !g.Paused && g.Status == task.Queued {
 			workflowLabel(pal, a.t("chat.queue")+"  #"+strconv.Itoa(workflowQueuePosition(g, a.workflowRuns())))
 		}
 		if g.Reason != "" {

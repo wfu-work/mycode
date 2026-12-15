@@ -145,3 +145,39 @@ func TestAndroidWorkspaceLoopback(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the Android production HTTP and SSE clients with both host adapters.
+// Each isolated runner stays live until the phone cancels its workflow.
+func TestAndroidWorkflowLoopback(t *testing.T) {
+	project := os.Getenv("MYCODE_ANDROID_PROJECT")
+	if project == "" {
+		t.Skip("set MYCODE_ANDROID_PROJECT to the Android project directory")
+	}
+	var urls []string
+	var hosts []core.Workspace
+	for _, host := range []string{"desktop", "headless"} {
+		w := taskTestWorkspace(t, host, make(scriptedTaskRunner, 2))
+		auth, err := remote.NewAuthStore("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(remote.NewServer(w, auth))
+		t.Cleanup(srv.Close)
+		hosts = append(hosts, w)
+		urls = append(urls, srv.URL+" "+auth.MintEphemeralToken("workflow-test"))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "./gradlew", "testDebugUnitTest", "--tests", "*WorkflowHostLoopbackTest", "--offline", "--no-configuration-cache", "--max-workers=2", "--rerun")
+	cmd.Dir = project
+	cmd.Env = append(os.Environ(), "MYCODE_TEST_WORKFLOWS="+strings.Join(urls, ","))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Android workflow controls: %v\n%s", err, out)
+	}
+	for _, h := range hosts {
+		runs := h.(core.WorkflowBackend).Workflows().List()
+		if len(runs) != 1 || runs[0].Status != "cancelled" || runs[0].Paused || runs[0].Nodes[0].Attempts != 1 {
+			t.Fatalf("host did not converge: %+v", runs)
+		}
+	}
+}

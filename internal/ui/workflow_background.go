@@ -16,6 +16,7 @@ import (
 
 type workflowControl interface {
 	Start(context.Context, workflow.Spec) (workflow.Snapshot, error)
+	Pause(context.Context, string) (workflow.Snapshot, error)
 	Resume(context.Context, string) (workflow.Snapshot, error)
 	Cancel(string) error
 }
@@ -32,6 +33,10 @@ type backgroundControl struct {
 
 func (b backgroundControl) Start(ctx context.Context, spec workflow.Spec) (workflow.Snapshot, error) {
 	res, err := b.client.Workflow(ctx, remote.DesktopWorkflowRequest{Action: "start", Spec: &spec, Repository: b.repo, Settings: b.settings})
+	return res.Run, err
+}
+func (b backgroundControl) Pause(ctx context.Context, id string) (workflow.Snapshot, error) {
+	res, err := b.client.Workflow(ctx, remote.DesktopWorkflowRequest{Action: "pause", ID: id})
 	return res.Run, err
 }
 func (b backgroundControl) Resume(ctx context.Context, id string) (workflow.Snapshot, error) {

@@ -199,7 +199,7 @@ func NewEngine(opts Options) (*Engine, error) {
 		closeCtx:       closeCtx,
 		closeCancel:    closeCancel,
 	}
-	e.workflows = &WorkflowService{host: e, events: e.Events(), stop: make(chan struct{})}
+	e.workflows = &WorkflowService{host: e, events: e.Events(), notifyFinished: e.notifyWorkflowFinished, stop: make(chan struct{})}
 	if !opts.DisablePersist && opts.PrefsPath != "" {
 		e.BindWorkflowHost(e, opts.PrefsPath)
 	}

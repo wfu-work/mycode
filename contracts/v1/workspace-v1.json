@@ -60,6 +60,27 @@
     }],
     "usage": {"total_tokens": 123}
   },
+  "workflow_spec": {
+    "title": "Review", "parallelism": 2,
+    "nodes": [
+      {"id": "a", "provider": "codex", "prompt": "Review changes"},
+      {"id": "b", "provider": "claude", "prompt": "Summarize", "depends_on": ["a"], "include_context": true}
+    ]
+  },
+  "workflow_list": {
+    "workflows": [{
+      "id": "wf-demo", "title": "Review", "status": "running", "paused": true,
+      "started_at": "2026-01-01T00:00:00Z", "parallelism": 2, "usage": {"total_tokens": 123},
+      "nodes": [
+        {"id": "a", "provider": "codex", "status": "waiting", "attempts": 1, "thread_id": "t1", "run_id": "r1", "usage": {"total_tokens": 123}},
+        {"id": "b", "provider": "claude", "status": "queued", "attempts": 0, "depends_on": ["a"], "include_context": true, "usage": {}}
+      ]
+    }]
+  },
+  "workflow_finished": {
+    "seq": 44, "kind": "workflow.finished", "timestamp": "2026-01-01T00:00:02Z",
+    "payload": {"workflow_id": "wf-demo", "status": "succeeded", "finished_at": "2026-01-01T00:00:02Z"}
+  },
   "event": {"seq": 43, "kind": "thread.finished", "timestamp": "2026-01-01T00:00:01Z", "payload": {"thread_id": "t1", "status": "ready"}},
   "resync": {"latest_seq": 3},
   "quotas": {"providers": [{"provider": "codex", "name": "Codex", "installed": true, "tracked": true, "status": "ok", "windows": [{"minutes": 300, "used_percent": 25}]}]}

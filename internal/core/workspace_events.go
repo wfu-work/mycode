@@ -140,6 +140,7 @@ func (w WorkspaceEvents) ForgetHints(id string) {
 // TurnReport is captured before the next prompt changes agent, model or
 // session. Each completed run produces one terminal event and one plugin hook.
 type TurnReport struct {
+	WorkflowNode                                                                      bool
 	ThreadID, RunID, SessionID, RepoID, RepoName, WorktreePath, Branch, Provider      string
 	Status, Snippet, Reply, Title, Model, SidebarGroup, SourcePlugin, PersonaEntityID string
 	Outcome                                                                           agent.TurnOutcome
@@ -147,7 +148,13 @@ type TurnReport struct {
 
 func (w WorkspaceEvents) Finish(r TurnReport) {
 	w.ForgetHints(r.ThreadID)
-	w.Publish("thread.finished", map[string]string{"thread_id": r.ThreadID, "run_id": r.RunID, "status": r.Status, "snippet": r.Snippet, "outcome": string(r.Outcome)})
+	data := map[string]string{"thread_id": r.ThreadID, "run_id": r.RunID, "status": r.Status, "snippet": r.Snippet, "outcome": string(r.Outcome)}
+	// Fast nodes can finish before a phone fetches the workflow list. Scope
+	// notification suppression to this turn, never the whole conversation.
+	if r.WorkflowNode {
+		data["source"] = "workflow"
+	}
+	w.Publish("thread.finished", data)
 }
 
 func (r TurnReport) Hook() plugin.HookRequest {

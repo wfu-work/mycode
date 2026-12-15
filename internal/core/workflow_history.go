@@ -113,6 +113,7 @@ func loadWorkflows(path string) ([]workflow.Snapshot, error) {
 }
 
 func interruptWorkflow(g *workflow.Snapshot, at time.Time) {
+	g.Paused = false
 	if !g.FinishedAt.IsZero() {
 		return
 	}
@@ -167,9 +168,15 @@ func restoreWorkflows(path string) ([]workflow.Snapshot, map[string]workflowJob,
 			return nil, nil, errors.New("invalid private workflow checkpoint")
 		}
 		v := &job.State.Snapshot
-		interruptWorkflow(v, info.ModTime())
-		_, err = workflow.PrepareResume(job.Spec, job.State)
-		v.ResumeAvailable = err == nil
+		if v.Paused && (v.Status == task.Queued || job.State.Continuation != nil) {
+			// A never-started or fully drained graph has no live turns to reconcile.
+			v.ResumeAvailable = false
+		} else {
+			interruptWorkflow(v, info.ModTime())
+			job.State.Continuation = nil
+			_, err = workflow.PrepareResume(job.Spec, job.State)
+			v.ResumeAvailable = err == nil
+		}
 		history[i] = *v
 		jobs[g.ID] = job
 	}
@@ -202,16 +209,27 @@ func saveWorkflowFile(path string, data any) error {
 	return os.Rename(f.Name(), path)
 }
 
+type workflowCommit uint8
+
+const (
+	workflowUpdate workflowCommit = iota
+	workflowAdmit
+	workflowPark // The scheduler drained, relinquish its host slot on publication.
+)
+
 // Caller owns write. Do not hold mu over fsync or take write in UI reads.
 // Even usage-only updates are checkpointed so recovery cannot refund tokens.
-func (s *WorkflowService) commit(ready chan struct{}, job workflowJob, admit bool) error {
+func (s *WorkflowService) commit(ready chan struct{}, job workflowJob, mode workflowCommit) error {
 	g := job.State.Snapshot
+	admit := mode == workflowAdmit
+	release := mode == workflowPark || !g.FinishedAt.IsZero()
 	s.mu.Lock()
 	if ready != s.ready || (s.closed && admit) {
 		s.mu.Unlock()
 		return context.Canceled
 	}
 	path, history := s.path, slices.Clone(s.history)
+	previous := s.jobs[g.ID].State
 	s.mu.Unlock()
 	idx := slices.IndexFunc(history, func(v workflow.Snapshot) bool { return v.ID == g.ID })
 	var evicted string
@@ -235,7 +253,7 @@ func (s *WorkflowService) commit(ready chan struct{}, job workflowJob, admit boo
 		if idx < 0 {
 			return ErrWorkflowNotFound
 		}
-		if reflect.DeepEqual(history[idx], g) {
+		if mode != workflowPark && reflect.DeepEqual(history[idx], g) {
 			return nil
 		}
 		history[idx] = g
@@ -262,7 +280,7 @@ func (s *WorkflowService) commit(ready chan struct{}, job workflowJob, admit boo
 		if !admit && g.ID == s.active {
 			s.saveErr = err
 			s.cancel()
-			if !g.FinishedAt.IsZero() {
+			if release {
 				// Release the worker even if the final checkpoint cannot be written.
 				// The last durable checkpoint will be reconciled on restart.
 				s.active, s.cancel = "", nil
@@ -282,13 +300,16 @@ func (s *WorkflowService) commit(ready chan struct{}, job workflowJob, admit boo
 	delete(s.jobs, evicted)
 	s.jobs[g.ID] = job
 	s.history = history
-	if g.ID == s.active && !g.FinishedAt.IsZero() {
+	if g.ID == s.active && release {
 		s.active, s.cancel = "", nil
-		s.saveErr = nil // A full final checkpoint repaired a transient write failure.
+		s.saveErr = nil // A full checkpoint repaired a transient write failure.
 	}
 	s.dispatchLocked()
 	s.mu.Unlock()
 	s.changed(g.ID)
+	if !g.FinishedAt.IsZero() && previous.Snapshot.FinishedAt.IsZero() {
+		s.finished(g)
+	}
 	return nil
 }
 

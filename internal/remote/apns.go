@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"mycode/internal/contract/task"
 	"mycode/internal/core"
 
 	"golang.org/x/net/http2"
@@ -127,7 +128,7 @@ func (c *APNSClient) OnApprovalRequested(ap core.Approval, runningCount, pending
 		defer cancel()
 		for _, dev := range targets {
 			if dev.APNSDeviceToken != "" {
-				_ = c.SendApprovalAlert(ctx, dev.APNSDeviceToken, ap)
+				_ = c.sendApprovalAlert(ctx, dev.APNSDeviceToken, dev.ID, ap)
 			}
 			if dev.LiveActivityPushToken != "" {
 				_ = c.SendLiveActivityUpdate(ctx, dev.LiveActivityPushToken, map[string]any{
@@ -143,6 +144,37 @@ func (c *APNSClient) OnApprovalRequested(ap core.Approval, runningCount, pending
 			}
 		}
 	}()
+}
+
+// OnWorkflowFinished sends the same terminal identity as SSE so a phone can
+// coalesce both transports. Keep user titles and thread content off the lock screen.
+func (c *APNSClient) OnWorkflowFinished(ev core.WorkflowFinished) {
+	if c == nil || c.auth == nil {
+		return
+	}
+	message := "工作流执行异常，请打开 MyCode 查看"
+	switch ev.Status {
+	case task.Succeeded:
+		message = "工作流已完成"
+	case task.Cancelled:
+		message = "工作流已取消"
+	}
+	for token, device := range c.auth.workflowPushTargets() {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			payload := struct {
+				core.WorkflowFinished
+				DeviceID string         `json:"device_id"`
+				APS      map[string]any `json:"aps"`
+			}{ev, device.ID, map[string]any{
+				"category": "MYCODE_WORKFLOW",
+				"sound":    "default",
+				"alert":    map[string]string{"title": "MyCode", "body": message},
+			}}
+			_ = c.post(ctx, token, "alert", c.bundleID, payload)
+		}()
+	}
 }
 
 // OnThreadStatusChanged implements core.Notifier by pushing Live Activity updates.
@@ -174,6 +206,10 @@ func (c *APNSClient) OnThreadStatusChanged(th core.Thread, runningCount, pending
 // SendApprovalAlert sends an interactive lock-screen approval notification
 // matching MyCodeNotificationManager's `MYCODE_APPROVAL` category.
 func (c *APNSClient) SendApprovalAlert(ctx context.Context, deviceToken string, ap core.Approval) error {
+	return c.sendApprovalAlert(ctx, deviceToken, "", ap)
+}
+
+func (c *APNSClient) sendApprovalAlert(ctx context.Context, deviceToken, deviceID string, ap core.Approval) error {
 	payload := map[string]any{
 		"aps": map[string]any{
 			"alert": map[string]any{
@@ -186,6 +222,9 @@ func (c *APNSClient) SendApprovalAlert(ctx context.Context, deviceToken string, 
 		},
 		"approval_id": ap.ID,
 		"thread_id":   ap.ThreadID,
+	}
+	if deviceID != "" {
+		payload["device_id"] = deviceID
 	}
 	return c.post(ctx, deviceToken, "alert", c.bundleID, payload)
 }

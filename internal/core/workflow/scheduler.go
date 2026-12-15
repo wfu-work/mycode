@@ -60,9 +60,16 @@ func Run(ctx context.Context, spec Spec, execute Executor, notify func(Snapshot)
 // A completed attempt is published before another node can act on its output.
 // The host can synchronously cancel from notify if its durable write fails.
 func RunCheckpoint(ctx context.Context, spec Spec, initial Checkpoint, execute Executor, notify func(Checkpoint)) Checkpoint {
+	return RunPausable(ctx, spec, initial, execute, notify, nil)
+}
+
+// RunPausable checks the host's pause flag at each dispatch boundary. When a
+// paused graph drains, return its private continuation to the host so another
+// graph can run. Terminal graphs still publish their final checkpoint normally.
+func RunPausable(ctx context.Context, spec Spec, initial Checkpoint, execute Executor, notify func(Checkpoint), paused func() bool) Checkpoint {
 	parents, err := dependencies(spec)
 	g := initial.Snapshot
-	if err != nil || execute == nil || g.Status != task.Queued || !g.FinishedAt.IsZero() ||
+	if err != nil || execute == nil || g.Paused || g.Status != task.Queued || !g.FinishedAt.IsZero() ||
 		validateState(spec, initial, parents) != nil || !g.canDispatch() {
 		return Checkpoint{Snapshot: Snapshot{ID: g.ID, Status: task.Failed, Reason: "failed", FinishedAt: time.Now().UTC()}}
 	}
@@ -78,6 +85,10 @@ func RunCheckpoint(ctx context.Context, spec Spec, initial Checkpoint, execute E
 	}
 	for i, n := range g.Nodes {
 		s.slots[i].reply = initial.Replies[n.ID]
+		if initial.Continuation != nil {
+			retry := initial.Continuation.Retries[n.ID]
+			s.slots[i].attempts, s.slots[i].retryAt = retry.Attempts, retry.At
+		}
 	}
 	cancelled := ctx.Done()
 	var ack chan struct{}
@@ -86,7 +97,18 @@ func RunCheckpoint(ctx context.Context, spec Spec, initial Checkpoint, execute E
 			s.halt("cancelled")
 			cancelled = nil // Drain running executors without spinning on a closed channel.
 		}
-		wake := s.schedule()
+		wake, blocked := s.schedule(paused)
+		if blocked && s.active == 0 {
+			cp := s.checkpoint()
+			cp.Snapshot.Paused = true
+			cp.Continuation = &Continuation{Retries: make(map[string]Retry)}
+			for i, n := range s.state.Nodes {
+				if slot := s.slots[i]; n.Status == task.Queued && slot.attempts > 0 {
+					cp.Continuation.Retries[n.ID] = Retry{Attempts: slot.attempts, At: slot.retryAt}
+				}
+			}
+			return cp
+		}
 		busy := s.active != 0 || !wake.IsZero()
 		if busy && notify != nil {
 			notify(s.checkpoint())
@@ -163,8 +185,7 @@ type update struct {
 // Ready nodes compete for free slots in input order. A delayed retry holds
 // no slot. Finishing a blocked branch may also block earlier entries, since
 // graph declaration order need not be topological.
-func (s *scheduler) schedule() time.Time {
-	var wake time.Time
+func (s *scheduler) schedule(paused func() bool) (wake time.Time, blocked bool) {
 	for changed := true; changed; {
 		changed = false
 		for i := range s.state.Nodes {
@@ -187,6 +208,10 @@ func (s *scheduler) schedule() time.Time {
 			if !ready || s.active >= s.state.Parallelism || s.ctx.Err() != nil {
 				continue
 			}
+			if paused != nil && paused() {
+				blocked = true
+				continue
+			}
 			if at := s.slots[i].retryAt; at.After(time.Now()) {
 				if wake.IsZero() || at.Before(wake) {
 					wake = at
@@ -200,9 +225,9 @@ func (s *scheduler) schedule() time.Time {
 		s.halt("cancelled")
 	}
 	if s.active == s.state.Parallelism || s.state.Reason != "" {
-		return time.Time{}
+		return time.Time{}, false
 	}
-	return wake
+	return wake, blocked
 }
 
 func (s *scheduler) start(i int) {

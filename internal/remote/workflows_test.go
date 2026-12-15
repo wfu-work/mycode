@@ -63,7 +63,7 @@ func TestWorkflowRoutesRequireAuthAndSupport(t *testing.T) {
 	token := auth.MintEphemeralToken("test")
 	server := NewServer(newCLIStubBackend(), auth)
 	for _, tc := range []struct{ method, suffix string }{
-		{"GET", ""}, {"POST", ""}, {"GET", "/run"}, {"POST", "/run/cancel"}, {"POST", "/run/resume"},
+		{"GET", ""}, {"POST", ""}, {"GET", "/run"}, {"POST", "/run/cancel"}, {"POST", "/run/pause"}, {"POST", "/run/resume"},
 	} {
 		checkErrorCode(t, workflowCall(server, "", tc.method, tc.suffix+"?token="+token, ""), 401, "unauthorized")
 		checkErrorCode(t, workflowCall(server, token, tc.method, tc.suffix, ""), 501, "unsupported")
@@ -215,7 +215,7 @@ func TestWorkflowCLIHostExecutionAndCancellation(t *testing.T) {
 	req := runner.next(t)
 	checkErrorCode(t, workflowCall(server, token, "POST", "", workflowInput), 409, "workflow_busy")
 	t.Setenv("MYCODE_ACCESS", "readonly")
-	for _, args := range [][]string{{"start", "-"}, {"cancel", run.ID}, {"resume", run.ID}} {
+	for _, args := range [][]string{{"start", "-"}, {"cancel", run.ID}, {"pause", run.ID}, {"resume", run.ID}} {
 		if _, err := runCLI(args...); err == nil || !strings.Contains(err.Error(), "readonly") {
 			t.Fatalf("readonly %v: %v", args, err)
 		}
@@ -230,6 +230,11 @@ func TestWorkflowCLIHostExecutionAndCancellation(t *testing.T) {
 		t.Fatal("host cancelled on CLI exit")
 	}
 	t.Setenv("MYCODE_ACCESS", "workspace")
+	for _, args := range [][]string{{"pause", run.ID}, {"list"}, {"show", run.ID}} {
+		if out, err := runCLI(args...); err != nil || !strings.Contains(out, "paused") {
+			t.Fatalf("%v: %s %v", args, out, err)
+		}
+	}
 	out, err := runCLI("cancel", "--json", run.ID)
 	if err != nil || !strings.Contains(out, `"ok": true`) {
 		t.Fatalf("cancel: %s %v", out, err)

@@ -13,6 +13,7 @@ import (
 	"mycode/internal/contract/sdui"
 	"mycode/internal/contract/task"
 	"mycode/internal/core"
+	"mycode/internal/core/workflow"
 )
 
 func readV1Contract(t *testing.T, name string, dest any) {
@@ -43,7 +44,9 @@ func TestWorkspaceContractV1(t *testing.T) {
 			Files []core.DiffFile `json:"files"`
 		}{},
 		"page": &core.DiffFile{}, "slots": &slots, "event": &core.Event{},
-		"quotas": &core.AccountQuotasSnapshot{}, "task": &task.Task{},
+		"workflow_spec": &workflow.Spec{}, "workflow_list": &workflowList{},
+		"workflow_finished": &core.Event{Payload: &core.WorkflowFinished{}},
+		"quotas":            &core.AccountQuotasSnapshot{}, "task": &task.Task{},
 	} {
 		t.Run(key, func(t *testing.T) {
 			if err := json.Unmarshal(examples[key], wire); err != nil {

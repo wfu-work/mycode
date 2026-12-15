@@ -76,7 +76,7 @@ func (a *App) reportTurn(t *Thread, m *Message) {
 	if m == nil {
 		return
 	}
-	r := core.TurnReport{ThreadID: t.ID, RunID: executionID(t, m), SessionID: t.SessionID, RepoID: t.RepoID,
+	r := core.TurnReport{WorkflowNode: m.workflow != nil, ThreadID: t.ID, RunID: executionID(t, m), SessionID: t.SessionID, RepoID: t.RepoID,
 		WorktreePath: t.WorktreePath, Branch: t.Branch, Provider: string(t.Provider), Title: t.displayTitle(),
 		Model: t.ModelLabel, SidebarGroup: t.SidebarGroup, SourcePlugin: t.SourcePlugin, PersonaEntityID: t.PersonaEntityID,
 		Status: t.Status.Wire(), Outcome: m.outcome}

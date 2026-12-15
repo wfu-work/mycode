@@ -3,6 +3,76 @@
   "info": {"title": "MyCode Workspace core operations", "version": "1.0.0"},
   "security": [{"deviceToken": []}],
   "paths": {
+    "/api/v1/devices/push-tokens": {
+      "post": {
+        "operationId": "registerPushTokens",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PushSettings"}}}},
+        "responses": {
+          "200": {"description": "Settings for the authenticated device", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Success"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/api/v1/workflows": {
+      "get": {
+        "operationId": "listWorkflows",
+        "responses": {
+          "200": {"description": "listWorkflows", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowList"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      },
+      "post": {
+        "operationId": "startWorkflow",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowSpec"}}}},
+        "responses": {
+          "202": {"description": "startWorkflow", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Workflow"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/api/v1/workflows/{id}": {
+      "get": {
+        "operationId": "getWorkflow",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "getWorkflow", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Workflow"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/api/v1/workflows/{id}/pause": {
+      "post": {
+        "operationId": "pauseWorkflow",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowAction"}}}},
+        "responses": {
+          "202": {"description": "pauseWorkflow", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Workflow"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/api/v1/workflows/{id}/resume": {
+      "post": {
+        "operationId": "resumeWorkflow",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowAction"}}}},
+        "responses": {
+          "202": {"description": "resumeWorkflow", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Workflow"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/api/v1/workflows/{id}/cancel": {
+      "post": {
+        "operationId": "cancelWorkflow",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowAction"}}}},
+        "responses": {
+          "202": {"description": "cancelWorkflow", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Success"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/api/v1/pair": {
       "post": {
         "operationId": "pair",
@@ -339,6 +409,108 @@
       }
     },
     "schemas": {
+      "PushSettings": {
+        "type": "object",
+        "properties": {
+          "apns_device_token": {"type": "string"},
+          "live_activity_push_token": {"type": "string"},
+          "workflow_notifications": {"type": "boolean", "description": "Opt into workflow alerts on this pairing. Omit to preserve the current preference."}
+        }
+      },
+      "WorkflowAction": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "WorkflowSpec": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["nodes"],
+        "properties": {
+          "title": {"type": "string"},
+          "repo_id": {"type": "string"},
+          "priority": {"type": "integer", "minimum": -10, "maximum": 10},
+          "parallelism": {"type": "integer", "minimum": 0, "maximum": 8},
+          "token_budget": {"type": "integer", "minimum": 0},
+          "cost_budget_usd": {"type": "number", "minimum": 0},
+          "nodes": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/components/schemas/WorkflowNode"}}
+        }
+      },
+      "WorkflowNode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "provider", "prompt"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "provider": {"type": "string"},
+          "model": {"type": "string"},
+          "depends_on": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+          "include_context": {"type": "boolean"},
+          "retries": {"type": "integer", "minimum": 0, "maximum": 3},
+          "timeout_seconds": {"type": "integer", "minimum": 0, "maximum": 86400},
+          "prompt": {"type": "string", "minLength": 1, "description": "Up to 65536 UTF-8 bytes."}
+        }
+      },
+      "WorkflowList": {
+        "type": "object",
+        "required": ["workflows"],
+        "properties": {
+          "workflows": {"type": "array", "items": {"$ref": "#/components/schemas/Workflow"}}
+        }
+      },
+      "Workflow": {
+        "type": "object",
+        "required": ["id", "title", "status", "started_at", "parallelism", "nodes", "usage"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "repo_id": {"type": "string"},
+          "priority": {"type": "integer", "minimum": -10, "maximum": 10},
+          "parallelism": {"type": "integer", "minimum": 0, "maximum": 8},
+          "token_budget": {"type": "integer", "minimum": 0},
+          "cost_budget_usd": {"type": "number", "minimum": 0},
+          "status": {"$ref": "#/components/schemas/Status"},
+          "reason": {"type": "string"},
+          "started_at": {"type": "string", "format": "date-time"},
+          "finished_at": {"type": "string", "format": "date-time"},
+          "usage": {"$ref": "#/components/schemas/Usage"},
+          "paused": {"type": "boolean"},
+          "resume_available": {"type": "boolean"},
+          "nodes": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/components/schemas/WorkflowNodeState"}}
+        }
+      },
+      "WorkflowNodeState": {
+        "type": "object",
+        "required": ["id", "provider", "status", "attempts", "usage"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "provider": {"type": "string"},
+          "model": {"type": "string"},
+          "depends_on": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+          "include_context": {"type": "boolean"},
+          "retries": {"type": "integer", "minimum": 0, "maximum": 3},
+          "timeout_seconds": {"type": "integer", "minimum": 0, "maximum": 86400},
+          "status": {"$ref": "#/components/schemas/Status"},
+          "reason": {"type": "string"},
+          "started_at": {"type": "string", "format": "date-time"},
+          "finished_at": {"type": "string", "format": "date-time"},
+          "usage": {"$ref": "#/components/schemas/Usage"},
+          "attempts": {"type": "integer", "minimum": 0},
+          "thread_id": {"type": "string"},
+          "run_id": {"type": "string"}
+        }
+      },
+      "WorkflowFinished": {
+        "type": "object",
+        "required": ["workflow_id", "status", "finished_at"],
+        "properties": {
+          "workflow_id": {"type": "string"},
+          "status": {"$ref": "#/components/schemas/Status"},
+          "reason": {"type": "string"},
+          "finished_at": {"type": "string", "format": "date-time"}
+        }
+      },
       "Error": {
         "type": "object",
         "required": ["error"],
@@ -704,6 +876,12 @@
           "capabilities": {
             "type": "object",
             "properties": {
+              "workflows": {"type": "boolean"},
+              "workflow_queue": {"type": "boolean"},
+              "workflow_resume": {"type": "boolean"},
+              "workflow_pause": {"type": "boolean"},
+              "workflow_events": {"type": "boolean"},
+              "workflow_apns": {"type": "boolean"},
               "task": {"type": "boolean"},
               "queue": {"type": "boolean"},
               "quotas": {"type": "boolean"},

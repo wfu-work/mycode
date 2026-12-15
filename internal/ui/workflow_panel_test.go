@@ -134,6 +134,26 @@ func TestWorkflowPanelStartStopAndOpen(t *testing.T) {
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "workflow-active.png"), tester.Image())
 	}
+	click("workflow.pause")
+	frameUntil(t, tester, "workflow paused", func() bool {
+		_, ok := tester.Find(a.t("workflow.continue"))
+		return ok && !a.workflows.submitting
+	})
+	paused, err := a.workflowService().Get(runID)
+	if err != nil || !paused.Paused || paused.Nodes[0].ThreadID != g.Nodes[0].ThreadID {
+		t.Fatalf("pause lost thread: %+v, %v", paused, err)
+	}
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		savePNG(t, filepath.Join(dir, "workflow-paused.png"), tester.Image())
+	}
+	click("workflow.continue")
+	frameUntil(t, tester, "workflow continued", func() bool {
+		_, ok := tester.Find(a.t("workflow.pause"))
+		return ok && !a.workflows.submitting
+	})
+	if resumed, err := a.workflowService().Get(runID); err != nil || resumed.Paused || resumed.Nodes[0].Attempts != 1 {
+		t.Fatalf("wrong live continuation: %+v, %v", resumed, err)
+	}
 	click("workflow.stop")
 	frameUntil(t, tester, "workflow cancellation", func() bool {
 		_, ok := tester.Find(a.t("workflow.cancelled"))

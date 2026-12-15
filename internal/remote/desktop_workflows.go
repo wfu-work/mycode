@@ -61,6 +61,8 @@ func (c *DesktopClient) Workflow(ctx context.Context, in DesktopWorkflowRequest)
 			err = core.ErrWorkflowInvalid
 		case "workflow_busy":
 			err = core.ErrWorkflowBusy
+		case "workflow_not_pausable":
+			err = core.ErrWorkflowPause
 		case "workflow_not_resumable":
 			err = core.ErrWorkflowResume
 		case "workflow_not_found":
@@ -166,6 +168,8 @@ func handleDesktopWorkflow(ctx context.Context, e *core.Engine, in DesktopWorkfl
 			}
 		}
 		out.Run, err = service.StartDesktop(ctx, *in.Spec, in.Settings)
+	case "pause":
+		out.Run, err = service.Pause(ctx, in.ID)
 	case "resume":
 		out.Run, err = service.Resume(ctx, in.ID)
 	case "cancel":

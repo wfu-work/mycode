@@ -400,7 +400,7 @@ func (e *Engine) CancelThread(threadID string) error {
 	message.IsStreaming = false
 	message.Questions = nil
 	e.persistThreadMessagesLocked(th)
-	e.completeLocked(th.turnReport(*message))
+	e.completeLocked(th.turnReport(*message, run))
 	run.workflow.Finish(result.Outcome, "", message.Usage, message.UsageSteps, false)
 	runCount, pendCount := e.countsLocked()
 	notifier := e.notifier
@@ -981,7 +981,7 @@ func (e *Engine) UpdateQueue(ctx context.Context, threadID, messageID, action st
 				last.FinishedAt = time.Now().UTC()
 				PopulateUsageTiming(last, th, last.FinishedAt)
 				last.Questions = nil
-				e.completeLocked(th.turnReport(*last))
+				e.completeLocked(th.turnReport(*last, run))
 				run.workflow.Finish(agent.TurnCancelled, "", last.Usage, last.UsageSteps, false)
 			}
 		}

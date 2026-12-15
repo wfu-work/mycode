@@ -54,8 +54,17 @@ def compatible(old, new, path):
         raise ValueError(f"changed {path}")
 
 
-def check_examples(examples, spec, events, slots):
-    for key, model in MODELS.items():
+def check_examples(examples, spec, events, slots, *, baseline=False):
+    models = MODELS.copy()
+    if not baseline or "workflow_list" in examples:
+        models.update(workflow_spec="WorkflowSpec", workflow_list="WorkflowList")
+        finished = examples["workflow_finished"]
+        Validator(events, format_checker=FormatChecker()).validate(finished)
+        if finished["kind"] != "workflow.finished":
+            raise ValueError("unexpected workflow event")
+        schema = {"components": spec["components"], "$ref": "#/components/schemas/WorkflowFinished"}
+        Validator(schema, format_checker=FormatChecker()).validate(finished["payload"])
+    for key, model in models.items():
         schema = {"components": spec["components"], "$ref": f"#/components/schemas/{model}"}
         Validator(schema, format_checker=FormatChecker()).validate(examples[key])
     for key, schema in (("slots", slots), ("event", events), ("resync", events)):
@@ -94,7 +103,7 @@ def main():
 
     for name, doc in (("openapi.json", spec), ("events.schema.json", events), ("sdui.schema.json", slots)):
         compatible(previous(name), doc, name)
-    check_examples(previous("workspace-v1.json"), spec, events, slots)
+    check_examples(previous("workspace-v1.json"), spec, events, slots, baseline=True)
     print(f"Preserved v1 contract and fixtures from {base}.")
 
 

@@ -28,6 +28,7 @@ type WorkflowHost interface {
 var (
 	ErrWorkflowInvalid  = errors.New("invalid workflow")
 	ErrWorkflowBusy     = errors.New("duplicate workflow or full queue")
+	ErrWorkflowPause    = errors.New("workflow cannot be paused")
 	ErrWorkflowResume   = errors.New("workflow cannot be resumed")
 	ErrWorkflowNotFound = errors.New("workflow not found")
 )
@@ -35,20 +36,21 @@ var (
 const workflowHistoryLimit = 20
 
 type WorkflowService struct {
-	write   sync.Mutex // Serializes checkpoint transactions without blocking UI readers.
-	mu      sync.Mutex
-	jobs    map[string]workflowJob // Entries are immutable after publication.
-	active  string
-	host    WorkflowHost
-	events  WorkspaceEvents
-	history []workflow.Snapshot
-	cancel  context.CancelFunc
-	closed  bool
-	stop    chan struct{}
-	wg      sync.WaitGroup
-	path    string
-	ready   chan struct{}
-	saveErr error
+	write          sync.Mutex // Serializes checkpoint transactions without blocking UI readers.
+	mu             sync.Mutex
+	jobs           map[string]workflowJob // Entries are immutable after publication.
+	active         string
+	host           WorkflowHost
+	events         WorkspaceEvents
+	notifyFinished func(WorkflowFinished)
+	history        []workflow.Snapshot
+	cancel         context.CancelFunc
+	closed         bool
+	stop           chan struct{}
+	wg             sync.WaitGroup
+	path           string
+	ready          chan struct{}
+	saveErr        error
 }
 
 func (e *Engine) Workflows() *WorkflowService { return e.workflows }
@@ -122,7 +124,7 @@ func (s *WorkflowService) Cancel(id string) error {
 		return nil
 	}
 	job, ok := s.jobs[id]
-	if !ok || job.State.Snapshot.Status != task.Queued {
+	if !ok || (job.State.Snapshot.Status != task.Queued && !job.State.Snapshot.Paused) {
 		s.mu.Unlock()
 		_, err := s.Get(id)
 		return err
@@ -130,7 +132,13 @@ func (s *WorkflowService) Cancel(id string) error {
 	ready := s.ready
 	s.mu.Unlock()
 	job.State = job.State.Clone()
-	g := &job.State.Snapshot
+	cancelPendingWorkflow(&job.State)
+	return s.commit(ready, job, workflowUpdate)
+}
+
+func cancelPendingWorkflow(cp *workflow.Checkpoint) {
+	g := &cp.Snapshot
+	g.Paused, cp.Continuation = false, nil
 	g.Status, g.Reason, g.FinishedAt, g.ResumeAvailable = task.Cancelled, "cancelled", time.Now().UTC(), true
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
@@ -138,7 +146,6 @@ func (s *WorkflowService) Cancel(id string) error {
 			n.Status, n.Reason, n.FinishedAt = task.Cancelled, "cancelled", g.FinishedAt
 		}
 	}
-	return s.commit(ready, job, false)
 }
 
 func (s *WorkflowService) Start(ctx context.Context, spec workflow.Spec) (workflow.Snapshot, error) {
@@ -188,7 +195,7 @@ func (s *WorkflowService) submit(ctx context.Context, spec workflow.Spec, id str
 			}
 			return workflow.Snapshot{}, ErrWorkflowResume
 		}
-		if !old.State.Snapshot.ResumeAvailable {
+		if !old.State.Snapshot.Paused && !old.State.Snapshot.ResumeAvailable {
 			return workflow.Snapshot{}, ErrWorkflowResume
 		}
 		spec, desktop = old.Spec, old.Desktop
@@ -220,6 +227,11 @@ func (s *WorkflowService) submit(ctx context.Context, spec workflow.Spec, id str
 	}
 
 	if id != "" {
+		if old.State.Snapshot.Paused {
+			// Revalidate the host first, but preserve the live cycle. Only a
+			// terminal checkpoint needs reconciliation and a fresh retry cycle.
+			return s.setPaused(ctx, ready, id, false)
+		}
 		old.State, err = reconcileWorkflow(ctx, host, spec, old.State)
 		if err != nil {
 			return workflow.Snapshot{}, ErrWorkflowResume
@@ -259,7 +271,7 @@ func (s *WorkflowService) submit(ctx context.Context, spec workflow.Spec, id str
 		job.State.Snapshot.ID = "wf-" + randomHex(10)
 		job.State.Snapshot.StartedAt = time.Now().UTC()
 	}
-	if err := s.commit(ready, job, true); err != nil {
+	if err := s.commit(ready, job, workflowAdmit); err != nil {
 		return workflow.Snapshot{}, err
 	}
 	return job.State.Snapshot.Clone(), nil
@@ -274,7 +286,7 @@ func (s *WorkflowService) dispatchLocked() {
 	var next workflowJob
 	for i := len(s.history) - 1; i >= 0; i-- {
 		g := s.history[i]
-		if g.Status == task.Queued && (next.State.Snapshot.ID == "" || g.Priority > next.Spec.Priority) {
+		if !g.Paused && g.Status == task.Queued && (next.State.Snapshot.ID == "" || g.Priority > next.Spec.Priority) {
 			next = s.jobs[g.ID]
 		}
 	}
@@ -289,13 +301,25 @@ func (s *WorkflowService) dispatchLocked() {
 		run := func(ctx context.Context, a workflow.Attempt, progress func(workflow.Progress)) workflow.Result {
 			return executeWorkflowTurn(ctx, host, next.Spec.RepoID, next.Desktop, a, progress, s.stop)
 		}
-		workflow.RunCheckpoint(ctx, next.Spec, next.State, run, func(cp workflow.Checkpoint) {
+		id := next.State.Snapshot.ID
+		paused := func() bool {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return ready == s.ready && s.jobs[id].State.Snapshot.Paused
+		}
+		result := workflow.RunPausable(ctx, next.Spec, next.State, run, func(cp workflow.Checkpoint) {
 			s.write.Lock()
 			defer s.write.Unlock()
-			if err := s.commit(ready, workflowJob{Spec: next.Spec, Desktop: next.Desktop, State: cp}, false); err != nil {
+			// A live executor's progress must not overwrite a concurrent pause.
+			cp.Snapshot.Paused = cp.Snapshot.FinishedAt.IsZero() && paused()
+			if err := s.commit(ready, workflowJob{Spec: next.Spec, Desktop: next.Desktop, State: cp}, workflowUpdate); err != nil {
 				cancel()
 			}
-		})
+		}, paused)
+		if result.Snapshot.Paused {
+			next.State = result
+			s.parkWorkflow(ctx, ready, next)
+		}
 	})
 }
 

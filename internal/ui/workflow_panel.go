@@ -70,7 +70,7 @@ func (a *App) openWorkflowPanel() {
 	w.library.confirmDelete = 0
 	a.refreshWorkflowBackground()
 	for _, g := range a.workflowRuns() {
-		if g.Status == task.Running || g.Status == task.Waiting {
+		if !g.Paused && (g.Status == task.Running || g.Status == task.Waiting) {
 			w.run.Set(g.ID)
 			break
 		}
@@ -101,12 +101,12 @@ func (a *App) startWorkflow() {
 		bumpSig(w.rev)
 		return
 	}
-	a.submitWorkflow(spec, "", false)
+	a.submitWorkflow(spec, "", "start")
 }
 
-// Capture the selected host before leaving the UI thread. Cancellations of
-// queued jobs may also have to commit a checkpoint.
-func (a *App) submitWorkflow(spec workflow.Spec, id string, stop bool) {
+// Capture the selected host before leaving the UI thread. Each action may
+// synchronously persist a checkpoint, including for a still-queued graph.
+func (a *App) submitWorkflow(spec workflow.Spec, id, action string) {
 	w := &a.workflows
 	if w.submitting || w.profile != a.PrefsPath {
 		return
@@ -119,13 +119,17 @@ func (a *App) submitWorkflow(spec workflow.Spec, id string, stop bool) {
 	go func() {
 		var result workflow.Snapshot
 		var err error
-		switch {
-		case stop:
+		switch action {
+		case "cancel":
 			err = service.Cancel(id)
-		case id != "":
+		case "pause":
+			result, err = service.Pause(context.Background(), id)
+		case "resume":
 			result, err = service.Resume(context.Background(), id)
-		default:
+		case "start":
 			result, err = service.Start(context.Background(), spec)
+		default:
+			err = core.ErrWorkflowInvalid
 		}
 		a.postOnUI(func() {
 			if a.closing.Load() {
@@ -137,12 +141,14 @@ func (a *App) submitWorkflow(spec workflow.Spec, id string, stop bool) {
 				return
 			}
 			switch {
-			case err == nil && stop:
+			case err == nil && action != "start":
 			case err == nil:
 				w.run.Set(result.ID)
 				w.selected = ""
 			case errors.Is(err, core.ErrWorkflowResume):
 				w.problem = "workflow.resumeError"
+			case action != "start":
+				w.problem = "workflow.controlError"
 			case errors.Is(err, core.ErrWorkflowBusy):
 				w.problem = "workflow.busy"
 			case errors.Is(err, core.ErrWorkflowInvalid):
@@ -326,18 +332,29 @@ func (a *App) renderWorkflowBody(pal components.Palette, width float32, run *wor
 			}
 			if w.problem != "" {
 				ui.Text(a.t(w.problem)).Style(s.FontSize(12), s.TextColor(pal.Danger), s.Grow(1), s.MinWidth(0))
+			} else if run.Paused {
+				ui.Text(a.t("workflow.pauseHint")).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.Grow(1), s.MinWidth(0))
 			} else if run.ResumeAvailable {
 				ui.Text(a.t("workflow.resumeHint")).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.Grow(1), s.MinWidth(0))
 			} else {
 				ui.Box().Style(s.Grow(1))
 			}
 			if run.FinishedAt.IsZero() {
+				if run.Paused {
+					components.PrimaryButton(pal, a.t("workflow.continue"), icons.resume).Key("workflow-continue").Disabled(w.submitting).OnClick(func() {
+						a.submitWorkflow(workflow.Spec{}, run.ID, "resume")
+					})
+				} else {
+					components.SecondaryButton(pal, a.t("workflow.pause"), icons.pause).Key("workflow-pause").Tooltip(a.t("workflow.pauseHint")).Disabled(w.submitting || run.Reason != "").OnClick(func() {
+						a.submitWorkflow(workflow.Spec{}, run.ID, "pause")
+					})
+				}
 				components.SecondaryButton(pal, a.t("workflow.stop"), icons.stopSquare).Key("workflow-stop").Disabled(w.submitting).OnClick(func() {
-					a.submitWorkflow(workflow.Spec{}, run.ID, true)
+					a.submitWorkflow(workflow.Spec{}, run.ID, "cancel")
 				})
 			} else if run.ResumeAvailable {
 				components.PrimaryButton(pal, a.t("workflow.resume"), icons.resume).Key("workflow-resume").Disabled(w.submitting).OnClick(func() {
-					a.submitWorkflow(workflow.Spec{}, run.ID, false)
+					a.submitWorkflow(workflow.Spec{}, run.ID, "resume")
 				})
 			}
 		}
@@ -446,10 +463,12 @@ func (a *App) renderWorkflowUsage(pal components.Palette, run workflow.Snapshot)
 	ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20), s.Gap(16), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		ui.Text(cmp.Or(run.Title, a.t("workflow.title"))).Style(s.Grow(1), s.MinWidth(0), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.FontSize(14), s.SingleLine(true))
 		text, ink := a.workflowStatus(pal, run.Status)
-		if run.Reason == "cost_budget" || run.Reason == "token_budget" {
+		if run.Paused {
+			text, ink = a.t("workflow.paused"), pal.Warning
+		} else if run.Reason == "cost_budget" || run.Reason == "token_budget" {
 			text, ink = a.t("goal.budgetLimited"), pal.Warning
 		}
-		components.StatusPill(pal.SurfaceMuted, ink, nil, run.Status == task.Running, text)
+		components.StatusPill(pal.SurfaceMuted, ink, nil, !run.Paused && run.Status == task.Running, text)
 		tokens, cost := strconv.Itoa(run.Usage.TotalTokens), fmt.Sprintf("$%.4f", run.Usage.CostUSD)
 		if run.TokenBudget > 0 {
 			tokens += " / " + strconv.Itoa(run.TokenBudget)

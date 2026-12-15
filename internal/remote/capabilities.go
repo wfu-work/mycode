@@ -16,9 +16,12 @@ const (
 // Features supplied by the router are available even to a backend without a
 // native paged diff implementation. The quota fallback only returns an empty
 // list and therefore does not count as provider support.
-func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, _ PairedDevice) {
+func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, dev PairedDevice) {
 	_, task := s.engine.(executionBackend)
 	_, workflows := s.engine.(core.WorkflowBackend)
+	push, _ := s.engine.(interface{ WorkflowPushEnabled() bool })
+	directPush := workflows && push != nil && push.WorkflowPushEnabled() && dev.APNSDeviceToken != "" &&
+		s.auth.workflowPushTargets()[dev.APNSDeviceToken].ID == dev.ID
 	_, queue := s.engine.(queueBackend)
 	_, quotas := s.engine.(quotaBackend)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -27,6 +30,9 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, _ Pa
 			"task":              task,
 			"workflows":         workflows,
 			"workflow_resume":   workflows,
+			"workflow_pause":    workflows,
+			"workflow_events":   workflows && s.engine.Bus() != nil,
+			"workflow_apns":     directPush,
 			"workflow_queue":    workflows,
 			"queue":             queue,
 			"quotas":            quotas,

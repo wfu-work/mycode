@@ -265,6 +265,11 @@ func TestWorkflowQueuePrioritiesFIFOAndCancellation(t *testing.T) {
 // refreshing its public summary. A restart must prefer the private state and
 // wait for explicit recovery of both active and never-started work.
 func TestWorkflowResumeInterruptedPrivateCheckpoint(t *testing.T) {
+	t.Run("running", func(t *testing.T) { checkWorkflowInterruptedCheckpoint(t, false) })
+	t.Run("paused with a live turn", func(t *testing.T) { checkWorkflowInterruptedCheckpoint(t, true) })
+}
+
+func checkWorkflowInterruptedCheckpoint(t *testing.T, pause bool) {
 	dir := t.TempDir()
 	t.Setenv("MYCODE_HOME", dir)
 	path := filepath.Join(dir, "preferences.json")
@@ -301,6 +306,11 @@ func TestWorkflowResumeInterruptedPrivateCheckpoint(t *testing.T) {
 			t.Fatalf("running checkpoint unavailable: %+v", g)
 		}
 	}
+	if pause {
+		if g, err := e.Workflows().Pause(t.Context(), start.ID); err != nil || !g.Paused || g.Nodes[0].Status != task.Running {
+			t.Fatalf("failed to pause a live turn: %+v, %v", g, err)
+		}
+	}
 	private := workflowPrivatePath(history, start.ID)
 	running, err := os.ReadFile(private)
 	if err != nil {
@@ -318,7 +328,7 @@ func TestWorkflowResumeInterruptedPrivateCheckpoint(t *testing.T) {
 	e = p.open(t, path)
 	for _, id := range []string{start.ID, queued.ID} {
 		g, err := e.Workflows().Get(id)
-		if err != nil || g.Status != task.Interrupted || !g.ResumeAvailable || len(p) != 0 {
+		if err != nil || g.Status != task.Interrupted || g.Paused || !g.ResumeAvailable || len(p) != 0 {
 			t.Fatalf("unexpected recovery: %+v, %v", g, err)
 		}
 	}

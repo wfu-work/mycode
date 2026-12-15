@@ -36,6 +36,12 @@ func (f *backgroundGraphFixture) Workflow(_ context.Context, in remote.DesktopWo
 		n := &f.g.Nodes[0]
 		n.ThreadID, n.Status, n.Attempts = "private-session", task.Waiting, 1
 		out.Run = f.g.Clone()
+	case "pause", "resume":
+		if in.ID != f.g.ID {
+			return out, core.ErrWorkflowNotFound
+		}
+		f.g.Paused = in.Action == "pause"
+		out.Run = f.g.Clone()
 	case "node":
 		if f.g.Status == task.Running {
 			out.Approvals = []core.Approval{{ID: "test", Command: "Inspect report", ToolName: "Read"}}
@@ -46,6 +52,7 @@ func (f *backgroundGraphFixture) Workflow(_ context.Context, in remote.DesktopWo
 		if in.ApprovalID != "test" || in.Decision != "approved" {
 			return out, core.ErrApprovalNotFound
 		}
+		f.g.Paused = false
 		f.g.Status, f.g.FinishedAt, f.g.Nodes[0].Status = task.Succeeded, time.Now().UTC(), task.Succeeded
 	case "spec":
 		spec := f.spec.Clone()
@@ -75,6 +82,26 @@ func TestWorkflowBackgroundSelectionAndApproval(t *testing.T) {
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "workflow-background.png"), tester.Image())
 	}
+	click("workflow.pause")
+	frameUntil(t, tester, "background pause", func() bool {
+		_, ok := tester.Find(a.t("workflow.continue"))
+		return ok && !a.workflows.submitting
+	})
+	tester.Resize(880, 580)
+	tester.Advance(300 * time.Millisecond)
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		savePNG(t, filepath.Join(dir, "workflow-background-paused.png"), tester.Image())
+	}
+	click("workflow.continue")
+	frameUntil(t, tester, "background continue", func() bool {
+		_, ok := tester.Find(a.t("workflow.pause"))
+		return ok && !a.workflows.submitting
+	})
+	click("workflow.pause")
+	frameUntil(t, tester, "background approval still live while paused", func() bool {
+		_, ok := tester.Find("Inspect report")
+		return ok && !a.workflows.submitting && a.workflowRuns()[0].Paused
+	})
 	click("chat.approve")
 	frameUntil(t, tester, "background result", func() bool { _, ok := tester.Find("Background result"); return ok })
 	if len(a.workflowService().List()) != 0 {

@@ -23,6 +23,7 @@ const workflowUsage = `Usage
   mycode workflow list [flags]
   mycode workflow show [flags] ID
   mycode workflow cancel [flags] ID
+  mycode workflow pause [flags] ID
   mycode workflow resume [flags] ID
 
 Use - for JSON on stdin. The connected host owns execution after start returns.
@@ -58,14 +59,14 @@ func runWorkflowCLIWithIO(ctx context.Context, args []string, in io.Reader, out,
 		if fs.NArg() != 0 {
 			return errors.New(workflowUsage)
 		}
-	case "start", "show", "cancel", "resume":
+	case "start", "show", "cancel", "pause", "resume":
 		if fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "" {
 			return errors.New(workflowUsage)
 		}
 	default:
 		return errors.New(workflowUsage)
 	}
-	if (sub == "start" || sub == "cancel" || sub == "resume") && strings.EqualFold(strings.TrimSpace(os.Getenv("MYCODE_ACCESS")), "readonly") {
+	if sub != "list" && sub != "show" && strings.EqualFold(strings.TrimSpace(os.Getenv("MYCODE_ACCESS")), "readonly") {
 		return errors.New("workflow changes are disabled under readonly access")
 	}
 	base, credential, err := resolveCLITarget(*server, *token, *device)
@@ -85,13 +86,13 @@ func runWorkflowCLIWithIO(ctx context.Context, args []string, in io.Reader, out,
 			return err
 		}
 		method, body = http.MethodPost, bytes.NewReader(raw)
-	case "show", "cancel", "resume":
+	case "show", "cancel", "pause", "resume":
 		id := fs.Arg(0)
 		if id == "." || id == ".." || strings.Contains(id, "/") {
 			return errors.New("invalid workflow ID")
 		}
 		endpoint += "/" + url.PathEscape(id)
-		if sub == "cancel" || sub == "resume" {
+		if sub != "show" {
 			method, endpoint = http.MethodPost, endpoint+"/"+sub
 		}
 	}
@@ -178,7 +179,7 @@ func printWorkflowResponse(out io.Writer, sub string, asJSON bool, body io.Reade
 					completed++
 				}
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%d/%d\t%s\t%d\t%g\t%s\n", run.ID, run.Status, run.Priority, completed, len(run.Nodes), workflowDuration(run.StartedAt, run.FinishedAt), run.Usage.TotalTokens, run.Usage.CostUSD, run.Title)
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%d/%d\t%s\t%d\t%g\t%s\n", run.ID, workflowStatus(run), run.Priority, completed, len(run.Nodes), workflowDuration(run.StartedAt, run.FinishedAt), run.Usage.TotalTokens, run.Usage.CostUSD, run.Title)
 		}
 		return tw.Flush()
 	default:
@@ -189,7 +190,7 @@ func printWorkflowResponse(out io.Writer, sub string, asJSON bool, body io.Reade
 		if asJSON {
 			return writePrettyJSON(out, run)
 		}
-		fmt.Fprintf(out, "%s  %s  %d tokens  $%g  %s\n", run.ID, run.Status, run.Usage.TotalTokens, run.Usage.CostUSD, run.Reason)
+		fmt.Fprintf(out, "%s  %s  %d tokens  $%g  %s\n", run.ID, workflowStatus(run), run.Usage.TotalTokens, run.Usage.CostUSD, run.Reason)
 		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 		fmt.Fprintln(tw, "NODE\tAGENT\tSTATUS\tATTEMPTS\tELAPSED\tTOKENS\tUSD\tTHREAD\tREASON")
 		for _, n := range run.Nodes {
@@ -197,6 +198,13 @@ func printWorkflowResponse(out io.Writer, sub string, asJSON bool, body io.Reade
 		}
 		return tw.Flush()
 	}
+}
+
+func workflowStatus(run workflow.Snapshot) string {
+	if run.Paused {
+		return "paused"
+	}
+	return string(run.Status)
 }
 
 func workflowDuration(start, end time.Time) string {

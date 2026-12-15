@@ -11,6 +11,12 @@
 5. 设定优先级、并行数、Token 和美元预算。要在退出桌面后继续运行，请先选择右上角「后台」，确认按钮变为「后台运行」，再提交。普通「运行编排」由当前桌面执行。
 6. 在「最近运行」查看排队位置、成功节点比例、耗时和失败原因。选中节点可查看用量、尝试次数和依赖。前台通过「打开会话」处理交互，后台在节点详情里查看回复、审批或回答阻塞问卷。「停止编排」也能取消排队中的任务。
 
+### 暂停和继续
+
+在「最近运行」里选择排队或执行中的图，点击「暂停」。主机停止派发新节点和自动重试，已启动的任务可以完成，审批、问卷、超时和预算仍然生效。如果最后一个节点在暂停期间完成，整张图也会结束。需要停止当前执行时选择「停止编排」。
+
+活动节点全部结束后，未完成的暂停图会让出执行位置。点击「继续」后，主机保留已完成节点、已用预算、尝试次数和剩余重试等待时间。已暂停的排队任务和完成上述收尾的任务在重启后仍保持暂停。若主机退出时还有活动节点，请在重启后核对记录，再按下文的断点续跑流程处理。
+
 ### 后台执行
 
 关闭编排面板不会取消任务。退出桌面时，已交给本机后台服务的整张图仍可继续调度。再次打开「任务编排」并选择「后台」，即可查看该服务的历史。前台和后台各有自己的队列和会话，已运行的图不能中途切换宿主。独立的 `mycode-serve` 也有自己的队列。
@@ -32,6 +38,20 @@ Git 项目的节点在编排结束后可以「审查 Worktree」。按文件查�
 3. 整张图成功后，已合并、无本地修改或忽略文件、没有其他会话占用的工作树可通过「清理 Worktree」二次确认移除。保留本地分支和对话，原会话转为轻量对话。
 
 
+## 手机和控制台
+
+1. 在 iOS 或 Android 配对运行工作流的桌面主机或独立 `mycode-serve`，从侧栏打开「工作流」。本机私有后台服务的队列仅在桌面「后台」中可见。
+2. 点击「新建工作流」，填写任务和可选的后续任务，也可粘贴桌面导出的 JSON。预览目标主机、节点指令、上下文传递和预算后确认运行。主机上的 Agent 会真正执行这些任务。
+3. 展开工作流查看节点状态、依赖和用量。点击「查看会话」处理审批或问卷。其他设备已处理同一请求时，刷新会话核对结果，避免重复操作。
+4. 可在手机暂停、恢复或取消，也可在网页或桌面控制台的工作台点击「工作流」。只读角色只能查看，操作员和管理员可以控制。各端连接同一主机时通过 SSE 同步。网络异常时先刷新列表确认结果，再决定是否提交。
+
+### 通知
+
+开启系统通知权限和客户端的任务完成提醒。首次加载历史时保持静默，后续完成、失败和取消会按工作流结果提醒。点击通知后客户端校验当前配对身份。工作流通知仅包含结果及必要标识，已有审批通知仍可能显示命令。
+
+- Android 通过已有的实时连接生成本地通知。后台接收依赖保活服务和系统允许的运行条件，进程被终止时无法实时提醒。
+- iOS 可使用独立服务的 APNs 直推。为 `mycode-serve` 配置 `--apns-key`、`--apns-key-id`、`--apns-team-id` 和匹配的 `--apns-bundle-id`。调试包默认使用沙盒，生产包需 `--apns-sandbox=false`。设备要成功同步令牌和通知偏好。更改提醒开关时仅同步到当前主机，其他主机在下次连接时更新。无直推能力时，客户端依据在线同步结果发送本地提醒，挂起期间无法保证即时送达。
+
 ## 可执行示例
 
 [离线草稿功能评审](../examples/parallel-review.json) 在轻量会话中运行。Claude 负责设计评审，Codex 列出异常场景，第三个节点在两者都成功后汇总。运行前确认目标宿主已安装并配置示例中的 Agent。实际调用可能产生费用。
@@ -42,12 +62,14 @@ Git 项目的节点在编排结束后可以「审查 Worktree」。按文件查�
 mycode workflow start --json docs/examples/parallel-review.json
 mycode workflow list
 mycode workflow show --json "$WORKFLOW_ID"
+mycode workflow pause "$WORKFLOW_ID"
+mycode workflow resume "$WORKFLOW_ID"
 mycode workflow cancel "$WORKFLOW_ID"
 # 审查既有改动并确认可恢复后执行
 mycode workflow resume --json "$WORKFLOW_ID"
 ```
 
-将 `WORKFLOW_ID` 设为启动结果中的 `id`。也可用 `mycode workflow start -` 从标准输入读取 JSON。命令行退出不会关闭宿主。设置 `MYCODE_ACCESS=readonly` 会禁止该命令行发起启动、续跑和取消操作，该变量只约束本地 CLI。
+将 `WORKFLOW_ID` 设为启动结果中的 `id`。也可用 `mycode workflow start -` 从标准输入读取 JSON。命令行退出不会关闭宿主。设置 `MYCODE_ACCESS=readonly` 会禁止该命令行发起启动、暂停、恢复和取消操作，该变量只约束本地 CLI。
 
 ## 调度规则
 
@@ -89,22 +111,25 @@ mycode workflow resume --json "$WORKFLOW_ID"
 
 ## 远程接口
 
-先请求 `GET /api/v1/capabilities`，检查返回的 `capabilities.workflows`、`workflow_queue` 和 `workflow_resume`。以下路由沿用现有配对认证，JSON 请求体最多 4 MiB。未知字段、重复键和无效图会被拒绝。
+先请求 `GET /api/v1/capabilities`，检查返回的 `capabilities.workflows` 和[各项可选能力](../../contracts/README.md)。以下路由沿用现有配对认证，JSON 请求体最多 4 MiB。未知字段、重复键和无效图会被拒绝。
 
 | 请求 | 返回 |
 | --- | --- |
 | `POST /api/v1/workflows` | 接收 [Spec](../../internal/core/workflow/types.go)，返回 202 和初始快照。重复提交活动图或队列已满时返回 409。 |
 | `GET /api/v1/workflows` | 返回 `workflows` 数组，最近运行排在前面。 |
 | `GET /api/v1/workflows/{id}` | 返回单张图及节点快照，找不到时返回 404。 |
+| `POST /api/v1/workflows/{id}/pause` | 请求体留空或使用 `{}`。返回 202 和 `paused=true` 的快照，重复暂停有效。保留原有的 `status`。 |
 | `POST /api/v1/workflows/{id}/cancel` | 请求体留空或使用 `{}`，返回 202。取消异步收尾，可再查详情确认。 |
-| `POST /api/v1/workflows/{id}/resume` | 请求体留空或使用 `{}`。可先查看 `resume_available`，服务会再次核验会话。接受后返回 202 和排队状态，无法恢复时返回 409。 |
+| `POST /api/v1/workflows/{id}/resume` | 请求体留空或使用 `{}`。暂停图根据 `paused` 继续，已结束的图根据 `resume_available` 续跑。接受后返回 202 和最新快照，无法恢复时返回 409。 |
 
-收到 `workflow.updated` 事件后按 `workflow_id` 读取详情，ID 为空时刷新列表。状态和用量由[调度器](../../internal/core/workflow/scheduler.go)计算，宿主通过[工作流服务](../../internal/core/workflow_service.go)管理运行记录。测试可在主仓库执行。
+收到 `workflow.updated` 事件后按 `workflow_id` 读取详情，ID 为空时刷新列表。收到 `workflow.finished` 或游标过期后重新读取当前状态。状态和用量由[调度器](../../internal/core/workflow/scheduler.go)计算，宿主通过[工作流服务](../../internal/core/workflow_service.go)管理运行记录。测试可在主仓库执行。
 
 ```sh
 export CGO_ENABLED=0
 go test -count=1 ./internal/core/workflow ./tools/archcheck
 go test -count=1 -run '^TestWorkflow' ./internal/core ./internal/remote ./internal/ui
+# 相邻 Android 工程已有离线 Gradle 缓存时，联测两个主机适配器
+MYCODE_ANDROID_PROJECT="$PWD/../mycode-app/android" go test -count=1 -run '^TestAndroidWorkflowLoopback$' ./internal/ui
 ```
 
 

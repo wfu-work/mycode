@@ -16,12 +16,29 @@ import (
 // Replies contains bounded final output for completed nodes so a downstream
 // prompt can be reconstructed without reading an evolving conversation.
 type Checkpoint struct {
-	Snapshot Snapshot          `json:"snapshot"`
-	Replies  map[string]string `json:"replies,omitempty"`
+	Snapshot     Snapshot          `json:"snapshot"`
+	Replies      map[string]string `json:"replies,omitempty"`
+	Continuation *Continuation     `json:"continuation,omitempty"`
+}
+
+// Continuation exists only after all live turns have drained. An explicit
+// unpause must preserve the current automatic retry cycle, even after restart.
+type Continuation struct {
+	Retries map[string]Retry `json:"retries,omitempty"`
+}
+
+type Retry struct {
+	Attempts int       `json:"attempts"`
+	At       time.Time `json:"at"`
 }
 
 func (c Checkpoint) Clone() Checkpoint {
-	return Checkpoint{Snapshot: c.Snapshot.Clone(), Replies: maps.Clone(c.Replies)}
+	c.Snapshot = c.Snapshot.Clone()
+	c.Replies = maps.Clone(c.Replies)
+	if c.Continuation != nil {
+		c.Continuation = &Continuation{Retries: maps.Clone(c.Continuation.Retries)}
+	}
+	return c
 }
 
 // ValidateCheckpoint checks the saved state against the original graph before
@@ -51,8 +68,14 @@ func validateState(spec Spec, cp Checkpoint, parents [][]int) error {
 	default:
 		return errors.New("invalid workflow status")
 	}
+	if g.Paused && (g.Status != task.Queued && g.Status != task.Running || !g.FinishedAt.IsZero() || g.ResumeAvailable) {
+		return errors.New("invalid paused workflow")
+	}
+	if cp.Continuation != nil && (g.Status != task.Queued && (g.Status != task.Running || !g.Paused) || !g.canDispatch()) {
+		return errors.New("invalid workflow continuation")
+	}
 	var total task.Usage
-	replies := 0
+	replies, retries := 0, 0
 	for i, n := range g.Nodes {
 		def := spec.Nodes[i]
 		if n.ID != def.ID || n.Title != def.Title || n.Provider != def.Provider || n.Model != def.Model ||
@@ -60,13 +83,25 @@ func validateState(spec Spec, cp Checkpoint, parents [][]int) error {
 			n.TimeoutSeconds != def.TimeoutSeconds || n.Retries != def.Retries {
 			return errors.New("checkpoint does not match node")
 		}
+		if cp.Continuation != nil {
+			retry, ok := cp.Continuation.Retries[n.ID]
+			if ok != (n.Status == task.Queued && n.Reason != "") {
+				return errors.New("inconsistent pending retry")
+			}
+			if ok {
+				if retry.Attempts < 1 || retry.Attempts > n.Retries || retry.Attempts > n.Attempts || retry.At.IsZero() {
+					return errors.New("invalid pending retry")
+				}
+				retries++
+			}
+		}
 		switch n.Status {
 		case task.Queued:
 			if g.Status != task.Running && g.Status != task.Queued {
 				return errors.New("unexpected queued node")
 			}
 		case task.Running, task.Waiting:
-			if g.Status != task.Running {
+			if g.Status != task.Running || cp.Continuation != nil {
 				return errors.New("unexpected active node")
 			}
 		case task.Succeeded:
@@ -77,7 +112,7 @@ func validateState(spec Spec, cp Checkpoint, parents [][]int) error {
 				replies++
 			}
 		case task.Cancelled, task.Failed, task.Interrupted, task.Skipped:
-			if g.Status == task.Queued {
+			if g.Status == task.Queued && cp.Continuation == nil {
 				return errors.New("unexpected terminal node")
 			}
 		default:
@@ -108,7 +143,7 @@ func validateState(spec Spec, cp Checkpoint, parents [][]int) error {
 		}
 		total = combined(total, u)
 	}
-	if replies != len(cp.Replies) || total != g.Usage {
+	if replies != len(cp.Replies) || total != g.Usage || (cp.Continuation != nil && retries != len(cp.Continuation.Retries)) {
 		return errors.New("inconsistent checkpoint")
 	}
 	return nil

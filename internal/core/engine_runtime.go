@@ -309,7 +309,7 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	message.Questions = slices.DeleteFunc(slices.Clone(message.Questions), func(q Questionnaire) bool { return !q.Async || result.Outcome != "" || result.Advance })
 	th.UpdatedAt = now
 	th.LastActiveUnix = now.Unix()
-	report := th.turnReport(*message)
+	report := th.turnReport(*message, run)
 	// Keep the final answer separate from presentation snippets and errors.
 	run.workflow.Finish(result.Outcome, message.Text, message.Usage, message.UsageSteps, false)
 	if result.Unread {
@@ -337,12 +337,12 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	}
 }
 
-func (th *Thread) turnReport(m Message) TurnReport {
+func (th *Thread) turnReport(m Message, run *activeRun) TurnReport {
 	reply := strings.TrimSpace(m.Text)
 	if reply == "" {
 		reply = th.Snippet
 	}
-	return TurnReport{ThreadID: th.ID, RunID: m.Execution.ID, SessionID: th.SessionID, RepoID: th.RepoID, RepoName: th.RepoName,
+	return TurnReport{WorkflowNode: run.workflow != nil, ThreadID: th.ID, RunID: m.Execution.ID, SessionID: th.SessionID, RepoID: th.RepoID, RepoName: th.RepoName,
 		WorktreePath: th.WorktreePath, Branch: th.Branch, Provider: th.Provider, Model: th.Model, Title: th.DisplayTitle(),
 		SidebarGroup: th.SidebarGroup, SourcePlugin: th.SourcePlugin, PersonaEntityID: th.PersonaEntityID,
 		Status: th.Status, Snippet: th.Snippet, Reply: reply, Outcome: agent.TurnOutcome(m.Outcome)}
