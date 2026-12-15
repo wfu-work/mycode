@@ -254,6 +254,19 @@ func validateImportBoundary(rel string, isTest bool, pkg string) []string {
 		}
 	}
 
+	// Rule 13: storage knows the persisted config types, never the callers.
+	if !isTest && strings.HasPrefix(rel, "internal/storage/") &&
+		strings.HasPrefix(pkg, modulePrefix+"internal/") && pkg != modulePrefix+"internal/config" {
+		violations = append(violations, fmt.Sprintf("%s: internal/storage may only depend on internal/config within internal/ (forbidden import %q)", rel, pkg))
+	}
+
+	// Rule 14: feature packages must be usable without the desktop application.
+	if !isTest && pkg == modulePrefix+"internal/ui" && hasAnyPrefix(rel,
+		"internal/ui/plugins/", "internal/ui/chat/", "internal/ui/diff/", "internal/ui/usage/",
+	) {
+		violations = append(violations, fmt.Sprintf("%s: UI features cannot import their application owner %q", rel, pkg))
+	}
+
 	return violations
 }
 
@@ -287,6 +300,18 @@ func TestValidateImportBoundaryRules(t *testing.T) {
 		{"internal/diagram/mermaid.go", false, "golang.org/x/text/width", false},
 		{"internal/git/repo.go", false, "mycode/internal/core", true},
 		{"internal/git/repo.go", false, "mycode/internal/process", false},
+		{"internal/storage/store.go", false, "mycode/internal/config", false},
+		{"internal/storage/store.go", false, "database/sql", false},
+		{"internal/storage/store.go", false, "github.com/ncruces/go-sqlite3/driver", false},
+		{"internal/storage/store.go", false, "mycode/internal/core", true},
+		{"internal/storage/sql/store.go", false, "mycode/internal/configuration", true},
+		{"internal/storage/store_test.go", true, "mycode/internal/core", false},
+		{"internal/ui/plugins/views.go", false, "mycode/internal/ui", true},
+		{"internal/ui/chat/format.go", false, "mycode/internal/ui", true},
+		{"internal/ui/diff/page.go", false, "mycode/internal/ui", true},
+		{"internal/ui/usage/report.go", false, "mycode/internal/ui", true},
+		{"internal/ui/usage/report_test.go", true, "mycode/internal/ui", false},
+		{"internal/ui/usage_modal_data.go", false, "mycode/internal/ui/usage", false},
 	}
 	for _, tc := range cases {
 		got := validateImportBoundary(tc.rel, tc.isTest, tc.pkg)

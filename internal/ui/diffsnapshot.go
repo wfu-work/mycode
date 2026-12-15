@@ -1,22 +1,12 @@
 package mycodeui
 
 import (
-	"bytes"
-	"compress/flate"
 	"context"
-	"io"
 
 	"mycode/internal/core"
 	"mycode/internal/git"
+	"mycode/internal/ui/diff"
 )
-
-// A turn outlives the working tree diff. Keep its two texts together so the
-// editor, syntax state and layout caches can be collected after a refresh.
-type diffSnapshot struct {
-	data       []byte
-	split      int
-	compressed bool
-}
 
 func snapshotChanges(changes []git.FileChange, live []*DiffFile) *InlineDiffBlock {
 	if len(changes) == 0 {
@@ -26,7 +16,7 @@ func snapshotChanges(changes []git.FileChange, live []*DiffFile) *InlineDiffBloc
 	for _, file := range live {
 		byPath[file.Path] = file
 	}
-	var writer *flate.Writer
+	var encoder diff.Encoder
 	block := &InlineDiffBlock{}
 	for _, ch := range changes {
 		file := byPath[ch.Path]
@@ -35,26 +25,7 @@ func snapshotChanges(changes []git.FileChange, live []*DiffFile) *InlineDiffBloc
 			file.PanelDiff.Old.String() != ch.OldContent || file.PanelDiff.New.String() != ch.NewContent {
 			file = newDiffFile(ch.Name, ch.Path, ch.ChangeKind, ch.OldContent, ch.NewContent)
 		}
-		snap := &diffSnapshot{split: len(ch.OldContent)}
-		size := len(ch.OldContent) + len(ch.NewContent)
-		if size >= 4096 {
-			var buf bytes.Buffer
-			if writer == nil {
-				writer, _ = flate.NewWriter(&buf, flate.BestSpeed)
-			} else {
-				writer.Reset(&buf)
-			}
-			io.WriteString(writer, ch.OldContent)
-			io.WriteString(writer, ch.NewContent)
-			if writer.Close() == nil && buf.Len() < size {
-				snap.data = buf.Bytes()
-				snap.compressed = true
-			}
-		}
-		if !snap.compressed {
-			snap.data = append(make([]byte, 0, size), ch.OldContent...)
-			snap.data = append(snap.data, ch.NewContent...)
-		}
+		snap := encoder.Capture(ch.OldContent, ch.NewContent)
 		block.Paths = append(block.Paths, ch.Path)
 		block.Files = append(block.Files, &DiffFile{Name: file.Name, Path: file.Path, ChangeKind: file.ChangeKind, Added: file.Added, Deleted: file.Deleted, snapshot: snap})
 	}
@@ -66,16 +37,11 @@ func (file *DiffFile) restoreDiff() *DiffFile {
 	if snap == nil {
 		return file
 	}
-	data := snap.data
-	if snap.compressed {
-		r := flate.NewReader(bytes.NewReader(data))
-		defer r.Close()
-		var err error
-		if data, err = io.ReadAll(r); err != nil || len(data) < snap.split {
-			return nil
-		}
+	old, next, ok := snap.Restore()
+	if !ok {
+		return nil
 	}
-	return newDiffFile(file.Name, file.Path, file.ChangeKind, string(data[:snap.split]), string(data[snap.split:]))
+	return newDiffFile(file.Name, file.Path, file.ChangeKind, old, next)
 }
 
 func (a *App) openTurnDiff(th *Thread, file *DiffFile) {

@@ -916,6 +916,8 @@
   "chat.composerPlaceholderRunning": "Agent 執行中… 按 Enter 加入佇列，⌘⇧↵ 立即插隊",
   "chat.queue": "排隊",
   "chat.steer": "插隊",
+  "chat.queuePaused": "已暫停",
+  "chat.queueReview": "請編輯並重新加入附件或提及",
   "chat.queueHeader": "待傳送佇列 ({count})",
   "chat.queueClear": "清空",
   "chat.queuePromote": "置頂",

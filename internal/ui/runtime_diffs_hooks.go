@@ -259,7 +259,6 @@ func (a *App) setThreadSession(th *Thread, sessionID string) {
 		th.SessionID = sessionID
 		if th.runningMessage != nil && th.runningMessage.recovery != nil {
 			th.runningMessage.recovery.SessionID = sessionID
-			th.savedMsgFP = ""
 		}
 		th.goal, th.goalUnsupported, th.resumeOnQuota = nil, false, false
 		th.goalFallback = ""

@@ -918,6 +918,8 @@
   "chat.composerPlaceholderRunning": "Agent 运行中… 回车加入队列，⌘⇧↵ 立即插队",
   "chat.queue": "排队",
   "chat.steer": "插队",
+  "chat.queuePaused": "已暂停",
+  "chat.queueReview": "请编辑并重新添加附件或提及",
   "chat.queueHeader": "待发送队列 ({count})",
   "chat.queueClear": "清空",
   "chat.queuePromote": "置顶",

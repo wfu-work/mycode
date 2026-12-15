@@ -916,6 +916,8 @@
   "chat.composerPlaceholderRunning": "에이전트 실행 중… Enter로 대기열 추가, ⌘⇧↵로 즉시 끼어들기",
   "chat.queue": "대기열",
   "chat.steer": "끼어들기",
+  "chat.queuePaused": "일시 중지됨",
+  "chat.queueReview": "편집하여 첨부 파일 또는 멘션을 다시 추가하세요",
   "chat.queueHeader": "전송 대기열 ({count})",
   "chat.queueClear": "비우기",
   "chat.queuePromote": "맨 앞으로 이동",

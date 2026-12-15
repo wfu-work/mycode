@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +22,7 @@ type desktopRemoteAdapter struct {
 	app *App
 }
 
-var _ remote.WorkspaceBackend = (*desktopRemoteAdapter)(nil)
+var _ core.Workspace = (*desktopRemoteAdapter)(nil)
 
 func (d *desktopRemoteAdapter) Bus() *core.EventBus          { return d.app.ensureRemoteBus() }
 func (d *desktopRemoteAdapter) Plugins() *pluginhost.Manager { return d.app.ensureEngine().Plugins() }
@@ -338,50 +337,59 @@ func (d *desktopRemoteAdapter) RefreshAllThreadDiffs(ctx context.Context) {
 	d.app.publishRemoteEvent("workspace.updated", nil)
 }
 
+func (d *desktopRemoteAdapter) threadDiffSource(ctx context.Context, id string) (core.DiffSource, error) {
+	var src core.DiffSource
+	err := d.withRealThread(ctx, false, id, func(th *Thread) error {
+		if d.app.threadHasGitDiffs(th) {
+			src.NonGit, src.SubRepos = d.app.threadMultiSubRepos(th)
+			src.Path = expandHome(th.WorktreePath)
+			src.BaseBranch = th.BaseBranch
+			src.IDPrefix = "df"
+		}
+		return nil
+	})
+	return src, err
+}
+
 func (d *desktopRemoteAdapter) RefreshThreadDiffs(ctx context.Context, id string) ([]core.DiffFile, error) {
-	var wtPath, base string
-	var hasGit, isMulti bool
-	var subRepos []string
-	if err := d.withRealThread(ctx, false, id, func(th *Thread) error {
-		hasGit = d.app.threadHasGitDiffs(th)
-		isMulti, subRepos = d.app.threadMultiSubRepos(th)
-		wtPath = expandHome(th.WorktreePath)
-		base = th.BaseBranch
+	src, err := d.threadDiffSource(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if src.Path == "" {
+		return []core.DiffFile{}, nil
+	}
+	changes, err := src.Changes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	uiFiles := buildDiffFiles(changes)
+	coreFiles, _, _ := core.BuildDiffFiles(src.IDPrefix, changes)
+	if err := d.withRealThread(ctx, true, id, func(th *Thread) error {
+		th.Files = uiFiles
+		d.app.markSidebar()
+		d.app.markDiff()
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if !hasGit || wtPath == "" {
-		return []core.DiffFile{}, nil
-	}
-	changes, err := core.FetchWorktreeChanges(ctx, wtPath, base, isMulti, subRepos)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, err
-		}
-		return []core.DiffFile{}, nil
-	}
-	uiFiles := buildDiffFiles(changes)
-	coreFiles, _, _ := core.BuildDiffFiles("df", changes)
-	_ = d.app.runOnUISync(ctx, true, func() {
-		if th := d.app.threadByID(id); th != nil {
-			th.Files = uiFiles
-			d.app.markSidebar()
-			d.app.markDiff()
-		}
-	})
 	return coreFiles, nil
 }
 
 func (d *desktopRemoteAdapter) ThreadFileDiff(ctx context.Context, id, relPath string) (core.DiffFile, error) {
-	if _, err := core.NormalizeDiffRelPath(relPath); err != nil {
-		return core.DiffFile{}, err
-	}
-	diffs, err := d.RefreshThreadDiffs(ctx, id)
+	src, err := d.threadDiffSource(ctx, id)
 	if err != nil {
 		return core.DiffFile{}, err
 	}
-	return core.FindDiffFile(diffs, relPath)
+	return src.FilePreview(ctx, relPath)
+}
+
+func (d *desktopRemoteAdapter) ThreadFileDiffPage(ctx context.Context, id, relPath string, offset, limit int) (core.DiffFile, error) {
+	src, err := d.threadDiffSource(ctx, id)
+	if err != nil {
+		return core.DiffFile{}, err
+	}
+	return src.FilePage(ctx, relPath, offset, limit)
 }
 
 func (d *desktopRemoteAdapter) RegisterRepo(ctx context.Context, path string) (core.Repo, error) {
@@ -402,85 +410,34 @@ func (d *desktopRemoteAdapter) RegisterRepo(ctx context.Context, path string) (c
 }
 
 func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateThreadInput) (core.Thread, error) {
-	mode := cmp.Or(strings.ToLower(strings.TrimSpace(in.WorkspaceMode)), "main")
 	prov := Provider(core.NormalizeProvider(in.Provider))
 	prompt := strings.TrimSpace(in.Prompt)
-	title := strings.TrimSpace(in.Title)
-	if title == "" {
-		title = promptTitle(cmp.Or(prompt, "新会话"))
+	defaults := core.ThreadDefaults{RegisterRepo: d.RegisterRepo}
+	var eng *core.Engine
+	if err := d.app.runOnUISync(ctx, false, func() {
+		a := d.app
+		eng = a.ensureEngine()
+		defaults.PermissionMode = a.defaultModeFor(prov)
+		if strings.EqualFold(strings.TrimSpace(in.WorkspaceMode), "worktree") {
+			defaults.BranchSlug = a.branchSlugForPrompt(prompt)
+			eng.SetWorktreeConfig(a.WorktreeRoot, a.RunSetupScript)
+		}
+		if in.RepoPath == "" && a.reposDivergedFromEngine(eng) {
+			a.syncEngineRepos()
+		}
+	}); err != nil {
+		return core.Thread{}, err
 	}
-
-	var targetRepo *Repo
-	if mode != "quick" {
-		if rawPath := strings.TrimSpace(in.RepoPath); rawPath != "" {
-			info, err := git.InspectWorkspace(ctx, expandHome(rawPath))
-			if err != nil {
-				return core.Thread{}, fmt.Errorf("directory not found: %s", rawPath)
-			}
-			var registered Repo
-			_ = d.app.runOnUISync(ctx, true, func() {
-				registered = d.app.registerRealRepo(info)
-				d.app.savePreferences()
-			})
-			targetRepo = &registered
-			if !info.IsGit {
-				mode = "main"
-			}
-		} else {
-			_ = d.app.runOnUISync(ctx, false, func() {
-				for _, r := range d.app.Repos {
-					if !r.IsDemo && (in.RepoName == "" || strings.EqualFold(r.Name, in.RepoName) || r.ID == in.RepoName) {
-						cp := r
-						targetRepo = &cp
-						break
-					}
-				}
-			})
-			if targetRepo == nil {
-				return core.Thread{}, core.ErrRepoNotFound
-			}
-		}
-	}
-
-	var wtPath, branch, baseBranch, repoID string
-	wsMode := WorkspaceMainRepo
-	switch {
-	case mode == "quick":
-		wsMode, branch, baseBranch = WorkspaceQuick, "quick", "main"
-	case targetRepo != nil:
-		repoID = targetRepo.ID
-		if targetRepo.NonGit {
-			mode = "main"
-		}
-		baseBranch = cmp.Or(strings.TrimSpace(in.BaseBranch), targetRepo.BaseBranch)
-		if baseBranch == "" && !targetRepo.NonGit {
-			baseBranch = "main"
-		}
-		if mode == "main" {
-			wtPath, branch = targetRepo.Path, baseBranch
-		} else {
-			wsMode = WorkspaceWorktree
-			slug := cmp.Or(d.app.branchSlugForPrompt(prompt), fmt.Sprintf("mobile-%d", time.Now().Unix()%10000))
-			runSetup := d.app.RunSetupScript
-			realBranch, realWT, _, err := d.app.ensureEngine().CreateWorktree(ctx, core.CreateWorktreeRequest{
-				RepoID: targetRepo.ID, RepoName: targetRepo.Name, RepoPath: targetRepo.Path,
-				WorktreePath: d.app.computeWorktreePath(*targetRepo, slug), Branch: "feat/" + slug,
-				BaseBranch: baseBranch, Provider: string(prov), RunSetupScript: &runSetup,
-			})
-			if err != nil {
-				return core.Thread{}, err
-			}
-			branch, wtPath = realBranch, realWT
-		}
-	default:
-		branch, baseBranch = "local", "main"
+	draft, err := eng.PrepareThread(ctx, in, defaults)
+	if err != nil {
+		return core.Thread{}, err
 	}
 
 	var initialMentions []AttachedMention
 	if prompt != "" || len(in.Mentions) > 0 {
 		var handled bool
 		var err error
-		prompt, initialMentions, handled, err = d.prepareRemotePrompt(ctx, "", wtPath, prompt, in.Mentions)
+		prompt, initialMentions, handled, err = d.prepareRemotePrompt(ctx, "", draft.WorktreePath, prompt, in.Mentions)
 		if err != nil {
 			return core.Thread{}, err
 		}
@@ -492,26 +449,16 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 	var created core.Thread
 	if err := d.app.runOnUISync(ctx, true, func() {
 		a := d.app
-		var modelID, explicitLabel string
-		if in.ModelID != nil {
-			modelID = strings.TrimSpace(*in.ModelID)
-			explicitLabel = in.ModelLabel
-		} else {
-			explicitLabel = in.Model
-		}
 		th := &Thread{
-			ID: a.nextID("th"), RepoID: repoID, Title: title, Branch: branch, BaseBranch: baseBranch,
-			WorktreePath: wtPath, Workspace: wsMode, Provider: prov,
-			ModelLabel: d.resolveModelLabel(prov, modelID, explicitLabel), ModelID: modelID,
-			Effort: strings.TrimSpace(in.Effort), Mode: a.defaultModeFor(prov), Status: StatusReady, StartedAt: time.Now(),
-			SidebarGroup:      strings.TrimSpace(in.SidebarGroup),
-			SidebarBadge:      strings.TrimSpace(in.SidebarBadge),
-			SourcePlugin:      strings.TrimSpace(in.SourcePlugin),
-			PersonaEntityID:   strings.TrimSpace(in.PersonaEntityID),
-			HiddenFromSidebar: in.HiddenFromSidebar,
-		}
-		if raw := strings.TrimSpace(in.PermissionMode); raw != "" {
-			th.Mode = a.providerRegistry().NormalizePermissionMode(agent.Provider(prov), core.ParsePermissionMode(raw))
+			ID: a.nextID("th"), RepoID: draft.RepoID, Title: draft.Title, Branch: draft.Branch, BaseBranch: draft.BaseBranch,
+			WorktreePath: draft.WorktreePath, Workspace: WorkspaceMode(draft.Workspace), Provider: prov,
+			ModelLabel: d.resolveModelLabel(prov, draft.ModelID, draft.Model), ModelID: draft.ModelID,
+			Effort: draft.Effort, Mode: draft.PermissionMode, Status: StatusReady, StartedAt: time.Now(),
+			SidebarGroup:      draft.SidebarGroup,
+			SidebarBadge:      draft.SidebarBadge,
+			SourcePlugin:      draft.SourcePlugin,
+			PersonaEntityID:   draft.PersonaEntityID,
+			HiddenFromSidebar: draft.HiddenFromSidebar,
 		}
 		a.Threads = append([]*Thread{th}, a.Threads...)
 		if a.ActiveThreadID == "" && !th.HiddenFromSidebar {
@@ -536,11 +483,7 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 }
 
 func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in core.UpdateThreadInput) (core.Thread, error) {
-	hasMetaPatch := in.Unread != nil || in.Title != nil || in.Pinned != nil
-	hasModelPatch := !hasMetaPatch ||
-		strings.TrimSpace(in.ModelID) != "" ||
-		strings.TrimSpace(in.ModelLabel) != "" ||
-		strings.TrimSpace(in.Effort) != ""
+	hasModelPatch := in.HasModelPatch()
 	needsPublish := false
 	var updated core.Thread
 	err := d.withRealThread(ctx, true, id, func(th *Thread) error {
@@ -625,7 +568,7 @@ func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string,
 	var worktreePath string
 	if err := d.withRealThread(ctx, false, threadID, func(th *Thread) error {
 		worktreePath = th.WorktreePath
-		return nil
+		return d.validateRetry(th, in.RetryOf)
 	}); err != nil {
 		return core.Message{}, err
 	}
@@ -661,12 +604,16 @@ func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string,
 		if n := len(th.Messages); n > 0 && th.Messages[n-1] != nil && th.Messages[n-1].hasPendingQuestionRPC() {
 			return core.ErrQuestionPending
 		}
+		if err := d.validateRetry(th, in.RetryOf); err != nil {
+			return err
+		}
 		claimed := false
 		ownership.Do(func() { claimed = true })
 		if !claimed {
 			return core.ErrThreadNotFound
 		}
 		msg := QueuedMessage{
+			retryOf:      in.RetryOf,
 			ID:           d.app.nextID("msg-u"),
 			Text:         text,
 			QuotedRefs:   slices.Clone(in.QuotedFiles),
@@ -706,6 +653,9 @@ func (d *desktopRemoteAdapter) UpdateQueue(ctx context.Context, threadID, messag
 		case "promote":
 			d.app.promoteQueuedMessage(th, idx)
 		case "send":
+			if err := queueSendError(th, th.Queue[idx]); err != nil {
+				return err
+			}
 			if d.app.isRemovingWorktree(th) {
 				return core.ErrWorktreeBusy
 			}
@@ -733,7 +683,9 @@ func remoteQueuedMessage(msg QueuedMessage) core.Message {
 			refs = append(refs, mc.Token)
 		}
 	}
-	return convertDesktopMessage(&Message{ID: msg.ID, IsUser: true, Text: formatPromptDisplay(msg.Text, refs), SentAt: time.Now().UTC(), Attachments: msg.Attachments})
+	m := convertDesktopMessage(&Message{ID: msg.ID, IsUser: true, Text: formatPromptDisplay(msg.Text, refs), SentAt: time.Now().UTC(), Attachments: msg.Attachments})
+	m.QueuePaused, m.NeedsContext = msg.paused, msg.needsContext
+	return m
 }
 
 func (d *desktopRemoteAdapter) AnswerQuestion(ctx context.Context, threadID, questionID string, in core.AnswerQuestionInput) error {

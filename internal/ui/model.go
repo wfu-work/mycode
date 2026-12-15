@@ -8,6 +8,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/core"
+	"mycode/internal/ui/diff"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -110,7 +111,7 @@ func (r Repo) isMultiRepo() bool {
 // full-height DiffState for the right-hand inspector so scrolling and layout
 // modes stay independent.
 type DiffFile struct {
-	snapshot    *diffSnapshot
+	snapshot    *diff.Snapshot
 	Name        string
 	Path        string
 	ChangeKind  string // "A", "M", "D"
@@ -320,6 +321,7 @@ type ApprovalCard struct {
 
 // Message is one user or assistant turn in a worktree conversation.
 type Message struct {
+	execution          config.SavedExecution
 	HandoffFrom        Provider
 	HandoffTo          Provider
 	autoHandoff        bool
@@ -395,6 +397,9 @@ func (m *Message) syncSignals() {
 // QueuedMessage is a pending user prompt waiting to execute once the active
 // agent turn finishes, or ready to interrupt/steer immediately.
 type QueuedMessage struct {
+	paused         bool
+	needsContext   bool
+	retryOf        string
 	handoff        *handoffInput
 	ID             string
 	Text           string
@@ -490,7 +495,6 @@ type Thread struct {
 	outputRev         *ui.Signal[int]
 	terminalRev       *ui.Signal[int]
 	background        *backgroundRun
-	savedMsgFP        string // Last persisted message fingerprint to skip unchanged per-thread disk writes
 }
 
 func (t *Thread) workspaceMode() WorkspaceMode {

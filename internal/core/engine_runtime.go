@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/i18n"
+	"mycode/internal/storage"
 )
 
 // =========================================================================
@@ -237,8 +239,10 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 			pubPayload = map[string]string{"thread_id": threadID}
 		}
 	case agent.EventDone:
-		run.outcome = ev.Outcome
-	case agent.EventError:
+		run.outcome = TurnOutcome(run.outcome, ev)
+	case agent.EventError, agent.EventGoalFallback:
+		run.outcome = TurnOutcome(run.outcome, ev)
+		msg.Outcome = string(run.outcome)
 		msg.IsStreaming = false
 		msg.Questions = nil
 		if ev.Err != "" {
@@ -271,7 +275,7 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	delete(e.activeRuns, threadID)
 	th := e.findThreadLocked(threadID)
 	// A failed or explicitly cancelled turn leaves its follow-ups paused.
-	advance := !e.closed && len(th.queue) > 0 && run.outcome == "" && th.Status == "running" && !e.hasPendingApprovalLocked(threadID)
+	advance := !e.closed && len(th.queue) > 0 && !th.queue[0].message.QueuePaused && th.Status == "running" && CanAdvanceQueue(run.outcome, e.hasPendingApprovalLocked(threadID))
 	message := &th.Messages[len(th.Messages)-1]
 	if th.Status == "running" || len(message.Questions) > 0 && th.Status == "waiting" && !e.hasPendingApprovalLocked(threadID) {
 		th.Status = "ready"
@@ -279,6 +283,7 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	message.IsStreaming = false
 	now := time.Now().UTC()
 	message.FinishedAt = now
+	message.Outcome = string(run.outcome)
 	PopulateUsageTiming(message, th, now)
 	if strings.TrimSpace(message.WorkDuration) == "" {
 		start := message.StartedAt
@@ -308,14 +313,13 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	if advance {
 		next := th.queue[0]
 		th.queue = slices.Delete(th.queue, 0, 1)
-		_ = e.startTurnLocked(e.closeCtx, th, next.message, next.input, next.attachments)
+		_ = e.startTurnLocked(e.closeCtx, th, next.message, next.input, next.attachments, 0)
 		return
 	}
 	if run.outcome != agent.TurnCancelled {
 		th.Unread = true
 	}
 	e.persistThreadMessagesLocked(th)
-	e.persistLocked()
 	thSnap := cloneThread(th, false)
 	runCount, pendCount := e.countsLocked()
 	notifier := e.notifier
@@ -335,6 +339,7 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	}
 	e.firePluginHookAsync(plugin.HookRequest{
 		Stage:        plugin.HookOnTurnCompleted,
+		Outcome:      string(run.outcome),
 		RepoID:       thSnap.RepoID,
 		RepoName:     thSnap.RepoName,
 		ThreadID:     thSnap.ID,
@@ -391,9 +396,9 @@ func cleanSnippet(msgs []Message) string {
 	return "已完成"
 }
 
-func (e *Engine) persistLocked() {
+func (e *Engine) persistLocked() error {
 	if e.disablePersist || e.closed || e.prefsPath == "" {
-		return
+		return nil
 	}
 	reg := e.registryLocked()
 	e.prefs.Repos = make([]config.SavedRepo, 0, len(e.repos))
@@ -404,14 +409,47 @@ func (e *Engine) persistLocked() {
 	for _, t := range e.threads {
 		e.prefs.Threads = append(e.prefs.Threads, ExportSavedThread(t, reg))
 	}
-	_ = config.SaveIndex(e.prefsPath, e.prefs)
+	if e.workspaceWriter == nil {
+		e.workspaceWriter = storage.NewWriter(e.prefsPath, e.prefs.WorkspaceRevision)
+	}
+	err := e.workspaceWriter.Commit(e.prefs, e.pendingTranscripts)
+	e.persistErr = err
+	if storage.Committed(err) {
+		e.pendingTranscripts = nil
+	}
+	if err != nil {
+		log.Printf("workspace save: %v", err)
+		e.PublishSaveError(err)
+	}
+	return err
+}
+
+// PublishSaveError deliberately omits file paths and database error details.
+// Older clients can ignore both event types.
+func (e *Engine) PublishSaveError(err error) {
+	if err == nil || e.bus == nil {
+		return
+	}
+	if storage.Committed(err) {
+		e.bus.Publish("workspace.mirror_pending", nil)
+	} else {
+		e.bus.Publish("workspace.save_failed", nil)
+	}
 }
 
 func (e *Engine) persistThreadMessagesLocked(th *Thread) {
+	e.stageThreadLocked(th)
+	e.persistLocked()
+}
+
+func (e *Engine) stageThreadLocked(th *Thread) {
 	if e.disablePersist || e.prefsPath == "" || th == nil {
 		return
 	}
-	_ = config.SaveThreadMessages(e.prefsPath, th.ID, ExportSavedMessages(th))
+	if e.pendingTranscripts == nil {
+		e.pendingTranscripts = storage.Transcripts{}
+	}
+	e.pendingTranscripts[th.ID] = ExportWorkspaceMessages(th)
 }
 
 func cloneIntPtr(v *int) *int {

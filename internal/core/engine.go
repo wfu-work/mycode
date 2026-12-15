@@ -20,6 +20,7 @@ import (
 	"mycode/internal/git"
 	"mycode/internal/i18n"
 	"mycode/internal/pluginhost"
+	"mycode/internal/storage"
 )
 
 var (
@@ -80,33 +81,36 @@ func (r *activeRun) stop() {
 
 // Engine is MyCode's UI-agnostic workspace orchestrator.
 type Engine struct {
-	mu                sync.RWMutex
-	prefsPath         string
-	prefs             config.Preferences
-	host              HostInfo
-	repos             []Repo
-	threads           []*Thread
-	approvals         []*Approval
-	activeRuns        map[string]*activeRun
-	removingWorktrees map[string]bool
-	runner            agent.Runner
-	registry          *agent.ProviderRegistry
-	unsubRegistry     func()
-	hookServer        *agent.HookServer
-	bus               *EventBus
-	notifier          Notifier
-	plugins           *pluginhost.Manager
-	sessionMCPBaseURL string
-	sessionMCPToken   string
-	createPRFunc      func(ctx context.Context, worktreePath, baseBranch, title, body string) (PRResult, error)
-	disablePersist    bool
-	closed            bool
-	closeCtx          context.Context
-	closeCancel       context.CancelFunc
-	bgWG              sync.WaitGroup
-	quotaMu           sync.Mutex
-	quotaEntries      map[agent.Provider]*engineQuotaEntry
-	quotaRetryAt      map[agent.Provider]time.Time
+	mu                 sync.RWMutex
+	prefsPath          string
+	workspaceWriter    *storage.Writer
+	pendingTranscripts storage.Transcripts
+	persistErr         error
+	prefs              config.Preferences
+	host               HostInfo
+	repos              []Repo
+	threads            []*Thread
+	approvals          []*Approval
+	activeRuns         map[string]*activeRun
+	removingWorktrees  map[string]bool
+	runner             agent.Runner
+	registry           *agent.ProviderRegistry
+	unsubRegistry      func()
+	hookServer         *agent.HookServer
+	bus                *EventBus
+	notifier           Notifier
+	plugins            *pluginhost.Manager
+	sessionMCPBaseURL  string
+	sessionMCPToken    string
+	createPRFunc       func(ctx context.Context, worktreePath, baseBranch, title, body string) (PRResult, error)
+	disablePersist     bool
+	closed             bool
+	closeCtx           context.Context
+	closeCancel        context.CancelFunc
+	bgWG               sync.WaitGroup
+	quotaMu            sync.Mutex
+	quotaEntries       map[agent.Provider]*engineQuotaEntry
+	quotaRetryAt       map[agent.Provider]time.Time
 }
 
 // detectHostOS returns the canonical OS or Linux distro identifier matching
@@ -156,7 +160,7 @@ func BuildHostInfo(hostName, advertisedURL, version string) HostInfo {
 func NewEngine(opts Options) (*Engine, error) {
 	prefs := config.DefaultPreferences()
 	if !opts.DisableAutoLoad && opts.PrefsPath != "" {
-		loaded, err := config.Load(opts.PrefsPath)
+		loaded, err := storage.Load(opts.PrefsPath)
 		if err != nil {
 			return nil, fmt.Errorf("load preferences: %w", err)
 		}
@@ -187,8 +191,8 @@ func NewEngine(opts Options) (*Engine, error) {
 
 	closeCtx, closeCancel := context.WithCancel(context.Background())
 	e := &Engine{
-		prefsPath: opts.PrefsPath,
-		prefs:     prefs,
+		prefsPath:      opts.PrefsPath,
+		prefs:          prefs,
 		host:           BuildHostInfo(hostName, opts.TailscaleHost, ver),
 		activeRuns:     map[string]*activeRun{},
 		runner:         runner,
@@ -243,13 +247,17 @@ func NewEngine(opts Options) (*Engine, error) {
 func (e *Engine) Close() error {
 	e.closeCancel()
 	e.mu.Lock()
-	e.closed = true
 	runs := make([]*activeRun, 0, len(e.activeRuns))
 	for id, run := range e.activeRuns {
 		runs = append(runs, run)
-		e.persistThreadMessagesLocked(e.findThreadLocked(id))
+		e.stageThreadLocked(e.findThreadLocked(id))
 		delete(e.activeRuns, id)
 	}
+	if len(e.pendingTranscripts) > 0 || e.persistErr != nil {
+		e.persistLocked()
+	}
+	e.closed = true
+	saveErr := e.persistErr
 	hs := e.hookServer
 	unsub := e.unsubRegistry
 	e.unsubRegistry = nil
@@ -267,7 +275,7 @@ func (e *Engine) Close() error {
 		closeErr = hs.Close()
 	}
 	e.bgWG.Wait()
-	return closeErr
+	return errors.Join(closeErr, saveErr, e.workspaceWriter.Close())
 }
 
 // Bus exposes the engine's incremental event ring buffer for SSE streaming.
@@ -684,11 +692,14 @@ func (e *Engine) SyncRepos(repos []Repo) {
 // RemoveRepo unregisters repoID from the Engine's repository list.
 func (e *Engine) RemoveRepo(repoID string) bool {
 	e.mu.Lock()
-	before := len(e.repos)
-	e.repos = slices.DeleteFunc(e.repos, func(r Repo) bool { return r.ID == repoID })
-	removed := len(e.repos) != before
+	previous := e.repos
+	e.repos = slices.DeleteFunc(slices.Clone(previous), func(r Repo) bool { return r.ID == repoID })
+	removed := len(e.repos) != len(previous)
 	if removed {
-		e.persistLocked()
+		if err := e.persistLocked(); !storage.Committed(err) {
+			e.repos = previous
+			removed = false
+		}
 	}
 	e.mu.Unlock()
 	return removed
@@ -697,10 +708,16 @@ func (e *Engine) RemoveRepo(repoID string) bool {
 // UpsertRepo inserts or updates a repository from an inspected git.RepoInfo.
 // When idHint is non-empty and the repo is new, idHint is used as its ID.
 func (e *Engine) UpsertRepo(info git.RepoInfo, idHint string) (Repo, bool) {
+	repo, created, _ := e.upsertRepo(info, idHint)
+	return repo, created
+}
+
+func (e *Engine) upsertRepo(info git.RepoInfo, idHint string) (Repo, bool, error) {
 	subRels := subRepoRelPaths(info)
 	e.mu.Lock()
 	for i := range e.repos {
 		if filepath.Clean(e.repos[i].Path) == filepath.Clean(info.Root) {
+			previous := e.repos[i]
 			e.repos[i].Name = info.Name
 			e.repos[i].BaseBranch = info.BaseBranch
 			e.repos[i].Branches = slices.Clone(info.Branches)
@@ -709,9 +726,13 @@ func (e *Engine) UpsertRepo(info git.RepoInfo, idHint string) (Repo, bool) {
 			e.repos[i].RemoteHost = info.RemoteHost
 			e.repos[i].RemoteSlug = info.RemoteSlug
 			rep := e.repos[i]
-			e.persistLocked()
+			if err := e.persistLocked(); !storage.Committed(err) {
+				e.repos[i] = previous
+				e.mu.Unlock()
+				return Repo{}, false, fmt.Errorf("persist repository: %w", err)
+			}
 			e.mu.Unlock()
-			return rep, false
+			return rep, false, nil
 		}
 	}
 	id := strings.TrimSpace(idHint)
@@ -730,11 +751,15 @@ func (e *Engine) UpsertRepo(info git.RepoInfo, idHint string) (Repo, bool) {
 		RemoteSlug: info.RemoteSlug,
 	}
 	e.repos = append(e.repos, repo)
-	e.persistLocked()
+	if err := e.persistLocked(); !storage.Committed(err) {
+		e.repos = e.repos[:len(e.repos)-1]
+		e.mu.Unlock()
+		return Repo{}, false, fmt.Errorf("persist repository: %w", err)
+	}
 	e.mu.Unlock()
 
 	e.bus.Publish("repo.added", repo)
-	return repo, true
+	return repo, true, nil
 }
 
 // RegisterRepo inspects and registers a local Git repository, multi-repo
@@ -744,8 +769,8 @@ func (e *Engine) RegisterRepo(ctx context.Context, dir string) (Repo, error) {
 	if err != nil {
 		return Repo{}, err
 	}
-	repo, _ := e.UpsertRepo(info, "")
-	return repo, nil
+	repo, _, err := e.upsertRepo(info, "")
+	return repo, err
 }
 
 // Snapshot returns a consistent copy of all repos, threads, pending/recent approvals, and current event seq.

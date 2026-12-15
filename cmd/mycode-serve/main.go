@@ -18,6 +18,11 @@ func main() {
 		case "--version", "-version", "-v":
 			fmt.Printf("mycode-serve %s\n", version)
 			return
+		case "workspace":
+			if err := remote.RunWorkspaceCLI(args[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "relay":
 			if err := remote.RunRelayCLI(args[1:], version); err != nil {
 				log.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/pluginhost"
 	uisdui "mycode/internal/ui/sdui"
 
 	s "github.com/egoist/mygo/style"
@@ -52,14 +53,10 @@ func (a *App) togglePluginSectionCollapsed(secID string) {
 }
 
 func (a *App) invalidateSidebarSectionViews() {
-	if a == nil || a.pluginUI.loadedRev == nil {
+	if a == nil {
 		return
 	}
-	for k := range a.pluginUI.loadedRev {
-		if strings.HasPrefix(k, "sidebar-sec:") {
-			delete(a.pluginUI.loadedRev, k)
-		}
-	}
+	a.pluginUI.loads.InvalidateMatching(func(k string) bool { return strings.HasPrefix(k, "sidebar-sec:") })
 	a.markSidebar()
 }
 
@@ -68,8 +65,9 @@ func (a *App) loadSidebarSectionItems(sec sdui.SidebarSectionDeclaration) *uisdu
 		return nil
 	}
 	scopeKey := "sidebar-sec:" + sec.PluginID + ":" + sec.ID
-	return a.ensurePluginViewLoaded(scopeKey, sec.PluginID, sec.ItemsViewID, func(ctx context.Context) (*sdui.UIResponse, error) {
-		return a.Plugins.RenderSidebarView(ctx, sec.PluginID, sec.ItemsViewID, a.ActiveThreadID)
+	threadID := a.ActiveThreadID
+	return a.ensurePluginViewLoaded(scopeKey, sec.PluginID, sec.ItemsViewID, func(ctx context.Context, mgr *pluginhost.Manager) (*sdui.UIResponse, error) {
+		return mgr.RenderSidebarView(ctx, sec.PluginID, sec.ItemsViewID, threadID)
 	})
 }
 
@@ -334,7 +332,7 @@ func (a *App) renderPluginSidebarItemRow(
 		attrs = append(attrs, s.Hover(s.Background(pal.SurfaceHover)))
 	}
 
-	row := ui.ButtonBase().Group().Key("psec-row-"+sec.ID+"-"+item.ID).Label(title).Style(attrs...).OnClick(func() {
+	row := ui.ButtonBase().Group().Key("psec-row-" + sec.ID + "-" + item.ID).Label(title).Style(attrs...).OnClick(func() {
 		a.ClosePluginPopover()
 		if item.ActionID != "" {
 			a.dispatchPluginUIEvent(vs, sec.PluginID, sec.ItemsViewID, item.ActionID, a.ActiveThreadID, nil)

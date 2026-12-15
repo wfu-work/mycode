@@ -132,6 +132,9 @@ type MessageImage struct {
 
 // Message represents one user or assistant turn in a thread transcript.
 type Message struct {
+	QueuePaused       bool                      `json:"queue_paused,omitempty"`
+	NeedsContext      bool                      `json:"needs_context,omitempty"`
+	Execution         config.SavedExecution     `json:"-"`
 	ID                string                    `json:"id"`
 	Role              string                    `json:"role"` // "user", "assistant"
 	Text              string                    `json:"text"`
@@ -238,6 +241,7 @@ type Thread struct {
 	SourcePlugin      string                   `json:"source_plugin,omitempty"`
 	PersonaEntityID   string                   `json:"persona_entity_id,omitempty"`
 	HiddenFromSidebar bool                     `json:"hidden_from_sidebar,omitempty"`
+	diffSnapshot      map[string]string // Last published raw changes, including lines omitted from previews.
 	queue             []queuedMessage
 	ReviewNotes       []config.SavedReviewNote `json:"-"`
 }
@@ -377,6 +381,7 @@ type UpdateThreadInput struct {
 
 // SendMessageInput describes a follow-up prompt sent to an existing thread.
 type SendMessageInput struct {
+	RetryOf         string             `json:"retry_of,omitempty"` // Optional predecessor when explicitly retrying a terminal run.
 	Attachments     []AttachmentUpload `json:"attachments,omitempty"`
 	Text            string             `json:"text"`
 	AttachedSummary string             `json:"attached_summary,omitempty"`

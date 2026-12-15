@@ -11,6 +11,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/ui/chat"
 )
 
 func TestWorkStatusChevronHoverOnly(t *testing.T) {
@@ -255,17 +256,17 @@ func TestWorkStatusLiveThinkingTickerAndCompletedDuration(t *testing.T) {
 			{"1h 0m 0s", "1小时"},
 		}
 		for _, tc := range zhCases {
-			if got := formatCompletedWorkDurationForLocale("zh-Hans", tc.raw); got != tc.want {
-				t.Errorf("formatCompletedWorkDurationForLocale(zh-Hans, %q) = %q, want %q", tc.raw, got, tc.want)
+			if got := chat.FormatCompletedWorkDuration("zh-Hans", tc.raw); got != tc.want {
+				t.Errorf("chat.FormatCompletedWorkDuration(zh-Hans, %q) = %q, want %q", tc.raw, got, tc.want)
 			}
 		}
-		if got := formatCompletedWorkDurationForLocale("zh-Hant", "13m 52s"); got != "13分鐘52秒" {
+		if got := chat.FormatCompletedWorkDuration("zh-Hant", "13m 52s"); got != "13分鐘52秒" {
 			t.Errorf("zh-Hant 13m 52s = %q, want 13分鐘52秒", got)
 		}
-		if got := formatCompletedWorkDurationForLocale("en", "13m 52s"); got != "13m 52s" {
+		if got := chat.FormatCompletedWorkDuration("en", "13m 52s"); got != "13m 52s" {
 			t.Errorf("en 13m 52s = %q, want 13m 52s", got)
 		}
-		if got := formatCompletedWorkDurationForLocale("en", "1h 0m 5s"); got != "1h 5s" {
+		if got := chat.FormatCompletedWorkDuration("en", "1h 0m 5s"); got != "1h 5s" {
 			t.Errorf("en 1h 0m 5s = %q, want 1h 5s", got)
 		}
 	})

@@ -1204,6 +1204,9 @@ func lastUserPrompt(t *Thread) string {
 }
 
 func (a *App) retryLastPrompt(pane *ChatPane, tab *ChatTab, t *Thread) {
+	if busy, _ := threadActiveRun(t); busy {
+		return
+	}
 	prompt := lastUserPrompt(t)
 	if prompt == "" || t == nil {
 		return
@@ -1214,7 +1217,7 @@ func (a *App) retryLastPrompt(pane *ChatPane, tab *ChatTab, t *Thread) {
 			for i := len(t.Messages) - 2; i >= 0; i-- {
 				user := t.Messages[i]
 				if user.IsUser {
-					a.dispatchQueuedMessage(tab, t, QueuedMessage{Text: user.Text, Attachments: user.Attachments, handoff: last.handoff})
+					a.dispatchQueuedMessage(tab, t, QueuedMessage{Text: user.Text, Attachments: user.Attachments, handoff: last.handoff, retryOf: executionID(t, last)})
 					break
 				}
 			}
@@ -1223,6 +1226,6 @@ func (a *App) retryLastPrompt(pane *ChatPane, tab *ChatTab, t *Thread) {
 		return
 	}
 	tab.ComposerInput = prompt
-	a.sendMessageInTab(pane, tab)
+	a.sendMessageAttempt(pane, tab, executionID(t, t.Messages[len(t.Messages)-1]))
 	a.Sync()
 }

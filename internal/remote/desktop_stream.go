@@ -42,77 +42,7 @@ type desktopRPCError struct {
 // Clients reconnecting with `?since=<seq>` receive only missed deltas unless
 // the ring buffer overflowed, in which case a fresh `event: snapshot` is sent.
 func (s *Server) handleDesktopSubscribe(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
-		return
-	}
-
-	var since uint64
-	hasSince := false
-	if raw := strings.TrimSpace(r.URL.Query().Get("since")); raw != "" {
-		if v, err := strconv.ParseUint(raw, 10, 64); err == nil {
-			since = v
-			hasSince = true
-		}
-	} else if raw := strings.TrimSpace(r.Header.Get("Last-Event-ID")); raw != "" {
-		if v, err := strconv.ParseUint(raw, 10, 64); err == nil {
-			since = v
-			hasSince = true
-		}
-	}
-
-	replay, resync, ch, unsub := s.engine.Bus().Subscribe(since)
-	defer unsub()
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-
-	// Send initial full snapshot on fresh connect or ring overflow; otherwise replay deltas.
-	if !hasSince || resync {
-		snap := s.engine.Snapshot()
-		if raw, err := json.Marshal(snap); err == nil {
-			_, _ = fmt.Fprintf(w, "id: %d\nevent: snapshot\ndata: %s\n\n", snap.EventSeq, raw)
-			flusher.Flush()
-		}
-	} else {
-		_, _ = fmt.Fprint(w, ": connected\n\n")
-		for _, ev := range replay {
-			writeDesktopDeltaEvent(w, ev)
-		}
-		flusher.Flush()
-	}
-
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-
-	ctx := r.Context()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case ev, open := <-ch:
-			if !open {
-				return
-			}
-			writeDesktopDeltaEvent(w, ev)
-			flusher.Flush()
-		case <-ticker.C:
-			_, _ = fmt.Fprint(w, ": ping\n\n")
-			flusher.Flush()
-		}
-	}
-}
-
-func writeDesktopDeltaEvent(w http.ResponseWriter, ev core.Event) {
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return
-	}
-	_, _ = fmt.Fprintf(w, "id: %d\nevent: delta\ndata: %s\n\n", ev.Seq, raw)
+	s.streamWorkspaceEvents(w, r, true)
 }
 
 // handleDesktopRPC handles multiplexed JSON-RPC 2.0 state mutations & queries

@@ -17,6 +17,7 @@ import (
 	"mycode/internal/i18n"
 	"mycode/internal/pluginhost"
 	"mycode/internal/remote"
+	"mycode/internal/storage"
 	"mycode/internal/ui"
 	"mycode/internal/updater"
 
@@ -212,6 +213,11 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "workspace":
+			if err := remote.RunWorkspaceCLI(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "relay":
 			if err := remote.RunRelayCLI(os.Args[2:], version); err != nil {
 				log.Fatal(err)
@@ -258,6 +264,20 @@ func main() {
 			}
 			return
 		}
+	}
+
+	prefsPath, err := config.DefaultPath()
+	if err != nil {
+		log.Fatal(err)
+	}
+	owner, err := storage.Claim(prefsPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer owner.Close()
+	prefs, err := storage.Load(prefsPath)
+	if err != nil {
+		log.Fatalf("open workspace: %v", err)
 	}
 
 	if err := cacheBundledTerminal(); err != nil {
@@ -315,15 +335,11 @@ func main() {
 			}
 		}
 	}
-	if prefsPath, err := config.DefaultPath(); err == nil {
-		if prefs, err := config.Load(prefsPath); err == nil {
-			app.ApplyPreferences(prefsPath, prefs)
-			app.RefreshLegacyMigrationAsync()
-			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows" {
-				if executable, err := os.Executable(); err == nil {
-					app.EnableBackgroundRuns(remote.NewDesktopClient(prefsPath, executable))
-				}
-			}
+	app.ApplyPreferences(prefsPath, prefs)
+	app.RefreshLegacyMigrationAsync()
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows" {
+		if executable, err := os.Executable(); err == nil {
+			app.EnableBackgroundRuns(remote.NewDesktopClient(prefsPath, executable))
 		}
 	}
 	app.EnableLiveRuntime()

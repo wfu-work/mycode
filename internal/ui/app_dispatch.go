@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/core"
 	"mycode/internal/i18n"
 )
 
@@ -44,6 +45,10 @@ func formatPromptDisplay(text string, refs []string) string {
 }
 
 func (a *App) sendMessageInTab(pane *ChatPane, tab *ChatTab) {
+	a.sendMessageAttempt(pane, tab, "")
+}
+
+func (a *App) sendMessageAttempt(pane *ChatPane, tab *ChatTab, retryOf string) {
 	if tab != nil && a.isVoiceActiveForTab(tab.ID) {
 		a.commitVoiceSessionNow()
 	}
@@ -103,8 +108,8 @@ func (a *App) sendMessageInTab(pane *ChatPane, tab *ChatTab) {
 		a.sendGoalCommand(tab, t, text)
 		return
 	}
-	if len(mentions) > 0 {
-		a.dispatchQueuedMessage(tab, t, QueuedMessage{Text: text, QuotedRefs: refs, MentionChips: mentions, Attachments: atts})
+	if len(mentions) > 0 || retryOf != "" {
+		a.dispatchQueuedMessage(tab, t, QueuedMessage{retryOf: retryOf, Text: text, QuotedRefs: refs, MentionChips: mentions, Attachments: atts})
 		return
 	}
 	a.sendOrQueuePrompt(tab, t, text, refs, atts)
@@ -136,6 +141,9 @@ func (a *App) enqueueMessage(t *Thread, msg QueuedMessage) {
 }
 
 func (a *App) publishQueue(t *Thread) {
+	if !t.IsDemo {
+		a.savePreferences()
+	}
 	a.publishRemoteEvent("thread.queue", map[string]string{"thread_id": t.ID})
 }
 
@@ -191,6 +199,10 @@ func (a *App) steerQueuedMessage(pane *ChatPane, tab *ChatTab, t *Thread, idx in
 	}
 	a.setThreadUnread(t, false)
 	qm := t.Queue[idx]
+	if err := queueSendError(t, qm); err != nil {
+		a.toast(a.t("chat.queueReview"))
+		return false
+	}
 	busy, liveMsg := threadActiveRun(t)
 	if busy && agent.IsGoalCommand(agent.Provider(t.Provider), qm.Text) {
 		return false
@@ -288,8 +300,14 @@ func (a *App) trySteerActiveRun(tab *ChatTab, t *Thread, liveMsg *Message, promp
 			}
 			if liveMsg != nil {
 				liveMsg.finishStream()
+				liveMsg.finishedAt = userMessage.SentAt
 			}
-			nextReply := &Message{ID: a.nextID("msg-a"), ThinkingLive: true}
+			nextReply := &Message{
+				ID:           a.nextID("msg-a"),
+				execution:    core.NewExecution(id, string(t.Provider), t.ModelID, t.ModelLabel, prompt.retryOf),
+				startedAt:    userMessage.SentAt,
+				ThinkingLive: true,
+			}
 			t.Messages = append(t.Messages, userMessage, nextReply)
 			t.runningMessage = nextReply
 			t.Status = StatusRunning
@@ -464,6 +482,7 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 	if a.Runner != nil && !t.IsDemo {
 		reply := &Message{
 			handoff:      msg.handoff,
+			execution:    core.NewExecution(user.ID, string(t.Provider), t.ModelID, t.ModelLabel, msg.retryOf),
 			ID:           a.nextID("msg-a"),
 			ThinkingLive: true,
 		}

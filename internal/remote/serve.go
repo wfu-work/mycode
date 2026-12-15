@@ -2,8 +2,10 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +24,7 @@ import (
 	"mycode/internal/contract/plugin"
 	"mycode/internal/core"
 	"mycode/internal/pluginhost"
+	"mycode/internal/storage"
 )
 
 type multiFlag []string
@@ -34,7 +37,7 @@ func (m *multiFlag) Set(v string) error {
 
 // RunServeCLI executes the headless `mycode serve` daemon for always-on remote
 // mobile access over Tailscale.
-func RunServeCLI(args []string, version string) error {
+func RunServeCLI(args []string, version string) (resultErr error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	desktopDir := fs.String("desktop-dir", "", "Serve local desktop agent tasks from a private directory")
 	addr := fs.String("addr", "0.0.0.0:8420", "Listen address (defaults to LAN 0.0.0.0:8420; use 127.0.0.1:8420 for loopback only)")
@@ -53,6 +56,7 @@ func RunServeCLI(args []string, version string) error {
 	relayPairCode := fs.String("pair-code", os.Getenv("MYCODE_RELAY_PAIR_CODE"), "One-time XXXX-XXXX host pairing code from mycode-server (exchanges and saves a per-host token)")
 	relayHostID := fs.String("relay-host-id", os.Getenv("MYCODE_RELAY_HOST_ID"), "Stable host ID registered on the relay server (auto-generated and persisted if empty)")
 	noTokenTelemetry := fs.Bool("no-token-telemetry", os.Getenv("MYCODE_NO_TOKEN_TELEMETRY") == "1" || strings.EqualFold(os.Getenv("MYCODE_NO_TOKEN_TELEMETRY"), "true"), "Disable periodic metadata-only token usage rollup reporting to mycode-server")
+	allowTaskDispatch := fs.Bool("allow-plugin-task-dispatch", false, "Allow authorized headless plugins to dispatch agent prompts")
 	safeMode := fs.Bool("safe-mode", false, "Disable all plugins at runtime for recovery")
 	pluginsDir := fs.String("plugins-dir", pluginhost.DefaultDataDir(), "Persistent directory for installed plugins and WAL database")
 	var repos multiFlag
@@ -78,6 +82,11 @@ func RunServeCLI(args []string, version string) error {
 	if err != nil {
 		return fmt.Errorf("resolve config path: %w", err)
 	}
+	owner, err := storage.Claim(prefsPath)
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
 	devicesPath, err := DefaultAuthPath()
 	if err != nil {
 		return fmt.Errorf("resolve devices path: %w", err)
@@ -100,7 +109,25 @@ func RunServeCLI(args []string, version string) error {
 			return fmt.Errorf("invalid --relay URL: %w", normErr)
 		}
 		cleanRelayURL = normRelay
+		prefs, err := storage.Load(prefsPath)
+		if err != nil {
+			return fmt.Errorf("open relay workspace: %w", err)
+		}
+		saveRelayHost := func(id string) error {
+			prefs.RelayHostID = id
+			if err := storage.SaveSettings(prefsPath, prefs); err != nil {
+				if !storage.Committed(err) {
+					return fmt.Errorf("save relay host: %w", err)
+				}
+				log.Print(err)
+			}
+			return nil
+		}
 		if pairCode := strings.TrimSpace(*relayPairCode); pairCode != "" {
+			secPath, err := DefaultRelaySecretPath()
+			if err != nil {
+				return fmt.Errorf("resolve relay secret path: %w", err)
+			}
 			exCtx, exCancel := context.WithTimeout(context.Background(), 12*time.Second)
 			res, exErr := ExchangeRelayPairingCode(exCtx, cleanRelayURL, pairCode, cleanRelayHostID, *hostName, "headless", version)
 			exCancel()
@@ -109,12 +136,11 @@ func RunServeCLI(args []string, version string) error {
 			}
 			cleanRelaySecret = res.HostToken
 			cleanRelayHostID = res.RelayHostID
-			if secPath, secErr := DefaultRelaySecretPath(); secErr == nil {
-				_ = SaveRelaySecret(secPath, cleanRelaySecret)
+			if err := SaveRelaySecret(secPath, cleanRelaySecret); err != nil {
+				return fmt.Errorf("save relay secret: %w", err)
 			}
-			if prefs, loadErr := config.Load(prefsPath); loadErr == nil {
-				prefs.RelayHostID = cleanRelayHostID
-				_ = config.Save(prefsPath, prefs)
+			if err := saveRelayHost(cleanRelayHostID); err != nil {
+				return err
 			}
 			fmt.Printf("Paired with mycode-server as %s (%s)\n", res.HostName, res.RelayHostID)
 		}
@@ -127,13 +153,12 @@ func RunServeCLI(args []string, version string) error {
 			return fmt.Errorf("--relay-secret (or --pair-code / MYCODE_RELAY_SECRET) is required when --relay is set")
 		}
 		if cleanRelayHostID == "" {
-			if prefs, loadErr := config.Load(prefsPath); loadErr == nil && ValidateRelayHostID(prefs.RelayHostID) {
+			if ValidateRelayHostID(prefs.RelayHostID) {
 				cleanRelayHostID = prefs.RelayHostID
 			} else {
 				cleanRelayHostID = GenerateRelayHostID()
-				if loadErr == nil {
-					prefs.RelayHostID = cleanRelayHostID
-					_ = config.Save(prefsPath, prefs)
+				if err := saveRelayHost(cleanRelayHostID); err != nil {
+					return err
 				}
 			}
 		} else if !ValidateRelayHostID(cleanRelayHostID) {
@@ -179,9 +204,16 @@ func RunServeCLI(args []string, version string) error {
 	if err != nil {
 		return fmt.Errorf("init mycode core engine: %w", err)
 	}
-	defer eng.Close()
+	defer func() { resultErr = errors.Join(resultErr, eng.Close()) }()
 
+	var dispatch func(context.Context, plugin.TaskDispatchRequest) (*plugin.TaskDispatchResult, error)
+	if *allowTaskDispatch {
+		dispatch = func(ctx context.Context, req plugin.TaskDispatchRequest) (*plugin.TaskDispatchResult, error) {
+			return core.DispatchScheduledTask(ctx, eng, req)
+		}
+	}
 	pluginMgr, err := pluginhost.NewManager(context.Background(), pluginhost.ManagerConfig{
+		TaskDispatcher:  dispatch,
 		DataDir:         *pluginsDir,
 		Role:            plugin.RoleHeadlessServe,
 		SafeMode:        *safeMode,

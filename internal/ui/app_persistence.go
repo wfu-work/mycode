@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"mycode/internal/git"
 	"mycode/internal/i18n"
 	"mycode/internal/remote"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
@@ -59,7 +61,7 @@ func buildSavedMessages(th *Thread) []config.SavedMessage {
 		includeMessages: true,
 		forPersist:      true,
 	})
-	return core.ExportSavedMessages(&ct)
+	return core.ExportWorkspaceMessages(&ct)
 }
 
 func threadMessagesFingerprint(th *Thread) string {
@@ -105,13 +107,9 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		}
 	}
 
-	type dirtyThreadWrite struct {
-		id   string
-		msgs []config.SavedMessage
-	}
 	var (
 		savedThreads []config.SavedThread
-		dirtyWrites  []dirtyThreadWrite
+		changes      = storage.Transcripts{}
 		activeIDs    = make(map[string]bool, len(a.Threads))
 	)
 	reg := a.providerRegistry()
@@ -133,15 +131,7 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 			includeMessages: true,
 			forPersist:      true,
 		})
-		msgs := core.ExportSavedMessages(&ct)
-		fp := core.SavedMessagesFingerprint(msgs)
-		if fp != th.savedMsgFP {
-			th.savedMsgFP = fp
-			dirtyWrites = append(dirtyWrites, dirtyThreadWrite{
-				id:   th.ID,
-				msgs: msgs,
-			})
-		}
+		changes[th.ID] = core.ExportWorkspaceMessages(&ct)
 		savedThreads = append(savedThreads, core.ExportSavedThread(&ct, reg))
 	}
 
@@ -153,17 +143,22 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 	indexPrefs.SkippedVersion = a.SkippedVersion
 	indexPrefs.PluginMigrationDismissed = a.PluginMigrationDismissed
 
+	if a.workspaceWriter == nil || a.workspaceWriter.Path() != prefsPath {
+		a.workspaceWriter = newWorkspaceSaver(prefsPath, 0)
+	}
+	writer := a.workspaceWriter
 	a.enqueuePersist(func() {
-		// Crash-safe ordering: write dirty thread files first so legacy migration
-		// never strips inline messages from preferences.json before threads/<id>.json
-		// exists, then update the lightweight index, and prune orphans last.
-		var err error
-		for _, dw := range dirtyWrites {
-			err = errors.Join(err, config.SaveThreadMessages(prefsPath, dw.id, dw.msgs))
+		err := writer.save(indexPrefs, changes)
+		if err != nil {
+			log.Printf("workspace save: %v", err)
+			if eng := a.engineIfInit(); eng != nil {
+				eng.PublishSaveError(err)
+			}
 		}
-		err = errors.Join(err, config.SaveIndex(prefsPath, indexPrefs))
-		_ = config.PruneOrphanThreadFiles(prefsPath, activeIDs)
 		if onSaved != nil {
+			if storage.Committed(err) {
+				err = nil
+			}
 			onSaved(err)
 		}
 	})
@@ -248,71 +243,71 @@ func (a *App) currentPreferencesSnapshot() config.Preferences {
 	dockBadgeOn := a.DockBadgeEnabled
 	floatingCanvasOn := a.FloatingCanvas
 	return config.Preferences{
-		Onboarded:            !a.ShowOnboarding,
-		Locale:               a.LocaleOverride,
-		EnabledAgents:        enabled,
+		Onboarded:             !a.ShowOnboarding,
+		Locale:                a.LocaleOverride,
+		EnabledAgents:         enabled,
 		QuotaAgents:           quotaAgents,
 		QuotaTopBarWindows:    normalizeQuotaTopBarWindows(a.quota.topBarWindows),
 		QuotaTopBarWindowsSet: a.quota.topBarWindowsSet,
 		QuotaTopBarMetric:     normalizeQuotaTopBarMetric(a.quota.topBarMetric),
-		LastProvider:         string(a.LastProvider),
-		DefaultModels:        cloneNonEmptyProviderMap(a.DefaultModels),
-		DefaultEfforts:       cloneNonEmptyProviderMap(a.DefaultEfforts),
-		DefaultModes:         defaultModes,
-		LastBaseBranches:     cloneNonEmptyStringMap(a.LastBaseBranches),
-		Repos:                savedRepos,
-		WorkspaceName:        a.WorkspaceName,
-		ExternalEditor:       a.ExternalEditor,
-		ExternalEditorID:     strings.TrimSpace(a.ExternalEditorID),
-		CustomEditorCmd:      strings.TrimSpace(a.CustomEditorCmd),
-		TerminalShell:        strings.TrimSpace(a.TerminalShell),
-		TerminalPosition:     config.NormalizeTerminalPosition(a.TerminalPosition),
-		ExternalTerminal:     normalizeExternalTerminal(a.ExternalTerminal),
-		ThemeMode:            a.ThemeMode,
-		MotionMode:           config.NormalizeMotionMode(a.MotionMode),
-		CompactDensity:       a.CompactDensity,
-		FloatingCanvas:       &floatingCanvasOn,
-		DiffLayout:           a.DiffLayout,
-		FontSize:             a.EffectiveFontSize(),
-		UIFont:               strings.TrimSpace(a.UIFont),
-		MonoFont:             strings.TrimSpace(a.MonoFont),
-		WorktreeRoot:         a.WorktreeRoot,
-		BaseBranch:           a.DefaultBaseBranch,
-		RunSetupScript:       a.RunSetupScript,
-		TmuxPersist:          a.TmuxPersist,
-		NotifyApproval:       a.NotifyApproval,
-		NotifyComplete:       a.NotifyComplete,
-		NotifyError:          &notifyErrorOn,
-		NotifyOnlyBackground: a.NotifyOnlyBackground,
-		NotifySound:          &notifySoundOn,
-		NotifyLevel:          normalizeNotifyLevel(a.NotifyLevel),
-		NotifyHidePreview:    a.NotifyHidePreview,
-		NotifyQuietEnabled:   a.NotifyQuietEnabled,
-		NotifyQuietStart:     normalizeQuietClock(a.NotifyQuietStart, "22:00"),
-		NotifyQuietEnd:       normalizeQuietClock(a.NotifyQuietEnd, "08:00"),
-		DockBadgeEnabled:     &dockBadgeOn,
-		DockBadgeScope:       normalizeDockBadgeScope(a.DockBadgeScope),
-		DockBounce:           a.DockBounce,
-		HookPort:             a.HookPort,
-		HideHookOutput:       a.HideHookOutput,
-		DisableAutoUpdate:    a.DisableAutoUpdate,
-		BackgroundRuns:       &backgroundRuns,
-		RestartRecoveryMode:  config.NormalizeRestartRecoveryMode(a.RestartRecoveryMode),
-		KeepInMenuBar:        &keepInMenuBar,
-		LaunchAtLogin:        a.LaunchAtLogin,
-		PreventSleep:         a.PreventSleep,
-		StartupBehavior:      normalizeStartupBehavior(a.StartupBehavior),
-		ConfirmOnQuit:        a.ConfirmOnQuit,
-		ProxyMode:            config.NormalizeProxyMode(a.ProxyMode),
-		ProxyURL:             strings.TrimSpace(a.ProxyURL),
-		NoProxy:              strings.TrimSpace(a.NoProxy),
-		Shortcuts:            maps.Clone(a.Shortcuts),
-		MobileSyncEnabled:    &mobileSyncOn,
-		MobileSyncNetwork:    a.MobileSyncNetwork,
-		CustomSyncURL:        strings.TrimSpace(a.CustomSyncURL),
-		RelayEnabled:         a.RelayEnabled,
-		RelayURL:             strings.TrimSpace(a.RelayURL),
-		RelayHostID:          strings.TrimSpace(a.RelayHostID),
+		LastProvider:          string(a.LastProvider),
+		DefaultModels:         cloneNonEmptyProviderMap(a.DefaultModels),
+		DefaultEfforts:        cloneNonEmptyProviderMap(a.DefaultEfforts),
+		DefaultModes:          defaultModes,
+		LastBaseBranches:      cloneNonEmptyStringMap(a.LastBaseBranches),
+		Repos:                 savedRepos,
+		WorkspaceName:         a.WorkspaceName,
+		ExternalEditor:        a.ExternalEditor,
+		ExternalEditorID:      strings.TrimSpace(a.ExternalEditorID),
+		CustomEditorCmd:       strings.TrimSpace(a.CustomEditorCmd),
+		TerminalShell:         strings.TrimSpace(a.TerminalShell),
+		TerminalPosition:      config.NormalizeTerminalPosition(a.TerminalPosition),
+		ExternalTerminal:      normalizeExternalTerminal(a.ExternalTerminal),
+		ThemeMode:             a.ThemeMode,
+		MotionMode:            config.NormalizeMotionMode(a.MotionMode),
+		CompactDensity:        a.CompactDensity,
+		FloatingCanvas:        &floatingCanvasOn,
+		DiffLayout:            a.DiffLayout,
+		FontSize:              a.EffectiveFontSize(),
+		UIFont:                strings.TrimSpace(a.UIFont),
+		MonoFont:              strings.TrimSpace(a.MonoFont),
+		WorktreeRoot:          a.WorktreeRoot,
+		BaseBranch:            a.DefaultBaseBranch,
+		RunSetupScript:        a.RunSetupScript,
+		TmuxPersist:           a.TmuxPersist,
+		NotifyApproval:        a.NotifyApproval,
+		NotifyComplete:        a.NotifyComplete,
+		NotifyError:           &notifyErrorOn,
+		NotifyOnlyBackground:  a.NotifyOnlyBackground,
+		NotifySound:           &notifySoundOn,
+		NotifyLevel:           normalizeNotifyLevel(a.NotifyLevel),
+		NotifyHidePreview:     a.NotifyHidePreview,
+		NotifyQuietEnabled:    a.NotifyQuietEnabled,
+		NotifyQuietStart:      normalizeQuietClock(a.NotifyQuietStart, "22:00"),
+		NotifyQuietEnd:        normalizeQuietClock(a.NotifyQuietEnd, "08:00"),
+		DockBadgeEnabled:      &dockBadgeOn,
+		DockBadgeScope:        normalizeDockBadgeScope(a.DockBadgeScope),
+		DockBounce:            a.DockBounce,
+		HookPort:              a.HookPort,
+		HideHookOutput:        a.HideHookOutput,
+		DisableAutoUpdate:     a.DisableAutoUpdate,
+		BackgroundRuns:        &backgroundRuns,
+		RestartRecoveryMode:   config.NormalizeRestartRecoveryMode(a.RestartRecoveryMode),
+		KeepInMenuBar:         &keepInMenuBar,
+		LaunchAtLogin:         a.LaunchAtLogin,
+		PreventSleep:          a.PreventSleep,
+		StartupBehavior:       normalizeStartupBehavior(a.StartupBehavior),
+		ConfirmOnQuit:         a.ConfirmOnQuit,
+		ProxyMode:             config.NormalizeProxyMode(a.ProxyMode),
+		ProxyURL:              strings.TrimSpace(a.ProxyURL),
+		NoProxy:               strings.TrimSpace(a.NoProxy),
+		Shortcuts:             maps.Clone(a.Shortcuts),
+		MobileSyncEnabled:     &mobileSyncOn,
+		MobileSyncNetwork:     a.MobileSyncNetwork,
+		CustomSyncURL:         strings.TrimSpace(a.CustomSyncURL),
+		RelayEnabled:          a.RelayEnabled,
+		RelayURL:              strings.TrimSpace(a.RelayURL),
+		RelayHostID:           strings.TrimSpace(a.RelayHostID),
 	}
 }
 
@@ -830,6 +825,11 @@ func (a *App) Close() {
 	a.persistWG.Wait()
 	a.savePreferences()
 	a.persistWG.Wait()
+	if a.workspaceWriter != nil {
+		if err := a.workspaceWriter.Close(); err != nil {
+			log.Printf("close workspace: %v", err)
+		}
+	}
 }
 
 func (a *App) activeThread() *Thread {

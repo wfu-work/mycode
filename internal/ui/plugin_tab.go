@@ -6,6 +6,7 @@ import (
 
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/pluginhost"
 	uisdui "mycode/internal/ui/sdui"
 
 	s "github.com/egoist/mygo/style"
@@ -177,15 +178,11 @@ func (a *App) isPluginPageActive(pluginID, route string) bool {
 }
 
 func (a *App) reloadPluginPageViews(pluginID, route string) {
-	if a == nil || a.pluginUI.loadedRev == nil {
+	if a == nil {
 		return
 	}
 	suffix := ":page:" + strings.TrimSpace(pluginID) + ":" + strings.TrimSpace(route)
-	for k := range a.pluginUI.loadedRev {
-		if strings.HasSuffix(k, suffix) {
-			delete(a.pluginUI.loadedRev, k)
-		}
-	}
+	a.pluginUI.loads.InvalidateMatching(func(k string) bool { return strings.HasSuffix(k, suffix) })
 	a.markChat()
 }
 
@@ -241,14 +238,15 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 		return
 	}
 
-	loadPage := func(ctx context.Context) (*sdui.UIResponse, error) {
-		return a.Plugins.RenderPage(ctx, tab.PluginID, tab.PluginRoute)
+	pluginID, route := tab.PluginID, tab.PluginRoute
+	loadPage := func(ctx context.Context, mgr *pluginhost.Manager) (*sdui.UIResponse, error) {
+		return mgr.RenderPage(ctx, pluginID, route)
 	}
-	vs := a.ensurePluginViewLoaded(scopeKey, tab.PluginID, viewID, loadPage)
+	vs := a.ensurePluginViewLoaded(scopeKey, pluginID, viewID, loadPage)
 
 	isFullHeight := func() bool {
 		_ = a.sig.chatRev.Get()
-		_ = a.ensurePluginViewLoaded(scopeKey, tab.PluginID, viewID, loadPage)
+		_ = a.ensurePluginViewLoaded(scopeKey, pluginID, viewID, loadPage)
 		root := vs.Root.Get()
 		if root == nil || root.Props == nil {
 			return false

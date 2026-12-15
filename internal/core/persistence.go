@@ -67,24 +67,24 @@ func ExportSavedThread(th *Thread, reg *agent.ProviderRegistry) config.SavedThre
 		goal = &cp
 	}
 	return config.SavedThread{
-		ID:              th.ID,
-		RepoID:          th.RepoID,
-		Title:           th.Title,
-		CustomTitle:     th.CustomTitle,
-		Branch:          th.Branch,
-		BaseBranch:      th.BaseBranch,
-		WorktreePath:    th.WorktreePath,
-		Workspace:       th.Workspace,
-		Provider:        th.Provider,
-		ModelID:         th.ModelID,
-		Effort:          th.Effort,
-		ServiceTier:     th.ServiceTier,
-		ModeKey:         modeKey,
-		ModelLabel:      th.Model,
-		SessionID:       th.SessionID,
-		Unread:          th.Unread,
-		Pinned:          th.Pinned,
-		Goal:            goal,
+		ID:                th.ID,
+		RepoID:            th.RepoID,
+		Title:             th.Title,
+		CustomTitle:       th.CustomTitle,
+		Branch:            th.Branch,
+		BaseBranch:        th.BaseBranch,
+		WorktreePath:      th.WorktreePath,
+		Workspace:         th.Workspace,
+		Provider:          th.Provider,
+		ModelID:           th.ModelID,
+		Effort:            th.Effort,
+		ServiceTier:       th.ServiceTier,
+		ModeKey:           modeKey,
+		ModelLabel:        th.Model,
+		SessionID:         th.SessionID,
+		Unread:            th.Unread,
+		Pinned:            th.Pinned,
+		Goal:              goal,
 		HandoffSource:     th.HandoffSource,
 		HandoffGoal:       th.HandoffGoal,
 		ContextWindowID:   th.ContextWindowID,
@@ -98,7 +98,7 @@ func ExportSavedThread(th *Thread, reg *agent.ProviderRegistry) config.SavedThre
 	}
 }
 
-// SavedMessagesWindowStart returns the starting message index to persist,
+// SavedMessagesWindowStart chooses a bounded window for lightweight snapshots,
 // retaining at least the trailing 60 messages while ensuring any earlier turn
 // carrying a BackgroundRun or Recovery checkpoint (plus its preceding prompt)
 // is preserved.
@@ -115,13 +115,25 @@ func SavedMessagesWindowStart(msgs []Message) int {
 	return start
 }
 
-// ExportSavedMessages converts th.Messages into the canonical persisted
-// []config.SavedMessage representation shared by headless Engine and Desktop App.
+// ExportSavedMessages returns a bounded snapshot for consumers of the legacy
+// export API. Durable storage must use ExportWorkspaceMessages instead.
 func ExportSavedMessages(th *Thread) []config.SavedMessage {
 	if th == nil || len(th.Messages) == 0 {
 		return nil
 	}
-	start := SavedMessagesWindowStart(th.Messages)
+	return exportMessagesFrom(th, SavedMessagesWindowStart(th.Messages))
+}
+
+// ExportWorkspaceMessages includes the entire history. Changing settings or
+// adding a turn must never discard older messages outside the display window.
+func ExportWorkspaceMessages(th *Thread) []config.SavedMessage {
+	if th == nil || len(th.Messages) == 0 {
+		return nil
+	}
+	return exportMessagesFrom(th, 0)
+}
+
+func exportMessagesFrom(th *Thread, start int) []config.SavedMessage {
 	saved := make([]config.SavedMessage, 0, len(th.Messages)-start)
 	for _, m := range th.Messages[start:] {
 		var plan []config.SavedPlanStep
@@ -130,6 +142,10 @@ func ExportSavedMessages(th *Thread) []config.SavedMessage {
 		}
 		var tools []config.SavedToolItem
 		for _, tl := range m.Tools {
+			if tl.IsRunning {
+				// A transcript alone cannot resume an unfinished tool call.
+				tl.DurationText = "stopped"
+			}
 			tools = append(tools, config.SavedToolItem{
 				ID:         tl.ID,
 				ParentID:   tl.ParentID,
@@ -200,6 +216,8 @@ func ExportSavedMessages(th *Thread) []config.SavedMessage {
 			reasoningSteps = slices.Clone(m.ReasoningSteps)
 		}
 		saved = append(saved, config.SavedMessage{
+			Execution:         m.Execution,
+			StartedAt:         m.StartedAt.UTC(),
 			ID:                m.ID,
 			HandoffFrom:       m.HandoffFrom,
 			HandoffTo:         m.HandoffTo,
@@ -226,6 +244,7 @@ func ExportSavedMessages(th *Thread) []config.SavedMessage {
 			TimelineRecorded:  m.TimelineRecorded,
 		})
 	}
+	saved[len(saved)-1].Queue = QueueCheckpoint(th)
 	return saved
 }
 
@@ -311,6 +330,8 @@ func HydrateSavedMessage(sm config.SavedMessage) Message {
 	}
 	return Message{
 		ID:                sm.ID,
+		Execution:         sm.Execution,
+		StartedAt:         sm.StartedAt,
 		Role:              role,
 		Text:              sm.Text,
 		SentAt:            sm.SentAt,
@@ -414,24 +435,24 @@ func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *
 		goal = &cp
 	}
 
-	return &Thread{
-		ID:              st.ID,
-		RepoID:          st.RepoID,
-		RepoName:        repoName,
-		Title:           st.Title,
-		CustomTitle:     st.CustomTitle,
-		Snippet:         snippet,
-		Branch:          branchName,
-		BaseBranch:      firstNonEmptyStr(st.BaseBranch, "main"),
-		WorktreePath:    st.WorktreePath,
-		Workspace:       st.Workspace,
-		Provider:        st.Provider,
-		Model:           modelName,
-		ModelID:         st.ModelID,
-		Effort:          st.Effort,
-		ServiceTier:     st.ServiceTier,
-		Pinned:          st.Pinned,
-		Goal:            goal,
+	th := &Thread{
+		ID:                st.ID,
+		RepoID:            st.RepoID,
+		RepoName:          repoName,
+		Title:             st.Title,
+		CustomTitle:       st.CustomTitle,
+		Snippet:           snippet,
+		Branch:            branchName,
+		BaseBranch:        firstNonEmptyStr(st.BaseBranch, "main"),
+		WorktreePath:      st.WorktreePath,
+		Workspace:         st.Workspace,
+		Provider:          st.Provider,
+		Model:             modelName,
+		ModelID:           st.ModelID,
+		Effort:            st.Effort,
+		ServiceTier:       st.ServiceTier,
+		Pinned:            st.Pinned,
+		Goal:              goal,
 		HandoffSource:     st.HandoffSource,
 		HandoffGoal:       st.HandoffGoal,
 		ContextWindowID:   st.ContextWindowID,
@@ -442,19 +463,23 @@ func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *
 		PersonaEntityID:   st.PersonaEntityID,
 		HiddenFromSidebar: st.HiddenFromSidebar,
 		ContextUsed:       contextUsed,
-		ContextWindow:   contextWindow,
-		PermissionMode:  permMode,
-		SessionID:       st.SessionID,
-		Unread:          st.Unread,
-		Status:          "ready",
-		UpdatedAt:       updatedAt,
-		Added:           savedAdd,
-		Deleted:         savedDel,
-		PRNumber:        prNumber,
-		PRURL:           prURL,
-		Messages:        msgs,
-		ReviewNotes:     slices.Clone(st.ReviewNotes),
+		ContextWindow:     contextWindow,
+		PermissionMode:    permMode,
+		SessionID:         st.SessionID,
+		Unread:            st.Unread,
+		Status:            "ready",
+		UpdatedAt:         updatedAt,
+		Added:             savedAdd,
+		Deleted:           savedDel,
+		PRNumber:          prNumber,
+		PRURL:             prURL,
+		Messages:          msgs,
+		ReviewNotes:       slices.Clone(st.ReviewNotes),
 	}
+	if len(st.Messages) > 0 {
+		RestoreQueue(th, st.Messages[len(st.Messages)-1].Queue)
+	}
+	return th
 }
 
 // HydratePreferences converts persisted config.Preferences repos and threads

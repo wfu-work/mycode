@@ -50,14 +50,17 @@ flowchart LR
     SRV <-- "出站 WSS + yamux" --> RELAY["mycode-server 中继控制面"]
     MOBILE -- "HTTPS /h/hostID/api/v1/*" --> RELAY
     UI <--> BG
-    UI --- AG
-    SRV --- AG
+    UI --- CORE["core.Workspace · Task / Run / Step"]
+    SRV --- CORE
+    CORE --- DB["SQLite 工作区 + JSON 镜像"]
+    CORE --- AG
     AG --- HK
     UI --- PH
     SRV --- PH
-    UI --- WT
-    SRV --- WT
+    CORE --- WT
 ```
+
+桌面端和独立服务共享工作区规则，同一配置目录只允许一个写入宿主。首次保存会自动迁移原有 JSON。升级前请阅读[迁移与回退指南](docs/zh-CN/workspace-upgrade.md)。另见[任务执行模型](docs/execution-model.md)和[跨端协议](contracts/README.md)。
 
 ## 🚀 快速开始
 
@@ -121,7 +124,7 @@ mycode/
 ├── internal/
 │   ├── agent/              # 19 个本地 CLI Agent 适配、ACP 会话池与鉴权 Hook 服务
 │   ├── components/         # 领域无关纯 Go Arc UI 组件库与内嵌 Inter 字体
-│   ├── config/             # 原子 JSON 偏好与分线程会话持久化
+│   ├── config/             # 配置类型、JSON 兼容与设置导入导出
 │   ├── contract/           # 零三方依赖插件与 Arc SDUI 协议契约
 │   ├── core/               # 无头核心引擎、5000 条环形 EventBus、时间线与 LCS Diff
 │   ├── diagram/            # 纯 Go Mermaid / DOT / LaTeX / ASCII 矢量渲染器
@@ -131,9 +134,11 @@ mycode/
 │   ├── pluginhost/         # 多运行时插件宿主、Ed25519 载荷校验与 AES-256-GCM 密钥箱
 │   ├── process/            # 跨平台进程/Shell 工具、自启动与防休眠抑制器
 │   ├── remote/             # REST + SSE 协议、Relay 隧道、APNs 与 macOS 后台 Worker
+│   ├── storage/            # SQLite 事务、宿主锁、旧版迁移和 JSON 镜像
 │   ├── ui/                 # 信号驱动原生界面、四向分屏与 Arc SDUI 渲染器
 │   ├── updater/            # GitHub Releases SemVer + SHA-256 原子自更新
 │   └── voice/              # 纯 Go 语音听写抽象与 macOS mycode-speech-helper 桥接
+├── contracts/              # 工作区 OpenAPI、SSE、SDUI 与三端兼容性测试数据
 ├── plugins/                # 37 个第一方官方插件源码
 ├── sdk/plugin-go/          # 零依赖 Go 插件开发 SDK 与合规测试套件
 ├── tools/                  # AST 架构边界检查 (archcheck) 与 .mcpkg 打包签名器 (pluginpack)

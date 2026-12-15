@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workspace v1 SSE data",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["seq", "kind", "timestamp"],
+      "properties": {
+        "seq": {"type": "integer", "minimum": 0},
+        "kind": {"type": "string", "minLength": 1},
+        "timestamp": {"type": "string", "format": "date-time"},
+        "payload": {}
+      }
+    },
+    {
+      "type": "object",
+      "required": ["latest_seq"],
+      "properties": {"latest_seq": {"type": "integer", "minimum": 0}}
+    }
+  ],
+  "description": "Named events have id=seq, event=kind and a JSON envelope in data. resync_required uses id=latest_seq and carries latest_seq. Reset the cursor and fetch a fresh snapshot. Ignore unknown event kinds."
+}

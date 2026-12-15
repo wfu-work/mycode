@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
+	"github.com/wfu/mycode/sdk/plugin-go/task"
 )
 
 const (
@@ -746,6 +747,7 @@ type SessionSubagentSummary struct {
 
 // SessionSnapshot mirrors MyCode's plugin.SessionSnapshot JSON ABI.
 type SessionSnapshot struct {
+	Task           *task.Task               `json:"task,omitempty"`
 	ThreadID       string                   `json:"thread_id,omitempty"`
 	Title          string                   `json:"title,omitempty"`
 	Provider       string                   `json:"provider,omitempty"`

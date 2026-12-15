@@ -9,6 +9,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/core"
 	"mycode/internal/git"
 	"mycode/internal/mcp"
 	"mycode/internal/process"
@@ -343,7 +344,27 @@ func (a *App) ImportPreferencesFrom(path string) error {
 	}
 	cur := a.currentPreferencesSnapshot()
 	merged := config.MergeImportedPreferences(cur, imported)
-	a.ApplyPreferences(a.PrefsPath, merged)
+	a.applyPortableSettings(merged)
+
+	// MergeImportedPreferences appends only paths missing from the local
+	// list. Keep the existing projects and their live branch information.
+	additions := merged.Repos[len(cur.Repos):]
+	if len(additions) > 0 {
+		seen := make(map[string]bool, len(a.Repos)+len(additions))
+		for _, repo := range a.Repos {
+			seen[repo.ID] = true
+			a.bumpSeqFromID(repo.ID)
+		}
+		for _, repo := range additions {
+			a.bumpSeqFromID(repo.ID)
+		}
+		for _, repo := range additions {
+			a.appendRestoredRepo(fromCoreRepo(core.HydrateSavedRepo(repo)), seen)
+		}
+	}
+	a.syncEngineRepos()
+	a.syncDockBadge()
+	a.Sync()
 	a.savePreferences()
 	a.markSettings()
 	a.markSidebar()

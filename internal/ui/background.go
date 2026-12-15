@@ -11,6 +11,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/core"
 	"mycode/internal/remote"
 )
 
@@ -198,15 +199,12 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 				}()
 			}
 			if replay {
-				// The stored transcript may contain a prefix of the journal,
-				// including messages added by mid-turn steering.
+				// Only the journal's own replies can be replayed. Another host
+				// may already have appended an unrelated turn after this one.
 				*msg = Message{
 					ID: msg.ID, ThinkingLive: true, backgroundRun: msg.backgroundRun,
-					recovery: msg.recovery,
-					textSig:  msg.textSig, doneSig: msg.doneSig, activityRev: msg.activityRev,
-				}
-				if index := slices.Index(th.Messages, msg); index >= 0 {
-					th.Messages = slices.Delete(th.Messages, index+1, len(th.Messages))
+					recovery: msg.recovery, execution: msg.execution, startedAt: msg.startedAt,
+					textSig: msg.textSig, doneSig: msg.doneSig, activityRev: msg.activityRev,
 				}
 				if a.canSyncSignals() {
 					bumpSig(th.sessionRev)
@@ -299,7 +297,6 @@ func (a *App) finishBackgroundRunWithRecovery(th *Thread, msg *Message, run *bac
 	}
 	a.applyAgentEventWithBaseline(th, target, event, baseline)
 	// Retain the journal until the completed reply and cleared run ID are on disk.
-	th.savedMsgFP = ""
 	a.savePreferencesAfter(func(err error) {
 		if err == nil {
 			go a.background.client.Acknowledge(run.id)
@@ -424,12 +421,32 @@ func (a *App) applyBackgroundSteer(th *Thread, run *backgroundRun, steer remote.
 		delete(run.steering, steer.ID)
 		return
 	}
-	th.runningMessage.finishOutput()
+	previous := th.runningMessage
+	index := slices.Index(th.Messages, previous)
+	if previous == nil || index < 0 {
+		return
+	}
+	previous.finishOutput()
+	previous.recovery = nil
 	prompt := run.steering[steer.ID]
 	delete(run.steering, steer.ID)
 	user := &Message{ID: "msg-u-" + steer.ID, IsUser: true, Text: steer.Text, SentAt: a.sidebarNow(), Attachments: prompt.Attachments}
 	reply := &Message{ID: "msg-a-" + steer.ID, ThinkingLive: true}
-	th.Messages = append(th.Messages, user, reply)
+	// A persisted steer pair is replaced only on exact journal ID matches.
+	// New journal entries belong before any later, independent messages.
+	at := index + 1
+	if at+1 < len(th.Messages) && th.Messages[at].ID == user.ID && th.Messages[at+1].ID == reply.ID {
+		user = th.Messages[at]
+		reply.execution = th.Messages[at+1].execution
+		th.Messages[at+1] = reply
+	} else {
+		th.Messages = slices.Insert(th.Messages, at, user, reply)
+	}
+	if reply.execution.ID == "" {
+		reply.execution = core.NewExecution(firstNonEmptyStr(prompt.ID, user.ID), string(th.Provider), th.ModelID, th.ModelLabel, "")
+	}
+	previous.finishedAt = user.SentAt
+	reply.startedAt = user.SentAt
 	th.runningMessage = reply
 	th.refreshRequestStatus()
 	a.savePreferences()
@@ -438,7 +455,8 @@ func (a *App) applyBackgroundSteer(th *Thread, run *backgroundRun, steer remote.
 
 func backgroundReplies(th *Thread, first *Message) []*Message {
 	if i := slices.Index(th.Messages, first); i >= 0 {
-		return th.Messages[i:]
+		last := slices.Index(th.Messages[i:], th.runningMessage)
+		return th.Messages[i : i+max(last, 0)+1]
 	}
 	return nil
 }

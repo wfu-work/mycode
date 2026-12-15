@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/ui/usage"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wfu/mycode/sdk/plugin-go/sessionlog"
@@ -22,16 +22,14 @@ const (
 	quotaMonitorPluginID  = "mycode-quota-monitor"
 	quotaMonitorPageRoute = "quota"
 	providerGeminiCLI     = Provider("gemini")
-	usageScopeAll         = ""
-	usageScopeQuick       = "__quick__"
-
-	usageRange24h = 0
-	usageRange7d  = 1
-	usageRange30d = 2
-	usageRange90d = 3
-
-	usageMetricCost   = 0
-	usageMetricTokens = 1
+	usageScopeAll         = usage.ScopeAll
+	usageScopeQuick       = usage.ScopeQuick
+	usageRange24h         = usage.Range24h
+	usageRange7d          = usage.Range7d
+	usageRange30d         = usage.Range30d
+	usageRange90d         = usage.Range90d
+	usageMetricCost       = usage.MetricCost
+	usageMetricTokens     = usage.MetricTokens
 
 	maxLocalUsageFiles = 1200
 )
@@ -139,21 +137,7 @@ func (a *App) cachedUsageModalReport() usageModalReport {
 
 type localUsageFileCache = sessionlog.CachedUsageFile
 
-type usageRecord struct {
-	Timestamp   time.Time
-	Provider    Provider
-	Model       string
-	SessionKey  string
-	RepoID      string
-	IsQuick     bool
-	FromMyCode  bool
-	UncachedIn  int64
-	CachedRead  int64
-	CacheWrite  int64
-	OutputTok   int64
-	CostUSD     float64
-	CacheSaveUS float64
-}
+type usageRecord = usage.Record[Provider]
 
 type usageQuotaCard struct {
 	Key          string
@@ -177,35 +161,6 @@ type usageAgentRow struct {
 	QuotaTone      string
 }
 
-type usageBucketSegment struct {
-	Provider Provider
-	CostUSD  float64
-	Tokens   int64
-}
-
-type usageTimeBucket struct {
-	Start      time.Time
-	Label      string
-	FullLabel  string
-	TotalCost  float64
-	TotalToks  int64
-	Segments   []usageBucketSegment
-	ActiveProv Provider
-}
-
-type usageModelSummary struct {
-	Model        string
-	Provider     Provider
-	Calls        int
-	UncachedIn   int64
-	CachedRead   int64
-	OutputTok    int64
-	TotalTokens  int64
-	CacheHitPct  float64
-	CostUSD      float64
-	CacheSavings float64
-}
-
 type usageBudgetSettings struct {
 	DailyUSD        float64
 	MonthlyUSD      float64
@@ -214,28 +169,12 @@ type usageBudgetSettings struct {
 }
 
 type usageModalReport struct {
-	RangeIdx       int
-	MetricIdx      int
-	ScopeRepoID    string
-	SelectedAgent  Provider
-	TotalCostUSD   float64
-	TotalTokens    int64
-	SessionCount   int
-	UncachedIn     int64
-	CachedRead     int64
-	OutputTok      int64
-	CacheHitPct    float64
-	CacheSavingsUS float64
-	TodayCostUSD   float64
-	ThirtyDayCost  float64
-	Budget         usageBudgetSettings
-	Agents         []usageAgentRow
-	ActiveLegend   []Provider
-	Buckets        []usageTimeBucket
-	Models         []usageModelSummary
-	QuotaCards     []usageQuotaCard
-	NoQuotaAgents  []string
-	IsUpdating     bool
+	usage.Report[Provider]
+	Budget        usageBudgetSettings
+	Agents        []usageAgentRow
+	QuotaCards    []usageQuotaCard
+	NoQuotaAgents []string
+	IsUpdating    bool
 }
 
 // isQuotaMonitorPluginEnabled reports whether the official Quota & Cost plugin
@@ -449,279 +388,20 @@ func (a *App) fetchLocalUsageFromQuotaPlugin(force bool) ([]usageRecord, bool) {
 }
 
 func (a *App) buildUsageModalReport(now time.Time) usageModalReport {
-	rangeIdx := a.UsageModal.RangeIdx
-	if rangeIdx < usageRange24h || rangeIdx > usageRange90d {
-		rangeIdx = usageRange24h
-	}
-	metricIdx := a.UsageModal.MetricIdx
-	if metricIdx != usageMetricTokens {
-		metricIdx = usageMetricCost
-	}
-	scope := a.UsageModal.ScopeRepoID
-	selected := a.UsageModal.SelectedAgent
-
 	budget := a.quotaMonitorBudgetSettings()
-	rep := usageModalReport{
-		RangeIdx:      rangeIdx,
-		MetricIdx:     metricIdx,
-		ScopeRepoID:   scope,
-		SelectedAgent: selected,
-		Budget:        budget,
-		IsUpdating:    a.UsageModal.ScanningLocal,
-	}
-
-	// Collect events from MyCode threads + local CLI logs (deduplicated by session key when overlapping).
 	records := a.collectAllUsageRecords(now, budget.ScanLocalLogs)
-
-	// Window start & buckets.
-	var cutoff time.Time
-	var buckets []usageTimeBucket
-	loc := now.Location()
-	switch rangeIdx {
-	case usageRange24h:
-		endHour := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, loc)
-		cutoff = endHour.Add(-23 * time.Hour)
-		buckets = make([]usageTimeBucket, 24)
-		for i := range buckets {
-			ts := cutoff.Add(time.Duration(i) * time.Hour)
-			buckets[i] = usageTimeBucket{
-				Start:     ts,
-				Label:     formatHourAxisLabel(ts),
-				FullLabel: ts.Format("01-02 15:00"),
-			}
-		}
-	case usageRange7d:
-		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-		cutoff = today.AddDate(0, 0, -6)
-		buckets = make([]usageTimeBucket, 7)
-		for i := range buckets {
-			ts := cutoff.AddDate(0, 0, i)
-			buckets[i] = usageTimeBucket{
-				Start:     ts,
-				Label:     ts.Format("01/02"),
-				FullLabel: ts.Format("2006-01-02"),
-			}
-		}
-	case usageRange30d:
-		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-		cutoff = today.AddDate(0, 0, -29)
-		buckets = make([]usageTimeBucket, 30)
-		for i := range buckets {
-			ts := cutoff.AddDate(0, 0, i)
-			buckets[i] = usageTimeBucket{
-				Start:     ts,
-				Label:     ts.Format("01/02"),
-				FullLabel: ts.Format("2006-01-02"),
-			}
-		}
-	default: // usageRange90d: 30 buckets of 3 days each for clean visual density
-		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-		cutoff = today.AddDate(0, 0, -89)
-		buckets = make([]usageTimeBucket, 30)
-		for i := range buckets {
-			ts := cutoff.AddDate(0, 0, i*3)
-			buckets[i] = usageTimeBucket{
-				Start:     ts,
-				Label:     ts.Format("01/02"),
-				FullLabel: ts.Format("01/02") + " – " + ts.AddDate(0, 0, 2).Format("01/02"),
-			}
-		}
+	selected := a.UsageModal.SelectedAgent
+	rep := usageModalReport{
+		Report: usage.Aggregate(now, records, usage.Filter[Provider]{
+			RangeIdx:      a.UsageModal.RangeIdx,
+			MetricIdx:     a.UsageModal.MetricIdx,
+			ScopeRepoID:   a.UsageModal.ScopeRepoID,
+			SelectedAgent: selected,
+		}),
+		Budget:     budget,
+		IsUpdating: a.UsageModal.ScanningLocal,
 	}
-
-	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	thirtyStart := todayStart.AddDate(0, 0, -29)
-
-	// Per-agent accumulators (for left sidebar rail — always scoped by project & timeframe, independent of SelectedAgent).
-	type agentAcc struct {
-		cost     float64
-		tokens   int64
-		sessions map[string]bool
-	}
-	agentMap := make(map[Provider]*agentAcc)
-	ensureAgentAcc := func(p Provider) *agentAcc {
-		if acc, ok := agentMap[p]; ok {
-			return acc
-		}
-		acc := &agentAcc{sessions: make(map[string]bool)}
-		agentMap[p] = acc
-		return acc
-	}
-
-	// Selected view accumulators.
-	selectedSessions := make(map[string]bool)
-	bucketProvCost := make([]map[Provider]float64, len(buckets))
-	bucketProvToks := make([]map[Provider]int64, len(buckets))
-	legendSeen := make(map[Provider]float64)
-	type modelAcc struct {
-		summary usageModelSummary
-	}
-	modelMap := make(map[string]*modelAcc)
-
-	matchesScope := func(r usageRecord) bool {
-		switch scope {
-		case usageScopeAll:
-			return true
-		case usageScopeQuick:
-			return r.FromMyCode && r.IsQuick
-		default:
-			return r.FromMyCode && r.RepoID == scope
-		}
-	}
-
-	for _, r := range records {
-		if !matchesScope(r) {
-			continue
-		}
-		localTS := r.Timestamp.In(loc)
-		if !localTS.Before(todayStart) {
-			rep.TodayCostUSD += r.CostUSD
-		}
-		if !localTS.Before(thirtyStart) {
-			rep.ThirtyDayCost += r.CostUSD
-		}
-		if localTS.Before(cutoff) {
-			continue
-		}
-		recToks := r.UncachedIn + r.CachedRead + r.CacheWrite + r.OutputTok
-
-		acc := ensureAgentAcc(r.Provider)
-		acc.cost += r.CostUSD
-		acc.tokens += recToks
-		if r.SessionKey != "" {
-			acc.sessions[r.SessionKey] = true
-		}
-
-		if selected != "" && r.Provider != selected {
-			continue
-		}
-
-		rep.TotalCostUSD += r.CostUSD
-		rep.TotalTokens += recToks
-		rep.UncachedIn += r.UncachedIn + r.CacheWrite
-		rep.CachedRead += r.CachedRead
-		rep.OutputTok += r.OutputTok
-		rep.CacheSavingsUS += r.CacheSaveUS
-		if r.SessionKey != "" {
-			selectedSessions[r.SessionKey] = true
-		}
-		legendSeen[r.Provider] += r.CostUSD + float64(recToks)*1e-9
-
-		// Assign to time bucket.
-		bIdx := -1
-		switch rangeIdx {
-		case usageRange24h:
-			h := int(localTS.Sub(cutoff) / time.Hour)
-			if h >= 0 && h < len(buckets) {
-				bIdx = h
-			}
-		case usageRange7d, usageRange30d:
-			d := int(time.Date(localTS.Year(), localTS.Month(), localTS.Day(), 0, 0, 0, 0, loc).Sub(cutoff) / (24 * time.Hour))
-			if d >= 0 && d < len(buckets) {
-				bIdx = d
-			}
-		default: // 90d grouped in 3-day buckets
-			d := int(time.Date(localTS.Year(), localTS.Month(), localTS.Day(), 0, 0, 0, 0, loc).Sub(cutoff) / (24 * time.Hour))
-			if d >= 0 {
-				bIdx = d / 3
-				if bIdx >= len(buckets) {
-					bIdx = len(buckets) - 1
-				}
-			}
-		}
-		if bIdx >= 0 && bIdx < len(buckets) {
-			buckets[bIdx].TotalCost += r.CostUSD
-			buckets[bIdx].TotalToks += recToks
-			if bucketProvCost[bIdx] == nil {
-				bucketProvCost[bIdx] = make(map[Provider]float64)
-				bucketProvToks[bIdx] = make(map[Provider]int64)
-			}
-			bucketProvCost[bIdx][r.Provider] += r.CostUSD
-			bucketProvToks[bIdx][r.Provider] += recToks
-		}
-
-		// Model breakdown.
-		mName := strings.TrimSpace(r.Model)
-		if mName == "" {
-			mName = string(r.Provider)
-		}
-		mKey := string(r.Provider) + "\x00" + mName
-		ma, ok := modelMap[mKey]
-		if !ok {
-			ma = &modelAcc{summary: usageModelSummary{Model: mName, Provider: r.Provider}}
-			modelMap[mKey] = ma
-		}
-		ma.summary.Calls++
-		ma.summary.UncachedIn += r.UncachedIn + r.CacheWrite
-		ma.summary.CachedRead += r.CachedRead
-		ma.summary.OutputTok += r.OutputTok
-		ma.summary.TotalTokens += recToks
-		ma.summary.CostUSD += r.CostUSD
-		ma.summary.CacheSavings += r.CacheSaveUS
-	}
-
-	rep.SessionCount = len(selectedSessions)
-	if denom := rep.CachedRead + rep.UncachedIn; denom > 0 {
-		rep.CacheHitPct = float64(rep.CachedRead) / float64(denom) * 100
-	}
-
-	// Build provider legend order (highest spend first).
-	for p := range legendSeen {
-		rep.ActiveLegend = append(rep.ActiveLegend, p)
-	}
-	sort.SliceStable(rep.ActiveLegend, func(i, j int) bool {
-		if legendSeen[rep.ActiveLegend[i]] != legendSeen[rep.ActiveLegend[j]] {
-			return legendSeen[rep.ActiveLegend[i]] > legendSeen[rep.ActiveLegend[j]]
-		}
-		return rep.ActiveLegend[i] < rep.ActiveLegend[j]
-	})
-
-	// Materialize bucket stacked segments in stable legend order.
-	for i := range buckets {
-		if len(bucketProvCost[i]) == 0 {
-			continue
-		}
-		var topProv Provider
-		var topScore float64
-		for _, p := range rep.ActiveLegend {
-			c := bucketProvCost[i][p]
-			t := bucketProvToks[i][p]
-			if c > 0 || t > 0 {
-				buckets[i].Segments = append(buckets[i].Segments, usageBucketSegment{
-					Provider: p,
-					CostUSD:  c,
-					Tokens:   t,
-				})
-				sc := c
-				if metricIdx == usageMetricTokens {
-					sc = float64(t)
-				}
-				if sc > topScore {
-					topScore = sc
-					topProv = p
-				}
-			}
-		}
-		buckets[i].ActiveProv = topProv
-	}
-	rep.Buckets = buckets
-
-	// Build sorted model rows.
-	for _, ma := range modelMap {
-		ms := ma.summary
-		if denom := ms.CachedRead + ms.UncachedIn; denom > 0 {
-			ms.CacheHitPct = float64(ms.CachedRead) / float64(denom) * 100
-		}
-		rep.Models = append(rep.Models, ms)
-	}
-	sort.SliceStable(rep.Models, func(i, j int) bool {
-		if rep.Models[i].CostUSD != rep.Models[j].CostUSD {
-			return rep.Models[i].CostUSD > rep.Models[j].CostUSD
-		}
-		if rep.Models[i].TotalTokens != rep.Models[j].TotalTokens {
-			return rep.Models[i].TotalTokens > rep.Models[j].TotalTokens
-		}
-		return rep.Models[i].Model < rep.Models[j].Model
-	})
+	agentMap := rep.ByProvider
 
 	// Build Agent rail list + Live Quota cards.
 	coreOrder := []Provider{ProviderCodex, ProviderClaude, providerGeminiCLI, ProviderAntigravity}
@@ -762,9 +442,9 @@ func (a *App) buildUsageModalReport(now time.Time) usageModalReport {
 			Installed: a.CLIStatus[agent.Provider(p)].Installed,
 		}
 		if acc := agentMap[p]; acc != nil {
-			row.CostUSD = acc.cost
-			row.TotalTokens = acc.tokens
-			row.Sessions = len(acc.sessions)
+			row.CostUSD = acc.CostUSD
+			row.TotalTokens = acc.TotalTokens
+			row.Sessions = acc.Sessions
 		}
 		entry := a.quota.entries[p]
 		if entry != nil && entry.cancel != nil {
@@ -892,20 +572,6 @@ func formatQuotaCountdown(a *App, d time.Duration) string {
 	}
 }
 
-func formatHourAxisLabel(ts time.Time) string {
-	h := ts.Hour()
-	switch {
-	case h == 0:
-		return "12 AM"
-	case h < 12:
-		return fmt.Sprintf("%d AM", h)
-	case h == 12:
-		return "12 PM"
-	default:
-		return fmt.Sprintf("%d PM", h-12)
-	}
-}
-
 func (a *App) collectAllUsageRecords(now time.Time, includeLocalLogs bool) []usageRecord {
 	var out []usageRecord
 	mycodeSessionIDs := make(map[string]bool)
@@ -952,7 +618,7 @@ func (a *App) collectAllUsageRecords(now time.Time, includeLocalLogs bool) []usa
 					cachedTok := int64(max(0, st.CachedTokens))
 					outTok := int64(max(0, st.OutputTokens) + max(0, st.ThinkingTokens))
 					totalTok := int64(max(0, st.TotalTokens))
-					uncached := normalizeUncachedInput(inTok, cachedTok, outTok, totalTok)
+					uncached := usage.UncachedInput(inTok, cachedTok, outTok, totalTok)
 					cost := st.CostUSD
 					if cost <= 0 && (uncached > 0 || cachedTok > 0 || outTok > 0) {
 						cost = usageEstimateCostUSD(mName, uncached, outTok, cachedTok, 0)
@@ -986,7 +652,7 @@ func (a *App) collectAllUsageRecords(now time.Time, includeLocalLogs bool) []usa
 			cachedTok := int64(max(0, u.CachedTokens))
 			outTok := int64(max(0, u.OutputTokens) + max(0, u.ThinkingTokens))
 			totalTok := int64(max(0, u.TotalTokens))
-			uncached := normalizeUncachedInput(inTok, cachedTok, outTok, totalTok)
+			uncached := usage.UncachedInput(inTok, cachedTok, outTok, totalTok)
 			cost := u.CostUSD
 			if cost <= 0 && (uncached > 0 || cachedTok > 0 || outTok > 0) {
 				cost = usageEstimateCostUSD(mName, uncached, outTok, cachedTok, 0)
@@ -1021,17 +687,6 @@ func (a *App) collectAllUsageRecords(now time.Time, includeLocalLogs bool) []usa
 	}
 
 	return out
-}
-
-func normalizeUncachedInput(inTok, cachedTok, outTok, totalTok int64) int64 {
-	uncached := inTok
-	if totalTok > 0 && inTok+outTok == totalTok && cachedTok > 0 && inTok >= cachedTok {
-		uncached = inTok - cachedTok
-	}
-	if uncached < 0 {
-		return 0
-	}
-	return uncached
 }
 
 func scanLocalCLIUsageLogs(home string, prev map[string]localUsageFileCache) ([]usageRecord, map[string]localUsageFileCache) {

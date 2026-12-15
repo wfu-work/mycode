@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -38,6 +37,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("POST /api/v1/pair", s.handlePair)
 
+	mux.HandleFunc("GET /api/v1/capabilities", s.requireAuth(s.handleCapabilities))
 	mux.HandleFunc("GET /api/v1/snapshot", s.requireAuth(s.handleSnapshot))
 	mux.HandleFunc("GET /api/v1/quotas", s.requireAuth(s.handleGetQuotas))
 	mux.HandleFunc("GET /api/v1/events", s.requireAuth(s.handleEventsSSE))
@@ -47,6 +47,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("POST /api/v1/repos", s.requireAuth(s.handleRegisterRepo))
 	mux.HandleFunc("POST /api/v1/threads", s.requireAuth(s.handleCreateThread))
 	mux.HandleFunc("GET /api/v1/threads/{id}", s.requireAuth(s.handleGetThread))
+	mux.HandleFunc("GET /api/v1/threads/{id}/task", s.requireAuth(s.handleGetThreadTask))
 	mux.HandleFunc("PATCH /api/v1/threads/{id}", s.requireAuth(s.handleUpdateThread))
 	mux.HandleFunc("PUT /api/v1/threads/{id}/unread", s.requireAuth(s.handleUpdateThread))
 	mux.HandleFunc("DELETE /api/v1/threads/{id}", s.requireAuth(s.handleDeleteThread))
@@ -241,7 +242,7 @@ func (s *Server) handleRegisterRepo(w http.ResponseWriter, r *http.Request, _ Pa
 	}
 	repo, err := s.engine.RegisterRepo(r.Context(), body.Path)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		writeWorkspaceError(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, repo)
@@ -258,8 +259,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request, _ Pa
 		status := http.StatusInternalServerError
 		if errors.Is(err, core.ErrRepoNotFound) {
 			status = http.StatusNotFound
+		} else if errors.Is(err, core.ErrInvalidWorkspaceMode) {
+			status = http.StatusBadRequest
 		}
-		writeJSONError(w, status, err.Error())
+		writeWorkspaceError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, th)
@@ -269,7 +272,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ Paire
 	id := r.PathValue("id")
 	th, err := s.engine.ThreadByID(id)
 	if err != nil {
-		writeJSONError(w, http.StatusNotFound, err.Error())
+		writeWorkspaceError(w, http.StatusNotFound, err)
 		return
 	}
 	query := r.URL.Query()
@@ -278,9 +281,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ Paire
 	th.HasOlderMessages = false
 	if tailRaw := strings.TrimSpace(query.Get("tail")); tailRaw != "" {
 		if tail, parseErr := strconv.Atoi(tailRaw); parseErr == nil && tail > 0 {
-			if tail > 500 {
-				tail = 500
-			}
+			tail = min(tail, maxThreadTail)
 			end := totalMessages
 			if beforeID := strings.TrimSpace(query.Get("before")); beforeID != "" {
 				end = 0
@@ -337,8 +338,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request, _ Pa
 		status := http.StatusInternalServerError
 		if errors.Is(err, core.ErrThreadNotFound) {
 			status = http.StatusNotFound
+		} else if errors.Is(err, core.ErrDesktopRunPending) {
+			status = http.StatusConflict
 		}
-		writeJSONError(w, status, err.Error())
+		writeWorkspaceError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, th)
@@ -352,17 +355,17 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request, _ Pa
 	if err := s.engine.DeleteThread(r.Context(), id, removeWT, discardIgnored); err != nil {
 		var ignored *git.WorktreeIgnoredError
 		if errors.As(err, &ignored) {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "ignored_paths": ignored.Count})
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "code": "worktree_ignored_files", "ignored_paths": ignored.Count})
 			return
 		}
 		status := http.StatusInternalServerError
 		switch {
 		case errors.Is(err, core.ErrThreadNotFound):
 			status = http.StatusNotFound
-		case errors.Is(err, core.ErrWorktreeBusy), errors.Is(err, git.ErrWorktreeDirty), errors.Is(err, git.ErrDetachedWorktree):
+		case errors.Is(err, core.ErrDesktopRunPending), errors.Is(err, core.ErrWorktreeBusy), errors.Is(err, git.ErrWorktreeDirty), errors.Is(err, git.ErrDetachedWorktree):
 			status = http.StatusConflict
 		}
-		writeJSONError(w, status, err.Error())
+		writeWorkspaceError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -378,7 +381,7 @@ func (s *Server) handleGetThreadDiff(w http.ResponseWriter, r *http.Request, _ P
 			if errors.Is(err, core.ErrThreadNotFound) {
 				status = http.StatusNotFound
 			}
-			writeJSONError(w, status, err.Error())
+			writeWorkspaceError(w, status, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"files": diffs})
@@ -423,7 +426,7 @@ func (s *Server) handleGetThreadDiff(w http.ResponseWriter, r *http.Request, _ P
 		if errors.Is(err, core.ErrInvalidFilePath) {
 			status = http.StatusBadRequest
 		}
-		writeJSONError(w, status, err.Error())
+		writeWorkspaceError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, df)
@@ -468,10 +471,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request, id string, 
 		switch {
 		case errors.Is(err, core.ErrThreadNotFound):
 			status = http.StatusNotFound
-		case errors.Is(err, core.ErrQuestionPending):
+		case errors.Is(err, core.ErrQuestionPending), errors.Is(err, core.ErrInvalidRetry), errors.Is(err, core.ErrDesktopRunPending):
 			status = http.StatusConflict
 		}
-		writeJSONError(w, status, err.Error())
+		writeWorkspaceError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, msg)
@@ -494,7 +497,7 @@ func (s *Server) handleQueueAction(w http.ResponseWriter, r *http.Request, _ Pai
 	found, err := backend.UpdateQueue(r.Context(), r.PathValue("id"), r.PathValue("message"), action)
 	switch {
 	case err != nil:
-		writeJSONError(w, http.StatusConflict, err.Error())
+		writeWorkspaceError(w, http.StatusConflict, err)
 	case !found:
 		writeJSONError(w, http.StatusNotFound, "queued message no longer exists")
 	default:
@@ -505,7 +508,11 @@ func (s *Server) handleQueueAction(w http.ResponseWriter, r *http.Request, _ Pai
 func (s *Server) handleCancelThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
 	id := r.PathValue("id")
 	if err := s.engine.CancelThread(id); err != nil {
-		writeJSONError(w, http.StatusNotFound, err.Error())
+		status := http.StatusNotFound
+		if errors.Is(err, core.ErrDesktopRunPending) {
+			status = http.StatusConflict
+		}
+		writeWorkspaceError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -522,13 +529,13 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request, _ 
 	case err == nil:
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	case errors.Is(err, core.ErrThreadNotFound):
-		writeJSONError(w, http.StatusNotFound, err.Error())
+		writeWorkspaceError(w, http.StatusNotFound, err)
 	case errors.Is(err, core.ErrQuestionAnswer):
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, core.ErrQuestionClosed):
-		writeJSONError(w, http.StatusConflict, err.Error())
+		writeWorkspaceError(w, http.StatusBadRequest, err)
+	case errors.Is(err, core.ErrQuestionClosed), errors.Is(err, core.ErrDesktopRunPending):
+		writeWorkspaceError(w, http.StatusConflict, err)
 	default:
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeWorkspaceError(w, http.StatusInternalServerError, err)
 	}
 }
 
@@ -563,6 +570,8 @@ func (s *Server) handleCommitAndPush(w http.ResponseWriter, r *http.Request, _ P
 		status := http.StatusInternalServerError
 		if errors.Is(err, core.ErrThreadNotFound) {
 			status = http.StatusNotFound
+		} else if errors.Is(err, core.ErrDesktopRunPending) {
+			status = http.StatusConflict
 		}
 		writeJSONError(w, status, err.Error())
 		return
@@ -585,6 +594,8 @@ func (s *Server) handleCreatePR(w http.ResponseWriter, r *http.Request, _ Paired
 		status := http.StatusInternalServerError
 		if errors.Is(err, core.ErrThreadNotFound) {
 			status = http.StatusNotFound
+		} else if errors.Is(err, core.ErrDesktopRunPending) {
+			status = http.StatusConflict
 		}
 		writeJSONError(w, status, err.Error())
 		return
@@ -627,73 +638,7 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request, _ Pa
 }
 
 func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
-		return
-	}
-
-	var since uint64
-	if raw := strings.TrimSpace(r.URL.Query().Get("since")); raw != "" {
-		if v, err := strconv.ParseUint(raw, 10, 64); err == nil {
-			since = v
-		}
-	} else if raw := strings.TrimSpace(r.Header.Get("Last-Event-ID")); raw != "" {
-		if v, err := strconv.ParseUint(raw, 10, 64); err == nil {
-			since = v
-		}
-	}
-
-	replay, resync, ch, unsub := s.engine.Bus().Subscribe(since)
-	defer unsub()
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	// Flush an immediate comment frame so mobile URLSession.bytes resolves HTTP 200
-	// headers right away instead of blocking until the first 15s heartbeat.
-	_, _ = fmt.Fprint(w, ": connected\n\n")
-	flusher.Flush()
-
-	if resync {
-		_, _ = fmt.Fprintf(w, "event: resync_required\ndata: {\"latest_seq\":%d}\n\n", s.engine.Bus().Seq())
-		flusher.Flush()
-	} else {
-		for _, ev := range replay {
-			writeSSEEvent(w, ev)
-		}
-		flusher.Flush()
-	}
-
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-
-	ctx := r.Context()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case ev, open := <-ch:
-			if !open {
-				return
-			}
-			writeSSEEvent(w, ev)
-			flusher.Flush()
-		case <-ticker.C:
-			_, _ = fmt.Fprint(w, ": ping\n\n")
-			flusher.Flush()
-		}
-	}
-}
-
-func writeSSEEvent(w http.ResponseWriter, ev core.Event) {
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return
-	}
-	_, _ = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Kind, raw)
+	s.streamWorkspaceEvents(w, r, false)
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
@@ -709,7 +654,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]any{"error": msg})
+	body := map[string]string{"error": msg}
+	if code := statusCodes[status]; code != "" {
+		body["code"] = code
+	}
+	writeJSON(w, status, body)
 }
 
 var gzipWriterPool = sync.Pool{

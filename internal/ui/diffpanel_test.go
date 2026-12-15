@@ -79,7 +79,7 @@ func TestTurnSnapshotRestoresCompressedFilesOnDemand(t *testing.T) {
 	tester.Frame()
 	for i, ch := range changes {
 		saved := block.Files[i]
-		if saved.PanelDiff != nil || len(saved.snapshot.data) >= len(old) {
+		if saved.PanelDiff != nil || saved.snapshot.Size() >= len(old) {
 			t.Fatal("snapshot retained full text or editor")
 		}
 		if !a.openToolFileDiff(a.focusedPane(), th, msg, &toolFileRef{RelPath: ch.Path}) {

@@ -254,6 +254,8 @@ func BuildSessionSnapshot(threads []*Thread, activeThreadID, requestedThreadID s
 	}
 
 	snap.ThreadID = th.ID
+	execution := BuildTask(th)
+	snap.Task = &execution
 	snap.Title = th.DisplayTitle()
 	snap.Provider = th.Provider
 	snap.SessionID = th.SessionID

@@ -169,9 +169,31 @@ type SavedCI struct {
 	Result  string `json:"result,omitempty"`
 }
 
+// SavedExecution keeps attempt identity and launch-time routing through
+// compaction, retries, provider switches and restarts.
+type SavedExecution struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	RetryOf  string `json:"retry_of,omitempty"`
+}
+
+// SavedQueuedPrompt stores pending drafts in the transcript, without grants,
+// plugin content or any attachment paths. Restored drafts require manual send.
+type SavedQueuedPrompt struct {
+	ID           string    `json:"id"`
+	Text         string    `json:"text"`
+	SentAt       time.Time `json:"sent_at,omitzero"`
+	QuotedFiles  []string  `json:"quoted_files,omitempty"`
+	NeedsContext bool      `json:"needs_context,omitempty"`
+}
+
 // SavedMessage persists a chat turn (user prompt or assistant reply with
 // reasoning and tool summary) so real worktree conversations survive restarts.
 type SavedMessage struct {
+	Queue             []SavedQueuedPrompt `json:"queue,omitempty"`
+	Execution         SavedExecution     `json:"execution,omitzero"`
+	StartedAt         time.Time          `json:"started_at,omitzero"`
 	HandoffFrom       string             `json:"handoff_from,omitempty"`
 	HandoffTo         string             `json:"handoff_to,omitempty"`
 	AutoHandoff       bool               `json:"auto_handoff,omitempty"`
@@ -333,6 +355,8 @@ type SavedSidebar struct {
 
 // Preferences stores MyCode's first-launch and workspace settings.
 type Preferences struct {
+	// WorkspaceRevision identifies the SQLite commit mirrored by this JSON index.
+	WorkspaceRevision int64 `json:"workspace_revision,omitempty"`
 	Onboarded            bool              `json:"onboarded"`
 	Locale               string            `json:"locale"` // "" = follow system, "en", "zh-Hans"
 	EnabledAgents        []string          `json:"enabled_agents"`
@@ -485,6 +509,16 @@ func DefaultPath() (string, error) {
 // split per-thread files (`threads/<id>.json`), Load hydrates them transparently
 // while preserving full compatibility with legacy monolithic preference files.
 func Load(path string) (Preferences, error) {
+	return load(path, false)
+}
+
+// LoadLegacy reads the pre-SQLite layout for migration. Never silently import
+// a corrupt split transcript as an empty history.
+func LoadLegacy(path string) (Preferences, error) {
+	return load(path, true)
+}
+
+func load(path string, strict bool) (Preferences, error) {
 	def := DefaultPreferences()
 	if path == "" {
 		return def, nil
@@ -496,6 +530,29 @@ func Load(path string) (Preferences, error) {
 		}
 		return def, err
 	}
+	p, err := DecodeIndex(raw)
+	if err != nil {
+		return def, err
+	}
+	for i := range p.Threads {
+		th := &p.Threads[i]
+		if len(th.Messages) == 0 && th.ID != "" {
+			msgs, err := LoadThreadMessages(path, th.ID)
+			if err != nil && strict {
+				return def, err
+			}
+			if len(msgs) > 0 {
+				th.Messages = msgs
+			}
+		}
+	}
+	return p, nil
+}
+
+// DecodeIndex applies the same defaults and legacy title migration to both
+// JSON and transactional workspace indexes, without reading any transcripts.
+func DecodeIndex(raw []byte) (Preferences, error) {
+	def := DefaultPreferences()
 	var p Preferences
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return def, err
@@ -523,11 +580,6 @@ func Load(path string) (Preferences, error) {
 	for i := range p.Threads {
 		if p.Threads[i].CustomTitle == "" {
 			p.Threads[i].CustomTitle = tabTitles[p.Threads[i].ID]
-		}
-		if len(p.Threads[i].Messages) == 0 && p.Threads[i].ID != "" {
-			if msgs, loadErr := LoadThreadMessages(path, p.Threads[i].ID); loadErr == nil && len(msgs) > 0 {
-				p.Threads[i].Messages = msgs
-			}
 		}
 	}
 	return p, nil

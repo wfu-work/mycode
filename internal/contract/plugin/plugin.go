@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mycode/internal/contract/sdui"
+	"mycode/internal/contract/task"
 )
 
 // HostRole differentiates MyCode's three execution entrypoints sharing the
@@ -476,6 +477,7 @@ type SessionSubagentSummary struct {
 // SessionSnapshot gives session.read plugins a read-only telemetry snapshot of the
 // active (or requested) thread's context window, per-turn token usage, and subagents.
 type SessionSnapshot struct {
+	Task           *task.Task               `json:"task,omitempty"`
 	ThreadID       string                   `json:"thread_id,omitempty"`
 	Title          string                   `json:"title,omitempty"`
 	Provider       string                   `json:"provider,omitempty"`

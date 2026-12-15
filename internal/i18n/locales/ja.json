@@ -916,6 +916,8 @@
   "chat.composerPlaceholderRunning": "Agent 実行中… Enter でキューに追加、⌘⇧↵ で割り込み送信",
   "chat.queue": "キュー",
   "chat.steer": "割り込み",
+  "chat.queuePaused": "一時停止中",
+  "chat.queueReview": "編集して添付ファイルやメンションを再追加してください",
   "chat.queueHeader": "送信待ちキュー ({count})",
   "chat.queueClear": "クリア",
   "chat.queuePromote": "先頭へ移動",

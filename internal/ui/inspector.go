@@ -6,6 +6,7 @@ import (
 
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/pluginhost"
 	uisdui "mycode/internal/ui/sdui"
 
 	s "github.com/egoist/mygo/style"
@@ -127,8 +128,8 @@ func (a *App) renderPluginInspectorBody(pal components.Palette, panel *sdui.Insp
 	}
 	viewID := "inspector:" + panel.ID
 
-	vs := a.ensurePluginViewLoaded(scopeKey, panel.PluginID, viewID, func(ctx context.Context) (*sdui.UIResponse, error) {
-		return a.Plugins.RenderInspectorPanel(ctx, panel.PluginID, panel.ID, ctxID)
+	vs := a.ensurePluginViewLoaded(scopeKey, panel.PluginID, viewID, func(ctx context.Context, mgr *pluginhost.Manager) (*sdui.UIResponse, error) {
+		return mgr.RenderInspectorPanel(ctx, panel.PluginID, panel.ID, ctxID)
 	})
 
 	scrollPadTop, scrollPadRight, scrollPadBottom, scrollPadLeft := float32(12), float32(14), float32(12), float32(14)

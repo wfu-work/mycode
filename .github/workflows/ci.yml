@@ -13,6 +13,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  contracts:
+    name: Workspace API compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python3 -m pip install -r contracts/requirements.txt
+      - run: python3 -B -m unittest discover -s contracts
+      - name: Validate OpenAPI, events, SDUI and v1 examples
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 contracts/verify.py --base "$BASE"
+
   test:
     name: Archcheck, Vet, Unit/UI & Plugin Tests
     runs-on: ubuntu-latest

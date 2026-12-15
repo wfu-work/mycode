@@ -68,17 +68,18 @@ type AppLayoutState struct {
 // AppStoreState groups domain workspace collections, the embedded core.Engine,
 // preference persistence queues, attachment storage, and ID sequencing.
 type AppStoreState struct {
-	Repos         []Repo
-	Threads       []*Thread
-	Engine         *core.Engine
-	engineMu       sync.Mutex
-	engineBusUnsub func()
-	PrefsPath      string
-	seq           int // ID generator counter (starts above seeded fixture IDs).
-	persistMu     sync.Mutex
-	persistWG     sync.WaitGroup
-	persistJobs   []func()
-	attachmentDir string
+	Repos           []Repo
+	Threads         []*Thread
+	Engine          *core.Engine
+	engineMu        sync.Mutex
+	engineBusUnsub  func()
+	PrefsPath       string
+	seq             int // ID generator counter (starts above seeded fixture IDs).
+	persistMu       sync.Mutex
+	persistWG       sync.WaitGroup
+	persistJobs     []func()
+	workspaceWriter *workspaceSaver
+	attachmentDir   string
 }
 
 // AppAgentRuntimeState groups the live agent runner, provider registry, model

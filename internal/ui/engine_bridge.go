@@ -106,8 +106,12 @@ func (a *App) setPlugins(mgr *pluginhost.Manager) {
 	if a == nil {
 		return
 	}
-	a.Plugins = mgr
-	if eng := a.ensureEngine(); eng != nil {
+	if a.Plugins!=mgr {
+ a.pluginUI.loads.Reset()
+ a.pluginUI.views=nil
+ }
+ a.Plugins = mgr
+ if eng := a.ensureEngine(); eng != nil {
 		eng.SetPluginManager(mgr)
 	}
 }
@@ -407,6 +411,7 @@ func projectUIMessageToCore(th *Thread, m *Message, opts threadProjectOptions) c
 		startedAt = startedAt.UTC()
 	}
 	cm := core.Message{
+		Execution:        m.execution,
 		ID:               m.ID,
 		Role:             role,
 		Text:             m.Text,
@@ -750,12 +755,23 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 			updatedAt = time.Now().UTC()
 		}
 		ct.UpdatedAt = updatedAt
+		ct.Diffs = projectUIDiffsToCore(th.Files, opts.includeDiffLines)
+	}
+	if opts.forPersist && len(th.Queue) > 0 {
+		var drafts []config.SavedQueuedPrompt
+		for _, msg := range th.Queue {
+			drafts = append(drafts, config.SavedQueuedPrompt{
+				ID: msg.ID, Text: msg.Text, QuotedFiles: msg.QuotedRefs,
+				NeedsContext: msg.needsContext || len(msg.Attachments) > 0 || len(msg.MentionChips) > 0,
+			})
+		}
+		core.RestoreQueue(&ct, drafts)
+	} else if opts.forRemote || (opts.includeMessages && len(th.Queue) > 0) {
 		ct.CanManageQueue = true
 		ct.QueuedMessages = make([]core.Message, 0, len(th.Queue))
 		for _, msg := range th.Queue {
 			ct.QueuedMessages = append(ct.QueuedMessages, remoteQueuedMessage(msg))
 		}
-		ct.Diffs = projectUIDiffsToCore(th.Files, opts.includeDiffLines)
 	}
 
 	if opts.includeMessages {
@@ -782,14 +798,10 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 			wsMode = WorkspaceWorktree
 		}
 	}
-	// Quick chats are not bound to a repository directory on disk; only
-	// verify directory existence for worktree and main-repo sessions.
-	if wsMode != WorkspaceQuick {
-		if fi, err := os.Stat(expandHome(st.WorktreePath)); err != nil || !fi.IsDir() {
-			return nil
-		}
-	}
-	prov := Provider(ct.Provider)
+	// Directory availability is transient (e.g. an unmounted drive).
+ // Hydrate the conversation even while its worktree is offline. Omitting it
+ // from this projection would delete it on the next preferences save.
+ prov := Provider(ct.Provider)
 	if prov == "" {
 		prov = ProviderClaude
 	}
@@ -808,6 +820,8 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 		seenMsgIDs[msgID] = true
 		msg := &Message{
 			ID:               msgID,
+			execution:        cm.Execution,
+			startedAt:        cm.StartedAt,
 			HandoffFrom:      Provider(cm.HandoffFrom),
 			HandoffTo:        Provider(cm.HandoffTo),
 			autoHandoff:      cm.AutoHandoff,
@@ -972,13 +986,15 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 		th.LastActiveAt = time.Unix(ct.LastActiveUnix, 0)
 	}
 	if len(restoredMsgs) > 0 {
-		if config.HasThreadMessagesFile(path, thID) {
-			th.savedMsgFP = threadMessagesFingerprint(th)
-		} else {
+		if !config.HasThreadMessagesFile(path, thID) {
 			// Legacy monolithic preferences.json still held inline messages;
 			// trigger a one-time split migration into threads/<id>.json.
 			*repairedIDs = true
 		}
+	}
+	for _, q := range core.QueueCheckpoint(ct) {
+		a.bumpSeqFromID(q.ID)
+		th.Queue = append(th.Queue, QueuedMessage{ID: q.ID, Text: q.Text, QuotedRefs: q.QuotedFiles, paused: true, needsContext: q.NeedsContext})
 	}
 	return th
 }
@@ -1089,22 +1105,36 @@ func (a *App) StartEngineBusSync() {
 		a.engineMu.Unlock()
 		return
 	}
-	bus := eng.Bus()
-	_, _, ch, unsub := bus.Subscribe(bus.Seq())
+	cursor := eng.Bus().Watch(nil)
 	done := make(chan struct{})
 	a.engineBusUnsub = func() {
-		unsub()
+		cursor.Close()
 		<-done
 	}
 	a.engineMu.Unlock()
 
 	go func() {
 		defer close(done)
-		for ev := range ch {
+		for range cursor.Ready() {
 			if a.closing.Load() {
+				return
+			}
+			events, _, resync := cursor.Read()
+			if resync {
+				a.postOnUI(func() {
+					if !a.closing.Load() {
+						a.markChat()
+						a.markDiff()
+						a.markSidebar()
+						a.markTabs()
+						a.markSettings()
+					}
+				})
 				continue
 			}
-			a.handleEngineBusEvent(ev)
+			for _, ev := range events {
+				a.handleEngineBusEvent(ev)
+			}
 		}
 	}()
 }
@@ -1153,43 +1183,5 @@ func (a *App) handleEngineBusEvent(ev core.Event) {
 // plugin directly against the live desktop workspace (creating a quick or repo
 // thread and launching the chosen Agent, or continuing an existing thread).
 func (a *App) DispatchScheduledTask(ctx context.Context, req plugin.TaskDispatchRequest) (*plugin.TaskDispatchResult, error) {
-	prompt := strings.TrimSpace(req.Prompt)
-	if prompt == "" {
-		return nil, fmt.Errorf("%w: prompt is required", plugin.ErrInvalidInput)
-	}
-	adapter := &desktopRemoteAdapter{app: a}
-	if tid := strings.TrimSpace(req.ThreadID); tid != "" {
-		if _, err := adapter.SendMessage(ctx, tid, core.SendMessageInput{Text: prompt}); err != nil {
-			return nil, err
-		}
-		return &plugin.TaskDispatchResult{ThreadID: tid}, nil
-	}
-	in := core.CreateThreadInput{
-		WorkspaceMode:     "quick",
-		Provider:          strings.TrimSpace(req.Agent),
-		Prompt:            prompt,
-		Title:             strings.TrimSpace(req.Title),
-		SidebarGroup:      strings.TrimSpace(req.GroupKey),
-		SidebarBadge:      strings.TrimSpace(req.Badge),
-		SourcePlugin:      strings.TrimSpace(req.SourcePlugin),
-		PersonaEntityID:   strings.TrimSpace(req.PersonaEntityID),
-		HiddenFromSidebar: req.HiddenFromSidebar,
-	}
-	if m := strings.TrimSpace(req.Model); m != "" {
-		in.Model = m
-		in.ModelID = &m
-	}
-	if proj := strings.TrimSpace(req.Project); proj != "" {
-		in.WorkspaceMode = "main"
-		if strings.HasPrefix(proj, "/") || strings.HasPrefix(proj, "~") || strings.Contains(proj, string(filepath.Separator)) {
-			in.RepoPath = proj
-		} else {
-			in.RepoName = proj
-		}
-	}
-	th, err := adapter.CreateThread(ctx, in)
-	if err != nil {
-		return nil, err
-	}
-	return &plugin.TaskDispatchResult{ThreadID: th.ID}, nil
+	return core.DispatchScheduledTask(ctx, &desktopRemoteAdapter{app: a}, req)
 }

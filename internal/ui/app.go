@@ -146,11 +146,9 @@ func NewApp() *App {
 	return a
 }
 
-// ApplyPreferences loads persisted onboarding/language/agent settings into App.
-func (a *App) ApplyPreferences(path string, p config.Preferences) {
-	a.PrefsPath = path
-	a.ShowOnboarding = !p.Onboarded
-	a.OnboardingStep = 0
+// applyPortableSettings updates user preferences without rehydrating local
+// workspace state. Importing settings can happen in the middle of a live turn.
+func (a *App) applyPortableSettings(p config.Preferences) {
 	a.LocaleOverride = p.Locale
 	a.WorkspaceName = p.WorkspaceName
 	a.ExternalEditor = p.ExternalEditor
@@ -167,20 +165,6 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	if p.FloatingCanvas != nil {
 		a.FloatingCanvas = *p.FloatingCanvas
 	}
-	a.SidebarHidden = p.Sidebar.Hidden
-	a.PinnedSectionCollapsed = p.Sidebar.PinnedCollapsed
-	a.ProjectsSectionCollapsed = p.Sidebar.ProjectsCollapsed
-	a.ChatsSectionCollapsed = p.Sidebar.ChatsCollapsed
-	a.ProjectSort = normalizeProjectSort(p.Sidebar.ProjectSort)
-	a.ProjectDisplay = normalizeProjectDisplay(p.Sidebar.ProjectDisplay)
-	a.ProjectFilterID = strings.TrimSpace(p.Sidebar.ProjectFilterID)
-	// Bulk actions can update these maps before any worktree row has rendered.
-	a.RepoCollapsed = make(map[string]bool, len(p.Sidebar.CollapsedRepos))
-	maps.Copy(a.RepoCollapsed, p.Sidebar.CollapsedRepos)
-	a.WorktreeCardCollapsed = make(map[string]bool, len(p.Sidebar.CollapsedWorktrees))
-	maps.Copy(a.WorktreeCardCollapsed, p.Sidebar.CollapsedWorktrees)
-	a.PluginSectionCollapsed = make(map[string]bool, len(p.Sidebar.PluginSectionCollapsed))
-	maps.Copy(a.PluginSectionCollapsed, p.Sidebar.PluginSectionCollapsed)
 	a.DiffLayout = p.DiffLayout
 	a.FontSize = config.ClampFontSize(p.FontSize)
 	a.UIFont = strings.TrimSpace(p.UIFont)
@@ -206,7 +190,6 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.HookPort = p.HookPort
 	a.HideHookOutput = p.HideHookOutput
 	a.DisableAutoUpdate = p.DisableAutoUpdate
-	a.SkippedVersion = p.SkippedVersion
 	a.BackgroundRuns = p.BackgroundRuns == nil || *p.BackgroundRuns
 	a.RestartRecoveryMode = config.NormalizeRestartRecoveryMode(p.RestartRecoveryMode)
 	a.KeepInMenuBar = p.KeepInMenuBarOn()
@@ -237,13 +220,6 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	}
 	a.RelayEnabled = p.RelayEnabled
 	a.RelayURL = strings.TrimSpace(p.RelayURL)
-	a.RelayHostID = strings.TrimSpace(p.RelayHostID)
-	a.PluginMigrationDismissed = p.PluginMigrationDismissed
-	if secPath := a.relaySecretPath(); secPath != "" {
-		if sec, err := remote.LoadRelaySecret(secPath); err == nil {
-			a.RelaySecret = sec
-		}
-	}
 	if len(p.EnabledAgents) > 0 {
 		a.EnabledAgents = make(map[Provider]bool, len(p.EnabledAgents))
 		for _, id := range p.EnabledAgents {
@@ -290,6 +266,43 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 			}
 		}
 	}
+}
+
+// ApplyPreferences loads persisted onboarding/language/agent settings into App.
+func (a *App) ApplyPreferences(path string, p config.Preferences) {
+	freshWriter := a.workspaceWriter == nil || a.workspaceWriter.Path() != path
+	if freshWriter {
+		if prev := a.workspaceWriter; prev != nil {
+			a.enqueuePersist(func() { _ = prev.Close() })
+		}
+		a.workspaceWriter = newWorkspaceSaver(path, p.WorkspaceRevision)
+	}
+	a.PrefsPath = path
+	a.ShowOnboarding = !p.Onboarded
+	a.OnboardingStep = 0
+	a.SidebarHidden = p.Sidebar.Hidden
+	a.PinnedSectionCollapsed = p.Sidebar.PinnedCollapsed
+	a.ProjectsSectionCollapsed = p.Sidebar.ProjectsCollapsed
+	a.ChatsSectionCollapsed = p.Sidebar.ChatsCollapsed
+	a.ProjectSort = normalizeProjectSort(p.Sidebar.ProjectSort)
+	a.ProjectDisplay = normalizeProjectDisplay(p.Sidebar.ProjectDisplay)
+	a.ProjectFilterID = strings.TrimSpace(p.Sidebar.ProjectFilterID)
+	// Bulk actions can update these maps before any worktree row has rendered.
+	a.RepoCollapsed = make(map[string]bool, len(p.Sidebar.CollapsedRepos))
+	maps.Copy(a.RepoCollapsed, p.Sidebar.CollapsedRepos)
+	a.WorktreeCardCollapsed = make(map[string]bool, len(p.Sidebar.CollapsedWorktrees))
+	maps.Copy(a.WorktreeCardCollapsed, p.Sidebar.CollapsedWorktrees)
+	a.PluginSectionCollapsed = make(map[string]bool, len(p.Sidebar.PluginSectionCollapsed))
+	maps.Copy(a.PluginSectionCollapsed, p.Sidebar.PluginSectionCollapsed)
+	a.SkippedVersion = p.SkippedVersion
+	a.RelayHostID = strings.TrimSpace(p.RelayHostID)
+	a.PluginMigrationDismissed = p.PluginMigrationDismissed
+	if secPath := a.relaySecretPath(); secPath != "" {
+		if sec, err := remote.LoadRelaySecret(secPath); err == nil {
+			a.RelaySecret = sec
+		}
+	}
+	a.applyPortableSettings(p)
 	repairedIDs := false
 	if len(p.Repos) > 0 || len(p.Threads) > 0 || p.ChatLayout != nil {
 		// Advance a.seq past every persisted numeric ID before allocating any new
@@ -315,24 +328,9 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 		a.Repos = make([]Repo, 0, len(coreRepos))
 		seenRepoIDs := map[string]bool{}
 		for _, cr := range coreRepos {
-			r := fromCoreRepo(cr)
-			if !r.NonGit {
-				if r.BaseBranch == "" {
-					r.BaseBranch = a.DefaultBaseBranch
-				}
-				r.Branches = []string{r.BaseBranch}
-			}
-			if r.ID == "" || seenRepoIDs[r.ID] {
-				r.ID = a.nextID("repo")
+			if a.appendRestoredRepo(fromCoreRepo(cr), seenRepoIDs) {
 				repairedIDs = true
 			}
-			seenRepoIDs[r.ID] = true
-			repoName := normalizeSavedRepoName(r.Name, r.Path, r.RemoteSlug)
-			if repoName != r.Name {
-				r.Name = repoName
-				repairedIDs = true
-			}
-			a.Repos = append(a.Repos, r)
 		}
 		a.Threads = nil
 		a.resetViewStates()
@@ -340,6 +338,10 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 		for i, ct := range coreThreads {
 			if th := a.hydrateUIThreadFromCore(ct, p.Threads[i], path, seenThreadIDs, &repairedIDs); th != nil {
 				a.Threads = append(a.Threads, th)
+				if freshWriter && th.ID == p.Threads[i].ID && (p.WorkspaceRevision > 0 || config.HasThreadMessagesFile(path, th.ID)) {
+					// Keep the stored transcript until its UI projection actually changes.
+					a.workspaceWriter.saved[th.ID] = threadMessagesFingerprint(th)
+				}
 			}
 		}
 		if a.StartupBehavior == 1 {
@@ -357,6 +359,30 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 	a.syncEngineRepos()
 	a.syncDockBadge()
 	a.Sync()
+}
+
+// appendRestoredRepo applies the same ID and branch rules at startup and when
+// importing a project. It reports whether persisted metadata needed repair.
+func (a *App) appendRestoredRepo(r Repo, seenRepoIDs map[string]bool) bool {
+	repaired := false
+	if !r.NonGit {
+		if r.BaseBranch == "" {
+			r.BaseBranch = a.DefaultBaseBranch
+		}
+		r.Branches = []string{r.BaseBranch}
+	}
+	if r.ID == "" || seenRepoIDs[r.ID] {
+		r.ID = a.nextID("repo")
+		repaired = true
+	}
+	seenRepoIDs[r.ID] = true
+	repoName := normalizeSavedRepoName(r.Name, r.Path, r.RemoteSlug)
+	if repoName != r.Name {
+		r.Name = repoName
+		repaired = true
+	}
+	a.Repos = append(a.Repos, r)
+	return repaired
 }
 
 func (a *App) modelLabelFor(p Provider) string {

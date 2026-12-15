@@ -916,6 +916,8 @@
   "chat.composerPlaceholderRunning": "Agente en ejecución… Enter para encolar, ⌘⇧↵ para interrumpir y enviar",
   "chat.queue": "Encolar",
   "chat.steer": "Priorizar",
+  "chat.queuePaused": "En pausa",
+  "chat.queueReview": "Edita para volver a añadir archivos o menciones",
   "chat.queueHeader": "En cola ({count})",
   "chat.queueClear": "Limpiar",
   "chat.queuePromote": "Mover al principio",

@@ -918,6 +918,8 @@
   "chat.composerPlaceholderRunning": "Agent is running… Enter to queue, ⌘⇧↵ to steer now",
   "chat.queue": "Queue",
   "chat.steer": "Steer",
+  "chat.queuePaused": "Paused",
+  "chat.queueReview": "Edit to restore attachments or mentions",
   "chat.queueHeader": "Queued ({count})",
   "chat.queueClear": "Clear",
   "chat.queuePromote": "Move to front",

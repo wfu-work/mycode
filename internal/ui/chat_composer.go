@@ -570,6 +570,11 @@ func (a *App) renderQueueStrip(pal components.Palette, pane *ChatPane, tab *Chat
 				if preview == "" && len(qm.Attachments) > 0 {
 					preview = qm.Attachments[0].Name
 				}
+				if qm.needsContext {
+					preview = a.t("chat.queueReview") + " · " + preview
+				} else if qm.paused {
+					preview = a.t("chat.queuePaused") + " · " + preview
+				}
 				preview = strings.ReplaceAll(preview, "\n", " ")
 
 				overSig := ui.NewSignal(false)
@@ -645,7 +650,7 @@ func (a *App) renderQueueStrip(pal components.Palette, pane *ChatPane, tab *Chat
 					})
 
 					ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-						if !isRunning || !agent.IsGoalCommand(agent.Provider(t.Provider), qm.Text) {
+						if queueSendError(t, qm) == nil && (!isRunning || !agent.IsGoalCommand(agent.Provider(t.Provider), qm.Text)) {
 							steerLbl := a.t("chat.queueSendNow")
 							steerCol := pal.TextSecondary
 							if isRunning {

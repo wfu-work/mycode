@@ -12,6 +12,8 @@ import (
 	"mycode/internal/components"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/pluginhost"
+	"mycode/internal/ui/plugins"
 	uisdui "mycode/internal/ui/sdui"
 
 	s "github.com/egoist/mygo/style"
@@ -38,7 +40,7 @@ type pluginUIState struct {
 	refreshInFlight        bool
 	refreshQueued          bool
 	views                  map[string]*uisdui.ViewState
-	loadedRev              map[string]int64
+	loads                  plugins.Loads
 	slotCtxKey             map[string]string
 	slotInFlight           map[string]bool
 	slotQueued             map[string]bool
@@ -123,7 +125,10 @@ func (a *App) RefreshPluginUI() {
 		a.pluginUI.catalog = nil
 		a.pluginUI.safeMode = false
 		a.pluginUI.snapshotLoaded = false
-		a.pluginUI.loadedRev = nil
+		a.pluginUI.loads.Reset()
+		a.pluginUI.views = nil
+		a.pluginUI.refreshQueued = false
+		a.ClosePluginPopover()
 		a.markPluginUIAll()
 		return
 	}
@@ -134,7 +139,7 @@ func (a *App) RefreshPluginUI() {
 		a.pluginUI.catalog = catalog
 		a.pluginUI.safeMode = safe
 		a.pluginUI.snapshotLoaded = true
-		a.pluginUI.loadedRev = make(map[string]int64)
+		a.pluginUI.loads.Reset()
 		a.pluginUI.slotCtxKey = make(map[string]string)
 		a.pluginUI.toolViews = nil
 		a.pluginUI.mentions = nil
@@ -185,6 +190,13 @@ func (a *App) RefreshPluginUI() {
 			safe := mgr.SafeMode()
 			a.runOnUI(func() {
 				a.pluginUI.refreshInFlight = false
+				if a.Plugins != mgr {
+					a.pluginUI.refreshQueued = false
+					if a.Plugins != nil {
+						a.RefreshPluginUI()
+					}
+					return
+				}
 				if err == nil {
 					apply(bundle, installed, catalog, safe)
 				} else {
@@ -232,25 +244,29 @@ func (a *App) pluginViewState(scopeKey, pluginID, viewID string) *uisdui.ViewSta
 		return vs
 	}
 	vs := uisdui.NewViewState(scopeKey, pluginID, viewID)
+	a.pluginUI.loads.Invalidate(scopeKey)
 	a.pluginUI.views[scopeKey] = vs
 	return vs
 }
 
-func (a *App) ensurePluginViewLoaded(scopeKey, pluginID, viewID string, fetch func(ctx context.Context) (*sdui.UIResponse, error)) *uisdui.ViewState {
+func (a *App) ensurePluginViewLoaded(scopeKey, pluginID, viewID string, fetch func(ctx context.Context, mgr *pluginhost.Manager) (*sdui.UIResponse, error)) *uisdui.ViewState {
 	vs := a.pluginViewState(scopeKey, pluginID, viewID)
 	var curRev int64
 	if b := a.pluginBundle(); b != nil {
 		curRev = b.Revision
 	}
-	if a.pluginUI.loadedRev == nil {
-		a.pluginUI.loadedRev = make(map[string]int64)
-	}
-	if prevRev, ok := a.pluginUI.loadedRev[scopeKey]; ok && prevRev == curRev {
+	mgr := a.Plugins
+	if mgr == nil || mgr.SafeMode() {
 		return vs
 	}
-	a.pluginUI.loadedRev[scopeKey] = curRev
-
+	ticket := a.pluginUI.loads.Begin(scopeKey, curRev)
+	if ticket == nil {
+		return vs
+	}
 	applyResp := func(resp *sdui.UIResponse, err error) {
+		if a.Plugins != mgr || !a.pluginUI.loads.Current(ticket) || a.pluginUI.views[scopeKey] != vs || mgr.SafeMode() {
+			return
+		}
 		if vs.Loading.Peek() {
 			vs.Loading.Set(false)
 		}
@@ -271,7 +287,7 @@ func (a *App) ensurePluginViewLoaded(scopeKey, pluginID, viewID string, fetch fu
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
-			resp, err := fetch(ctx)
+			resp, err := fetch(ctx, mgr)
 			a.runOnUI(func() {
 				applyResp(resp, err)
 			})
@@ -281,15 +297,13 @@ func (a *App) ensurePluginViewLoaded(scopeKey, pluginID, viewID string, fetch fu
 
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	resp, err := fetch(ctx)
+	resp, err := fetch(ctx, mgr)
 	applyResp(resp, err)
 	return vs
 }
 
 func (a *App) reloadPluginView(scopeKey string) {
-	if a.pluginUI.loadedRev != nil {
-		delete(a.pluginUI.loadedRev, scopeKey)
-	}
+	a.pluginUI.loads.Invalidate(scopeKey)
 	a.markChat()
 	a.markDiff()
 	a.markSettings()
@@ -922,7 +936,7 @@ func (a *App) renderPluginPopover(pal components.Palette) {
 				posAttrs = append(posAttrs, s.Top(38), s.Right(rightOffset))
 			}
 
-			ui.Column().Key("plugin-popover-"+pop.PluginID+"-"+pop.ViewID).Style(posAttrs...).OnHover(func(in bool) {
+			ui.Column().Key("plugin-popover-" + pop.PluginID + "-" + pop.ViewID).Style(posAttrs...).OnHover(func(in bool) {
 				a.handlePluginPopoverCardHover(in)
 			}).Children(func() {
 				if pop.Title != "" {

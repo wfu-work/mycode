@@ -11,6 +11,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/config"
+	"mycode/internal/core"
 	"mycode/internal/i18n"
 
 	s "github.com/egoist/mygo/style"
@@ -87,7 +88,6 @@ func (a *App) checkpointTurnStart(th *Thread, msg *Message, prompt string, image
 		AutoResumeCount: autoCount,
 		Pending:         true,
 	}
-	th.savedMsgFP = ""
 }
 
 func (a *App) checkpointInterruptedOnClose(th *Thread, msg *Message) {
@@ -117,7 +117,6 @@ func (a *App) checkpointInterruptedOnClose(th *Thread, msg *Message) {
 	if msg.WorkDuration == "" {
 		msg.WorkDuration = formatElapsedSince(th.StartedAt)
 	}
-	th.savedMsgFP = ""
 }
 
 // RecoverInterruptedSessions scans persisted threads on startup for turns that
@@ -147,7 +146,6 @@ func (a *App) RecoverInterruptedSessions() {
 				a.startInterruptedRecovery(th, msg)
 			} else if config.NormalizeRestartRecoveryMode(a.RestartRecoveryMode) == config.RestartRecoveryOff {
 				msg.recovery = nil
-				th.savedMsgFP = ""
 				a.savePreferences()
 				a.syncThreadTurn(th)
 			} else if strings.TrimSpace(msg.Text) == "" && strings.TrimSpace(firstNonEmptyStr(msg.recovery.SessionID, th.SessionID)) != "" {
@@ -194,7 +192,6 @@ func (a *App) handleBackgroundDaemonLost(th *Thread, msg *Message, run *backgrou
 	msg.recovery.Pending = false
 	msg.recovery.Reason = "daemon_lost"
 	msg.recovery.InterruptedAt = time.Now()
-	th.savedMsgFP = ""
 	a.startInterruptedRecovery(th, msg)
 }
 
@@ -209,7 +206,6 @@ func (a *App) startInterruptedRecovery(th *Thread, msg *Message) {
 	mode := config.NormalizeRestartRecoveryMode(a.RestartRecoveryMode)
 	if mode == config.RestartRecoveryOff && sid == "" {
 		msg.recovery = nil
-		th.savedMsgFP = ""
 		a.savePreferences()
 		a.syncThreadTurn(th)
 		return
@@ -304,11 +300,13 @@ func (a *App) applyReconciledCompletion(th *Thread, msg *Message, res agent.Reco
 		}
 	}
 	msg.outcome = ""
+	if msg.finishedAt.IsZero() {
+		msg.finishedAt = a.sidebarNow()
+	}
 	msg.recovery = nil
 	msg.ThinkingLive = false
 	msg.syncSignals()
 	bumpSig(msg.activityRev)
-	th.savedMsgFP = ""
 	a.markThreadUnreadAuto(th, false, false)
 	a.syncDockBadge()
 	a.savePreferences()
@@ -327,7 +325,6 @@ func (a *App) applyRecoveryPolicy(th *Thread, msg *Message) {
 	switch mode {
 	case config.RestartRecoveryOff:
 		msg.recovery = nil
-		th.savedMsgFP = ""
 		bumpSig(msg.activityRev)
 		a.savePreferences()
 		a.syncThreadTurn(th)
@@ -342,7 +339,6 @@ func (a *App) applyRecoveryPolicy(th *Thread, msg *Message) {
 		}
 	}
 	// Prompt mode (or auto-resume budget already used): show Recovery Card.
-	th.savedMsgFP = ""
 	bumpSig(msg.activityRev)
 	a.syncDockBadge()
 	a.savePreferences()
@@ -416,6 +412,7 @@ func (a *App) resumeInterruptedTurnInternal(pane *ChatPane, tab *ChatTab, th *Th
 		SentAt: a.sidebarNow(),
 	}
 	reply := &Message{
+		execution:    core.NewExecution(userMsg.ID, string(th.Provider), th.ModelID, th.ModelLabel, executionID(th, msg)),
 		ID:           a.nextID("msg-a"),
 		ThinkingLive: true,
 	}
@@ -431,7 +428,6 @@ func (a *App) resumeInterruptedTurnInternal(pane *ChatPane, tab *ChatTab, th *Th
 			}
 		}
 	}
-	th.savedMsgFP = ""
 	a.nextTurnAutoResumeCount = carryAutoCount
 	a.publishRemoteEvent("message.created", map[string]string{"thread_id": th.ID})
 	a.launchAgentTurnWithImages(th, reply, prompt, images, files)
@@ -447,7 +443,6 @@ func (a *App) DismissInterruptedRecovery(th *Thread, msg *Message) {
 	}
 	msg.recovery = nil
 	msg.reconciling = false
-	th.savedMsgFP = ""
 	bumpSig(msg.activityRev)
 	a.syncDockBadge()
 	a.savePreferences()

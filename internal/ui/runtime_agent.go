@@ -47,6 +47,7 @@ func (a *App) startRealWorktreeAndAgentWithImages(repo Repo, th *Thread, msg *Me
 			th.TerminalLogs = append(th.TerminalLogs, logs...)
 			if err != nil {
 				msg.ThinkingLive = false
+				msg.outcome = agent.TurnFailed
 				msg.Text = i18n.Tf(a.currentLocaleTag(), "reply.worktreeFailed", map[string]any{"err": err.Error()})
 				th.Status = StatusReady
 				a.pendingToast = i18n.Tf(a.currentLocaleTag(), "toast.gitError", map[string]any{"err": err.Error()})
@@ -93,6 +94,9 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	a.syncSleepInhibitor()
 	now := time.Now()
 	th.StartedAt = now
+	if msg.execution.ID == "" {
+		msg.execution = core.NewExecution(executionID(th, msg), string(th.Provider), th.ModelID, th.ModelLabel, "")
+	}
 	th.LastActiveAt = now
 	th.resumeOnQuota = false
 	th.pendingGoal = th.goalControlKey(prompt)
@@ -791,7 +795,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 
 	case agent.EventGoalFallback:
 		th.goalFallback = ev.Text
-		msg.outcome = agent.TurnFailed
+		msg.outcome = core.TurnOutcome(msg.outcome, ev)
 		msg.lastError = a.t("goal.tuiOnly")
 		msg.Text = msg.lastError
 		msg.syncSignals()
@@ -842,13 +846,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		}
 
 	case agent.EventError:
-		if ev.Outcome == agent.TurnInterrupted {
-			if msg.outcome == "" {
-				msg.outcome = agent.TurnInterrupted
-			}
-		} else {
-			msg.outcome = agent.TurnFailed
-		}
+		msg.outcome = core.TurnOutcome(msg.outcome, ev)
 		if ev.Err != "" {
 			msg.lastError = ev.Err
 			if msg.Text != "" {
@@ -869,9 +867,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 	case agent.EventDone:
 		th.tasks = nil
 		a.invalidateLocalImageChecks()
-		if msg.outcome == "" {
-			msg.outcome = ev.Outcome
-		}
+		msg.outcome = core.TurnOutcome(msg.outcome, ev)
 		if msg.outcome != agent.TurnFailed {
 			msg.handoff = nil
 		}
@@ -955,7 +951,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		a.scheduleTopBarPluginRefresh()
 		// Explicitly cancelled turns should not trigger a new unread indicator.
 		if msg.outcome != agent.TurnCancelled &&
-			(len(th.Queue) == 0 || msg.outcome != "" || th.pendingApproval() != nil) {
+			(len(th.Queue) == 0 || th.Queue[0].paused || msg.outcome != "" || th.pendingApproval() != nil) {
 			a.markThreadUnreadAuto(th, false, false)
 		}
 		if !th.IsDemo {
@@ -989,7 +985,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				"persona_entity_id": th.PersonaEntityID,
 			},
 		})
-		if len(th.Queue) > 0 && msg.outcome == "" && th.pendingApproval() == nil {
+		if len(th.Queue) > 0 && !th.Queue[0].paused && core.CanAdvanceQueue(msg.outcome, th.pendingApproval() != nil) {
 			next := th.Queue[0]
 			th.Queue = th.Queue[1:]
 			a.dispatchQueuedMessage(nil, th, next)
@@ -1023,7 +1019,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 	}
 	// Claude may announce tasks before turn completion, Codex after it.
 	// Drain exactly one queued prompt when both signals have arrived.
-	if !wasMonitoring && th.monitoringTasks() && len(th.Queue) > 0 && msg.outcome == "" {
+	if !wasMonitoring && th.monitoringTasks() && len(th.Queue) > 0 && !th.Queue[0].paused && core.CanAdvanceQueue(msg.outcome, th.pendingApproval() != nil) {
 		if a.continueWithTasks(nil, th, th.Queue[0]) {
 			th.Queue = th.Queue[1:]
 			a.publishQueue(th)

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Arc workspace v1 plugin slots",
+  "type": "object",
+  "required": ["slots", "safe_mode", "context_id"],
+  "properties": {
+    "safe_mode": {"type": "boolean"},
+    "context_id": {"type": "string"},
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["plugin_id", "slot_id", "enabled", "root"],
+        "properties": {
+          "plugin_id": {"type": "string"},
+          "slot_id": {"type": "string"},
+          "enabled": {"type": "boolean"},
+          "title": {"type": "object", "additionalProperties": {"type": "string"}},
+          "priority": {"type": "integer"},
+          "root": {"$ref": "#/$defs/Node"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "Node": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "id": {"type": "string"},
+        "kind": {
+          "type": "string",
+          "enum": [
+            "column",
+            "row",
+            "grid",
+            "split_pane",
+            "scroll",
+            "card",
+            "inset",
+            "divider",
+            "spacer",
+            "text",
+            "kpi_metric",
+            "status_pill",
+            "badge",
+            "key_value_row",
+            "list_item",
+            "data_table",
+            "progress",
+            "stacked_bar",
+            "bar_chart",
+            "markdown",
+            "empty_state",
+            "image",
+            "code_block",
+            "diff_viewer",
+            "file_chip",
+            "collapsible",
+            "button",
+            "segmented",
+            "switch",
+            "input",
+            "secret_input",
+            "select"
+          ]
+        },
+        "props": {"type": "object"},
+        "action_id": {"type": "string"},
+        "bind_key": {"type": "string"},
+        "tone": {"type": "string", "enum": ["neutral", "accent", "success", "warning", "danger"]},
+        "children": {"type": "array", "items": {"$ref": "#/$defs/Node"}}
+      }
+    }
+  }
+}

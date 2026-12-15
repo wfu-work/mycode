@@ -10,6 +10,7 @@ import (
 	"mycode/internal/components"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/pluginhost"
 	uisdui "mycode/internal/ui/sdui"
 
 	s "github.com/egoist/mygo/style"
@@ -432,8 +433,8 @@ func (a *App) renderPluginSettingsEntryBody(pal components.Palette, entry *plugi
 		if entry.HasSDUI && entry.Tab != nil {
 			tab := entry.Tab
 			viewID := "settings:" + tab.ID
-			vs := a.ensurePluginViewLoaded(scopeKey, tab.PluginID, viewID, func(ctx context.Context) (*sdui.UIResponse, error) {
-				return a.Plugins.RenderSettingsTab(ctx, tab.PluginID, tab.ID)
+			vs := a.ensurePluginViewLoaded(scopeKey, tab.PluginID, viewID, func(ctx context.Context, mgr *pluginhost.Manager) (*sdui.UIResponse, error) {
+				return mgr.RenderSettingsTab(ctx, tab.PluginID, tab.ID)
 			})
 			ui.Dynamic(func() {
 				_ = a.sig.locale.Get()

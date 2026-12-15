@@ -20,6 +20,7 @@ type EventBus struct {
 	seq      uint64
 	subs     map[uint64]chan Event
 	nextSub  uint64
+	watchers map[chan struct{}]struct{}
 }
 
 // NewEventBus constructs an EventBus retaining up to capacity recent events.
@@ -31,6 +32,7 @@ func NewEventBus(capacity int) *EventBus {
 		capacity: capacity,
 		ring:     make([]Event, capacity),
 		subs:     map[uint64]chan Event{},
+		watchers: make(map[chan struct{}]struct{}),
 	}
 }
 
@@ -64,6 +66,13 @@ func (b *EventBus) Publish(kind string, payload any) Event {
 			// Slow consumer; will catch up via since=seq / resync on reconnect.
 		}
 	}
+	// Watchers retain a sequence cursor. Coalescing wakeups never drops events.
+	for signal := range b.watchers {
+		select {
+		case signal <- struct{}{}:
+		default:
+		}
+	}
 	b.mu.Unlock()
 	return ev
 }
@@ -75,22 +84,8 @@ func (b *EventBus) Subscribe(sinceSeq uint64) (replay []Event, resyncRequired bo
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	if sinceSeq > 0 && b.count > 0 {
-		oldestIdx := (b.head - b.count + b.capacity) % b.capacity
-		oldestSeq := b.ring[oldestIdx].Seq
-		if sinceSeq+1 < oldestSeq {
-			resyncRequired = true
-		} else {
-			for i := 0; i < b.count; i++ {
-				ev := b.ring[(oldestIdx+i)%b.capacity]
-				if ev.Seq > sinceSeq {
-					replay = append(replay, ev)
-				}
-			}
-		}
-	} else if sinceSeq > b.seq {
-		// Client sequence is ahead of a freshly restarted daemon.
-		resyncRequired = true
+	if sinceSeq != 0 {
+		replay, resyncRequired = b.replayLocked(sinceSeq)
 	}
 
 	subCh := make(chan Event, 128)
@@ -110,4 +105,62 @@ func (b *EventBus) Subscribe(sinceSeq uint64) (replay []Event, resyncRequired bo
 		})
 	}
 	return replay, resyncRequired, subCh, unsub
+}
+
+// replayLocked returns a contiguous range or requests a snapshot. Checking the
+// upper bound first handles daemon restarts even after new events were posted.
+func (b *EventBus) replayLocked(since uint64) ([]Event, bool) {
+	if since > b.seq || b.seq-since > uint64(b.count) {
+		return nil, true
+	}
+	n := int(b.seq - since)
+	if n == 0 {
+		return nil, false
+	}
+	start := (b.head - n + b.capacity) % b.capacity
+	events := make([]Event, n)
+	copied := copy(events, b.ring[start:])
+	copy(events[copied:], b.ring[:n-copied])
+	return events, false
+}
+
+// EventCursor is a single-reader subscription. A slow reader can recover all
+// retained deltas even when it stalls for longer than a channel buffer allows.
+type EventCursor struct {
+	bus  *EventBus
+	wake chan struct{}
+	seq  uint64
+}
+
+// Watch starts live when since is nil. An explicit zero replays from the start.
+// Read once immediately, then again after each wakeup.
+func (b *EventBus) Watch(since *uint64) *EventCursor {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c := &EventCursor{bus: b, wake: make(chan struct{}, 1), seq: b.seq}
+	if since != nil {
+		c.seq = *since
+	}
+	b.watchers[c.wake] = struct{}{}
+	return c
+}
+
+func (c *EventCursor) Ready() <-chan struct{} { return c.wake }
+
+// Read atomically advances the cursor to the same watermark as the batch.
+func (c *EventCursor) Read() (events []Event, latest uint64, resync bool) {
+	c.bus.mu.RLock()
+	defer c.bus.mu.RUnlock()
+	events, resync = c.bus.replayLocked(c.seq)
+	c.seq = c.bus.seq
+	return events, c.seq, resync
+}
+
+func (c *EventCursor) Close() {
+	c.bus.mu.Lock()
+	defer c.bus.mu.Unlock()
+	if _, found := c.bus.watchers[c.wake]; found {
+		delete(c.bus.watchers, c.wake)
+		close(c.wake)
+	}
 }

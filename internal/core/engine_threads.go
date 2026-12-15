@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +13,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/git"
+	"mycode/internal/storage"
 )
 
 // ThreadByID returns a full copy of thread id including full message transcript and diff metadata.
@@ -37,142 +38,21 @@ func (e *Engine) ThreadByID(id string) (Thread, error) {
 // CreateThread creates a new task thread (with an isolated Git worktree when requested),
 // persists it, and launches the initial agent turn when Prompt is non-empty.
 func (e *Engine) CreateThread(ctx context.Context, in CreateThreadInput) (Thread, error) {
-	provider := NormalizeProvider(in.Provider)
-	workspaceMode := strings.TrimSpace(in.WorkspaceMode)
-	if workspaceMode == "" {
-		workspaceMode = "main"
+	th, err := e.PrepareThread(ctx, in, ThreadDefaults{})
+	if err != nil {
+		return Thread{}, err
 	}
-
-	var targetRepo *Repo
-	customPath := strings.TrimSpace(in.RepoPath)
-	if workspaceMode != "quick" && customPath != "" {
-		expanded := expandHomeDir(customPath)
-		if reg, err := e.RegisterRepo(ctx, expanded); err == nil {
-			targetRepo = &reg
-		} else {
-			// Allow launching directly in a non-git folder in main mode.
-			abs, absErr := filepath.Abs(expanded)
-			if absErr == nil {
-				targetRepo = &Repo{
-					Name:       filepath.Base(abs),
-					Path:       abs,
-					BaseBranch: "main",
-				}
-				workspaceMode = "main"
-			}
-		}
-	}
-
-	e.mu.RLock()
-	if targetRepo == nil && workspaceMode != "quick" && in.RepoName != "" {
-		for i := range e.repos {
-			if e.repos[i].Name == in.RepoName || e.repos[i].ID == in.RepoName || filepath.Base(e.repos[i].Path) == in.RepoName {
-				r := e.repos[i]
-				targetRepo = &r
-				break
-			}
-		}
-	}
-	runSetup := e.prefs.RunSetupScript
-	e.mu.RUnlock()
-
-	if targetRepo == nil && workspaceMode != "quick" && in.RepoName != "" {
-		return Thread{}, ErrRepoNotFound
-	}
-
-	if targetRepo != nil && targetRepo.NonGit && workspaceMode == "worktree" {
-		// Non-Git and multi-repo parent folders cannot create Git worktrees; run directly in the directory.
-		workspaceMode = "main"
-	}
-
-	baseBranch := strings.TrimSpace(in.BaseBranch)
-	if baseBranch == "" && targetRepo != nil {
-		baseBranch = targetRepo.BaseBranch
-	}
-	if baseBranch == "" && (targetRepo == nil || !targetRepo.NonGit) {
-		baseBranch = "main"
-	}
-
+	th.ID = "th-" + randomHex(4)
+	th.Snippet = "已创建工作区，准备启动…"
 	prompt := strings.TrimSpace(in.Prompt)
-	title := strings.Join(strings.Fields(prompt), " ")
-	if title == "" {
-		title = "新会话"
-	}
-	if rs := []rune(title); len(rs) > 42 {
-		title = string(rs[:42])
-	}
-
-	branch := baseBranch
-	worktreePath := ""
-	repoID := ""
-	repoName := in.RepoName
-
-	if targetRepo != nil {
-		repoID = targetRepo.ID
-		repoName = targetRepo.Name
-		if workspaceMode == "worktree" {
-			slug := shortSlug(title)
-			if slug == "" {
-				slug = randomHex(3)
-			}
-			desiredBranch := "feat/" + slug
-			desiredPath := e.ComputeWorktreePath(targetRepo.Path, targetRepo.Name, slug)
-			actualBranch, actualPath, _, err := e.CreateWorktree(ctx, CreateWorktreeRequest{
-				RepoID:         repoID,
-				RepoName:       repoName,
-				RepoPath:       targetRepo.Path,
-				WorktreePath:   desiredPath,
-				Branch:         desiredBranch,
-				BaseBranch:     baseBranch,
-				Provider:       string(provider),
-				RunSetupScript: &runSetup,
-			})
-			if err != nil {
-				return Thread{}, fmt.Errorf("create worktree: %w", err)
-			}
-			worktreePath = actualPath
-			branch = actualBranch
-		} else {
-			worktreePath = targetRepo.Path
-		}
-	}
-
-	modelLabel := strings.TrimSpace(in.Model)
-	modelID := modelLabel
-	if in.ModelID != nil {
-		modelID = strings.TrimSpace(*in.ModelID)
-		modelLabel = strings.TrimSpace(in.ModelLabel)
-		if modelLabel == "" {
-			modelLabel = modelID
-		}
-	}
-
-	th := &Thread{
-		ID:             "th-" + randomHex(4),
-		RepoID:         repoID,
-		RepoName:       repoName,
-		Title:          title,
-		Snippet:        "已创建工作区，准备启动…",
-		Branch:         branch,
-		BaseBranch:     baseBranch,
-		WorktreePath:   worktreePath,
-		Workspace:      workspaceMode,
-		Provider:       string(provider),
-		Model:          modelLabel,
-		ModelID:        modelID,
-		Effort:         strings.TrimSpace(in.Effort),
-		PermissionMode: e.Registry().DefaultPermissionMode(provider),
-		Status:         "ready",
-		UpdatedAt:      time.Now().UTC(),
-	}
-
-	if raw := strings.TrimSpace(in.PermissionMode); raw != "" {
-		th.PermissionMode = e.Registry().NormalizePermissionMode(provider, ParsePermissionMode(raw))
-	}
 
 	e.mu.Lock()
 	e.threads = append([]*Thread{th}, e.threads...)
-	e.persistLocked()
+	if err := e.persistLocked(); !storage.Committed(err) {
+		e.threads = e.threads[1:]
+		e.mu.Unlock()
+		return Thread{}, fmt.Errorf("persist new session: %w", err)
+	}
 	created := cloneThread(th, true)
 	e.mu.Unlock()
 
@@ -205,6 +85,14 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 	if questionID == "" && (text != "" || len(in.Mentions) > 0) {
 		e.mu.RLock()
 		thSnap := e.findThreadLocked(threadID)
+		if thSnap != nil && thSnap.hasDesktopRun() {
+			e.mu.RUnlock()
+			return Message{}, ErrDesktopRunPending
+		}
+		if thSnap != nil && in.RetryOf != "" && (e.activeRuns[threadID] != nil || ValidateRetry(thSnap, in.RetryOf) != nil) {
+			e.mu.RUnlock()
+			return Message{}, ErrInvalidRetry
+		}
 		worktreePath := ""
 		hookReq := plugin.HookRequest{
 			Stage:    plugin.HookPrePrompt,
@@ -286,6 +174,14 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 		e.mu.Unlock()
 		return Message{}, ErrThreadNotFound
 	}
+	if th.hasDesktopRun() {
+		e.mu.Unlock()
+		return Message{}, ErrDesktopRunPending
+	}
+	if in.RetryOf != "" && (e.activeRuns[threadID] != nil || ValidateRetry(th, in.RetryOf) != nil) {
+		e.mu.Unlock()
+		return Message{}, ErrInvalidRetry
+	}
 	if e.removingWorktrees[filepath.Clean(th.WorktreePath)] {
 		e.mu.Unlock()
 		return Message{}, ErrWorktreeBusy
@@ -334,27 +230,44 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 	// Keep only staged paths in the queue so accepted uploads survive the request.
 	accepted = true
 	in.Attachments = nil
-	if th.Unread {
-		th.Unread = false
-		e.persistLocked()
-	}
 	if e.activeRuns[threadID] != nil {
+		wasUnread := th.Unread
+		th.Unread = false
 		in.QuotedFiles = slices.Clone(in.QuotedFiles)
 		in.Mentions = slices.Clone(in.Mentions)
-		th.queue = append(th.queue, queuedMessage{message: userMsg, input: in, attachments: attachments})
+		next := append(th.queue, queuedMessage{message: userMsg, input: in, attachments: attachments})
+		if err := e.replaceQueueLocked(th, next); err != nil {
+			th.Unread = wasUnread
+			accepted = false
+			e.mu.Unlock()
+			return Message{}, err
+		}
 		e.mu.Unlock()
 		e.bus.Publish("thread.queue", map[string]string{"thread_id": threadID})
 		return userMsg, nil
 	}
-	return userMsg, e.startTurnLocked(ctx, th, userMsg, in, attachments)
+	err = e.startTurnLocked(ctx, th, userMsg, in, attachments, -1)
+	if errors.Is(err, errTurnNotSaved) {
+		accepted = false
+		return Message{}, err
+	}
+	return userMsg, err
 }
 
+var errTurnNotSaved = errors.New("could not persist turn")
+
 // startTurnLocked reserves the turn before releasing e.mu so concurrent sends queue behind it.
-func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Message, in SendMessageInput, attachments []StagedAttachment) error {
+func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Message, in SendMessageInput, attachments []StagedAttachment, queueIndex int) error {
+	before := *th
+	th.Unread = false
+	paused := userMsg.QueuePaused
+	userMsg.QueuePaused = false
+	var questions []Questionnaire
 	threadID := th.ID
 	assistantID := "msg-" + randomHex(4)
 	now := time.Now().UTC()
 	assistantMsg := Message{
+		Execution:   NewExecution(userMsg.ID, th.Provider, th.ModelID, th.Model, in.RetryOf),
 		ID:          assistantID,
 		Role:        "assistant",
 		StartedAt:   now,
@@ -362,6 +275,7 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	}
 	// Optional questions stay actionable only on the latest reply.
 	if n := len(th.Messages); n > 0 {
+		questions = th.Messages[n-1].Questions
 		th.Messages[n-1].Questions = nil
 	}
 	th.Messages = append(th.Messages, userMsg, assistantMsg)
@@ -411,7 +325,25 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	e.bgWG.Add(1)
 
 	e.persistThreadMessagesLocked(th)
-	e.persistLocked()
+	if err := e.persistErr; !storage.Committed(err) {
+		delete(e.activeRuns, threadID)
+		cancel()
+		e.bgWG.Done()
+		*th = before
+		if n := len(th.Messages); n > 0 {
+			th.Messages[n-1].Questions = questions
+		}
+		if queueIndex >= 0 {
+			userMsg.QueuePaused = paused
+			th.queue = slices.Insert(th.queue, min(queueIndex, len(th.queue)), queuedMessage{message: userMsg, input: in, attachments: attachments})
+			if th.Status == "running" {
+				th.Status = "ready"
+			}
+		}
+		e.stageThreadLocked(th)
+		e.mu.Unlock()
+		return fmt.Errorf("%w: %w", errTurnNotSaved, err)
+	}
 	e.mu.Unlock()
 
 	e.bus.Publish("message.added", map[string]any{
@@ -463,6 +395,10 @@ func (e *Engine) CancelThread(threadID string) error {
 		e.mu.Unlock()
 		return ErrThreadNotFound
 	}
+	if th.hasDesktopRun() {
+		e.mu.Unlock()
+		return ErrDesktopRunPending
+	}
 	run := e.activeRuns[threadID]
 	delete(e.activeRuns, threadID)
 	th.Status = "ready"
@@ -470,11 +406,15 @@ func (e *Engine) CancelThread(threadID string) error {
 	th.UpdatedAt = time.Now().UTC()
 	if len(th.Messages) > 0 {
 		message := &th.Messages[len(th.Messages)-1]
+		if run != nil && run.messageID == message.ID {
+			message.Outcome = string(agent.TurnCancelled)
+			message.FinishedAt = th.UpdatedAt
+			PopulateUsageTiming(message, th, th.UpdatedAt)
+		}
 		message.IsStreaming = false
 		message.Questions = nil
 	}
 	e.persistThreadMessagesLocked(th)
-	e.persistLocked()
 	runCount, pendCount := e.countsLocked()
 	notifier := e.notifier
 	stopped := cloneThread(th, false)
@@ -500,11 +440,12 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		e.mu.Unlock()
 		return Thread{}, ErrThreadNotFound
 	}
-	hasMetaPatch := in.Unread != nil || in.Title != nil || in.Pinned != nil
-	hasModelPatch := !hasMetaPatch ||
-		strings.TrimSpace(in.ModelID) != "" ||
-		strings.TrimSpace(in.ModelLabel) != "" ||
-		strings.TrimSpace(in.Effort) != ""
+	previous := *th
+	hasModelPatch := in.HasModelPatch()
+	if hasModelPatch && th.hasDesktopRun() {
+		e.mu.Unlock()
+		return Thread{}, ErrDesktopRunPending
+	}
 
 	if in.Unread != nil {
 		th.Unread = *in.Unread
@@ -528,7 +469,11 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		th.Effort = strings.TrimSpace(in.Effort)
 		th.UpdatedAt = time.Now().UTC()
 	}
-	e.persistLocked()
+	if err := e.persistLocked(); !storage.Committed(err) {
+		*th = previous
+		e.mu.Unlock()
+		return Thread{}, fmt.Errorf("persist thread update: %w", err)
+	}
 	updated := cloneThread(th, hasModelPatch)
 	e.mu.Unlock()
 
@@ -548,13 +493,18 @@ func (e *Engine) DeleteThread(ctx context.Context, threadID string, removeWorktr
 		e.mu.Unlock()
 		return ErrThreadNotFound
 	}
+	removePath := removeWorktree && (th.Workspace == "" || th.Workspace == "worktree")
+	if th.hasDesktopRun() || (removePath && e.desktopOwnsWorktreeLocked(th.WorktreePath)) {
+		e.mu.Unlock()
+		return ErrDesktopRunPending
+	}
 	path := filepath.Clean(th.WorktreePath)
 	if e.removingWorktrees[path] {
 		e.mu.Unlock()
 		return ErrWorktreeBusy
 	}
 	removeIDs := map[string]bool{threadID: true}
-	if removeWorktree && (th.Workspace == "" || th.Workspace == "worktree") {
+	if removePath {
 		var repoPath string
 		base := th.BaseBranch
 		for _, r := range e.repos {
@@ -601,18 +551,17 @@ func (e *Engine) DeleteThread(ctx context.Context, threadID string, removeWorktr
 		}
 	}
 	run := e.activeRuns[threadID]
+	previous := e.threads
+	e.threads = slices.DeleteFunc(slices.Clone(previous), func(t *Thread) bool { return removeIDs[t.ID] })
+	if err := e.persistLocked(); !storage.Committed(err) {
+		e.threads = previous
+		e.mu.Unlock()
+		return fmt.Errorf("persist session removal: %w", err)
+	}
 	delete(e.activeRuns, threadID)
-	e.threads = slices.DeleteFunc(e.threads, func(t *Thread) bool { return removeIDs[t.ID] })
-	prefsPath := e.prefsPath
-	e.persistLocked()
 	e.mu.Unlock()
 
 	run.stop()
-	if prefsPath != "" {
-		for id := range removeIDs {
-			_ = os.Remove(filepath.Join(filepath.Dir(prefsPath), "threads", id+".json"))
-		}
-	}
 	e.bus.Publish("workspace.updated", map[string]any{"deleted_thread_id": threadID})
 	return nil
 }
@@ -693,112 +642,71 @@ func (e *Engine) ResolveApproval(approvalID, decision string) (Approval, error) 
 	return resolved, nil
 }
 
-// ThreadFileDiff computes live Git changes for threadID and returns the single
-// structured DiffFile matching relPath (rejecting path traversal attempts).
+func (e *Engine) threadDiffSource(id string) (DiffSource, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	th := e.findThreadLocked(id)
+	if th == nil {
+		return DiffSource{}, ErrThreadNotFound
+	}
+	src := DiffSource{Path: th.WorktreePath, BaseBranch: th.BaseBranch, IDPrefix: "diff"}
+	for _, repo := range e.repos {
+		if repo.ID == th.RepoID {
+			src.NonGit = repo.NonGit
+			src.SubRepos = slices.Clone(repo.SubRepos)
+			break
+		}
+	}
+	return src, nil
+}
+
 func (e *Engine) ThreadFileDiff(ctx context.Context, threadID, relPath string) (DiffFile, error) {
-	return e.ThreadFileDiffPage(ctx, threadID, relPath, 0, MaxDiffLinesPerFile)
+	return e.ThreadFileDiffPage(ctx, threadID, relPath, 0, MaxDiffPageLines)
 }
 
-// ThreadFileDiffPage computes live Git changes for threadID and returns a bounded
-// page [offset, offset+limit) of the single DiffFile matching relPath.
 func (e *Engine) ThreadFileDiffPage(ctx context.Context, threadID, relPath string, offset, limit int) (DiffFile, error) {
-	cleaned, err := NormalizeDiffRelPath(relPath)
+	src, err := e.threadDiffSource(threadID)
 	if err != nil {
 		return DiffFile{}, err
 	}
-	if limit <= 0 {
-		limit = MaxDiffPageLines
-	}
-	if limit > MaxDiffPageLines {
-		limit = MaxDiffPageLines
-	}
-	if offset < 0 {
-		offset = 0
-	}
-
-	e.mu.RLock()
-	th := e.findThreadLocked(threadID)
-	if th == nil {
-		e.mu.RUnlock()
-		return DiffFile{}, ErrThreadNotFound
-	}
-	wtPath := th.WorktreePath
-	baseBranch := th.BaseBranch
-	var nonGit bool
-	var subRepos []string
-	for i := range e.repos {
-		if e.repos[i].ID == th.RepoID {
-			nonGit = e.repos[i].NonGit
-			subRepos = slices.Clone(e.repos[i].SubRepos)
-			break
-		}
-	}
-	e.mu.RUnlock()
-
-	if strings.TrimSpace(wtPath) == "" || (nonGit && len(subRepos) == 0) {
-		return DiffFile{}, fmt.Errorf("file %q not found in thread diffs", cleaned)
-	}
-	changes, err := FetchWorktreeChanges(ctx, wtPath, baseBranch, nonGit, subRepos)
-	if err != nil {
-		return DiffFile{}, err
-	}
-	for i, ch := range changes {
-		if filepath.ToSlash(filepath.Clean(ch.Path)) == cleaned {
-			return BuildDiffFileRange(fmt.Sprintf("diff-%d", i+1), ch, offset, limit), nil
-		}
-	}
-	return DiffFile{}, fmt.Errorf("file %q not found in thread diffs", cleaned)
+	return src.FilePage(ctx, relPath, offset, limit)
 }
 
-// RefreshThreadDiffs inspects live git status/diff in threadID's worktree.
+// RefreshThreadDiffs only notifies observers when the worktree actually
+// changed. The mobile and web clients refetch this endpoint on diff.updated.
 func (e *Engine) RefreshThreadDiffs(ctx context.Context, threadID string) ([]DiffFile, error) {
-	e.mu.RLock()
-	th := e.findThreadLocked(threadID)
-	if th == nil {
-		e.mu.RUnlock()
-		return nil, ErrThreadNotFound
-	}
-	wtPath := th.WorktreePath
-	baseBranch := th.BaseBranch
-	var nonGit bool
-	var subRepos []string
-	for i := range e.repos {
-		if e.repos[i].ID == th.RepoID {
-			nonGit = e.repos[i].NonGit
-			subRepos = slices.Clone(e.repos[i].SubRepos)
-			break
-		}
-	}
-	e.mu.RUnlock()
-
-	if strings.TrimSpace(wtPath) == "" {
-		return nil, nil
-	}
-	if nonGit && len(subRepos) == 0 {
-		return nil, nil
-	}
-
-	changes, err := FetchWorktreeChanges(ctx, wtPath, baseBranch, nonGit, subRepos)
+	src, err := e.threadDiffSource(threadID)
 	if err != nil {
 		return nil, err
 	}
-
-	diffs, totalAdd, totalDel := BuildDiffFiles("diff", changes)
+	changes, err := src.Changes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := FileChangesSnapshot(changes)
+	diffs, totalAdd, totalDel := BuildDiffFiles(src.IDPrefix, changes)
 
 	e.mu.Lock()
-	if th := e.findThreadLocked(threadID); th != nil {
-		th.Diffs = diffs
-		th.Added = totalAdd
-		th.Deleted = totalDel
+	th := e.findThreadLocked(threadID)
+	if th == nil {
+		e.mu.Unlock()
+		return nil, ErrThreadNotFound
 	}
+	changed := !maps.Equal(th.diffSnapshot, snapshot)
+	th.diffSnapshot = snapshot
+	th.Diffs = diffs
+	th.Added = totalAdd
+	th.Deleted = totalDel
 	e.mu.Unlock()
 
-	e.bus.Publish("diff.updated", map[string]any{
-		"thread_id": threadID,
-		"added":     totalAdd,
-		"deleted":   totalDel,
-		"files":     len(diffs),
-	})
+	if changed {
+		e.bus.Publish("diff.updated", map[string]any{
+			"thread_id": threadID,
+			"added":     totalAdd,
+			"deleted":   totalDel,
+			"files":     len(diffs),
+		})
+	}
 	return diffs, nil
 }
 
@@ -850,7 +758,7 @@ func (e *Engine) BeginWorktreeRemoval(key string) (release func(), ok bool) {
 // CreateWorktree creates an isolated Git worktree and dispatches on_worktree_create
 // workspace plugin hooks asynchronously on success.
 func (e *Engine) CreateWorktree(ctx context.Context, req CreateWorktreeRequest) (branch, wtPath string, logs []string, err error) {
-	runSetup := e.prefs.RunSetupScript
+	var runSetup bool
 	if req.RunSetupScript != nil {
 		runSetup = *req.RunSetupScript
 	} else {
@@ -976,18 +884,29 @@ func (e *Engine) UpdateQueue(ctx context.Context, threadID, messageID, action st
 		e.mu.Unlock()
 		return false, nil
 	}
+	if th.hasDesktopRun() {
+		e.mu.Unlock()
+		return true, ErrDesktopRunPending
+	}
 	switch action {
 	case "promote":
 		if idx > 0 {
-			qm := th.queue[idx]
-			copy(th.queue[1:idx+1], th.queue[0:idx])
-			th.queue[0] = qm
+			next := slices.Clone(th.queue)
+			copy(next[1:idx+1], th.queue[:idx])
+			next[0] = th.queue[idx]
+			if err := e.replaceQueueLocked(th, next); err != nil {
+				e.mu.Unlock()
+				return true, err
+			}
 		}
 		e.mu.Unlock()
 		e.bus.Publish("thread.queue", map[string]string{"thread_id": threadID})
 		return true, nil
 	case "remove":
-		th.queue = slices.Delete(th.queue, idx, idx+1)
+		if err := e.replaceQueueLocked(th, slices.Delete(slices.Clone(th.queue), idx, idx+1)); err != nil {
+			e.mu.Unlock()
+			return true, err
+		}
 		e.mu.Unlock()
 		e.bus.Publish("thread.queue", map[string]string{"thread_id": threadID})
 		return true, nil
@@ -1001,6 +920,14 @@ func (e *Engine) UpdateQueue(ctx context.Context, threadID, messageID, action st
 			return true, ErrQuestionPending
 		}
 		qm := th.queue[idx]
+		if qm.message.NeedsContext {
+			e.mu.Unlock()
+			return true, ErrQueueContextLost
+		}
+		if qm.message.QueuePaused && (e.hasPendingApprovalLocked(threadID) || e.activeRuns[threadID] != nil) {
+			e.mu.Unlock()
+			return true, ErrQueueBusy
+		}
 		th.queue = slices.Delete(th.queue, idx, idx+1)
 		run := e.activeRuns[threadID]
 		if run != nil && run.handle != nil && run.handle.CanSteer() {
@@ -1015,6 +942,11 @@ func (e *Engine) UpdateQueue(ctx context.Context, threadID, messageID, action st
 				handle := run.handle
 				e.mu.Unlock()
 				if handle.Steer(steerPrompt, steerImages) {
+					e.mu.Lock()
+					if live := e.findThreadLocked(threadID); live != nil {
+						e.persistThreadMessagesLocked(live)
+					}
+					e.mu.Unlock()
 					e.bus.Publish("thread.queue", map[string]string{"thread_id": threadID})
 					return true, nil
 				}
@@ -1032,10 +964,13 @@ func (e *Engine) UpdateQueue(ctx context.Context, threadID, messageID, action st
 			if len(th.Messages) > 0 {
 				last := &th.Messages[len(th.Messages)-1]
 				last.IsStreaming = false
+				last.Outcome = string(agent.TurnCancelled)
+				last.FinishedAt = time.Now().UTC()
+				PopulateUsageTiming(last, th, last.FinishedAt)
 				last.Questions = nil
 			}
 		}
-		err := e.startTurnLocked(ctx, th, qm.message, qm.input, qm.attachments)
+		err := e.startTurnLocked(ctx, th, qm.message, qm.input, qm.attachments, idx)
 		if run != nil {
 			run.stop()
 		}
@@ -1054,6 +989,10 @@ func (e *Engine) CommitAndPush(ctx context.Context, threadID, message string) (s
 	if th == nil {
 		e.mu.RUnlock()
 		return "", ErrThreadNotFound
+	}
+	if th.hasDesktopRun() || e.desktopOwnsWorktreeLocked(th.WorktreePath) {
+		e.mu.RUnlock()
+		return "", ErrDesktopRunPending
 	}
 	req := CommitWorktreeRequest{
 		RepoID:       th.RepoID,
@@ -1083,6 +1022,10 @@ func (e *Engine) CreatePR(ctx context.Context, threadID, title, body string) (PR
 	if th == nil {
 		e.mu.RUnlock()
 		return PRResult{}, ErrThreadNotFound
+	}
+	if th.hasDesktopRun() || e.desktopOwnsWorktreeLocked(th.WorktreePath) {
+		e.mu.RUnlock()
+		return PRResult{}, ErrDesktopRunPending
 	}
 	req := CreatePRRequest{
 		RepoID:       th.RepoID,
