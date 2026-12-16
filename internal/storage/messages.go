@@ -330,11 +330,11 @@ func ReadPage(ctx context.Context, path, id string, end, limit int, before strin
 	if !validID(path, id) || end < 0 || limit < 0 {
 		return nil, 0, errors.New("invalid history request")
 	}
-	db, err := open(path)
+	db, release, err := acquireReadDB(path)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer db.Close()
+	defer release()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, 0, err
@@ -371,11 +371,23 @@ func (w *Writer) mirrorRecords(tx *sql.Tx, id string) ([][]byte, error) {
 			return records, nil
 		}
 	}
-	var raw []byte
-	err := tx.QueryRow(`SELECT group_concat(CAST(payload AS TEXT),',') FROM
- (SELECT payload FROM session_messages WHERE session_id=? ORDER BY ordinal)`, id).Scan(&raw)
-	if err != nil || len(raw) == 0 {
+	rows, err := tx.Query(`SELECT payload FROM session_messages WHERE session_id=? ORDER BY ordinal`, id)
+	if err != nil {
 		return nil, err
 	}
-	return [][]byte{raw}, nil
+	defer rows.Close()
+	var records [][]byte
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if len(raw) > 0 {
+			records = append(records, raw)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return records, nil
 }

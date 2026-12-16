@@ -255,3 +255,74 @@ func TestWorkspaceCrashRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestReadPageReusesOpenWriterReadPoolAndMirrorPreservesOrder(t *testing.T) {
+	path, p := profile(t)
+	p.Threads[0].Messages = nil
+	for i := range 60 {
+		p.Threads[0].Messages = append(p.Threads[0].Messages, config.SavedMessage{
+			ID:   fmt.Sprintf("m-%03d", i),
+			Text: fmt.Sprintf("payload-%03d", i),
+		})
+	}
+
+	w := NewWriter(path, 0)
+	if err := w.Commit(p, nil); err != nil {
+		w.Close()
+		t.Fatal(err)
+	}
+
+	// Multiple ReadPage calls while Writer is open must reuse a single pooled read-only DB handle.
+	beforeOpens := sharedReadOpenCount.Load()
+	for page := range 5 {
+		end := 60 - page*10
+		rows, start, err := ReadPage(context.Background(), path, p.Threads[0].ID, end, 10, "")
+		if err != nil || len(rows) != 10 || start != end-10 || rows[0].ID != fmt.Sprintf("m-%03d", start) {
+			w.Close()
+			t.Fatalf("page %d: start=%d len=%d err=%v", page, start, len(rows), err)
+		}
+	}
+	if opens := sharedReadOpenCount.Load() - beforeOpens; opens != 1 {
+		w.Close()
+		t.Fatalf("expected 1 pooled read DB open across 5 pages, got %d", opens)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify shared reader entry was cleaned up after Writer.Close().
+	sharedReadersMu.Lock()
+	_, stillRegistered := sharedReaders[readerPoolKey(path)]
+	sharedReadersMu.Unlock()
+	if stillRegistered {
+		t.Fatal("shared reader remained registered after Writer.Close()")
+	}
+
+	// Re-mirror with a cold Writer (empty rowCache) to exercise SQLite ordered row scan in mirrorRecords.
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Threads[0].Messages[59].Text = "tail-updated"
+	coldWriter := NewWriter(path, loaded.WorkspaceRevision)
+	defer coldWriter.Close()
+	if err := coldWriter.Commit(loaded, nil); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := config.LoadLegacy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legacy.Threads[0].Messages) != 60 {
+		t.Fatalf("expected 60 mirrored messages, got %d", len(legacy.Threads[0].Messages))
+	}
+	for i, m := range legacy.Threads[0].Messages {
+		wantID := fmt.Sprintf("m-%03d", i)
+		if m.ID != wantID {
+			t.Fatalf("mirror message %d out of order: got %q want %q", i, m.ID, wantID)
+		}
+	}
+	if legacy.Threads[0].Messages[59].Text != "tail-updated" {
+		t.Fatalf("unexpected last mirrored text %q", legacy.Threads[0].Messages[59].Text)
+	}
+}

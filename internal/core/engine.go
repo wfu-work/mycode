@@ -201,6 +201,7 @@ func NewEngine(opts Options) (*Engine, error) {
 	}
 	e.workflows = &WorkflowService{host: e, events: e.Events(), notifyFinished: e.notifyWorkflowFinished, stop: make(chan struct{})}
 	if !opts.DisablePersist && opts.PrefsPath != "" {
+		e.workspaceWriter = storage.NewWriter(opts.PrefsPath, prefs.WorkspaceRevision)
 		e.BindWorkflowHost(e, opts.PrefsPath)
 	}
 	if !opts.DisableRegistryWatch {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"mycode/internal/core"
@@ -53,7 +54,8 @@ func (c *DesktopClient) Workflow(ctx context.Context, in DesktopWorkflowRequest)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		var status struct {
-			Code string `json:"code"`
+			Code  string `json:"code"`
+			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&status)
 		switch status.Code {
@@ -67,8 +69,22 @@ func (c *DesktopClient) Workflow(ctx context.Context, in DesktopWorkflowRequest)
 			err = core.ErrWorkflowResume
 		case "workflow_not_found":
 			err = core.ErrWorkflowNotFound
+		case "repo_not_found":
+			err = core.ErrRepoNotFound
+		case "thread_not_found":
+			err = core.ErrThreadNotFound
+		case "worktree_busy":
+			err = core.ErrWorktreeBusy
+		case "question_closed":
+			err = core.ErrQuestionClosed
+		case "invalid_answer":
+			err = core.ErrQuestionAnswer
 		default:
-			err = errors.New("local workflow service unavailable")
+			if msg := strings.TrimSpace(status.Error); msg != "" {
+				err = errors.New(msg)
+			} else {
+				err = errors.New("local workflow service unavailable")
+			}
 		}
 		return out, err
 	}
@@ -108,10 +124,40 @@ func (s *desktopRuns) desktopWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := handleDesktopWorkflow(r.Context(), e, in)
 	if err != nil {
-		writeWorkflowError(w, err)
+		writeDesktopWorkflowError(w, err)
 		return
 	}
 	writeJSON(w, 200, out)
+}
+
+// writeDesktopWorkflowError serves only the private desktop Unix socket, so
+// local typed errors (worktree, question, git diagnostics) can be returned
+// accurately while the LAN writeWorkflowError stays strictly redacted.
+func writeDesktopWorkflowError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, core.ErrWorkflowNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "workflow not found", "code": "workflow_not_found"})
+	case errors.Is(err, core.ErrWorkflowBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "duplicate workflow or full queue", "code": "workflow_busy"})
+	case errors.Is(err, core.ErrWorkflowPause):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "workflow cannot be paused", "code": "workflow_not_pausable"})
+	case errors.Is(err, core.ErrWorkflowResume):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "workflow cannot be resumed", "code": "workflow_not_resumable"})
+	case errors.Is(err, core.ErrWorkflowInvalid):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid workflow specification", "code": "workflow_invalid"})
+	case errors.Is(err, core.ErrRepoNotFound):
+		writeWorkspaceError(w, http.StatusNotFound, core.ErrRepoNotFound)
+	case errors.Is(err, core.ErrThreadNotFound):
+		writeWorkspaceError(w, http.StatusNotFound, core.ErrThreadNotFound)
+	case errors.Is(err, core.ErrWorktreeBusy):
+		writeWorkspaceError(w, http.StatusConflict, core.ErrWorktreeBusy)
+	case errors.Is(err, core.ErrQuestionClosed):
+		writeWorkspaceError(w, http.StatusConflict, core.ErrQuestionClosed)
+	case errors.Is(err, core.ErrQuestionAnswer):
+		writeWorkspaceError(w, http.StatusBadRequest, core.ErrQuestionAnswer)
+	default:
+		writeWorkspaceError(w, http.StatusInternalServerError, err)
+	}
 }
 
 func (s *desktopRuns) workflowEngine() (*core.Engine, error) {

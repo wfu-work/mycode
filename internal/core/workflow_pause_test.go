@@ -299,3 +299,48 @@ func TestWorkflowPauseConcurrentResumeAndCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowPauseConcurrentResumeAndCompletion(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MYCODE_HOME", dir)
+	path := filepath.Join(dir, "preferences.json")
+	p := make(workflowProbes, 4)
+	e := p.open(t, path)
+	defer e.Close()
+	s := e.Workflows()
+	ctx := t.Context()
+	g, err := s.Start(ctx, workflow.Spec{Nodes: []workflow.Node{
+		{ID: "only", Prompt: "only", Provider: "codex"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := p.next(t)
+	if _, err := s.Pause(ctx, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	first.emit(agent.Event{Kind: agent.EventDone})
+	if end := waitForGraph(t, e, g.ID); end.Status != task.Succeeded || end.Paused {
+		t.Fatalf("expected completed graph, got %+v", end)
+	}
+
+	// Case 1: unpause reaches setPaused after the job record has been retired to history only.
+	s.mu.Lock()
+	ready := s.ready
+	savedJob := s.jobs[g.ID]
+	delete(s.jobs, g.ID)
+	s.mu.Unlock()
+	if _, err := s.setPaused(ctx, ready, g.ID, false); !errors.Is(err, ErrWorkflowResume) {
+		t.Fatalf("expected ErrWorkflowResume for history-only job, got %v", err)
+	}
+
+	// Case 2: unpause reaches setPaused when a paused job already has FinishedAt or Reason set.
+	savedJob.State.Snapshot.Paused = true
+	savedJob.State.Snapshot.Reason = "token_budget"
+	s.mu.Lock()
+	s.jobs[g.ID] = savedJob
+	s.mu.Unlock()
+	if _, err := s.setPaused(ctx, ready, g.ID, false); !errors.Is(err, ErrWorkflowResume) {
+		t.Fatalf("expected ErrWorkflowResume for finished/reasoned paused job, got %v", err)
+	}
+}

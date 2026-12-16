@@ -16,7 +16,7 @@ DYLIB_CACHE := $(CACHE_DIR)/libghostty-vt-darwin-$(ARCH).dylib
 APP_BUILD := build/MyCode.app
 APP_INSTALL := /Applications/MyCode.app
 
-.PHONY: help gate archcheck vet test test-race test-plugins fmt tidy \
+.PHONY: help gate archcheck vet test test-race test-plugins bench-performance fmt tidy \
 	dev run-serve build build-serve build-all build-linux build-linux-arm64 \
 	plugins plugin-keygen app-mac install-mac package-mac clean clean-cache
 
@@ -40,6 +40,9 @@ test-race: ## Run all tests with race detector
 
 test-plugins: ## Run SDK & all 37 official plugin tests, packaging, and signing checks
 	@./scripts/test-plugins.sh
+
+bench-performance: ## Run repeatable offline storage, diff, stream, and page benchmarks
+	@./scripts/benchmark-performance.sh "$(BENCH_OUTPUT)"
 
 fmt: ## Format all Go source files with gofmt
 	@gofmt -s -w .

@@ -61,7 +61,7 @@ flowchart LR
     CORE --- WT
 ```
 
-桌面端和独立服务共享工作区规则，同一配置目录只允许一个写入宿主。首次保存会自动迁移原有 JSON。升级前请阅读[迁移与回退指南](docs/zh-CN/workspace-upgrade.md)。候选构建、分批验证和回滚步骤见[发布演练](docs/zh-CN/staged-rollout.md)与[生产发布和真实用户灰度](docs/zh-CN/production-rollout.md)。另见[工作区服务与执行边界](docs/zh-CN/workspace-services.md)、[稳定性验收与性能实测](docs/zh-CN/acceptance-performance.md)、[任务执行模型](docs/execution-model.md)和[跨端协议](contracts/README.md)。
+桌面端和独立服务共享工作区规则，同一配置目录只允许一个写入宿主。首次保存会自动迁移原有 JSON。升级前请阅读[迁移与回退指南](docs/zh-CN/workspace-upgrade.md)。候选构建、分批验证和回滚步骤见[发布演练](docs/zh-CN/staged-rollout.md)与[生产发布和真实用户灰度](docs/zh-CN/production-rollout.md)。性能基准和长期维护约定见[第十阶段说明](docs/zh-CN/performance-maintainability.md)。另见[工作区服务与执行边界](docs/zh-CN/workspace-services.md)、[稳定性验收与性能实测](docs/zh-CN/acceptance-performance.md)、[任务执行模型](docs/execution-model.md)和[跨端协议](contracts/README.md)。
 
 ## 🚀 快速开始
 

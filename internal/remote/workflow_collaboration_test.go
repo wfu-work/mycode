@@ -209,9 +209,22 @@ func TestWorkflowPushAndSSEShareTerminalIdentity(t *testing.T) {
 			var push struct {
 				core.WorkflowFinished
 				DeviceID string `json:"device_id"`
-				APS      struct{ Category string }
+				APS      struct {
+					Category string
+					Alert    struct {
+						Title  string `json:"title"`
+						LocKey string `json:"loc-key"`
+						Body   string `json:"body"`
+					} `json:"alert"`
+				}
 			}
+			wantLocKey := map[task.Status]string{
+				task.Succeeded: "MYCODE_WORKFLOW_SUCCEEDED",
+				task.Cancelled: "MYCODE_WORKFLOW_CANCELLED",
+				task.Failed:    "MYCODE_WORKFLOW_FAILED",
+			}[status]
 			if json.Unmarshal(body, &push) != nil || push.DeviceID != phone.ID || push.APS.Category != "MYCODE_WORKFLOW" ||
+				push.APS.Alert.LocKey != wantLocKey || push.APS.Alert.Body == "" ||
 				push.WorkflowFinished != ev.Payload || push.Status != status || push.WorkflowID != run.ID || push.FinishedAt.IsZero() ||
 				strings.Contains(string(body), "private") || strings.Contains(string(body), "Review") {
 				t.Fatalf("invalid push %s for %+v", body, ev)

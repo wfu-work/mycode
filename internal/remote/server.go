@@ -577,7 +577,7 @@ func (s *Server) handleCommitAndPush(w http.ResponseWriter, r *http.Request, _ P
 		} else if errors.Is(err, core.ErrDesktopRunPending) {
 			status = http.StatusConflict
 		}
-		writeJSONError(w, status, err.Error())
+		writeWorkspaceError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": out})
@@ -601,7 +601,7 @@ func (s *Server) handleCreatePR(w http.ResponseWriter, r *http.Request, _ Paired
 		} else if errors.Is(err, core.ErrDesktopRunPending) {
 			status = http.StatusConflict
 		}
-		writeJSONError(w, status, err.Error())
+		writeWorkspaceError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, pr)

@@ -33,18 +33,22 @@ func (s *WorkflowService) setPaused(ctx context.Context, ready chan struct{}, id
 	if saveErr != nil {
 		return workflow.Snapshot{}, saveErr
 	}
+	stateErr := ErrWorkflowPause
+	if !pause {
+		stateErr = ErrWorkflowResume
+	}
 	if !ok {
 		if _, err := s.Get(id); err != nil {
 			return workflow.Snapshot{}, err
 		}
-		return workflow.Snapshot{}, ErrWorkflowPause
+		return workflow.Snapshot{}, stateErr
 	}
 	g := &job.State.Snapshot
 	if !pause && !g.Paused {
 		return workflow.Snapshot{}, ErrWorkflowResume
 	}
 	if !g.FinishedAt.IsZero() || g.Reason != "" {
-		return workflow.Snapshot{}, ErrWorkflowPause
+		return workflow.Snapshot{}, stateErr
 	}
 	if g.Paused == pause {
 		return g.Clone(), nil

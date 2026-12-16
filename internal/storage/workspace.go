@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ncruces/go-sqlite3/driver"
 
@@ -40,6 +41,8 @@ PRAGMA user_version=1;`
 // Each owner keeps one Writer. Commits are serialized, including JSON export.
 type Writer struct {
 	path       string
+	readerKey  string
+	closed     bool
 	mu         sync.Mutex
 	revision   int64
 	db         *sql.DB
@@ -47,22 +50,162 @@ type Writer struct {
 	cacheBytes int
 }
 
-func NewWriter(path string, revision int64) *Writer { return &Writer{path: path, revision: revision} }
-func (w *Writer) Path() string                      { return w.path }
+type sharedReader struct {
+	mu      sync.Mutex
+	writers int
+	inUse   sync.WaitGroup
+	db      *sql.DB
+}
+
+var (
+	sharedReadersMu     sync.Mutex
+	sharedReaders       = map[string]*sharedReader{}
+	sharedReadOpenCount atomic.Int64
+)
+
+func readerPoolKey(path string) string {
+	if path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(databasePath(path))
+	if err != nil {
+		return filepath.Clean(databasePath(path))
+	}
+	return abs
+}
+
+func registerSharedReader(path string) string {
+	key := readerPoolKey(path)
+	if key == "" {
+		return ""
+	}
+	sharedReadersMu.Lock()
+	sr := sharedReaders[key]
+	if sr == nil {
+		sr = &sharedReader{}
+		sharedReaders[key] = sr
+	}
+	sr.writers++
+	sharedReadersMu.Unlock()
+	return key
+}
+
+func unregisterSharedReader(key string) error {
+	if key == "" {
+		return nil
+	}
+	sharedReadersMu.Lock()
+	sr := sharedReaders[key]
+	if sr == nil {
+		sharedReadersMu.Unlock()
+		return nil
+	}
+	sr.writers--
+	var toClose *sharedReader
+	if sr.writers <= 0 {
+		delete(sharedReaders, key)
+		toClose = sr
+	}
+	sharedReadersMu.Unlock()
+	if toClose != nil {
+		toClose.inUse.Wait()
+		toClose.mu.Lock()
+		db := toClose.db
+		toClose.db = nil
+		toClose.mu.Unlock()
+		if db != nil {
+			return db.Close()
+		}
+	}
+	return nil
+}
+
+func openReadOnly(path string) (*sql.DB, error) {
+	abs, err := filepath.Abs(databasePath(path))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(abs); err != nil {
+		return open(path)
+	}
+	dsn := "file:" + url.PathEscape(abs) + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(ON)"
+	db, err := driver.Open(dsn)
+	if err != nil {
+		return open(path)
+	}
+	db.SetMaxOpenConns(4)
+	var version int
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		_ = db.Close()
+		return open(path)
+	}
+	return db, nil
+}
+
+func acquireReadDB(path string) (*sql.DB, func(), error) {
+	key := readerPoolKey(path)
+	sharedReadersMu.Lock()
+	sr := sharedReaders[key]
+	if sr != nil && sr.writers > 0 {
+		sr.inUse.Add(1)
+		sharedReadersMu.Unlock()
+		sr.mu.Lock()
+		if sr.db == nil {
+			db, err := openReadOnly(path)
+			if err != nil {
+				sr.mu.Unlock()
+				sr.inUse.Done()
+				return nil, nil, err
+			}
+			sharedReadOpenCount.Add(1)
+			sr.db = db
+		}
+		db := sr.db
+		sr.mu.Unlock()
+		return db, sr.inUse.Done, nil
+	}
+	sharedReadersMu.Unlock()
+
+	db, err := openReadOnly(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return db, func() { _ = db.Close() }, nil
+}
+
+func NewWriter(path string, revision int64) *Writer {
+	return &Writer{
+		path:      path,
+		readerKey: registerSharedReader(path),
+		revision:  revision,
+	}
+}
+
+func (w *Writer) Path() string { return w.path }
 func (w *Writer) Close() error {
 	if w == nil {
 		return nil
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.db == nil {
+	if w.closed {
+		w.mu.Unlock()
 		return nil
 	}
+	w.closed = true
 	w.cache = nil
 	w.cacheBytes = 0
-	err := w.db.Close()
+	db := w.db
 	w.db = nil
-	return err
+	key := w.readerKey
+	w.readerKey = ""
+	w.mu.Unlock()
+
+	var dbErr error
+	if db != nil {
+		dbErr = db.Close()
+	}
+	readErr := unregisterSharedReader(key)
+	return errors.Join(dbErr, readErr)
 }
 
 func databasePath(path string) string { return path + ".sqlite" }

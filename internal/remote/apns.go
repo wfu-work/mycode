@@ -152,12 +152,15 @@ func (c *APNSClient) OnWorkflowFinished(ev core.WorkflowFinished) {
 	if c == nil || c.auth == nil {
 		return
 	}
-	message := "工作流执行异常，请打开 MyCode 查看"
+	locKey := "MYCODE_WORKFLOW_FAILED"
+	fallback := "Workflow failed. Open MyCode for details."
 	switch ev.Status {
 	case task.Succeeded:
-		message = "工作流已完成"
+		locKey = "MYCODE_WORKFLOW_SUCCEEDED"
+		fallback = "Workflow completed"
 	case task.Cancelled:
-		message = "工作流已取消"
+		locKey = "MYCODE_WORKFLOW_CANCELLED"
+		fallback = "Workflow cancelled"
 	}
 	for token, device := range c.auth.workflowPushTargets() {
 		go func() {
@@ -170,7 +173,11 @@ func (c *APNSClient) OnWorkflowFinished(ev core.WorkflowFinished) {
 			}{ev, device.ID, map[string]any{
 				"category": "MYCODE_WORKFLOW",
 				"sound":    "default",
-				"alert":    map[string]string{"title": "MyCode", "body": message},
+				"alert": map[string]any{
+					"title":   "MyCode",
+					"loc-key": locKey,
+					"body":    fallback,
+				},
 			}}
 			_ = c.post(ctx, token, "alert", c.bundleID, payload)
 		}()

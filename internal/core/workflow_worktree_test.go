@@ -131,3 +131,48 @@ func TestWorkflowDesktopSettingsSurviveQueuedRecovery(t *testing.T) {
 		t.Fatalf("unexpected restored execution: %+v", end)
 	}
 }
+
+func TestWorkflowWorktreeCleanupIgnoresMirrorOnlyError(t *testing.T) {
+	t.Setenv("MYCODE_HOME", t.TempDir())
+	repo := t.TempDir()
+	initTempGitRepo(t, repo)
+	runner := funcRunner{func(_ context.Context, _ agent.RunRequest, emit func(agent.Event)) (*agent.RunHandle, error) {
+		emit(agent.Event{Kind: agent.EventText, Text: "done"})
+		emit(agent.Event{Kind: agent.EventDone})
+		done := make(chan struct{})
+		close(done)
+		return agent.NewRunHandle(nil, done), nil
+	}}
+	prefsPath := filepath.Join(t.TempDir(), "prefs.json")
+	e, err := NewEngine(Options{Runner: runner, PrefsPath: prefsPath, DisableHookServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	ctx := t.Context()
+	r, err := e.RegisterRepo(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := e.Workflows().Start(ctx, workflow.Spec{RepoID: r.ID, Nodes: []workflow.Node{{ID: "a", Provider: "codex", Prompt: "check"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := waitForGraph(t, e, g.ID)
+	result, err := e.WorkflowWorktree(ctx, g.ID, "a", WorkflowTreeRequest{Action: "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the legacy JSON mirror path with a directory so SQLite commits but mirror projection fails.
+	_ = os.Remove(prefsPath)
+	if err := os.Mkdir(prefsPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.WorkflowWorktree(ctx, g.ID, "a", WorkflowTreeRequest{Action: "cleanup", Head: result.Head, Target: result.Target}); err != nil {
+		t.Fatalf("cleanup should succeed after SQLite commit despite mirror error, got %v", err)
+	}
+	got, err := e.ThreadByID(end.Nodes[0].ThreadID)
+	if err != nil || got.Workspace != "quick" || got.WorktreePath != "" {
+		t.Fatalf("cleanup did not persist quick state: %+v %v", got, err)
+	}
+}

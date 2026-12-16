@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -59,8 +60,29 @@ func TestDesktopPendingRunRejectsStandaloneMutations(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), core.ErrDesktopRunPending.Error()) {
-			t.Errorf("%s %s: %d %s", tc.method, tc.route, w.Code, w.Body.String())
+		var payload struct {
+			Code  string `json:"code"`
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &payload)
+		if w.Code != http.StatusConflict || payload.Code != "desktop_run_pending" || !strings.Contains(payload.Error, core.ErrDesktopRunPending.Error()) {
+			t.Errorf("%s %s: %d code=%q %s", tc.method, tc.route, w.Code, payload.Code, w.Body.String())
+		}
+	}
+	for _, tc := range []struct{ route, body string }{
+		{"missing/git/commit", `{"message":"new"}`},
+		{"missing/git/pr", `{"title":"review"}`},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/threads/"+tc.route, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		var payload struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &payload)
+		if w.Code != http.StatusNotFound || payload.Code != "thread_not_found" {
+			t.Errorf("POST %s: %d code=%q %s", tc.route, w.Code, payload.Code, w.Body.String())
 		}
 	}
 	th, err := e.ThreadByID("owned")
