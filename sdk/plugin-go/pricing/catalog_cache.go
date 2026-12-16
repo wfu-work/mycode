@@ -142,14 +142,14 @@ type compiledCatalogIndex struct {
 }
 
 var (
-	catalogCacheMu          sync.RWMutex
-	catalogCachePathFn      = DefaultCachePath
-	catalogCacheLastCheck   time.Time
-	catalogCacheLastPath    string
-	catalogCacheLastMod     time.Time
-	catalogCacheLastSize    int64
-	catalogCacheCompiled    *compiledCatalogIndex
-	catalogStatInterval     = 2 * time.Second
+	catalogCacheMu        sync.RWMutex
+	catalogCachePathFn    = DefaultCachePath
+	catalogCacheLastCheck time.Time
+	catalogCacheLastPath  string
+	catalogCacheLastMod   time.Time
+	catalogCacheLastSize  int64
+	catalogCacheCompiled  *compiledCatalogIndex
+	catalogStatInterval   = 2 * time.Second
 )
 
 // InvalidateCatalogCache forces the next Lookup call to re-stat and reload the

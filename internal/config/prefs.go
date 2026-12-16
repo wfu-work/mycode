@@ -123,7 +123,7 @@ type SavedTurnRecovery struct {
 	Reason          string    `json:"reason,omitempty"` // "restart", "daemon_lost", "interrupted"
 	AutoResumeCount int       `json:"auto_resume_count,omitempty"`
 	ManualOnly      bool      `json:"manual_only,omitempty"` // Never replay an orchestration step outside its original graph.
-	Pending         bool      `json:"pending,omitempty"` // true while turn was live when saved
+	Pending         bool      `json:"pending,omitempty"`     // true while turn was live when saved
 }
 
 // RestartRecoveryMode values controlling how interrupted sessions behave on startup.
@@ -193,32 +193,32 @@ type SavedQueuedPrompt struct {
 // reasoning and tool summary) so real worktree conversations survive restarts.
 type SavedMessage struct {
 	Queue             []SavedQueuedPrompt `json:"queue,omitempty"`
-	Execution         SavedExecution     `json:"execution,omitzero"`
-	StartedAt         time.Time          `json:"started_at,omitzero"`
-	HandoffFrom       string             `json:"handoff_from,omitempty"`
-	HandoffTo         string             `json:"handoff_to,omitempty"`
-	AutoHandoff       bool               `json:"auto_handoff,omitempty"`
-	Outcome           string             `json:"outcome,omitempty"`
-	ID                string             `json:"id"`
-	IsUser            bool               `json:"is_user,omitempty"`
-	Text              string             `json:"text,omitempty"`
-	SentAt            time.Time          `json:"sent_at,omitzero"`
-	FinishedAt        time.Time          `json:"finished_at,omitzero"`
-	ReasoningDuration string             `json:"reasoning_duration,omitempty"`
-	ReasoningSteps    []string           `json:"reasoning_steps,omitempty"`
-	Tools             []SavedToolItem    `json:"tools,omitempty"`
-	TimelineRecorded  bool               `json:"timeline_recorded,omitempty"`
-	Plan              []SavedPlanStep    `json:"plan,omitempty"`
-	Usage             *SavedUsage        `json:"usage,omitempty"`
-	UsageSteps        []SavedUsageStep   `json:"usage_steps,omitempty"`
-	Questions         json.RawMessage    `json:"questions,omitempty"`
-	Approvals         []SavedApproval    `json:"approvals,omitempty"`
-	ChangedFiles      []SavedChangedFile `json:"changed_files,omitempty"`
-	CI                []SavedCI          `json:"ci,omitempty"`
-	CreatedPR         *SavedPRBadge      `json:"created_pr,omitempty"`
-	WorkDuration      string             `json:"work_duration,omitempty"`
-	BackgroundRun     *SavedAgentRun     `json:"background_run,omitempty"`
-	Recovery          *SavedTurnRecovery `json:"recovery,omitempty"`
+	Execution         SavedExecution      `json:"execution,omitzero"`
+	StartedAt         time.Time           `json:"started_at,omitzero"`
+	HandoffFrom       string              `json:"handoff_from,omitempty"`
+	HandoffTo         string              `json:"handoff_to,omitempty"`
+	AutoHandoff       bool                `json:"auto_handoff,omitempty"`
+	Outcome           string              `json:"outcome,omitempty"`
+	ID                string              `json:"id"`
+	IsUser            bool                `json:"is_user,omitempty"`
+	Text              string              `json:"text,omitempty"`
+	SentAt            time.Time           `json:"sent_at,omitzero"`
+	FinishedAt        time.Time           `json:"finished_at,omitzero"`
+	ReasoningDuration string              `json:"reasoning_duration,omitempty"`
+	ReasoningSteps    []string            `json:"reasoning_steps,omitempty"`
+	Tools             []SavedToolItem     `json:"tools,omitempty"`
+	TimelineRecorded  bool                `json:"timeline_recorded,omitempty"`
+	Plan              []SavedPlanStep     `json:"plan,omitempty"`
+	Usage             *SavedUsage         `json:"usage,omitempty"`
+	UsageSteps        []SavedUsageStep    `json:"usage_steps,omitempty"`
+	Questions         json.RawMessage     `json:"questions,omitempty"`
+	Approvals         []SavedApproval     `json:"approvals,omitempty"`
+	ChangedFiles      []SavedChangedFile  `json:"changed_files,omitempty"`
+	CI                []SavedCI           `json:"ci,omitempty"`
+	CreatedPR         *SavedPRBadge       `json:"created_pr,omitempty"`
+	WorkDuration      string              `json:"work_duration,omitempty"`
+	BackgroundRun     *SavedAgentRun      `json:"background_run,omitempty"`
+	Recovery          *SavedTurnRecovery  `json:"recovery,omitempty"`
 }
 
 // SavedGoal stores the latest session goal without any pending actions.
@@ -360,13 +360,13 @@ type SavedSSHServer struct {
 
 // SavedSidebar records the user's folds independently of temporary search results.
 type SavedSidebar struct {
-	Hidden             bool            `json:"hidden,omitempty"`
-	PinnedCollapsed    bool            `json:"pinned_collapsed,omitempty"`
-	ProjectsCollapsed  bool            `json:"projects_collapsed,omitempty"`
-	ChatsCollapsed     bool            `json:"chats_collapsed,omitempty"`
-	ProjectSort        string          `json:"project_sort,omitempty"`      // "", "name", "recent"
-	ProjectDisplay     string          `json:"project_display,omitempty"`   // "", "flat"
-	ProjectFilterID    string          `json:"project_filter_id,omitempty"` // "", or specific Repo.ID
+	Hidden                 bool            `json:"hidden,omitempty"`
+	PinnedCollapsed        bool            `json:"pinned_collapsed,omitempty"`
+	ProjectsCollapsed      bool            `json:"projects_collapsed,omitempty"`
+	ChatsCollapsed         bool            `json:"chats_collapsed,omitempty"`
+	ProjectSort            string          `json:"project_sort,omitempty"`      // "", "name", "recent"
+	ProjectDisplay         string          `json:"project_display,omitempty"`   // "", "flat"
+	ProjectFilterID        string          `json:"project_filter_id,omitempty"` // "", or specific Repo.ID
 	CollapsedRepos         map[string]bool `json:"collapsed_repos,omitempty"`
 	CollapsedWorktrees     map[string]bool `json:"collapsed_worktrees,omitempty"`
 	PluginSectionCollapsed map[string]bool `json:"plugin_section_collapsed,omitempty"`
@@ -375,71 +375,71 @@ type SavedSidebar struct {
 // Preferences stores MyCode's first-launch and workspace settings.
 type Preferences struct {
 	// WorkspaceRevision identifies the SQLite commit mirrored by this JSON index.
-	WorkspaceRevision int64 `json:"workspace_revision,omitempty"`
-	Onboarded            bool              `json:"onboarded"`
-	Locale               string            `json:"locale"` // "" = follow system, "en", "zh-Hans"
-	EnabledAgents        []string          `json:"enabled_agents"`
+	WorkspaceRevision     int64             `json:"workspace_revision,omitempty"`
+	Onboarded             bool              `json:"onboarded"`
+	Locale                string            `json:"locale"` // "" = follow system, "en", "zh-Hans"
+	EnabledAgents         []string          `json:"enabled_agents"`
 	QuotaAgents           []string          `json:"quota_agents,omitempty"`
 	QuotaTopBarWindows    []string          `json:"quota_topbar_windows,omitempty"`     // multi-select period keys: "weekly", "5h", "daily", "monthly"
 	QuotaTopBarWindowsSet bool              `json:"quota_topbar_windows_set,omitempty"` // true once user customized selection (allows empty = icon only)
 	QuotaTopBarMetric     string            `json:"quota_topbar_metric,omitempty"`      // "remaining" (default) or "used"
-	LastProvider         string            `json:"last_provider,omitempty"`
-	DefaultModels        map[string]string `json:"default_models,omitempty"`
-	DefaultEfforts       map[string]string `json:"default_efforts,omitempty"`
-	DefaultModes         map[string]string `json:"default_modes,omitempty"`
-	LastBaseBranches     map[string]string `json:"last_base_branches,omitempty"`
-	Repos                []SavedRepo       `json:"repos,omitempty"`
-	Threads              []SavedThread     `json:"threads,omitempty"`
-	ChatLayout           *SavedPane        `json:"chat_layout,omitempty"`
-	Sidebar              SavedSidebar      `json:"sidebar,omitzero"`
-	WorkspaceName        string            `json:"workspace_name,omitempty"`
-	ExternalEditor       int               `json:"external_editor,omitempty"`    // 0 VS Code, 1 Cursor, 2 Zed, 3 Custom
-	ExternalEditorID     string            `json:"external_editor_id,omitempty"` // Canonical installed editor ID (e.g. "vscode", "goland", "antigravity", "custom")
-	CustomEditorCmd      string            `json:"custom_editor_cmd,omitempty"`
-	TerminalShell        string            `json:"terminal_shell,omitempty"`    // "" follow $SHELL, "zsh", "bash", "fish", or custom path
-	TerminalPosition     string            `json:"terminal_position,omitempty"` // "right" (default) or "bottom"
-	ExternalTerminal     string            `json:"external_terminal,omitempty"` // "", "terminal", "iterm2", "ghostty", "warp"
-	ThemeMode            int               `json:"theme_mode,omitempty"`        // 0 System, 1 Light, 2 Dark
-	MotionMode           int               `json:"motion_mode,omitempty"`       // 0 System, 1 Full, 2 Reduced
-	CompactDensity       bool              `json:"compact_density,omitempty"`
-	FloatingCanvas       *bool             `json:"floating_canvas,omitempty"` // default true: detached topbar outside floating content card
-	DiffLayout           int               `json:"diff_layout,omitempty"`     // 0 Unified, 1 Split
-	FontSize             int               `json:"font_size,omitempty"`       // base body size in DIPs
-	UIFont               string            `json:"ui_font,omitempty"`         // "" = default UI font stack
-	MonoFont             string            `json:"mono_font,omitempty"`       // "" = default monospace font stack
-	WorktreeRoot         string            `json:"worktree_root,omitempty"`
-	BaseBranch           string            `json:"base_branch,omitempty"`
-	RunSetupScript       bool              `json:"run_setup_script"`
-	TmuxPersist          bool              `json:"tmux_persist"`
-	NotifyApproval       bool              `json:"notify_approval"`
-	NotifyComplete       bool              `json:"notify_complete"`
-	NotifyError          *bool             `json:"notify_error,omitempty"` // default true
-	NotifyOnlyBackground bool              `json:"notify_only_background,omitempty"`
-	NotifySound          *bool             `json:"notify_sound,omitempty"` // default true
-	NotifyLevel          int               `json:"notify_level,omitempty"` // 0 Active banner, 1 Passive
-	NotifyHidePreview    bool              `json:"notify_hide_preview,omitempty"`
-	NotifyQuietEnabled   bool              `json:"notify_quiet_enabled,omitempty"`
-	NotifyQuietStart     string            `json:"notify_quiet_start,omitempty"` // "HH:MM", default "22:00"
-	NotifyQuietEnd       string            `json:"notify_quiet_end,omitempty"`   // "HH:MM", default "08:00"
-	DockBadgeEnabled     *bool             `json:"dock_badge_enabled,omitempty"` // default true
-	DockBadgeScope       int               `json:"dock_badge_scope,omitempty"`   // 0 unread, 1 waiting, 2 unread+waiting
-	DockBounce           bool              `json:"dock_bounce,omitempty"`
-	HookPort             string            `json:"hook_port,omitempty"`
-	HideHookOutput       bool              `json:"hide_hook_output,omitempty"`
-	DisableAutoUpdate    bool              `json:"disable_auto_update,omitempty"`
-	SkippedVersion       string            `json:"skipped_version,omitempty"`
-	BackgroundRuns       *bool             `json:"background_runs_enabled,omitempty"`
-	RestartRecoveryMode  int               `json:"restart_recovery_mode,omitempty"` // 0 prompt, 1 auto-resume, 2 off
-	KeepInMenuBar        *bool             `json:"keep_in_menu_bar,omitempty"`
-	LaunchAtLogin        bool              `json:"launch_at_login,omitempty"`
-	PreventSleep         bool              `json:"prevent_sleep,omitempty"`
-	StartupBehavior      int               `json:"startup_behavior,omitempty"` // 0 restore last layout, 1 fresh chat
-	ConfirmOnQuit        bool              `json:"confirm_on_quit,omitempty"`
-	ProxyMode            int               `json:"proxy_mode,omitempty"` // 0 follow system, 1 direct, 2 custom
-	ProxyURL             string            `json:"proxy_url,omitempty"`
-	NoProxy              string            `json:"no_proxy,omitempty"`
-	Shortcuts            map[string]string `json:"shortcuts,omitempty"` // action ID -> canonical chord (e.g. "Cmd+Shift+B") or "disabled"
-	MobileSyncEnabled    *bool             `json:"mobile_sync_enabled,omitempty"`
+	LastProvider          string            `json:"last_provider,omitempty"`
+	DefaultModels         map[string]string `json:"default_models,omitempty"`
+	DefaultEfforts        map[string]string `json:"default_efforts,omitempty"`
+	DefaultModes          map[string]string `json:"default_modes,omitempty"`
+	LastBaseBranches      map[string]string `json:"last_base_branches,omitempty"`
+	Repos                 []SavedRepo       `json:"repos,omitempty"`
+	Threads               []SavedThread     `json:"threads,omitempty"`
+	ChatLayout            *SavedPane        `json:"chat_layout,omitempty"`
+	Sidebar               SavedSidebar      `json:"sidebar,omitzero"`
+	WorkspaceName         string            `json:"workspace_name,omitempty"`
+	ExternalEditor        int               `json:"external_editor,omitempty"`    // 0 VS Code, 1 Cursor, 2 Zed, 3 Custom
+	ExternalEditorID      string            `json:"external_editor_id,omitempty"` // Canonical installed editor ID (e.g. "vscode", "goland", "antigravity", "custom")
+	CustomEditorCmd       string            `json:"custom_editor_cmd,omitempty"`
+	TerminalShell         string            `json:"terminal_shell,omitempty"`    // "" follow $SHELL, "zsh", "bash", "fish", or custom path
+	TerminalPosition      string            `json:"terminal_position,omitempty"` // "right" (default) or "bottom"
+	ExternalTerminal      string            `json:"external_terminal,omitempty"` // "", "terminal", "iterm2", "ghostty", "warp"
+	ThemeMode             int               `json:"theme_mode,omitempty"`        // 0 System, 1 Light, 2 Dark
+	MotionMode            int               `json:"motion_mode,omitempty"`       // 0 System, 1 Full, 2 Reduced
+	CompactDensity        bool              `json:"compact_density,omitempty"`
+	FloatingCanvas        *bool             `json:"floating_canvas,omitempty"` // default true: detached topbar outside floating content card
+	DiffLayout            int               `json:"diff_layout,omitempty"`     // 0 Unified, 1 Split
+	FontSize              int               `json:"font_size,omitempty"`       // base body size in DIPs
+	UIFont                string            `json:"ui_font,omitempty"`         // "" = default UI font stack
+	MonoFont              string            `json:"mono_font,omitempty"`       // "" = default monospace font stack
+	WorktreeRoot          string            `json:"worktree_root,omitempty"`
+	BaseBranch            string            `json:"base_branch,omitempty"`
+	RunSetupScript        bool              `json:"run_setup_script"`
+	TmuxPersist           bool              `json:"tmux_persist"`
+	NotifyApproval        bool              `json:"notify_approval"`
+	NotifyComplete        bool              `json:"notify_complete"`
+	NotifyError           *bool             `json:"notify_error,omitempty"` // default true
+	NotifyOnlyBackground  bool              `json:"notify_only_background,omitempty"`
+	NotifySound           *bool             `json:"notify_sound,omitempty"` // default true
+	NotifyLevel           int               `json:"notify_level,omitempty"` // 0 Active banner, 1 Passive
+	NotifyHidePreview     bool              `json:"notify_hide_preview,omitempty"`
+	NotifyQuietEnabled    bool              `json:"notify_quiet_enabled,omitempty"`
+	NotifyQuietStart      string            `json:"notify_quiet_start,omitempty"` // "HH:MM", default "22:00"
+	NotifyQuietEnd        string            `json:"notify_quiet_end,omitempty"`   // "HH:MM", default "08:00"
+	DockBadgeEnabled      *bool             `json:"dock_badge_enabled,omitempty"` // default true
+	DockBadgeScope        int               `json:"dock_badge_scope,omitempty"`   // 0 unread, 1 waiting, 2 unread+waiting
+	DockBounce            bool              `json:"dock_bounce,omitempty"`
+	HookPort              string            `json:"hook_port,omitempty"`
+	HideHookOutput        bool              `json:"hide_hook_output,omitempty"`
+	DisableAutoUpdate     bool              `json:"disable_auto_update,omitempty"`
+	SkippedVersion        string            `json:"skipped_version,omitempty"`
+	BackgroundRuns        *bool             `json:"background_runs_enabled,omitempty"`
+	RestartRecoveryMode   int               `json:"restart_recovery_mode,omitempty"` // 0 prompt, 1 auto-resume, 2 off
+	KeepInMenuBar         *bool             `json:"keep_in_menu_bar,omitempty"`
+	LaunchAtLogin         bool              `json:"launch_at_login,omitempty"`
+	PreventSleep          bool              `json:"prevent_sleep,omitempty"`
+	StartupBehavior       int               `json:"startup_behavior,omitempty"` // 0 restore last layout, 1 fresh chat
+	ConfirmOnQuit         bool              `json:"confirm_on_quit,omitempty"`
+	ProxyMode             int               `json:"proxy_mode,omitempty"` // 0 follow system, 1 direct, 2 custom
+	ProxyURL              string            `json:"proxy_url,omitempty"`
+	NoProxy               string            `json:"no_proxy,omitempty"`
+	Shortcuts             map[string]string `json:"shortcuts,omitempty"` // action ID -> canonical chord (e.g. "Cmd+Shift+B") or "disabled"
+	MobileSyncEnabled     *bool             `json:"mobile_sync_enabled,omitempty"`
 	// MobileSyncNetwork selects the URL embedded in the pairing QR code:
 	// "" auto-prefers Relay -> Custom -> Tailscale -> LAN,
 	// "relay", "custom", "tailscale", or "lan" pins the corresponding route.

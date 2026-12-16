@@ -26,11 +26,15 @@ type sidebarProject struct {
 
 func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 	a.sig.sidebarRev.Get()
+	a.sig.showPluginCenter.Get()
+	a.ensureWorkflowSignals().open.Get()
 	q := strings.ToLower(strings.TrimSpace(a.sig.searchQuery.Get()))
 	statusFilter := a.sig.statusFilter.Get()
 	activeID := ""
-	if tab := a.activeTab(); tab != nil {
-		activeID = tab.ThreadID
+	if !a.isPluginCenterActive() && !a.isWorkflowPageActive() {
+		if tab := a.activeTab(); tab != nil {
+			activeID = tab.ThreadID
+		}
 	}
 
 	var pinned, quick, projectThreads []*Thread

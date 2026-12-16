@@ -167,10 +167,10 @@ func (s *taskScheduler) CleanStaleLocks(forceAll bool) int {
 }
 
 type tasksBackupPayload struct {
-	Version    int              `json:"version"`
-	ExportedAt time.Time        `json:"exported_at"`
-	Settings   schedulerConfig  `json:"settings"`
-	Tasks      []ScheduledTask  `json:"tasks"`
+	Version    int             `json:"version"`
+	ExportedAt time.Time       `json:"exported_at"`
+	Settings   schedulerConfig `json:"settings"`
+	Tasks      []ScheduledTask `json:"tasks"`
 }
 
 func (s *taskScheduler) ExportBackupJSON() string {

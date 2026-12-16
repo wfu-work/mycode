@@ -164,6 +164,27 @@ func TestAssistantFooterCompletionTimeAndTokenBreakdown(t *testing.T) {
 		t.Fatalf("unexpected zh claude breakdown: %q", got)
 	}
 
+	// 2b. Output speed ("速度 72t/s") shown from direct TokensPerSec, UsageSteps, or WorkDuration fallback.
+	uWithSpeed := *uInclusive
+	uWithSpeed.TokensPerSec = 72.4
+	if got := aZh.formatUsageSummary(&uWithSpeed); got != "总计 18.7k · 输入 18.0k · 输出 120 · 推理 552 · 缓存 15.2k (利用率 84%) · 速度 72t/s" {
+		t.Fatalf("unexpected zh speed summary: %q", got)
+	}
+	if got := aEn.formatUsageSummary(&uWithSpeed); got != "Total 18.7k · In 18.0k · Out 120 · Reasoning 552 · Cache 15.2k (84% hit) · Speed 72t/s" {
+		t.Fatalf("unexpected en speed summary: %q", got)
+	}
+	if tip := aZh.formatUsageTooltip(&uWithSpeed); !strings.Contains(tip, "速度 72.4t/s") {
+		t.Fatalf("expected 1-decimal speed in tooltip, got %q", tip)
+	}
+	mWorkDurFallback := &Message{
+		ID:           "a-dur-speed",
+		WorkDuration: "10s",
+		Usage:        &MessageUsage{InputTokens: 1000, OutputTokens: 600, ThinkingTokens: 120, TotalTokens: 1720},
+	}
+	if got := aZh.formatUsageSummary(effectiveMessageUsage(mWorkDurFallback)); !strings.Contains(got, "速度 72t/s") {
+		t.Fatalf("expected WorkDuration fallback speed 72t/s, got %q", got)
+	}
+
 	// 3. Context-only EventUsage must not wipe previously recorded Input/Output/Cached breakdown.
 	th := aZh.activeThread()
 	mLive := &Message{ID: "a-preserve", ThinkingLive: true}
@@ -230,7 +251,7 @@ func TestAssistantFooterCompletionTimeAndTokenBreakdown(t *testing.T) {
 			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 				savePNG(t, filepath.Join(dir, "assistant-footer-meta-"+tc.name+".png"), tester.Image())
 			}
-			wantSummary := "总计 18.7k · 输入 18.0k · 输出 120 · 推理 552 · 缓存 15.2k (利用率 84%)"
+			wantSummary := "总计 18.7k · 输入 18.0k · 输出 120 · 推理 552 · 缓存 15.2k (利用率 84%) · 速度 19t/s"
 			if _, ok := tester.Find("17:24"); !ok {
 				t.Fatalf("expected completion time 17:24 in assistant footer, texts=%v", tester.Texts())
 			}
@@ -272,12 +293,12 @@ func TestWorkStatusLiveThinkingTickerAndCompletedDuration(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		locale       string
-		live1s       string
-		live2s       string
-		live65s      string
-		done13m52s   string
-		done41s      string
+		locale     string
+		live1s     string
+		live2s     string
+		live65s    string
+		done13m52s string
+		done41s    string
 	}{
 		{
 			locale:     "zh-Hans",

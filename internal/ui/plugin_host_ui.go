@@ -58,8 +58,9 @@ type pluginUIState struct {
 	popoverInFlight        bool
 	popoverQueued          bool
 	activeInspectorKey     string // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
-	activeSettingsKey      string // "" = built-in Settings section, else "plugin:<pluginID>:<tabID>" or "plugin-cfg:<pluginID>"
-	settingsGroupCollapsed bool   // Collapsible state for the Settings "Plugin Settings" nav group
+	activeSettingsKey      string          // "" = built-in Settings section, else "plugin:<pluginID>:<tabID>" or "plugin-cfg:<pluginID>"
+	settingsScroll         *ui.ScrollState // Active Settings scroll container for plugin sub-page scroll-to-top
+	settingsGroupCollapsed bool            // Collapsible state for the Settings "Plugin Settings" nav group
 	center                 *pluginCenterState
 	mentions               map[string]*mentionTabState
 	toolViews              map[string]*toolRenderEntry
@@ -439,6 +440,7 @@ func (a *App) applyPluginUIHostActionsWithMode(sourcePluginID, sourceViewID, con
 	if tid := strings.TrimSpace(resp.OpenThreadID); tid != "" {
 		a.ShowSettings = false
 		a.ShowPluginCenter = false
+		a.closeWorkflowPage()
 		a.selectThread(tid)
 		a.markScreen()
 		a.markSidebar()
@@ -487,12 +489,20 @@ func (a *App) applyPluginUIHostActionsWithMode(sourcePluginID, sourceViewID, con
 	if modal := strings.TrimSpace(resp.OpenModal); modal == "usage_quota" {
 		a.ShowSettings = false
 		a.ShowPluginCenter = false
+		a.closeWorkflowPage()
 		a.OpenUsageModal()
 		a.markScreen()
 	}
 	if rawURL := strings.TrimSpace(resp.OpenExternalURL); strings.HasPrefix(rawURL, "http://") || strings.HasPrefix(rawURL, "https://") {
 		if a.openURLFunc != nil {
 			a.openURLFunc(rawURL)
+		}
+	}
+	if rawSpec := strings.TrimSpace(resp.LoadWorkflowDraftJSON); rawSpec != "" {
+		if err := a.loadWorkflowDraftFromPluginJSON(rawSpec); err != nil {
+			a.toast(a.t("workflow.fileError"))
+		} else if resp.Toast == nil {
+			a.toast(a.t("workflow.draftLoadedFromTemplate"))
 		}
 	}
 	if len(resp.RefreshHost) > 0 {

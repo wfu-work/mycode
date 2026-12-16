@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -971,5 +973,107 @@ func TestStatusAutoRotatesExpiredPairingCode(t *testing.T) {
 	}
 	if !auth.HasValidPairingCode(st.PairingCode) {
 		t.Fatalf("rotated pairing code %q is not valid in auth store", st.PairingCode)
+	}
+}
+
+func TestConcurrentLANAndRelayStartupShareSingleAuthStore(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSONResp(w, http.StatusOK, map[string]any{"ok": true, "host_name": "RaceMac"})
+	}))
+	defer upstream.Close()
+
+	devPath := filepath.Join(t.TempDir(), "remote-devices.json")
+	var fetchCalls atomic.Int32
+	gw := newMobileGateway(func(ctx context.Context) (*sidecar.RemoteBridgeEndpoint, error) {
+		fetchCalls.Add(1)
+		// Deliberate delay widens the race window between concurrent Start and StartRelay.
+		time.Sleep(35 * time.Millisecond)
+		return &sidecar.RemoteBridgeEndpoint{
+			BaseURL:     upstream.URL,
+			Token:       "loop-secret",
+			HostName:    "RaceMac",
+			DevicesPath: devPath,
+		}, nil
+	})
+	gw.cfg.ListenAddr = "127.0.0.1:0"
+	defer gw.Stop()
+
+	var (
+		relayHandler http.Handler
+		lanErr       error
+		relayErr     error
+		wg           sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		lanErr = gw.Start(context.Background())
+	}()
+	go func() {
+		defer wg.Done()
+		relayHandler, _, relayErr = gw.ensureBridgeAndHandler(context.Background())
+	}()
+	wg.Wait()
+
+	if lanErr != nil {
+		t.Fatalf("Start LAN: %v", lanErr)
+	}
+	if relayErr != nil {
+		t.Fatalf("Relay ensureBridgeAndHandler: %v", relayErr)
+	}
+	if got := fetchCalls.Load(); got != 1 {
+		t.Fatalf("fetchEndpoint called %d times, want strictly 1", got)
+	}
+
+	// Pairing code advertised by Status() must be accepted by the Relay handler.
+	code := gw.Status().PairingCode
+	if code == "" {
+		t.Fatalf("expected non-empty pairing code")
+	}
+	pairBody, _ := json.Marshal(map[string]string{
+		"code":        code,
+		"device_name": "Android Release",
+		"client_id":   "cli-race-1",
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/pair", bytes.NewReader(pairBody))
+	req.RemoteAddr = "203.0.113.10:40001"
+	relayHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/pair via relayHandler => %d %s (want 200)", rec.Code, rec.Body.String())
+	}
+	var pairRes struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &pairRes); err != nil || pairRes.Token == "" {
+		t.Fatalf("decode pair response: err=%v body=%s", err, rec.Body.String())
+	}
+
+	// The token minted via Relay must immediately authenticate against the live LAN listener.
+	lanURL := "http://" + gw.Status().ListenAddr + "/api/v1/devices"
+	lanReq, _ := http.NewRequest(http.MethodGet, lanURL, nil)
+	lanReq.Header.Set("Authorization", "Bearer "+pairRes.Token)
+	lanResp, err := http.DefaultClient.Do(lanReq)
+	if err != nil {
+		t.Fatalf("GET LAN /api/v1/devices: %v", err)
+	}
+	defer lanResp.Body.Close()
+	if lanResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET LAN /api/v1/devices with relay-issued token => %d, want 200", lanResp.StatusCode)
+	}
+
+	// Refreshing code after pairing must still validate cleanly on Relay handler.
+	code2 := gw.RefreshPairingCode()
+	pairBody2, _ := json.Marshal(map[string]string{
+		"code":        code2,
+		"device_name": "Second Phone",
+		"client_id":   "cli-race-2",
+	})
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/pair", bytes.NewReader(pairBody2))
+	req2.RemoteAddr = "203.0.113.11:40002"
+	relayHandler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("second POST /api/v1/pair via relayHandler => %d %s (want 200)", rec2.Code, rec2.Body.String())
 	}
 }

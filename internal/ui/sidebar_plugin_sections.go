@@ -415,6 +415,7 @@ func (a *App) openNewPersonaSessionTab(sourcePluginID string, target *sdui.NewSe
 	a.ClosePluginPopover()
 	a.ShowSettings = false
 	a.ShowPluginCenter = false
+	a.closeWorkflowPage()
 
 	pane := a.focusedPane()
 	mode := NewSessionQuick

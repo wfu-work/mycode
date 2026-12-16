@@ -381,6 +381,7 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 	}{
 		{pluginSettingsEntry{PluginID: "mycode-mobile-sync", IconName: "sync"}, icons.radioSync},
 		{pluginSettingsEntry{PluginID: "mycode-prompt-library", IconName: "file"}, icons.file},
+		{pluginSettingsEntry{PluginID: "mycode-workflow-templates", IconName: "workflow"}, icons.workflow},
 		{pluginSettingsEntry{PluginID: "mycode-tool-guard", IconName: "shield"}, icons.shield},
 		{pluginSettingsEntry{PluginID: "mycode-quota-monitor", IconName: "gauge"}, icons.gauge},
 		{pluginSettingsEntry{PluginID: "mycode-ssh-remote", IconName: "server"}, icons.server},
@@ -419,6 +420,7 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 	}{
 		{"mycode-mobile-sync", plugin.RuntimeSidecar, icons.radioSync},
 		{"mycode-prompt-library", plugin.RuntimeSidecar, icons.file},
+		{"mycode-workflow-templates", plugin.RuntimeSidecar, icons.workflow},
 		{"mycode-tool-guard", plugin.RuntimeWasm, icons.shield},
 		{"mycode-quota-monitor", plugin.RuntimeSidecar, icons.gauge},
 		{"mycode-ssh-remote", plugin.RuntimeSidecar, icons.server},

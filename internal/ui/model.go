@@ -322,50 +322,50 @@ type ApprovalCard struct {
 
 // Message is one user or assistant turn in a worktree conversation.
 type Message struct {
-	workflow           *core.WorkflowTurn
-	execution          config.SavedExecution
-	HandoffFrom        Provider
-	HandoffTo          Provider
-	autoHandoff        bool
-	handoff            *handoffInput
-	ID                 string
-	IsUser             bool
-	Text               string
-	SentAt             time.Time
-	Attachments        []Attachment
-	ThinkingLive       bool
-	WorkOpen           bool   // Expands the outer "Worked for Xs" work-log section after completion
-	WorkLiveCollapsed  bool   // Tracks explicit user collapse while ThinkingLive is true without mutating post-turn default
-	WorkDuration       string // Elapsed duration displayed in the work-log header
-	Reasoning          *ReasoningBlock
-	Tools              *ToolCallGroup
-	retry              *ToolCallItem
-	retryNeedsResult   bool
-	PlanSteps          []PlanStep
-	PlanOpen           bool
-	Questions          *QuestionCardState
-	LiveQuestions      []*QuestionCardState
-	Usage              *MessageUsage
-	UsageSteps         []UsageStep
-	startedAt          time.Time
-	firstTokenAt       time.Time
-	finishedAt         time.Time
-	stepStartedAt      time.Time
-	stepFirstTokenAt   time.Time
-	Suggestions        []string
-	InlineDiff         *InlineDiffBlock
-	CreatedPR          *PRBadge
-	CI                 []config.SavedCI
-	Approvals          []*ApprovalCard
-	activityComplete   bool
-	outcome            agent.TurnOutcome
-	lastError          string
-	backgroundRun      *config.SavedAgentRun
-	recovery           *config.SavedTurnRecovery
-	reconciling        bool
-	textStream         agent.TextStream
-	timelineRecorded   bool
-	textBlocks       agent.TextBlocks
+	workflow          *core.WorkflowTurn
+	execution         config.SavedExecution
+	HandoffFrom       Provider
+	HandoffTo         Provider
+	autoHandoff       bool
+	handoff           *handoffInput
+	ID                string
+	IsUser            bool
+	Text              string
+	SentAt            time.Time
+	Attachments       []Attachment
+	ThinkingLive      bool
+	WorkOpen          bool   // Expands the outer "Worked for Xs" work-log section after completion
+	WorkLiveCollapsed bool   // Tracks explicit user collapse while ThinkingLive is true without mutating post-turn default
+	WorkDuration      string // Elapsed duration displayed in the work-log header
+	Reasoning         *ReasoningBlock
+	Tools             *ToolCallGroup
+	retry             *ToolCallItem
+	retryNeedsResult  bool
+	PlanSteps         []PlanStep
+	PlanOpen          bool
+	Questions         *QuestionCardState
+	LiveQuestions     []*QuestionCardState
+	Usage             *MessageUsage
+	UsageSteps        []UsageStep
+	startedAt         time.Time
+	firstTokenAt      time.Time
+	finishedAt        time.Time
+	stepStartedAt     time.Time
+	stepFirstTokenAt  time.Time
+	Suggestions       []string
+	InlineDiff        *InlineDiffBlock
+	CreatedPR         *PRBadge
+	CI                []config.SavedCI
+	Approvals         []*ApprovalCard
+	activityComplete  bool
+	outcome           agent.TurnOutcome
+	lastError         string
+	backgroundRun     *config.SavedAgentRun
+	recovery          *config.SavedTurnRecovery
+	reconciling       bool
+	textStream        agent.TextStream
+	timelineRecorded  bool
+	textBlocks        agent.TextBlocks
 
 	textSig     *ui.Signal[string]
 	doneSig     *ui.Signal[bool]
@@ -459,10 +459,10 @@ type Thread struct {
 	ContextWindowID   string
 	ContextOptions    *agent.ContextWindowConfig
 	AvailableCommands []agent.SlashCommand
-	goal            *agent.Goal
-	goalAt          time.Time
-	pendingGoal     string
-	resumeOnQuota   bool
+	goal              *agent.Goal
+	goalAt            time.Time
+	pendingGoal       string
+	resumeOnQuota     bool
 	goalUnsupported   bool
 	goalFallback      string
 	ContextUsed       int
@@ -478,9 +478,9 @@ type Thread struct {
 	SourcePlugin      string // Owning plugin ID when created via plugin workflow
 	PersonaEntityID   string // Optional plugin persona/entity identifier for hook correlation
 	HiddenFromSidebar bool   // True for hidden background plugin runs (e.g. group room turns)
-	WorktreeCreating bool // True while git worktree add is still running on disk
-	Files            []*DiffFile
-	ReviewNotes      []config.SavedReviewNote
+	WorktreeCreating  bool   // True while git worktree add is still running on disk
+	Files             []*DiffFile
+	ReviewNotes       []config.SavedReviewNote
 	Messages          []*Message
 	Queue             []QueuedMessage
 	TerminalLogs      []string

@@ -113,6 +113,8 @@ func resolveNamedPluginIcon(name string) *ui.SVG {
 		return icons.sparkles
 	case "plugin":
 		return icons.plugin
+	case "workflow", "dag", "pipeline":
+		return icons.workflow
 	default:
 		return nil
 	}
@@ -170,7 +172,7 @@ func (a *App) isSidebarNavPluginTab(tab *ChatTab) bool {
 }
 
 func (a *App) isPluginPageActive(pluginID, route string) bool {
-	if a.ShowSettings || a.isPluginCenterActive() {
+	if a.ShowSettings || a.isPluginCenterActive() || a.isWorkflowPageActive() {
 		return false
 	}
 	tab := a.activeTab()
@@ -197,6 +199,7 @@ func (a *App) OpenPluginTab(pluginID, route string) *ChatTab {
 	}
 	a.ShowSettings = false
 	a.ShowPluginCenter = false
+	a.closeWorkflowPage()
 	for pi, pane := range a.Panes {
 		for ti, tab := range pane.Tabs {
 			if tab.PluginID == pluginID && tab.PluginRoute == route {
@@ -261,6 +264,21 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 		s.MinHeight(0),
 		s.Background(pal.Background),
 	).Children(func() {
+		// In floating-card mode with the sidebar visible, sidebar-nav plugin pages
+		// (e.g. Scheduled Tasks) hide the chat tab bar so the card sits directly below
+		// a 6px stage gutter. Provide a seamless 24px draggable top strip above the
+		// scroll viewport so grabbing the top of the card always drags the window.
+		ui.Show(func() bool {
+			_ = a.sig.panesRev.Get()
+			return a.sig.floatingCanvas.Get() && !a.sig.sidebarHidden.Get() && a.isSidebarNavPluginTab(tab) && len(a.Panes) == 1
+		}, func() {
+			ui.Box().Key("plugin-tab-drag-strip-"+pane.ID+"-"+tab.ID).DragWindow().Style(
+				s.Width(s.Fill),
+				s.Height(24),
+				s.Background(pal.Background),
+				s.NoShrink(true),
+			)
+		})
 		ui.Show(isFullHeight, func() {
 			ui.Column().Key("plugin-tab-full-"+pane.ID+"-"+tab.ID).Style(
 				s.Grow(1),
@@ -270,12 +288,14 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 			).Children(func() {
 				ui.Dynamic(func() {
 					_ = a.sig.chatRev.Get()
+					_ = a.sig.panesRev.Get()
 					_ = a.sig.locale.Get()
 					root := vs.Root.Get()
 					if root == nil {
 						return
 					}
 					opts := a.buildSDUIRenderOptions(pal, scopeKey, tab.PluginID, viewID, a.ActiveThreadID, vs)
+					opts.DragTopHeader = a.isSidebarNavPluginTab(tab) && len(a.Panes) == 1
 					uisdui.RenderNode(opts, root)
 				})
 			})
@@ -286,9 +306,14 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 				s.Width(s.Fill),
 				s.Background(pal.Background),
 				s.Dynamic(func() s.Attr {
+					_ = a.sig.panesRev.Get()
 					padTop := float32(20)
-					if !a.sig.floatingCanvas.Get() && a.isSidebarNavPluginTab(tab) && len(a.Panes) == 1 {
-						padTop = 4
+					if a.isSidebarNavPluginTab(tab) && len(a.Panes) == 1 {
+						if a.sig.floatingCanvas.Get() && !a.sig.sidebarHidden.Get() {
+							padTop = 0
+						} else if !a.sig.floatingCanvas.Get() {
+							padTop = 4
+						}
 					}
 					return s.Padding(padTop, 28, 36, 28)
 				}),
@@ -297,6 +322,7 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 					ui.Column().Style(s.Width(s.Fill), s.MaxWidth(1040), s.Gap(14)).Children(func() {
 						ui.Dynamic(func() {
 							_ = a.sig.chatRev.Get()
+							_ = a.sig.panesRev.Get()
 							_ = a.sig.locale.Get()
 							loading := vs.Loading.Get()
 							errMsg := vs.LastErr.Get()
@@ -323,6 +349,7 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 							}
 							if root != nil {
 								opts := a.buildSDUIRenderOptions(pal, scopeKey, tab.PluginID, viewID, a.ActiveThreadID, vs)
+								opts.DragTopHeader = a.isSidebarNavPluginTab(tab) && len(a.Panes) == 1
 								uisdui.RenderNode(opts, root)
 							}
 						})

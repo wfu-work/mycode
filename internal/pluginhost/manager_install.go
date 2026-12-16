@@ -79,6 +79,7 @@ func (m *Manager) InstallFromArchive(ctx context.Context, r io.Reader, opts Inst
 		Enabled:            opts.Enable,
 		Verified:           verified,
 		Source:             source,
+		SourceURL:          strings.TrimSpace(opts.SourceURL),
 		CurrentVersion:     meta.Manifest.Version,
 		ArchiveDigest:      meta.ArchiveSHA256,
 		ExtractDir:         extractDir,
@@ -191,6 +192,9 @@ func (m *Manager) Upgrade(ctx context.Context, pluginID string, r io.Reader, opt
 	candidate.UpdatedAt = now
 	if opts.Source != "" {
 		candidate.Source = opts.Source
+	}
+	if su := strings.TrimSpace(opts.SourceURL); su != "" {
+		candidate.SourceURL = su
 	}
 	if opts.HasGrantedOverride || len(opts.GrantedPermissions) > 0 {
 		candidate.GrantedPermissions = append([]plugin.Permission(nil), opts.GrantedPermissions...)

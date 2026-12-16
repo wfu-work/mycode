@@ -138,9 +138,10 @@ type AppRenderCacheState struct {
 	LightboxImagePath     string
 	LightboxImages        []string
 	LightboxIndex         int
-	LightboxZoom          float32 // 0 = fit to viewport; >0 = explicit scale factor (0.25..4.0)
-	lightboxImage         *cachedImage
-	imageCache            imageCache
+	LightboxZoom           float32 // 0 = fit to viewport; >0 = explicit scale factor (0.25..4.0)
+	lightboxImage          *cachedImage
+	expandedImageGalleries map[string]bool
+	imageCache             imageCache
 	remoteImageCache      imageCache
 	repoLogoCache         map[string]*repoLogoCacheEntry
 	remoteImageClient     *http.Client
@@ -333,6 +334,7 @@ type AppSidebarState struct {
 	WorktreeCardCollapsed    map[string]bool // Collapses a worktree node and its nested agent sessions
 	TimeGroupCollapsed       map[string]bool // Collapses date/time buckets in time-sorted sidebar views
 	PluginSectionCollapsed   map[string]bool // Collapses plugin-contributed sidebar sections by section ID
+	sidebarScroll            *ui.ScrollState
 }
 
 // AppHostHooks groups OS/host callbacks and deterministic headless test seams.

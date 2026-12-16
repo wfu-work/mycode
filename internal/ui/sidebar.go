@@ -284,6 +284,13 @@ func renderSidebarNavActivePill(pal components.Palette) {
 	)
 }
 
+func (a *App) ensureSidebarScroll() *ui.ScrollState {
+	if a.sidebarScroll == nil {
+		a.sidebarScroll = ui.NewScrollState()
+	}
+	return a.sidebarScroll
+}
+
 func (a *App) renderSidebar(pal components.Palette) {
 	c := ui.Current()
 	bar := c.TitleBar()
@@ -544,12 +551,52 @@ func (a *App) renderSidebar(pal components.Palette) {
 				a.sig.sidebarRev.Get()
 				a.sig.tabsRev.Get()
 				a.sig.showPluginCenter.Get()
+				a.ensureWorkflowSignals().open.Get()
 				a.sig.locale.Get()
 				lang := a.lang()
 				pe := a.pluginPatchEngine()
-				components.GhostButton(pal, a.t("workflow.title"), icons.branch, pal.Text, false).Key("sidebar-workflows").Style(
-					s.Width(s.Fill), s.Height(32), s.Gap(10), s.Padding(0, 10), s.Justify(s.Start),
-				).OnClick(a.openWorkflowPanel)
+				if !pe.IsHidden("v1:sidebar:nav", "workflows") {
+					wfTitle := pe.Rename("v1:sidebar:nav", "workflows", lang, a.t("workflow.title"))
+					wfActive := a.isWorkflowPageActive()
+					wfLblCol := pal.Text.Alpha(0.88)
+					wfLblWeight := components.WeightRegular
+					wfIcCol := pal.IconMuted
+					wfZIdx := 1
+					if wfActive {
+						wfLblCol = pal.Text
+						wfLblWeight = components.WeightMedium
+						wfIcCol = components.MesoSettingsTokens().ActiveIcon
+						wfZIdx = 0
+					}
+					wfBtn := ui.ButtonBase().Group().Key("sidebar-workflows").Label(wfTitle).Style(
+						s.Width(s.Fill),
+						s.Height(32),
+						s.Padding(0, 8),
+						s.Radius(8),
+						s.ZIndex(wfZIdx),
+						s.Align(s.Center),
+						s.Justify(s.SpaceBetween),
+						s.Gap(8),
+						s.Cursor(s.CursorPointer),
+						s.Hover(s.Background(pal.SurfaceHover)),
+						components.PressScale(0.985),
+						components.HoverTransition,
+					).OnClick(func() {
+						a.openWorkflowPanel()
+						a.Sync()
+					})
+					wfBtn.Children(func() {
+						if wfActive {
+							renderSidebarNavActivePill(pal)
+						}
+						ui.Row().Style(s.ZIndex(1), s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
+							ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+								ui.Icon(icons.branch).Style(s.FontSize(15.5), s.TextColor(wfIcCol), components.IconHoverAttr(icons.branch))
+							})
+							ui.Text(wfTitle).Style(s.FontSize(12.5), s.FontWeight(wfLblWeight), s.TextColor(wfLblCol), s.SingleLine(true))
+						})
+					})
+				}
 				for _, rawPage := range a.sidebarNavPluginPages() {
 					page := rawPage
 					if pe.IsHidden("v1:sidebar:nav", page.Route) || pe.IsHidden("v1:sidebar:nav", page.PluginID) {
@@ -670,11 +717,31 @@ func (a *App) renderSidebar(pal components.Palette) {
 			})
 		})
 
-		ui.List(func() []sidebarRow {
-			return a.sidebarRows(pal)
-		}, func(row sidebarRow) string { return row.key }, func(row sidebarRow, _ ui.ListRow) {
-			row.draw()
-		}).EstimatedRowHeight(32).Style(s.Grow(1), s.Width(s.Fill), s.Padding(0, 8, 10, 8)).Key("sidebar-list")
+		sidebarScroll := a.ensureSidebarScroll()
+		sidebarListHovered := ui.NewSignal(false)
+		listWrap := ui.Box().
+			Key("sidebar-list-wrap").
+			Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).
+			OnHover(func(in bool) {
+				sidebarListHovered.Set(in)
+			})
+		listWrapSize := listWrap.Size()
+		listWrap.Children(func() {
+			ui.List(func() []sidebarRow {
+				return a.sidebarRows(pal)
+			}, func(row sidebarRow) string { return row.key }, func(row sidebarRow, _ ui.ListRow) {
+				row.draw()
+			}).
+				EstimatedRowHeight(32).
+				TrackScroll(sidebarScroll).
+				Scrollbars(false).
+				Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 10, 10, 8)).
+				Key("sidebar-list")
+
+			components.SlimVerticalScrollbar(pal, "sidebar-slim-bar", sidebarScroll, func() float32 {
+				return listWrapSize.Get().Height
+			}, sidebarListHovered)
+		})
 
 		a.renderSidebarFooter(pal)
 	})
@@ -706,7 +773,13 @@ func (a *App) renderSidebarFooter(pal components.Palette) {
 
 			settingsBtn := ui.ButtonBase().Group().Key("sidebar-settings").
 				Label(a.t("settings.title")).
-				Tooltip(a.t("settings.title")).
+				Tooltip(func() string {
+					a.sig.sidebarRev.Get()
+					a.sig.overlayRev.Get()
+					a.sig.settingsRev.Get()
+					a.sig.locale.Get()
+					return a.sidebarSettingsTooltip()
+				}).
 				Style(
 					s.Width(28),
 					s.Height(28),
@@ -749,6 +822,34 @@ func (a *App) renderSidebarFooter(pal components.Palette) {
 			})
 		})
 	})
+}
+
+func (a *App) sidebarSettingsTooltip() string {
+	title := a.t("settings.title")
+	var details []string
+	if a.shouldShowSidebarUpdatePill() {
+		if lbl := strings.TrimSpace(a.sidebarAppUpdateLabel()); lbl != "" {
+			details = append(details, "MyCode "+lbl)
+		}
+	}
+	hasAgentNotice := len(a.installingAgentProviders()) > 0 || len(a.updatingAgentProviders()) > 0 || len(a.enabledAvailableAgentUpdates()) > 0
+	if hasAgentNotice {
+		if lbl, _ := a.sidebarAgentUpdateLabel(); strings.TrimSpace(lbl) != "" {
+			lbl = strings.TrimSpace(lbl)
+			if avail := a.enabledAvailableAgentUpdates(); len(avail) > 1 && len(a.installingAgentProviders()) == 0 && len(a.updatingAgentProviders()) == 0 {
+				names := make([]string, 0, len(avail))
+				for _, p := range avail {
+					names = append(names, a.providerDisplayName(p))
+				}
+				lbl = lbl + " (" + strings.Join(names, ", ") + ")"
+			}
+			details = append(details, lbl)
+		}
+	}
+	if len(details) == 0 {
+		return title
+	}
+	return title + " · " + strings.Join(details, " / ")
 }
 
 func (a *App) renderLocalServicePopover(pal components.Palette) {

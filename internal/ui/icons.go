@@ -118,6 +118,7 @@ type iconSet struct {
 	layers        *ui.SVG
 	plug          *ui.SVG
 	paintbrush    *ui.SVG
+	workflow      *ui.SVG
 }
 
 var icons = loadIcons()
@@ -257,6 +258,7 @@ func loadIcons() iconSet {
 		layers:        svgIcon24(`<path d="M12.0 3.6L3.4 8.2l8.6 4.6 8.6-4.6L12.0 3.6z"/><path d="M3.4 12.2l8.6 4.6 8.6-4.6"/><path d="M3.4 16.0l8.6 4.6 8.6-4.6"/>`),
 		plug:          svgIcon24(`<path d="M9.0 3.6v4.0M15.0 3.6v4.0"/><path d="M6.0 7.6h12.0v3.6a6.0 6.0 0 0 1-12.0 0V7.6z"/><path d="M12.0 17.2v3.6"/>`),
 		paintbrush:    svgIcon24(`<path d="M18.4 2.8a2.12 2.12 0 1 1 3.0 3.0L12.6 14.6a2.4 2.4 0 0 1-1.1.6l-2.6.7.7-2.6a2.4 2.4 0 0 1 .6-1.1L18.4 2.8z"/><path d="M9.6 14.4c-1.8-.3-3.5.7-4.0 2.5-.3 1.1-.8 2.1-2.0 2.7 1.7.8 3.9.9 5.5-.1 1.3-.8 2.0-2.3 1.7-3.9"/>`),
+		workflow:      svgIcon24(`<rect x="3.2" y="3.2" width="7.2" height="7.2" rx="1.8"/><path d="M6.8 10.4v4.6a2.2 2.2 0 0 0 2.2 2.2h4.6"/><rect x="13.6" y="13.6" width="7.2" height="7.2" rx="1.8"/>`),
 	}
 	registerIconHoverMotions(set)
 	return set

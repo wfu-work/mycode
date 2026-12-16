@@ -1266,3 +1266,169 @@ func TestKeyValueRowCopyableIcon(t *testing.T) {
 		t.Fatalf("unexpected copied values: %q", copied)
 	}
 }
+
+func TestRenderNodeDragTopHeaderAndRowProp(t *testing.T) {
+	pal := components.NewPalette(false)
+	var actions []string
+	root := &contractsdui.UINode{
+		ID:    "drag-root",
+		Kind:  contractsdui.NodeColumn,
+		Props: map[string]any{"gap": 12},
+		Children: []contractsdui.UINode{
+			{
+				ID:    "top-hdr",
+				Kind:  contractsdui.NodeRow,
+				Props: map[string]any{"justify": "between", "align": "center"},
+				Children: []contractsdui.UINode{
+					{ID: "hdr-title", Kind: contractsdui.NodeText, Props: map[string]any{"text": "顶部标题"}},
+					{ID: "hdr-btn", Kind: contractsdui.NodeButton, ActionID: "hdr_click", Props: map[string]any{"label": "操作按钮"}},
+				},
+			},
+			{
+				ID:    "body-row",
+				Kind:  contractsdui.NodeRow,
+				Props: map[string]any{"justify": "between", "align": "center"},
+				Children: []contractsdui.UINode{
+					{ID: "body-txt", Kind: contractsdui.NodeText, Props: map[string]any{"text": "普通内容行"}},
+				},
+			},
+			{
+				ID:    "explicit-drag-row",
+				Kind:  contractsdui.NodeRow,
+				Props: map[string]any{"drag_window": true},
+				Children: []contractsdui.UINode{
+					{ID: "explicit-txt", Kind: contractsdui.NodeText, Props: map[string]any{"text": "显式可拖行"}},
+				},
+			},
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().SetTheme(components.UITheme(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			RenderNode(RenderOptions{
+				Palette:       pal,
+				Locale:        "zh-Hans",
+				ScopeKey:      "drag-header-test",
+				PluginID:      "demo",
+				ViewID:        "page:main",
+				DragTopHeader: true,
+				OnAction: func(actionID string, _ map[string]any) {
+					actions = append(actions, actionID)
+				},
+			}, root)
+		})
+	}, 600, 240)
+	tester.Frame()
+
+	titleRect, ok := tester.Find("顶部标题")
+	if !ok {
+		t.Fatalf("missing 顶部标题")
+	}
+	btnRect, ok := tester.Find("操作按钮")
+	if !ok {
+		t.Fatalf("missing 操作按钮")
+	}
+	midHeader := ui.Point{X: (titleRect.X + titleRect.W + btnRect.X) / 2, Y: titleRect.Center().Y}
+	if !tester.DragRegionAt(midHeader) {
+		t.Fatalf("expected DragRegionAt(%v)=true for DragTopHeader row", midHeader)
+	}
+	tester.ClickAt(midHeader)
+	if tester.WindowDrags() != 1 {
+		t.Fatalf("expected 1 WindowDrag on top header empty space, got %d", tester.WindowDrags())
+	}
+
+	tester.ClickAt(btnRect.Center())
+	if tester.WindowDrags() != 1 {
+		t.Fatalf("button inside draggable header must not trigger WindowDrag, got %d", tester.WindowDrags())
+	}
+	if len(actions) != 1 || actions[0] != "hdr_click" {
+		t.Fatalf("expected hdr_click action, got %q", actions)
+	}
+
+	bodyRect, ok := tester.Find("普通内容行")
+	if !ok {
+		t.Fatalf("missing 普通内容行")
+	}
+	if tester.DragRegionAt(bodyRect.Center()) {
+		t.Fatalf("ordinary second row must not be a drag region")
+	}
+	tester.ClickAt(bodyRect.Center())
+	if tester.WindowDrags() != 1 {
+		t.Fatalf("clicking ordinary second row must not trigger WindowDrag, got %d", tester.WindowDrags())
+	}
+
+	explicitRect, ok := tester.Find("显式可拖行")
+	if !ok {
+		t.Fatalf("missing 显式可拖行")
+	}
+	if !tester.DragRegionAt(explicitRect.Center()) {
+		t.Fatalf("row with drag_window=true must be a drag region")
+	}
+	tester.ClickAt(explicitRect.Center())
+	if tester.WindowDrags() != 2 {
+		t.Fatalf("expected WindowDrag=2 after clicking explicit drag row, got %d", tester.WindowDrags())
+	}
+}
+
+func TestWorkflowPreviewIconsAndOptionalRender(t *testing.T) {
+	pal := components.NewPalette(false)
+	for _, name := range []string{"arrow_left", "arrow_down", "clock", "layers", "code", "workflow", "bot", "git_branch"} {
+		if svg, _, ok := resolveSDUIIcon(name, pal); !ok || svg == nil {
+			t.Fatalf("expected SDUI icon %q to resolve", name)
+		}
+	}
+	inDir := strings.TrimSpace(os.Getenv("MYCODE_PREVIEW_JSON_DIR"))
+	outDir := strings.TrimSpace(os.Getenv("MYCODE_PREVIEW_OUT_DIR"))
+	if inDir == "" || outDir == "" {
+		return
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", outDir, err)
+	}
+	cases := []struct {
+		file string
+		name string
+		w, h float32
+		dark bool
+	}{
+		{"embedded_triad.json", "embedded_triad_light.png", 1080, 1220, false},
+		{"embedded_diamond.json", "embedded_diamond_dark.png", 1080, 1580, true},
+		{"settings_triad.json", "settings_triad_light.png", 800, 1620, false},
+	}
+	for _, tc := range cases {
+		raw, err := os.ReadFile(filepath.Join(inDir, tc.file))
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.file, err)
+		}
+		var root contractsdui.UINode
+		if err := json.Unmarshal(raw, &root); err != nil {
+			t.Fatalf("unmarshal %s: %v", tc.file, err)
+		}
+		p := components.NewPalette(tc.dark)
+		vs := NewViewState("wf-qa:"+tc.name, "mycode-workflow-templates", "settings:embedded")
+		tester := ui.NewTester(func() {
+			ui.Current().SetTheme(components.UITheme(p))
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Background), s.Padding(20, 24)).Children(func() {
+				RenderNode(RenderOptions{
+					Palette:  p,
+					Locale:   "zh-Hans",
+					ScopeKey: "wf-qa:" + tc.name,
+					PluginID: "mycode-workflow-templates",
+					ViewID:   "settings:embedded",
+					State:    vs,
+				}, &root)
+			})
+		}, tc.w, tc.h)
+		tester.Frame()
+		f, err := os.Create(filepath.Join(outDir, tc.name))
+		if err != nil {
+			t.Fatalf("create %s: %v", tc.name, err)
+		}
+		if err := png.Encode(f, tester.Image()); err != nil {
+			_ = f.Close()
+			t.Fatalf("encode %s: %v", tc.name, err)
+		}
+		_ = f.Close()
+	}
+}

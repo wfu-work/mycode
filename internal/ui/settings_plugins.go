@@ -140,6 +140,8 @@ func resolvePluginSettingsVisual(entry pluginSettingsEntry) (*ui.SVG, s.Color, s
 		return icons.radioSync, bg, fg
 	case "mycode-prompt-library":
 		return icons.file, bg, fg
+	case "mycode-workflow-templates":
+		return icons.workflow, bg, fg
 	case "mycode-notify-bots":
 		return icons.megaphone, bg, fg
 	case "mycode-im-channels":
@@ -233,6 +235,8 @@ func resolvePluginSettingsVisual(entry pluginSettingsEntry) (*ui.SVG, s.Color, s
 		return icons.paletteIcon, bg, fg
 	case "plugin":
 		return icons.plugin, bg, fg
+	case "workflow", "dag", "pipeline":
+		return icons.workflow, bg, fg
 	default:
 		return fallbackIcon, bg, fg
 	}
@@ -435,6 +439,16 @@ func (a *App) renderPluginSettingsEntryBody(pal components.Palette, entry *plugi
 			viewID := "settings:" + tab.ID
 			vs := a.ensurePluginViewLoaded(scopeKey, tab.PluginID, viewID, func(ctx context.Context, mgr *pluginhost.Manager) (*sdui.UIResponse, error) {
 				return mgr.RenderSettingsTab(ctx, tab.PluginID, tab.ID)
+			})
+			ui.Watch(func() string {
+				if root := vs.Root.Get(); root != nil {
+					return root.ID
+				}
+				return ""
+			}, func(cur, prev string) {
+				if cur != "" && prev != "" && cur != prev && a.pluginUI.settingsScroll != nil {
+					a.pluginUI.settingsScroll.ScrollTo(0, 0)
+				}
 			})
 			ui.Dynamic(func() {
 				_ = a.sig.locale.Get()

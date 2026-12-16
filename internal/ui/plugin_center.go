@@ -24,8 +24,11 @@ type pluginCenterState struct {
 	viewModeSig        *ui.Signal[int]     // 0 = Card grid, 1 = List rows
 	categorySig        *ui.Signal[int]     // 0 = All, 1 = Agents, 2 = Workspace, 3 = Security, 4 = UI
 	searchSig          *ui.Signal[string]  // Live search filter for Installed & Catalog
-	detailModeSig      *ui.Signal[string]  // "" = list/grid, "installed:<id>", "catalog:<id>"
+	detailModeSig      *ui.Signal[string]  // "" = list/grid, "installed:<id>", "catalog:<id>", "dev-guide"
 	detailTabSig       *ui.Signal[int]     // Sub-tab inside dedicated Plugin Detail page
+	devGuideTabSig     *ui.Signal[int]     // Section tab inside Plugin Dev Guide page
+	devGuideTplSig     *ui.Signal[int]     // Starter template selector inside Quick Start tab
+	devGuideScroll     *ui.ScrollState     // Persistent scroll state for Plugin Dev Guide page
 	refreshAngleSig    *ui.Signal[float32] // Bounded 360° spin angle for Refresh button icon
 	detailCatalogEntry *plugin.CatalogEntry
 
@@ -33,10 +36,27 @@ type pluginCenterState struct {
 	configBools  map[string]map[string]*ui.Signal[bool]
 
 	// Immutable security review & confirmation modals (ProtectedSurfaceIDs).
-	permModalOpen *ui.Signal[bool]
-	permEntry     *plugin.CatalogEntry
-	permGranted   map[plugin.Permission]bool
-	permIsUpgrade bool
+	permModalOpen  *ui.Signal[bool]
+	permEntry      *plugin.CatalogEntry
+	permGranted    map[plugin.Permission]bool
+	permIsUpgrade  bool
+	permStagedPath string
+
+	// Unified Install Plugin modal (Online GitHub/URL + Local .mcpkg).
+	installModalOpen     *ui.Signal[bool]
+	installTabSig        *ui.Signal[int]
+	installURLSig        *ui.Signal[string]
+	installTokenSig      *ui.Signal[string]
+	installSHA256Sig     *ui.Signal[string]
+	installAdvOpen       *ui.Signal[bool]
+	installBusySig       *ui.Signal[bool]
+	installStatusSig     *ui.Signal[string]
+	installProgressSig   *ui.Signal[float32]
+	installErrorSig      *ui.Signal[string]
+	installCandidates    []pluginhost.RemoteCandidate
+	installResolvedLabel string
+	installCancel        context.CancelFunc
+	installOpID          int64
 
 	uninstallOpen    *ui.Signal[bool]
 	uninstallTarget  *plugin.InstalledPlugin
@@ -55,12 +75,24 @@ func (a *App) ensurePluginCenterState() *pluginCenterState {
 			searchSig:        ui.NewSignal(""),
 			detailModeSig:    ui.NewSignal(""),
 			detailTabSig:     ui.NewSignal(0),
+			devGuideTabSig:   ui.NewSignal(0),
+			devGuideTplSig:   ui.NewSignal(0),
 			refreshAngleSig:  ui.NewSignal(float32(0)),
 			configDrafts:     make(map[string]map[string]*ui.Signal[string]),
 			configBools:      make(map[string]map[string]*ui.Signal[bool]),
-			permModalOpen:    ui.NewSignal(false),
-			permGranted:      make(map[plugin.Permission]bool),
-			uninstallOpen:    ui.NewSignal(false),
+			permModalOpen:      ui.NewSignal(false),
+			permGranted:        make(map[plugin.Permission]bool),
+			installModalOpen:   ui.NewSignal(false),
+			installTabSig:      ui.NewSignal(0),
+			installURLSig:      ui.NewSignal(""),
+			installTokenSig:    ui.NewSignal(""),
+			installSHA256Sig:   ui.NewSignal(""),
+			installAdvOpen:     ui.NewSignal(false),
+			installBusySig:     ui.NewSignal(false),
+			installStatusSig:   ui.NewSignal(""),
+			installProgressSig: ui.NewSignal(float32(-1)),
+			installErrorSig:    ui.NewSignal(""),
+			uninstallOpen:      ui.NewSignal(false),
 			uninstallPurgeKV: ui.NewSignal(false),
 			rollbackOpen:     ui.NewSignal(false),
 		}
@@ -75,6 +107,7 @@ func (a *App) OpenPluginCenter() {
 	st := a.ensurePluginCenterState()
 	a.ShowOnboarding = false
 	a.ShowSettings = false
+	a.closeWorkflowPage()
 	a.ShowPluginCenter = true
 	st.detailModeSig.Set("")
 	st.detailCatalogEntry = nil
@@ -155,6 +188,10 @@ func (a *App) OpenPluginPermissionReview(localPath string) error {
 
 func (a *App) openPluginPermissionModal(entry plugin.CatalogEntry) {
 	st := a.ensurePluginCenterState()
+	if st.permStagedPath != "" && st.permStagedPath != entry.LocalPath && a.Plugins != nil {
+		a.Plugins.CleanupStagedArchive(st.permStagedPath)
+		st.permStagedPath = ""
+	}
 	cp := entry
 	st.permEntry = &cp
 	st.permIsUpgrade = entry.Installed
@@ -210,14 +247,21 @@ func (a *App) confirmInstallReviewedPlugin() {
 		}
 	}
 	isUpgrade := st.permIsUpgrade
+	stagedPath := st.permStagedPath
 	st.permModalOpen.Set(false)
 	st.permEntry = nil
+	st.permStagedPath = ""
 	a.markOverlays()
 
 	run := func() (*plugin.InstalledPlugin, error) {
+		if stagedPath != "" {
+			defer a.Plugins.CleanupStagedArchive(stagedPath)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		opts := pluginhost.InstallOptions{
+			Source:             entry.Source,
+			SourceURL:          entry.SourceURL,
 			GrantedPermissions: granted,
 			HasGrantedOverride: true,
 			Enable:             true,
@@ -334,6 +378,8 @@ func pluginVisualStyle(pluginID string, rt plugin.RuntimeKind) (*ui.SVG, s.Color
 		return icons.sparkles, tp.violetBg, tp.violetFg
 	case strings.Contains(id, "prompt"):
 		return icons.file, tp.violetBg, tp.violetFg
+	case strings.Contains(id, "workflow"):
+		return icons.workflow, tp.indigoBg, tp.indigoFg
 	case strings.Contains(id, "notify") || strings.Contains(id, "bot"):
 		return icons.megaphone, tp.roseBg, tp.roseFg
 	case strings.Contains(id, "context-window"):
@@ -430,6 +476,13 @@ func (a *App) renderPluginCenterPage(pal components.Palette) {
 	).Children(func() {
 		ui.Dynamic(func() {
 			mode := st.detailModeSig.Get()
+			if mode == pluginCenterModeDevGuide {
+				_ = a.sig.chatRev.Get()
+				_ = a.sig.settingsRev.Get()
+				_ = a.sig.locale.Get()
+				a.renderPluginDevGuidePage(pal, st)
+				return
+			}
 			if mode != "" {
 				_ = a.sig.chatRev.Get()
 				_ = a.sig.settingsRev.Get()
@@ -448,47 +501,48 @@ func (a *App) renderPluginCenterDirectory(pal components.Palette, st *pluginCent
 	tp := mesoPluginTilePalette()
 
 	ui.Column().Key("plugin-center-directory").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Background), components.PageEnterTransition).Children(func() {
-		// Keep a borderless draggable chrome strip in classic full-bleed mode or when
-		// the sidebar is hidden (traffic-light clearance + expand-sidebar button).
-		// In floating-card mode with the sidebar visible, the card already sits 6px
-		// below the window top, so align top title spacing directly at 20px inside the
-		// scroll viewport to match sidebar-nav plugin pages (e.g. Scheduled Tasks).
-		ui.Show(func() bool {
-			return !a.sig.floatingCanvas.Get() || a.sig.sidebarHidden.Get()
-		}, func() {
-			ui.Row().DragWindow().Style(
-				s.Width(s.Fill),
-				s.Height(func() s.Length { return s.Px(max(float32(28), bar.Get().Height-6)) }),
-				s.Padding(func() s.Edges {
-					padL := float32(16)
-					if a.sig.sidebarHidden.Get() {
-						if l := bar.Get().Left; l > 0 {
-							padL = l + 10
-						}
+		// Always keep a borderless draggable chrome strip above the scroll viewport:
+		// in floating-card mode with sidebar visible, use a seamless 24px top strip
+		// inside the card so dragging anywhere at the top moves the window cleanly;
+		// in classic full-bleed mode or when the sidebar is hidden, reserve traffic-light
+		// clearance and host the expand-sidebar button.
+		ui.Row().Key("plugin-center-drag-strip").DragWindow().Style(
+			s.Width(s.Fill),
+			s.Height(func() s.Length {
+				if a.sig.floatingCanvas.Get() && !a.sig.sidebarHidden.Get() {
+					return s.Px(24)
+				}
+				return s.Px(max(float32(28), bar.Get().Height-6))
+			}),
+			s.Padding(func() s.Edges {
+				padL := float32(16)
+				if a.sig.sidebarHidden.Get() {
+					if l := bar.Get().Left; l > 0 {
+						padL = l + 10
 					}
-					return s.Pad(0, 16, 0, padL)
-				}),
-				s.Align(s.Center),
-				s.NoShrink(true),
-			).Children(func() {
-				ui.Show(func() bool { return a.sig.sidebarHidden.Get() }, func() {
-					expBtn := ui.ButtonBase().Key("plug-center-expand-sb").Label(a.t("tab.toggleSidebarLabel")).Style(
-						s.Width(26),
-						s.Height(26),
-						s.Radius(6),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-						s.Cursor(s.CursorPointer),
-						s.NoShrink(true),
-						s.Hover(s.Background(pal.SurfaceHover)),
-						components.HoverTransition,
-					).OnClick(func() {
-						a.SidebarHidden = false
-						a.markScreen()
-					})
-					expBtn.Children(func() {
-						ui.Icon(icons.panelLeft).Style(s.FontSize(15), s.TextColor(pal.IconMuted))
-					})
+				}
+				return s.Pad(0, 16, 0, padL)
+			}),
+			s.Align(s.Center),
+			s.NoShrink(true),
+		).Children(func() {
+			ui.Show(func() bool { return a.sig.sidebarHidden.Get() }, func() {
+				expBtn := ui.ButtonBase().Key("plug-center-expand-sb").Label(a.t("tab.toggleSidebarLabel")).Style(
+					s.Width(26),
+					s.Height(26),
+					s.Radius(6),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+					s.NoShrink(true),
+					s.Hover(s.Background(pal.SurfaceHover)),
+					components.HoverTransition,
+				).OnClick(func() {
+					a.SidebarHidden = false
+					a.markScreen()
+				})
+				expBtn.Children(func() {
+					ui.Icon(icons.panelLeft).Style(s.FontSize(15), s.TextColor(pal.IconMuted))
 				})
 			})
 		})
@@ -499,7 +553,7 @@ func (a *App) renderPluginCenterDirectory(pal components.Palette, st *pluginCent
 			s.Background(pal.Background),
 			s.Dynamic(func() s.Attr {
 				if a.sig.floatingCanvas.Get() && !a.sig.sidebarHidden.Get() {
-					return s.Padding(20, 28, 36, 28)
+					return s.Padding(0, 28, 36, 28)
 				}
 				return s.Padding(4, 28, 36, 28)
 			}),
@@ -543,8 +597,8 @@ func (a *App) renderPluginCenterDirectory(pal components.Palette, st *pluginCent
 						}
 
 						ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-							// Page Header Row
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12), s.Wrap(true)).Children(func() {
+							// Page Header Row (draggable on empty space; buttons remain clickable)
+							ui.Row().DragWindow().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12), s.Wrap(true)).Children(func() {
 								ui.Column().Style(s.Grow(1), s.MinWidth(240), s.Gap(3)).Children(func() {
 									ui.Text(a.t("plugins.centerHeaderTitle")).Style(
 										s.FontSize(18),
@@ -561,6 +615,24 @@ func (a *App) renderPluginCenterDirectory(pal components.Palette, st *pluginCent
 									if safeMode {
 										components.Badge(pal.WarningBg, pal.Warning, a.t("plugins.safeModeTitle"))
 									}
+									guideLbl := a.t("plugins.devGuideEntry")
+									guideBtn := ui.ButtonBase().Group().Key("plugins-dev-guide").Label(guideLbl).Tooltip(a.t("plugins.devGuideEntryTip")).Style(
+										s.Padding(5, 9),
+										s.Radius(components.RadiusControl),
+										s.Gap(5),
+										s.Align(s.Center),
+										s.Cursor(s.CursorPointer),
+										s.TextColor(pal.TextSecondary),
+										s.Hover(s.Background(pal.SurfaceHover), s.TextColor(pal.Text)),
+										components.PressScale(0.96),
+										components.HoverTransition,
+									).OnClick(func() {
+										a.OpenPluginDevGuide()
+									})
+									guideBtn.Children(func() {
+										ui.Icon(icons.fileCode).Style(s.FontSize(13.5), s.GroupHover(s.Scale(1.06)), components.IconHoverAttr(icons.fileCode))
+										ui.Text(guideLbl).Style(s.FontSize(12), s.FontWeight(components.WeightRegular), s.SingleLine(true))
+									})
 									if mgr != nil {
 										refreshLbl := a.t("plugins.refresh")
 										refreshBtn := ui.ButtonBase().Group().Key("plugins-refresh").Label(refreshLbl).Style(
@@ -586,9 +658,9 @@ func (a *App) renderPluginCenterDirectory(pal components.Palette, st *pluginCent
 											)
 											ui.Text(refreshLbl).Style(s.FontSize(12), s.FontWeight(components.WeightRegular), s.SingleLine(true))
 										})
-										components.PrimaryButton(pal, a.t("plugins.installFile"), icons.plus).
-											Key("plugins-install-file").
-											OnClick(func() { a.pickPluginArchiveAndReview() })
+										components.PrimaryButton(pal, a.t("plugins.installPlugin"), icons.plus).
+											Key("plugins-install-open").
+											OnClick(func() { a.openPluginInstallModal(0) })
 									}
 								})
 							})

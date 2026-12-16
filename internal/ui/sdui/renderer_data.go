@@ -106,12 +106,17 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(6)).Children(func() {
 						if label != "" {
 							ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0), s.Shrink(1)).Children(func() {
-								if node.Tone != "" && node.Tone != contractsdui.ToneNeutral {
+								showDot := (node.Tone != "" && node.Tone != contractsdui.ToneNeutral) || propBool(node.Props, "show_dot", false)
+								if showDot {
+									dotCol := fillCol
+									if node.Tone == "" || node.Tone == contractsdui.ToneNeutral {
+										dotCol = pal.TextMuted
+									}
 									ui.Box().Style(
 										s.Width(6),
 										s.Height(6),
 										s.Radius(components.RadiusPill),
-										s.Background(fillCol),
+										s.Background(dotCol),
 										s.NoShrink(true),
 									)
 								}
@@ -291,7 +296,7 @@ func renderDataNode(opts RenderOptions, node contractsdui.UINode, pathID string,
 						btnLabel = copyTip + " " + kLabel
 					}
 					copyBtn := ui.ButtonBase().Group().
-						Key(key + "-copy").
+						Key(key+"-copy").
 						Label(btnLabel).
 						Tooltip(copyTip).
 						Style(

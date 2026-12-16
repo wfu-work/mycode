@@ -1,0 +1,45 @@
+{
+  "id": "mycode-workflow-templates",
+  "name": {
+    "en": "Workflow Templates",
+    "zh-Hans": "工作流模板",
+    "zh-Hant": "工作流範本",
+    "ja": "ワークフローテンプレート",
+    "ko": "워크플로 템플릿",
+    "de": "Workflow-Vorlagen",
+    "es": "Plantillas de flujo",
+    "fr": "Modèles de workflow"
+  },
+  "version": "1.2.0",
+  "description": {
+    "en": "Curated multi-agent DAG workflow template library: Card/List views, category filters, favorites, pipeline topology preview, variable placeholders, multi-node custom editor, JSON import/export, and one-click load into Task Orchestration draft.",
+    "zh-Hans": "多 Agent 任务编排模板库：内置精选工程工作流，支持卡片/列表切换、场景分类、收藏置顶、DAG 步骤预览、变量参数填充、自定义多节点编排与 JSON 导入导出，一键载入「任务编排」草稿。"
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-workflow-templates",
+  "lazy_activation": true,
+  "permissions": [
+    "ui.slot",
+    "kv.storage",
+    "command.palette"
+  ],
+  "settings_tabs": [
+    {
+      "id": "library",
+      "title": {
+        "en": "Workflow Templates",
+        "zh-Hans": "工作流模板",
+        "zh-Hant": "工作流範本",
+        "ja": "ワークフローテンプレート",
+        "ko": "워크플로 템플릿",
+        "de": "Workflow-Vorlagen",
+        "es": "Plantillas de flujo",
+        "fr": "Modèles de workflow"
+      },
+      "icon": "workflow",
+      "keywords": "workflow templates dag pipeline orchestration multi-agent review release 工作流 编排 模板 流水线 多智能体",
+      "priority": 16
+    }
+  ]
+}

@@ -179,8 +179,11 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 func (a *App) renderPluginModals(pal components.Palette) {
 	st := a.ensurePluginCenterState()
 
+	// 0. Unified Install Plugin Modal (Online GitHub/URL + Local .mcpkg)
+	a.renderPluginInstallModal(pal)
+
 	// 1. Permission Review Modal (security:plugin_permission_review)
-	components.Modal(pal, st.permModalOpen, 480, a.t("plugins.permReviewTitle"), func() {
+	components.Modal(pal, st.permModalOpen, 500, a.t("plugins.permReviewTitle"), func() {
 		ui.Dynamic(func() {
 			a.sig.overlayRev.Get()
 			if st.permEntry == nil {
@@ -188,21 +191,65 @@ func (a *App) renderPluginModals(pal components.Palette) {
 			}
 			entry := *st.permEntry
 			name := entry.Manifest.Name.Resolve(a.lang(), entry.Manifest.ID)
+			isRemote := entry.Source == "github" || entry.Source == "remote_url"
 			ui.Column().Key("security:plugin_permission_review").Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				ui.Text(a.tf("plugins.permReviewDesc", map[string]any{"name": name, "version": entry.Manifest.Version})).
 					Style(s.FontSize(13), s.TextColor(pal.TextSecondary))
 
-				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 					components.Badge(pal.SurfaceMuted, pal.TextMuted, string(entry.Manifest.Runtime))
+					if entry.Source != "" {
+						components.Badge(pal.SurfaceHover, pal.TextSecondary, a.pluginSourceLabel(entry.Source))
+					}
+					if st.permIsUpgrade && entry.InstalledVer != "" {
+						components.Badge(pal.SurfaceHover, pal.Link, fmt.Sprintf("v%s → v%s", entry.InstalledVer, entry.Manifest.Version))
+					}
 					if entry.Verified {
 						components.Badge(pal.SuccessBg, pal.Success, a.t("plugins.verified"))
 					} else {
 						components.Badge(pal.WarningBg, pal.Warning, a.t("plugins.unsigned"))
 					}
 				})
+
+				if entry.SourceURL != "" || entry.ArchiveSHA256 != "" {
+					components.Inset(pal).Key("perm-review-origin").Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(5)).Children(func() {
+						if entry.SourceURL != "" {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+								ui.Text(a.t("plugins.fieldSourceURL")).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.NoShrink(true))
+								ui.Text(entry.SourceURL).Selectable().Style(
+									s.Font(pal.EffectiveMonoFont()),
+									s.FontSize(11),
+									s.TextColor(pal.TextSecondary),
+									s.SingleLine(true),
+									s.MinWidth(0),
+								)
+							})
+						}
+						if entry.ArchiveSHA256 != "" {
+							shortSHA := entry.ArchiveSHA256
+							if len(shortSHA) > 16 {
+								shortSHA = shortSHA[:16] + "…"
+							}
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+								ui.Text("SHA-256").Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.NoShrink(true))
+								ui.Text(shortSHA).Selectable().Style(
+									s.Font(pal.EffectiveMonoFont()),
+									s.FontSize(11),
+									s.TextColor(pal.TextSecondary),
+									s.SingleLine(true),
+								)
+							})
+						}
+					})
+				}
+
 				if !entry.Verified {
+					warnMsg := a.t("plugins.permUnsignedWarn")
+					if isRemote {
+						warnMsg = a.t("plugins.permRemoteUnsignedWarn")
+					}
 					components.Inset(pal).Style(s.Background(pal.WarningBg), s.Padding(8, 10)).Children(func() {
-						ui.Text(a.t("plugins.permUnsignedWarn")).Style(s.FontSize(12), s.TextColor(pal.Warning))
+						ui.Text(warnMsg).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(pal.Warning))
 					})
 				}
 
@@ -215,7 +262,12 @@ func (a *App) renderPluginModals(pal components.Palette) {
 							checked := st.permGranted[pm]
 							swSig := ui.NewSignal(checked)
 							ui.Row().Key("perm-req-"+string(pm)).Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-								ui.Text(string(pm)).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(12), s.TextColor(pal.Text))
+								ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
+									ui.Text(string(pm)).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(12), s.TextColor(pal.Text), s.SingleLine(true))
+									if plugin.IsHighRiskPermission(pm) {
+										components.Badge(pal.WarningBg, pal.Warning, a.t("plugins.devGuideHighRisk"))
+									}
+								})
 								components.Switch(pal, "perm-sw-"+string(pm), swSig, string(pm), func(next bool) {
 									st.permGranted[pm] = next
 								})
@@ -228,6 +280,10 @@ func (a *App) renderPluginModals(pal components.Palette) {
 					components.GhostButton(pal, a.t("rename.cancel"), nil, pal.TextSecondary, false).
 						Key("perm-review-cancel").
 						OnClick(func() {
+							if st.permStagedPath != "" && a.Plugins != nil {
+								a.Plugins.CleanupStagedArchive(st.permStagedPath)
+								st.permStagedPath = ""
+							}
 							st.permModalOpen.Set(false)
 							st.permEntry = nil
 							a.markOverlays()

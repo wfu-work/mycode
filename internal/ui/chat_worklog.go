@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -1195,53 +1196,127 @@ func assistantMessageFinishedAt(t *Thread, m *Message) time.Time {
 }
 
 // effectiveMessageUsage returns m.Usage, synthesizing per-bucket token counts
-// from UsageSteps if m.Usage only recorded an aggregate total.
+// and output generation speed from UsageSteps or timing metadata when omitted.
 func effectiveMessageUsage(m *Message) *MessageUsage {
 	if m == nil {
 		return nil
 	}
-	if m.Usage != nil && (m.Usage.InputTokens > 0 || m.Usage.OutputTokens > 0 || m.Usage.CachedTokens > 0) {
-		return m.Usage
-	}
-	if len(m.UsageSteps) == 0 {
-		return m.Usage
-	}
-	var agg MessageUsage
-	if m.Usage != nil {
-		agg = *m.Usage
-	}
-	var sumIn, sumOut, sumCached, sumThink, sumTotal int
-	var sumCost float64
-	for _, st := range m.UsageSteps {
-		sumIn += max(0, st.InputTokens)
-		sumOut += max(0, st.OutputTokens)
-		sumCached += max(0, st.CachedTokens)
-		sumThink += max(0, st.ThinkingTokens)
-		sumTotal += max(0, st.TotalTokens)
-		sumCost += max(0, st.CostUSD)
-		if st.ContextUsed > agg.ContextUsed {
-			agg.ContextUsed = st.ContextUsed
+	res := m.Usage
+	if res == nil || (res.InputTokens <= 0 && res.OutputTokens <= 0 && res.CachedTokens <= 0) {
+		if len(m.UsageSteps) > 0 {
+			var agg MessageUsage
+			if res != nil {
+				agg = *res
+			}
+			var sumIn, sumOut, sumCached, sumThink, sumTotal int
+			var sumCost float64
+			for _, st := range m.UsageSteps {
+				sumIn += max(0, st.InputTokens)
+				sumOut += max(0, st.OutputTokens)
+				sumCached += max(0, st.CachedTokens)
+				sumThink += max(0, st.ThinkingTokens)
+				sumTotal += max(0, st.TotalTokens)
+				sumCost += max(0, st.CostUSD)
+				if st.ContextUsed > agg.ContextUsed {
+					agg.ContextUsed = st.ContextUsed
+				}
+				if st.ContextWindow > agg.ContextWindow {
+					agg.ContextWindow = st.ContextWindow
+				}
+			}
+			if sumIn > 0 || sumOut > 0 || sumCached > 0 {
+				agg.InputTokens = sumIn
+				agg.OutputTokens = sumOut
+				agg.CachedTokens = sumCached
+				if agg.ThinkingTokens == 0 {
+					agg.ThinkingTokens = sumThink
+				}
+				if agg.TotalTokens == 0 {
+					agg.TotalTokens = sumTotal
+				}
+				if agg.CostUSD == 0 {
+					agg.CostUSD = sumCost
+				}
+				res = &agg
+			}
 		}
-		if st.ContextWindow > agg.ContextWindow {
-			agg.ContextWindow = st.ContextWindow
+	}
+	if res == nil {
+		return nil
+	}
+	if res.TokensPerSec <= 0 {
+		if tps := effectiveMessageTokensPerSec(m, res); tps > 0 {
+			cp := *res
+			cp.TokensPerSec = tps
+			return &cp
 		}
 	}
-	if sumIn > 0 || sumOut > 0 || sumCached > 0 {
-		agg.InputTokens = sumIn
-		agg.OutputTokens = sumOut
-		agg.CachedTokens = sumCached
-		if agg.ThinkingTokens == 0 {
-			agg.ThinkingTokens = sumThink
-		}
-		if agg.TotalTokens == 0 {
-			agg.TotalTokens = sumTotal
-		}
-		if agg.CostUSD == 0 {
-			agg.CostUSD = sumCost
-		}
-		return &agg
+	return res
+}
+
+func effectiveMessageTokensPerSec(m *Message, u *MessageUsage) float64 {
+	if u != nil && u.TokensPerSec > 0 && !math.IsNaN(u.TokensPerSec) && !math.IsInf(u.TokensPerSec, 0) {
+		return u.TokensPerSec
 	}
-	return m.Usage
+	if m != nil && len(m.UsageSteps) > 0 {
+		var sumTPS float64
+		var cnt int
+		var sumOut int
+		var sumGenMs int64
+		for _, st := range m.UsageSteps {
+			if st.TokensPerSec > 0 && !math.IsNaN(st.TokensPerSec) && !math.IsInf(st.TokensPerSec, 0) {
+				sumTPS += st.TokensPerSec
+				cnt++
+			}
+			outTok := max(0, st.OutputTokens) + max(0, st.ThinkingTokens)
+			if outTok > 0 && st.DurationMs > 0 {
+				genMs := st.DurationMs
+				if st.TTFTMs > 0 && st.DurationMs > st.TTFTMs {
+					genMs = st.DurationMs - st.TTFTMs
+				}
+				if genMs >= 50 {
+					sumOut += outTok
+					sumGenMs += genMs
+				}
+			}
+		}
+		if sumOut > 0 && sumGenMs >= 50 {
+			return float64(sumOut) / (float64(sumGenMs) / 1000.0)
+		}
+		if cnt > 0 {
+			return sumTPS / float64(cnt)
+		}
+	}
+	if u != nil {
+		outTok := max(0, u.OutputTokens) + max(0, u.ThinkingTokens)
+		if outTok > 0 {
+			if u.DurationMs > 0 {
+				genMs := u.DurationMs
+				if u.TTFTMs > 0 && u.DurationMs > u.TTFTMs {
+					genMs = u.DurationMs - u.TTFTMs
+				}
+				if genMs >= 50 {
+					return float64(outTok) / (float64(genMs) / 1000.0)
+				}
+			}
+			if m != nil {
+				if d, ok := parseWorkDuration(m.WorkDuration); ok && d >= 50*time.Millisecond {
+					return float64(outTok) / d.Seconds()
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func formatCompactTPS(tps float64) string {
+	if tps <= 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
+		return ""
+	}
+	if tps >= 10 {
+		return fmt.Sprintf("%.0f", math.Round(tps))
+	}
+	return fmt.Sprintf("%.1f", tps)
 }
 
 type usageBreakdown struct {
@@ -1385,7 +1460,7 @@ func formatCompactTokens(n int) string {
 }
 
 func (a *App) formatUsageSummary(u *MessageUsage) string {
-	if u == nil || (u.InputTokens <= 0 && u.OutputTokens <= 0 && u.CachedTokens <= 0 && u.ThinkingTokens <= 0 && u.TotalTokens <= 0 && u.CostUSD <= 0) {
+	if u == nil || (u.InputTokens <= 0 && u.OutputTokens <= 0 && u.CachedTokens <= 0 && u.ThinkingTokens <= 0 && u.TotalTokens <= 0 && u.CostUSD <= 0 && u.TokensPerSec <= 0) {
 		return ""
 	}
 	b := computeUsageBreakdown(u)
@@ -1419,6 +1494,9 @@ func (a *App) formatUsageSummary(u *MessageUsage) string {
 	} else if u.CostUSD > 0 {
 		parts = append(parts, fmt.Sprintf("$%.4f", u.CostUSD))
 	}
+	if tps := formatCompactTPS(u.TokensPerSec); tps != "" {
+		parts = append(parts, a.tf("chat.usageSpeed", map[string]any{"tps": tps}))
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -1441,6 +1519,9 @@ func (a *App) formatUsageTooltip(u *MessageUsage) string {
 			"window": formatCompactTokens(u.ContextWindow),
 			"pct":    pct,
 		}))
+	}
+	if u.TokensPerSec > 0 && !math.IsNaN(u.TokensPerSec) && !math.IsInf(u.TokensPerSec, 0) {
+		parts = append(parts, a.tf("chat.usageSpeed", map[string]any{"tps": fmt.Sprintf("%.1f", u.TokensPerSec)}))
 	}
 	return strings.Join(parts, " · ")
 }

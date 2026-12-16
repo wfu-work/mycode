@@ -12,9 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/updater"
 
@@ -230,5 +232,48 @@ func TestInAppUpdateSkipVersionAndUpToDate(t *testing.T) {
 	tester.Advance(260 * time.Millisecond)
 	if !tester.HasText("MyCode is up to date") {
 		t.Fatalf("expected 'MyCode is up to date' text in modal")
+	}
+}
+
+func TestSidebarSettingsTooltipReflectsUpdates(t *testing.T) {
+	app, _ := newHeadlessApp(false, "zh-Hans")
+	app.Update.Phase = UpdateIdle
+	app.AgentUpdates = nil
+
+	if got := app.sidebarSettingsTooltip(); got != "设置" {
+		t.Fatalf("idle tooltip = %q, want %q", got, "设置")
+	}
+
+	// 1. Single agent update available.
+	app.CLIStatus = map[agent.Provider]agent.CLIStatus{
+		agent.ProviderCodex:  {Installed: true},
+		agent.ProviderClaude: {Installed: true},
+	}
+	app.EnabledAgents[ProviderCodex] = true
+	app.AgentUpdates = map[Provider]*AgentUpdateEntry{
+		ProviderCodex: {
+			Phase:         AgentUpdateAvailable,
+			LatestVersion: "0.21.0",
+		},
+	}
+	if got := app.sidebarSettingsTooltip(); !strings.Contains(got, "设置 · ") || !strings.Contains(got, "Codex") || !strings.Contains(got, "0.21.0") {
+		t.Fatalf("single agent update tooltip = %q", got)
+	}
+
+	// 2. Multiple agent updates list concrete agent names.
+	app.EnabledAgents[ProviderClaude] = true
+	app.AgentUpdates[ProviderClaude] = &AgentUpdateEntry{
+		Phase:         AgentUpdateAvailable,
+		LatestVersion: "2.1.0",
+	}
+	if got := app.sidebarSettingsTooltip(); !strings.Contains(got, "Claude") || !strings.Contains(got, "Codex") {
+		t.Fatalf("multi agent update tooltip should include both agent names, got %q", got)
+	}
+
+	// 3. App update + agent updates combined cleanly.
+	app.Update.Phase = UpdateAvailable
+	app.Update.Release = &updater.Release{Version: "v0.9.0"}
+	if got := app.sidebarSettingsTooltip(); !strings.Contains(got, "MyCode") || !strings.Contains(got, "v0.9.0") || !strings.Contains(got, " / ") {
+		t.Fatalf("combined app+agent update tooltip = %q", got)
 	}
 }

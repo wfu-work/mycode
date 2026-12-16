@@ -10,8 +10,8 @@ const (
 )
 
 var (
-	kernel32DLL             = syscall.NewLazyDLL("kernel32.dll")
-	procSetThreadExecState  = kernel32DLL.NewProc("SetThreadExecutionState")
+	kernel32DLL            = syscall.NewLazyDLL("kernel32.dll")
+	procSetThreadExecState = kernel32DLL.NewProc("SetThreadExecutionState")
 )
 
 func startPlatformSleepInhibitor() (func(), error) {

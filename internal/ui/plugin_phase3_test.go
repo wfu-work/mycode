@@ -131,8 +131,19 @@ func TestPhase3PluginCenterInstallPermissionReviewAndSafeMode(t *testing.T) {
 		t.Fatalf("expected top chat tab bar hidden on standalone Plugin Center page")
 	}
 
-	// 1. Open immutable security:plugin_permission_review modal via local .mcpkg picker hook.
+	// 1. Open unified Install Plugin modal -> Local File tab -> immutable security:plugin_permission_review modal.
 	app.pickPluginArchiveFunc = func() (string, error) { return archivePath, nil }
+	if err := tester.Click(app.t("plugins.installPlugin")); err != nil {
+		t.Fatalf("click Install Plugin: %v", err)
+	}
+	tester.Frame()
+	if !app.ensurePluginCenterState().installModalOpen.Peek() {
+		t.Fatalf("expected unified install modal to open")
+	}
+	if err := tester.Click(app.t("plugins.installTabLocal")); err != nil {
+		t.Fatalf("switch to Local .mcpkg tab: %v", err)
+	}
+	tester.Frame()
 	if err := tester.Click(app.t("plugins.installFile")); err != nil {
 		t.Fatalf("click Install .mcpkg: %v", err)
 	}

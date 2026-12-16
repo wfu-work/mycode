@@ -17,10 +17,10 @@ import (
 )
 
 const (
-	pluginID        = "mycode-live-tasks"
-	popoverViewID   = "popover:live_tasks"
-	kvCollection    = "live_tasks"
-	kvSettingsKey   = "settings_v2"
+	pluginID      = "mycode-live-tasks"
+	popoverViewID = "popover:live_tasks"
+	kvCollection  = "live_tasks"
+	kvSettingsKey = "settings_v2"
 )
 
 type liveSessionsReader interface {

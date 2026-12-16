@@ -34,16 +34,16 @@ var embeddedExtensionFS embed.FS
 
 // NativeHostStatus reports Chrome MV3 extension extraction and Native Messaging registration state.
 type NativeHostStatus struct {
-	HostName          string   `json:"host_name"`
-	Registered        bool     `json:"registered"`
-	Browsers          []string `json:"browsers,omitempty"`
-	ManifestPaths     []string `json:"manifest_paths,omitempty"`
-	LauncherPath      string   `json:"launcher_path,omitempty"`
-	ExtensionDir      string   `json:"extension_dir,omitempty"`
-	ExtensionReady    bool     `json:"extension_ready"`
-	ExtensionID       string   `json:"extension_id"`
-	AllowedOrigins    []string `json:"allowed_origins,omitempty"`
-	DetectedBrowsers  []string `json:"detected_browsers,omitempty"`
+	HostName         string   `json:"host_name"`
+	Registered       bool     `json:"registered"`
+	Browsers         []string `json:"browsers,omitempty"`
+	ManifestPaths    []string `json:"manifest_paths,omitempty"`
+	LauncherPath     string   `json:"launcher_path,omitempty"`
+	ExtensionDir     string   `json:"extension_dir,omitempty"`
+	ExtensionReady   bool     `json:"extension_ready"`
+	ExtensionID      string   `json:"extension_id"`
+	AllowedOrigins   []string `json:"allowed_origins,omitempty"`
+	DetectedBrowsers []string `json:"detected_browsers,omitempty"`
 }
 
 type nativeHostManager struct {

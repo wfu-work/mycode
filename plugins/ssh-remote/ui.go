@@ -395,13 +395,13 @@ func buildHostsCard(snap EngineSnapshot, eng *sshEngine) sdui.UINode {
 					Kind:  sdui.NodeColumn,
 					Props: map[string]any{"grow": true, "gap": 4},
 					Children: []sdui.UINode{
-						sdui.UINode{
+						{
 							ID:       fmt.Sprintf("ssh-host-title-row-%d", idx),
 							Kind:     sdui.NodeRow,
 							Props:    map[string]any{"gap": 6, "align": "center", "wrap": true},
 							Children: metaBadges,
 						},
-						sdui.UINode{
+						{
 							ID:    fmt.Sprintf("ssh-host-sub-%d", idx),
 							Kind:  sdui.NodeText,
 							Props: map[string]any{"text": strings.Join(subParts, " · "), "size": 11.5, "mono": true, "muted": true},
@@ -469,7 +469,7 @@ func buildSelectedHostDetail(h HostEntry, snap EngineSnapshot, eng *sshEngine) s
 				Props: map[string]any{"grow": true, "gap": 2},
 				Children: []sdui.UINode{
 					sdui.TextL("ssh-detail-t", sdui.Bi("主机控制台 · "+h.Name, "Host Console · "+h.Name), 13.5, "semibold", false, ""),
-					sdui.UINode{
+					{
 						ID:    "ssh-detail-ep",
 						Kind:  sdui.NodeText,
 						Props: map[string]any{"text": h.DisplayEndpoint(), "size": 11.5, "mono": true, "muted": true},
@@ -662,7 +662,7 @@ func buildHostTunnelsPanel(h HostEntry, eng *sshEngine) sdui.UINode {
 						Props: map[string]any{"grow": true, "gap": 2},
 						Children: []sdui.UINode{
 							sdui.TextL(fmt.Sprintf("ssh-pf-name-%d", idx), rule.Label, 12.5, "medium", false, ""),
-							sdui.UINode{
+							{
 								ID:    fmt.Sprintf("ssh-pf-map-%d", idx),
 								Kind:  sdui.NodeText,
 								Props: map[string]any{"text": mappingText, "size": 11.5, "mono": true, "muted": true},
@@ -841,7 +841,7 @@ func renderSSHInspector(snap EngineSnapshot, eng *sshEngine) *sdui.UIResponse {
 					Props: map[string]any{"grow": true, "gap": 2},
 					Children: []sdui.UINode{
 						sdui.TextL(fmt.Sprintf("ssh-insp-hn-%d", i), h.Name, 12.5, "medium", false, tone),
-						sdui.UINode{
+						{
 							ID:    fmt.Sprintf("ssh-insp-he-%d", i),
 							Kind:  sdui.NodeText,
 							Props: map[string]any{"text": h.DisplayEndpoint(), "size": 11, "mono": true, "muted": true},

@@ -2075,3 +2075,57 @@ func TestTopBarTitleClickInlineEdit(t *testing.T) {
 		t.Fatalf("expected th-2 untouched, got %+v", th2)
 	}
 }
+
+func TestSidebarUsesSlimScrollbar(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+
+	repoDir := t.TempDir()
+	threads := make([]config.SavedThread, 0, 36)
+	for i := range 36 {
+		threads = append(threads, config.SavedThread{
+			ID:           fmt.Sprintf("sb-th-%02d", i),
+			RepoID:       "repo-sb",
+			Title:        fmt.Sprintf("Sidebar Session %02d", i),
+			Branch:       "main",
+			WorktreePath: repoDir,
+			Provider:     string(ProviderAntigravity),
+			Workspace:    "main",
+		})
+	}
+	app.ApplyPreferences(filepath.Join(t.TempDir(), "preferences.json"), config.Preferences{
+		Onboarded: true,
+		Repos: []config.SavedRepo{
+			{ID: "repo-sb", Name: "mycode", Path: repoDir, BaseBranch: "main"},
+		},
+		Threads: threads,
+	})
+	tester.Resize(1280, 620)
+	tester.Frame()
+	tester.Frame()
+
+	st := app.ensureSidebarScroll()
+	if st.MaxY() <= 0 {
+		t.Fatalf("expected overflowing sidebar list (MaxY=%v)", st.MaxY())
+	}
+	_, thumbH, _, ok := components.SlimThumbGeometry(420, st.MaxY(), st.Y())
+	if !ok || thumbH > 48 {
+		t.Fatalf("expected compact slim thumb height <= 48 DIP, got ok=%v h=%v", ok, thumbH)
+	}
+
+	// Clicking along the sidebar's right-edge slim scrollbar track scrolls the list downward.
+	app.Sync()
+	tester.Frame()
+	rowR, ok := tester.Find("Sidebar Session 00")
+	if !ok {
+		t.Fatalf("expected Sidebar Session 00 visible")
+	}
+	clickX := rowR.X + rowR.W + 4
+	clickY := float32(420)
+	tester.Press(ui.Point{X: clickX, Y: clickY}, 0)
+	tester.Release(ui.Point{X: clickX, Y: clickY})
+	tester.Frame()
+	if st.Y() <= 0 {
+		t.Fatalf("expected clicking sidebar slim scrollbar track at (%.1f, %.1f) to scroll downward, got Y=%v (MaxY=%v)", clickX, clickY, st.Y(), st.MaxY())
+	}
+}

@@ -42,33 +42,33 @@ const (
 
 // ScheduledTask defines one user or bot-owned scheduled agent routine.
 type ScheduledTask struct {
-	ID              string       `json:"id"`
-	Name            string       `json:"name"`
-	Description     string       `json:"description,omitempty"`
-	Owner           string       `json:"owner,omitempty"` // "user" or "bot:<id>"
-	Kind            ScheduleKind `json:"kind"`
-	CronExpr        string       `json:"cron_expr,omitempty"`
-	Timezone        string       `json:"timezone,omitempty"` // IANA tz (e.g. "Asia/Shanghai", "UTC")
-	IntervalSeconds int64        `json:"interval_seconds,omitempty"`
-	RunAt           *time.Time   `json:"run_at,omitempty"`
-	Project           string     `json:"project,omitempty"`
-	ThreadID          string     `json:"thread_id,omitempty"` // Optional bound thread to continue
-	Agent             string     `json:"agent,omitempty"`
-	Model             string     `json:"model,omitempty"`
-	Prompt            string     `json:"prompt"`
-	Enabled           bool       `json:"enabled"`
-	NextRunAt         *time.Time `json:"next_run_at,omitempty"`
-	LastRunAt         *time.Time `json:"last_run_at,omitempty"`
-	LastStatus        string     `json:"last_status,omitempty"`
-	LastDetail        string     `json:"last_detail,omitempty"`
-	LastThreadID      string     `json:"last_thread_id,omitempty"`
-	LastDurationMs    int64      `json:"last_duration_ms,omitempty"`
-	RunCount          int        `json:"run_count,omitempty"`
-	SuccessCount      int        `json:"success_count,omitempty"`
-	ErrorCount        int        `json:"error_count,omitempty"`
-	ConsecutiveErrors int        `json:"consecutive_errors,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at,omitempty"`
+	ID                string       `json:"id"`
+	Name              string       `json:"name"`
+	Description       string       `json:"description,omitempty"`
+	Owner             string       `json:"owner,omitempty"` // "user" or "bot:<id>"
+	Kind              ScheduleKind `json:"kind"`
+	CronExpr          string       `json:"cron_expr,omitempty"`
+	Timezone          string       `json:"timezone,omitempty"` // IANA tz (e.g. "Asia/Shanghai", "UTC")
+	IntervalSeconds   int64        `json:"interval_seconds,omitempty"`
+	RunAt             *time.Time   `json:"run_at,omitempty"`
+	Project           string       `json:"project,omitempty"`
+	ThreadID          string       `json:"thread_id,omitempty"` // Optional bound thread to continue
+	Agent             string       `json:"agent,omitempty"`
+	Model             string       `json:"model,omitempty"`
+	Prompt            string       `json:"prompt"`
+	Enabled           bool         `json:"enabled"`
+	NextRunAt         *time.Time   `json:"next_run_at,omitempty"`
+	LastRunAt         *time.Time   `json:"last_run_at,omitempty"`
+	LastStatus        string       `json:"last_status,omitempty"`
+	LastDetail        string       `json:"last_detail,omitempty"`
+	LastThreadID      string       `json:"last_thread_id,omitempty"`
+	LastDurationMs    int64        `json:"last_duration_ms,omitempty"`
+	RunCount          int          `json:"run_count,omitempty"`
+	SuccessCount      int          `json:"success_count,omitempty"`
+	ErrorCount        int          `json:"error_count,omitempty"`
+	ConsecutiveErrors int          `json:"consecutive_errors,omitempty"`
+	CreatedAt         time.Time    `json:"created_at"`
+	UpdatedAt         time.Time    `json:"updated_at,omitempty"`
 }
 
 // RunRecord captures one scheduled execution attempt (executed, missed, locked, or failed).

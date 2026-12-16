@@ -413,6 +413,7 @@ func (a *App) OpenSettings() {
 	a.closeQuotaPopover()
 	a.ShowOnboarding = false
 	a.ShowPluginCenter = false
+	a.closeWorkflowPage()
 	a.LangPicker.Open = false
 	a.closeRepoMenu()
 	a.closeFontPicker()
@@ -432,6 +433,7 @@ func (a *App) OpenSettingsSection(sec int) {
 // OpenOnboarding reopens the 2-step setup wizard from step 1.
 func (a *App) OpenOnboarding() {
 	a.ShowPluginCenter = false
+	a.closeWorkflowPage()
 	a.LangPicker.Open = false
 	a.closeRepoMenu()
 	a.closeFontPicker()

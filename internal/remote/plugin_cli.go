@@ -63,22 +63,85 @@ func runPluginCLI(args []string, version string, out io.Writer) error {
 		dataDir := fs.String("data-dir", pluginhost.DefaultDataDir(), "plugin data directory")
 		enable := fs.Bool("enable", true, "enable plugin after installation")
 		yesGrant := fs.Bool("yes-grant", false, "explicitly grant all permissions declared in manifest")
+		upgrade := fs.Bool("upgrade", false, "upgrade existing installation if plugin ID is already installed")
+		sha256Hex := fs.String("sha256", "", "optional expected SHA-256 hex digest for remote downloads")
+		ghToken := fs.String("github-token", "", "optional GitHub token for private repos or higher API rate limits")
+		pluginPick := fs.String("plugin", "", "select a specific plugin ID when a remote release/catalog provides multiple plugins")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
 		if fs.NArg() < 1 {
-			return errors.New("usage: mycode plugin install [--enable] [--yes-grant] <archive.mcpkg>")
+			return errors.New("usage: mycode plugin install [--enable] [--yes-grant] [--upgrade] [--sha256 <hex>] [--plugin <id>] <archive.mcpkg | https://... | owner/repo[@tag]>")
 		}
-		archivePath := fs.Arg(0)
+		targetArg := strings.TrimSpace(fs.Arg(0))
 		mgr, err := openCLIPluginManager(ctx, *dataDir)
 		if err != nil {
 			return err
 		}
 		defer mgr.Close(ctx)
 
-		entry, err := mgr.InspectArchiveFile(archivePath)
-		if err != nil {
-			return err
+		var (
+			archivePath = targetArg
+			entry       *plugin.CatalogEntry
+			source      = "local_file"
+			sourceURL   = ""
+		)
+		_, statErr := os.Stat(targetArg)
+		if statErr != nil && pluginhost.LooksLikeRemotePluginSource(targetArg) {
+			remoteOpts := pluginhost.RemoteInstallOptions{
+				GitHubToken:    *ghToken,
+				ExpectedSHA256: *sha256Hex,
+			}
+			res, rerr := mgr.ResolveRemoteSource(ctx, targetArg, remoteOpts)
+			if rerr != nil {
+				return rerr
+			}
+			if len(res.Candidates) == 0 {
+				return pluginhost.ErrNoPluginAssetsInRelease
+			}
+			cand := res.Candidates[0]
+			if len(res.Candidates) > 1 {
+				wanted := strings.TrimSpace(*pluginPick)
+				if wanted == "" {
+					ids := make([]string, 0, len(res.Candidates))
+					for _, c := range res.Candidates {
+						label := c.PluginID
+						if label == "" {
+							label = c.ArchiveFilename
+						}
+						ids = append(ids, label)
+					}
+					return fmt.Errorf("remote source %s offers %d plugins [%s]; re-run with --plugin <id>",
+						res.DisplayLabel, len(res.Candidates), strings.Join(ids, ", "))
+				}
+				found := false
+				for _, c := range res.Candidates {
+					if c.PluginID == wanted || c.ArchiveFilename == wanted {
+						cand = c
+						found = true
+						break
+					}
+				}
+				if !found {
+					return fmt.Errorf("plugin %q not found in remote source %s", wanted, res.DisplayLabel)
+				}
+			}
+			staged, serr := mgr.StageRemoteCandidate(ctx, cand, remoteOpts)
+			if serr != nil {
+				return serr
+			}
+			defer mgr.CleanupStagedArchive(staged.StagedPath)
+			archivePath = staged.StagedPath
+			cp := staged.Entry
+			entry = &cp
+			source = cp.Source
+			sourceURL = cp.SourceURL
+			fmt.Fprintf(out, "Resolved %s (sha256=%s, verified=%v)\n", staged.DisplaySource, staged.ArchiveSHA256, cp.Verified)
+		} else {
+			entry, err = mgr.InspectArchiveFile(archivePath)
+			if err != nil {
+				return err
+			}
 		}
 		if len(entry.Manifest.Permissions) > 0 && !*yesGrant {
 			perms := make([]string, len(entry.Manifest.Permissions))
@@ -88,16 +151,29 @@ func runPluginCLI(args []string, version string, out io.Writer) error {
 			return fmt.Errorf("plugin %q requests permissions [%s]; re-run with --yes-grant to approve",
 				entry.Manifest.ID, strings.Join(perms, ", "))
 		}
-		inst, err := mgr.InstallFromFile(ctx, archivePath, pluginhost.InstallOptions{
+		installOpts := pluginhost.InstallOptions{
+			Source:             source,
+			SourceURL:          sourceURL,
 			Enable:             *enable,
 			GrantedPermissions: entry.Manifest.Permissions,
 			HasGrantedOverride: true,
-		})
+		}
+		var inst *plugin.InstalledPlugin
+		if entry.Installed && *upgrade {
+			f, ferr := os.Open(archivePath)
+			if ferr != nil {
+				return ferr
+			}
+			inst, err = mgr.Upgrade(ctx, entry.Manifest.ID, f, installOpts)
+			_ = f.Close()
+		} else {
+			inst, err = mgr.InstallFromFile(ctx, archivePath, installOpts)
+		}
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Installed %s@%s (runtime=%s, verified=%v, enabled=%v)\n",
-			inst.ID, inst.CurrentVersion, inst.Manifest.Runtime, inst.Verified, inst.Enabled)
+		fmt.Fprintf(out, "Installed %s@%s (runtime=%s, source=%s, verified=%v, enabled=%v)\n",
+			inst.ID, inst.CurrentVersion, inst.Manifest.Runtime, inst.Source, inst.Verified, inst.Enabled)
 		return nil
 
 	case "enable", "disable":
@@ -252,7 +328,7 @@ func printPluginCLIUsage(out io.Writer) {
 	fmt.Fprintln(out, "Commands:")
 	fmt.Fprintln(out, "  list        List installed plugins")
 	fmt.Fprintln(out, "  catalog     List available local/bundled catalog .mcpkg plugins")
-	fmt.Fprintln(out, "  install     Verify and install a .mcpkg plugin archive")
+	fmt.Fprintln(out, "  install     Install a plugin from local .mcpkg, HTTPS URL, or GitHub repo (owner/repo[@tag])")
 	fmt.Fprintln(out, "  enable      Enable an installed plugin")
 	fmt.Fprintln(out, "  disable     Disable an installed plugin")
 	fmt.Fprintln(out, "  rollback    Roll back a plugin to its previous version snapshot")

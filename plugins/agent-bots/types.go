@@ -10,17 +10,17 @@ import (
 )
 
 const (
-	DefaultMaxBotHops        = 4
-	MinRoomMembers           = 2
-	MaxRoomMembers           = 6
-	MaxTopicTurns            = 30
-	MaxTopicTokens           = 120_000
-	TopicIdleRotation        = 24 * time.Hour
-	MaxRoomMessagesRetained  = 120
-	MaxArchivedTopicsPerBot  = 40
-	DefaultTurnWaitTimeout   = 3 * time.Minute
-	kvCollection             = "agent_bots"
-	kvStateKey               = "state_v2"
+	DefaultMaxBotHops       = 4
+	MinRoomMembers          = 2
+	MaxRoomMembers          = 6
+	MaxTopicTurns           = 30
+	MaxTopicTokens          = 120_000
+	TopicIdleRotation       = 24 * time.Hour
+	MaxRoomMessagesRetained = 120
+	MaxArchivedTopicsPerBot = 40
+	DefaultTurnWaitTimeout  = 3 * time.Minute
+	kvCollection            = "agent_bots"
+	kvStateKey              = "state_v2"
 )
 
 // RoomMode controls how a multi-bot group room orchestrates turns.
@@ -198,20 +198,20 @@ func defaultBotsSettings() BotsSettings {
 
 // persistedState is stored atomically in the plugin's scoped KV bucket.
 type persistedState struct {
-	Version           int                 `json:"version"`
-	Seq               int                 `json:"seq"`
-	Settings          BotsSettings        `json:"settings"`
-	Bots              []BotPersona        `json:"bots"`
-	Rooms             []GroupRoom         `json:"rooms"`
-	ThreadBotBindings map[string]string   `json:"thread_bot_bindings,omitempty"`
+	Version           int               `json:"version"`
+	Seq               int               `json:"seq"`
+	Settings          BotsSettings      `json:"settings"`
+	Bots              []BotPersona      `json:"bots"`
+	Rooms             []GroupRoom       `json:"rooms"`
+	ThreadBotBindings map[string]string `json:"thread_bot_bindings,omitempty"`
 }
 
 // UIState tracks ephemeral Workbench & Settings view selections.
 type UIState struct {
-	ActiveTab           int // 0=Group Rooms, 1=Personas, 2=Topic Archives
-	SettingsTab         int // 0=Collaboration & Guardrails, 1=Topic Rotation, 2=Advanced Connection
-	SelectedRoomID      string
-	SelectedBotID       string
+	ActiveTab            int // 0=Group Rooms, 1=Personas, 2=Topic Archives
+	SettingsTab          int // 0=Collaboration & Guardrails, 1=Topic Rotation, 2=Advanced Connection
+	SelectedRoomID       string
+	SelectedBotID        string
 	CreatingBot          bool
 	EditingBotID         string
 	DraftBotProvider     string
@@ -219,11 +219,11 @@ type UIState struct {
 	BulkAgentProvider    string
 	BulkAgentModel       string
 	CreatingRoom         bool
-	DraftRoomMembers    map[string]bool
-	DraftRoomMode       RoomMode
-	ManagingRoomMembers bool
-	RoomInputNonce      int
-	RoomInputSeed       string
+	DraftRoomMembers     map[string]bool
+	DraftRoomMode        RoomMode
+	ManagingRoomMembers  bool
+	RoomInputNonce       int
+	RoomInputSeed        string
 	BotSearch            string
 	NewBotMenuSearch     string
 	DirectRoomID         string

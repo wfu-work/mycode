@@ -195,7 +195,8 @@ type InstalledPlugin struct {
 	ID                 string         `json:"id"`
 	Enabled            bool           `json:"enabled"`
 	Verified           bool           `json:"verified"`
-	Source             string         `json:"source"` // "official" | "catalog" | "local_file" | "dev" | "builtin"
+	Source             string         `json:"source"` // "official" | "catalog" | "github" | "remote_url" | "local_file" | "dev" | "builtin"
+	SourceURL          string         `json:"source_url,omitempty"`
 	CurrentVersion     string         `json:"current_version"`
 	PreviousVersion    string         `json:"previous_version,omitempty"`
 	ArchiveDigest      string         `json:"archive_digest,omitempty"`
@@ -226,7 +227,8 @@ type VersionSnapshot struct {
 // CatalogEntry describes a discoverable official or local .mcpkg package.
 type CatalogEntry struct {
 	Manifest        Manifest `json:"manifest"`
-	Source          string   `json:"source"` // "official" | "local" | "custom_index"
+	Source          string   `json:"source"` // "official" | "local" | "github" | "remote_url" | "custom_index"
+	SourceURL       string   `json:"source_url,omitempty"`
 	ArchiveFilename string   `json:"archive_filename,omitempty"`
 	OS              string   `json:"os,omitempty"`
 	Arch            string   `json:"arch,omitempty"`

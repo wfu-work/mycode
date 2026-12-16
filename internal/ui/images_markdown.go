@@ -429,10 +429,10 @@ func (a *App) renderMarkdownImageRow(rowKey, itemKeyPrefix string, pane *ChatPan
 				imgSrc := src
 				linkDest := cleanMarkdownDest(item.linkDest)
 				clickable := linkDest != "" || lightboxTarget != ""
-				imgAttrs := []style.Attr{style.Radius(4), style.MaxWidth(style.Percent(100))}
+				imgAttrs := []style.Attr{style.Radius(8), style.MaxWidth(style.Percent(100))}
 				if natW > 0 && natH > 0 {
-					// Override ui.Image's natural height so it follows the clamped width.
-					imgAttrs = append(imgAttrs, style.Width(natW), style.Height(style.Auto), style.AspectRatio(natW/natH))
+					dispW, dispH := fitImageSize(natW, natH, 360, 240)
+					imgAttrs = append(imgAttrs, style.Width(dispW), style.Height(dispH))
 				}
 				if clickable {
 					imgAttrs = append(imgAttrs, style.Cursor(style.CursorPointer))
@@ -512,6 +512,29 @@ func (a *App) renderToolImages(pal components.Palette, paths []string) {
 	}
 }
 
+type imageGalleryLayoutSpec struct {
+	cardW      float32
+	stageH     float32
+	pad        float32
+	showDims   bool
+	maxCaption int
+	collapseAt int
+}
+
+// messageGalleryLayout picks compact, proportional card dimensions by image count:
+// single images stay restrained (<= 320x220), 2-3 images sit side-by-side in one row,
+// and 4+ images pack 3-4 per row with uniform stage height and Fit framing (never cropping logos/UI).
+func messageGalleryLayout(count int) imageGalleryLayoutSpec {
+	switch {
+	case count <= 1:
+		return imageGalleryLayoutSpec{cardW: 320, stageH: 220, pad: 8, showDims: true, maxCaption: 30, collapseAt: 0}
+	case count <= 3:
+		return imageGalleryLayoutSpec{cardW: 196, stageH: 140, pad: 8, showDims: false, maxCaption: 18, collapseAt: 0}
+	default:
+		return imageGalleryLayoutSpec{cardW: 172, stageH: 126, pad: 7, showDims: false, maxCaption: 16, collapseAt: 8}
+	}
+}
+
 func (a *App) renderMessageImageGallery(pal components.Palette, t *Thread, m *Message, displayText string) {
 	if t == nil || m == nil || displayText == "" {
 		return
@@ -520,81 +543,217 @@ func (a *App) renderMessageImageGallery(pal components.Palette, t *Thread, m *Me
 	if len(paths) == 0 {
 		return
 	}
-	ui.Row().Key("msg-imgs-"+m.ID).Style(style.Width(style.Fill), style.Wrap(true), style.Gap(10), style.Align(style.Start)).Children(func() {
-		for idx, p := range paths {
-			imgPath := p
-			entry := a.loadCachedImage(imgPath)
-			entry.mu.Lock()
-			src, natW, natH, done := entry.src, entry.w, entry.h, entry.done
-			entry.mu.Unlock()
+	spec := messageGalleryLayout(len(paths))
+	expanded := a.expandedImageGalleries != nil && a.expandedImageGalleries[m.ID]
+	visibleCount := len(paths)
+	hiddenCount := 0
+	if spec.collapseAt > 0 && len(paths) > spec.collapseAt && !expanded {
+		visibleCount = spec.collapseAt - 1
+		hiddenCount = len(paths) - visibleCount
+	}
 
-			baseName := filepath.Base(imgPath)
-			card := ui.Column().Key(fmt.Sprintf("msg-img-%s-%d", m.ID, idx)).
-				Style(style.Radius(12), style.Background(pal.Surface), style.BorderWidth(1), style.BorderColor(pal.BorderSubtle), style.Overflow(style.Clip), style.MaxWidth(360))
+	ui.Column().Key("msg-imgs-wrap-"+m.ID).Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
+		ui.Row().Key("msg-imgs-"+m.ID).Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8), style.Align(style.Start)).Children(func() {
+			for idx := 0; idx < visibleCount; idx++ {
+				imgPath := paths[idx]
+				entry := a.loadCachedImage(imgPath)
+				entry.mu.Lock()
+				src, natW, natH, done := entry.src, entry.w, entry.h, entry.done
+				entry.mu.Unlock()
 
-			card.Children(func() {
-				if src != nil {
-					imgSrc := src
-					dispW, dispH := fitImageSize(natW, natH, 340, 380)
-					previewBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-open-%s-%d", m.ID, idx)).
-						Label(baseName).
-						Style(style.Cursor(style.CursorPointer), style.Background(pal.SurfaceMuted)).
-						OnClick(func() {
-							a.openImageLightbox(imgPath)
-							a.markOverlays()
-						})
-
-					previewBtn.Children(func() {
-						ui.Image(func() ui.ImageSource { return imgSrc }).Style(style.Width(dispW), style.Height(dispH))
-					})
-				} else if !done {
-					ui.Box().Style(style.Width(220), style.Height(140), style.Background(pal.SurfaceMuted), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-						ui.Text(baseName).Style(style.FontSize(11.5), style.TextColor(pal.TextMuted))
-					})
+				baseName := filepath.Base(imgPath)
+				tipText := baseName
+				if natW > 0 && natH > 0 {
+					tipText = fmt.Sprintf("%s (%.0f×%.0f)", baseName, natW, natH)
 				}
 
-				// Compact caption bar with filename, dimensions, and external open button.
-				ui.Row().Key(fmt.Sprintf("msg-img-bar-%s-%d", m.ID, idx)).
-					Style(style.Width(style.Fill), style.Padding(7, 10), style.Gap(8), style.Align(style.Center), style.Justify(style.SpaceBetween), style.BorderColor(pal.BorderSubtle), style.BorderWidth(1, 0, 0, 0)).
-					Children(func() {
-						labelBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-cap-%s-%d", m.ID, idx)).
-							Label(baseName).
-							Style(style.Grow(1), style.MinWidth(0), style.Cursor(style.CursorPointer)).
-							OnClick(func() {
-								a.openImageLightbox(imgPath)
-								a.markOverlays()
-							})
-						labelBtn.Children(func() {
-							ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Align(style.Center)).Children(func() {
-								ui.Text(truncateRunes(baseName, 30)).
-									Style(style.FontSize(11.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
-								if natW > 0 && natH > 0 {
-									ui.Textf("%.0f×%.0f", natW, natH).
-										Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(10.5), style.TextColor(pal.TextMuted), style.SingleLine(true))
-								}
-							})
-						})
+				cardW := spec.cardW
+				var dispW, dispH float32
+				if src != nil {
+					dispW, dispH = fitImageSize(natW, natH, spec.cardW-spec.pad*2, spec.stageH-spec.pad*2)
+					if len(paths) == 1 {
+						// Avoid excess side margins on square/portrait single images while preserving a clean caption bar.
+						idealW := dispW + spec.pad*2
+						if idealW < 188 {
+							idealW = 188
+						}
+						if idealW < cardW {
+							cardW = idealW
+						}
+					}
+				}
 
-						extBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-ext-%s-%d", m.ID, idx)).
-							Label("Open "+baseName).
+				card := ui.Column().Key(fmt.Sprintf("msg-img-%s-%d", m.ID, idx)).
+					Style(
+						style.Width(cardW),
+						style.Radius(10),
+						style.Background(pal.Surface),
+						style.BorderWidth(1),
+						style.BorderColor(pal.BorderSubtle),
+						style.Overflow(style.Clip),
+					)
+
+				card.Children(func() {
+					stageH := spec.stageH
+					if len(paths) == 1 && src != nil && dispH > 0 {
+						idealH := dispH + spec.pad*2
+						if idealH < stageH {
+							stageH = idealH
+						}
+					}
+
+					if src != nil {
+						imgSrc := src
+						previewBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-open-%s-%d", m.ID, idx)).
+							Label(baseName).
 							Style(
-								style.Width(22),
-								style.Height(22),
-								style.Radius(6),
+								style.Width(style.Fill),
+								style.Height(stageH),
+								style.Background(pal.SurfaceMuted),
 								style.Align(style.Center),
 								style.Justify(style.Center),
 								style.Cursor(style.CursorPointer),
-								style.Hover(style.Background(pal.SurfaceHover)),
-								components.HoverTransition,
 							).
+							Tooltip(tipText).
 							OnClick(func() {
-								a.openExternalURL(imgPath)
+								a.openImageLightboxWithList(paths, imgPath)
+								a.markOverlays()
 							})
-						extBtn.Children(func() {
-							ui.Icon(icons.external).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
+
+						previewBtn.Children(func() {
+							ui.Image(func() ui.ImageSource { return imgSrc }).Style(style.Width(dispW), style.Height(dispH))
 						})
+					} else if !done {
+						ui.Box().Style(
+							style.Width(style.Fill),
+							style.Height(stageH),
+							style.Background(pal.SurfaceMuted),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+						).Children(func() {
+							ui.Text(truncateRunes(baseName, spec.maxCaption)).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+						})
+					}
+
+					// Compact caption bar with filename, optional dimensions (single image), and external open button.
+					barPadV := float32(5)
+					if len(paths) == 1 {
+						barPadV = 6.5
+					}
+					ui.Row().Key(fmt.Sprintf("msg-img-bar-%s-%d", m.ID, idx)).
+						Style(
+							style.Width(style.Fill),
+							style.Padding(barPadV, 8),
+							style.Gap(6),
+							style.Align(style.Center),
+							style.Justify(style.SpaceBetween),
+							style.BorderColor(pal.BorderSubtle),
+							style.BorderWidth(1, 0, 0, 0),
+						).
+						Children(func() {
+							labelBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-cap-%s-%d", m.ID, idx)).
+								Label(baseName).
+								Style(style.Grow(1), style.MinWidth(0), style.Cursor(style.CursorPointer)).
+								Tooltip(tipText).
+								OnClick(func() {
+									a.openImageLightboxWithList(paths, imgPath)
+									a.markOverlays()
+								})
+							labelBtn.Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Gap(5), style.Align(style.Center)).Children(func() {
+									ui.Text(truncateRunes(baseName, spec.maxCaption)).
+										Style(style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
+									if spec.showDims && natW > 0 && natH > 0 {
+										ui.Textf("%.0f×%.0f", natW, natH).
+											Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(10), style.TextColor(pal.TextMuted), style.SingleLine(true))
+									}
+								})
+							})
+
+							extBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-ext-%s-%d", m.ID, idx)).
+								Label("Open "+baseName).
+								Style(
+									style.Width(20),
+									style.Height(20),
+									style.Radius(5),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.Cursor(style.CursorPointer),
+									style.Hover(style.Background(pal.SurfaceHover)),
+									components.HoverTransition,
+								).
+								OnClick(func() {
+									a.openExternalURL(imgPath)
+								})
+							extBtn.Children(func() {
+								ui.Icon(icons.external).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+							})
+						})
+				})
+			}
+
+			if hiddenCount > 0 {
+				msgID := m.ID
+				moreBtn := ui.ButtonBase().Key("msg-img-more-"+msgID).
+					Label(fmt.Sprintf("+%d", hiddenCount)).
+					Style(
+						style.Width(spec.cardW),
+						style.Height(spec.stageH+31),
+						style.Radius(10),
+						style.Background(pal.SurfaceMuted),
+						style.BorderWidth(1),
+						style.BorderColor(pal.BorderSubtle),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Cursor(style.CursorPointer),
+						style.Hover(style.Background(pal.SurfaceHover)),
+						components.HoverTransition,
+					).
+					OnClick(func() {
+						if a.expandedImageGalleries == nil {
+							a.expandedImageGalleries = make(map[string]bool)
+						}
+						a.expandedImageGalleries[msgID] = true
+						a.markChat()
 					})
-			})
+				moreBtn.Children(func() {
+					ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(3)).Children(func() {
+						ui.Textf("+%d", hiddenCount).
+							Style(style.FontSize(18), style.FontWeight(components.WeightSemibold), style.TextColor(pal.Text))
+						moreHint := "展开全部图片"
+						if !strings.HasPrefix(strings.ToLower(a.lang()), "zh") {
+							moreHint = "Show all images"
+						}
+						ui.Text(moreHint).
+							Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+					})
+				})
+			}
+		})
+
+		if expanded && spec.collapseAt > 0 && len(paths) > spec.collapseAt {
+			msgID := m.ID
+			collapseLabel := fmt.Sprintf("收起其余 %d 张图片", len(paths)-(spec.collapseAt-1))
+			if !strings.HasPrefix(strings.ToLower(a.lang()), "zh") {
+				collapseLabel = fmt.Sprintf("Collapse %d extra images", len(paths)-(spec.collapseAt-1))
+			}
+			ui.ButtonBase().Key("msg-img-collapse-"+msgID).
+				Label(collapseLabel).
+				Style(
+					style.AlignSelf(style.Start),
+					style.Padding(3, 8),
+					style.Radius(6),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(pal.SurfaceHover)),
+					components.HoverTransition,
+				).
+				OnClick(func() {
+					delete(a.expandedImageGalleries, msgID)
+					a.markChat()
+				}).
+				Children(func() {
+					ui.Text(collapseLabel).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+				})
 		}
 	})
 }

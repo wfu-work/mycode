@@ -102,18 +102,18 @@ type ChatTab struct {
 	// Per-tab draft state when ThreadID == "" (New Chat canvas).
 	NewSessionMode    NewSessionMode
 	NewSessionPersona *sdui.NewSessionTarget // Non-nil for plugin-launched zero-warmup persona blank canvas
-	NewPrompt      string
-	NewPromptCaret int
-	NewSelStart    int
-	NewSelEnd      int
-	NewLastLen     int
-	NewRepoIdx     int
-	NewBranchIdx   int
-	NewProvider    Provider
-	NewModelID     string
-	NewEffort      string
-	NewServiceTier string
-	NewMode        agent.PermissionMode
+	NewPrompt         string
+	NewPromptCaret    int
+	NewSelStart       int
+	NewSelEnd         int
+	NewLastLen        int
+	NewRepoIdx        int
+	NewBranchIdx      int
+	NewProvider       Provider
+	NewModelID        string
+	NewEffort         string
+	NewServiceTier    string
+	NewMode           agent.PermissionMode
 
 	// Optional existing worktree binding when user selects an existing worktree
 	// in the New Chat canvas or clicks "+" on a worktree in the sidebar.
@@ -449,6 +449,7 @@ func (a *App) openThreadInPane(p *ChatPane, threadID string) {
 		a.commitInlineRenameTopBar()
 	}
 	a.ShowPluginCenter = false
+	a.closeWorkflowPage()
 	a.FocusedPane = a.paneIndex(p)
 	a.ActiveThreadID = threadID
 	a.ActiveFileIdx = 0
@@ -536,6 +537,7 @@ func (a *App) openBlankTab(p *ChatPane) *ChatTab {
 		a.commitInlineRenameTopBar()
 	}
 	a.ShowPluginCenter = false
+	a.closeWorkflowPage()
 	a.FocusedPane = a.paneIndex(p)
 	tab := a.newBlankTab()
 	p.Tabs = append(p.Tabs, tab)
@@ -551,6 +553,7 @@ func (a *App) openBlankTab(p *ChatPane) *ChatTab {
 // piling up duplicate empty sessions.
 func (a *App) openOrReuseBlankTab(p *ChatPane) *ChatTab {
 	a.ShowPluginCenter = false
+	a.closeWorkflowPage()
 	a.FocusedPane = a.paneIndex(p)
 	activeRepoIdx := -1
 	if th := a.activeThread(); th != nil && th.RepoID != "" {

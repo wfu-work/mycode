@@ -107,9 +107,9 @@ func (a *App) renderPluginCenterInstalledTab(pal components.Palette, st *pluginC
 								})
 						}
 						if a.Plugins != nil {
-							components.SecondaryButton(pal, a.t("plugins.installFile"), icons.plus).
+							components.SecondaryButton(pal, a.t("plugins.installPlugin"), icons.plus).
 								Key("plugins-empty-install").
-								OnClick(func() { a.pickPluginArchiveAndReview() })
+								OnClick(func() { a.openPluginInstallModal(0) })
 						}
 					})
 				} else {

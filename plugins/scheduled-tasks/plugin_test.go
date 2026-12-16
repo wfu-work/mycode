@@ -513,12 +513,12 @@ func TestScheduledTasksSettingsTabsReliabilityAndMaintenance(t *testing.T) {
 		ViewID:   "settings:tasks",
 		ActionID: "save_settings_general",
 		FormValues: map[string]any{
-			"sched_global_paused":       false,
-			"sched_def_agent":           0,
+			"sched_global_paused":         false,
+			"sched_def_agent":             0,
 			"sched_def_model_antigravity": 1,
-			"sched_def_tz_idx":          1, // Asia/Shanghai
-			"sched_def_ws_idx":          0, // active_project
-			"sched_prevent_sleep":       true,
+			"sched_def_tz_idx":            1, // Asia/Shanghai
+			"sched_def_ws_idx":            0, // active_project
+			"sched_prevent_sleep":         true,
 		},
 	}, &genResp); err != nil {
 		t.Fatalf("save_settings_general: %v", err)

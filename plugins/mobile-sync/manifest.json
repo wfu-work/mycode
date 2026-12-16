@@ -10,7 +10,7 @@
     "es": "Sincro. móvil",
     "fr": "Sync mobile"
   },
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": {
     "en": "Official L2 Sidecar plugin exposing MyCode Mobile LAN sync (0.0.0.0:8420), QR code pairing, Tailscale detection, custom port forwarding, and self-hosted Relay reverse proxy over the host's private loopback workspace bridge.",
     "zh-Hans": "官方手机远程同步插件：提供局域网实时同步（0.0.0.0:8420）、二维码配对、已配对设备管理、Tailscale 检测、自定义转发地址与自建中转服务器接入；未安装或停用时主程序零对外端口监听。"

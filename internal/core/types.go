@@ -199,51 +199,51 @@ type DiffFile struct {
 type Thread struct {
 	History *config.DeferredHistory `json:"-"`
 
-	ID              string               `json:"id"`
-	RepoID          string               `json:"repo_id,omitempty"`
-	RepoName        string               `json:"repo_name"`
-	Title           string               `json:"title"`
-	Snippet         string               `json:"snippet"`
-	Branch          string               `json:"branch"`
-	BaseBranch      string               `json:"base_branch"`
-	WorktreePath    string               `json:"worktree_path,omitempty"`
-	Workspace       string               `json:"workspace,omitempty"` // "worktree", "main", "quick"
-	Provider        string               `json:"provider"`
-	Model           string               `json:"model"`
-	ModelID         string               `json:"model_id,omitempty"`
-	Effort          string               `json:"effort,omitempty"`
-	SessionID       string               `json:"session_id,omitempty"`
-	Unread          bool                 `json:"unread,omitempty"`
-	Status          string               `json:"status"` // "waiting", "running", "ready"
-	UpdatedAt       time.Time            `json:"updated_at"`
-	Added           int                  `json:"added"`
-	Deleted         int                  `json:"deleted"`
-	PRNumber        string               `json:"pr_number,omitempty"`
-	PRURL           string               `json:"pr_url,omitempty"`
-	Messages         []Message            `json:"messages,omitempty"`
-	TotalMessages    int                  `json:"total_messages,omitempty"`
-	HasOlderMessages bool                 `json:"has_older_messages,omitempty"`
-	CanManageQueue   bool                 `json:"can_manage_queue,omitempty"`
-	QueuedMessages  []Message            `json:"queued_messages"`
-	Diffs           []DiffFile           `json:"diffs,omitempty"`
-	PermissionMode  agent.PermissionMode `json:"permission_mode,omitempty"`
-	ContextUsed     int                  `json:"context_used,omitempty"`
-	ContextWindow   int                  `json:"context_window,omitempty"`
-	StartedAt       time.Time                `json:"started_at,omitzero"`
-	CustomTitle     string                   `json:"custom_title,omitempty"`
-	ServiceTier     string                   `json:"-"`
-	Pinned          bool                     `json:"pinned,omitempty"`
-	Goal            *config.SavedGoal        `json:"-"`
-	HandoffSource   string                   `json:"-"`
-	HandoffGoal     string                   `json:"-"`
-	ContextWindowID   string                   `json:"-"`
-	LastActiveUnix    int64                    `json:"-"`
-	SidebarGroup      string                   `json:"sidebar_group,omitempty"`
-	SidebarBadge      string                   `json:"sidebar_badge,omitempty"`
-	SourcePlugin      string                   `json:"source_plugin,omitempty"`
-	PersonaEntityID   string                   `json:"persona_entity_id,omitempty"`
-	HiddenFromSidebar bool                     `json:"hidden_from_sidebar,omitempty"`
-	diffSnapshot      map[string]string // Last published raw changes, including lines omitted from previews.
+	ID                string               `json:"id"`
+	RepoID            string               `json:"repo_id,omitempty"`
+	RepoName          string               `json:"repo_name"`
+	Title             string               `json:"title"`
+	Snippet           string               `json:"snippet"`
+	Branch            string               `json:"branch"`
+	BaseBranch        string               `json:"base_branch"`
+	WorktreePath      string               `json:"worktree_path,omitempty"`
+	Workspace         string               `json:"workspace,omitempty"` // "worktree", "main", "quick"
+	Provider          string               `json:"provider"`
+	Model             string               `json:"model"`
+	ModelID           string               `json:"model_id,omitempty"`
+	Effort            string               `json:"effort,omitempty"`
+	SessionID         string               `json:"session_id,omitempty"`
+	Unread            bool                 `json:"unread,omitempty"`
+	Status            string               `json:"status"` // "waiting", "running", "ready"
+	UpdatedAt         time.Time            `json:"updated_at"`
+	Added             int                  `json:"added"`
+	Deleted           int                  `json:"deleted"`
+	PRNumber          string               `json:"pr_number,omitempty"`
+	PRURL             string               `json:"pr_url,omitempty"`
+	Messages          []Message            `json:"messages,omitempty"`
+	TotalMessages     int                  `json:"total_messages,omitempty"`
+	HasOlderMessages  bool                 `json:"has_older_messages,omitempty"`
+	CanManageQueue    bool                 `json:"can_manage_queue,omitempty"`
+	QueuedMessages    []Message            `json:"queued_messages"`
+	Diffs             []DiffFile           `json:"diffs,omitempty"`
+	PermissionMode    agent.PermissionMode `json:"permission_mode,omitempty"`
+	ContextUsed       int                  `json:"context_used,omitempty"`
+	ContextWindow     int                  `json:"context_window,omitempty"`
+	StartedAt         time.Time            `json:"started_at,omitzero"`
+	CustomTitle       string               `json:"custom_title,omitempty"`
+	ServiceTier       string               `json:"-"`
+	Pinned            bool                 `json:"pinned,omitempty"`
+	Goal              *config.SavedGoal    `json:"-"`
+	HandoffSource     string               `json:"-"`
+	HandoffGoal       string               `json:"-"`
+	ContextWindowID   string               `json:"-"`
+	LastActiveUnix    int64                `json:"-"`
+	SidebarGroup      string               `json:"sidebar_group,omitempty"`
+	SidebarBadge      string               `json:"sidebar_badge,omitempty"`
+	SourcePlugin      string               `json:"source_plugin,omitempty"`
+	PersonaEntityID   string               `json:"persona_entity_id,omitempty"`
+	HiddenFromSidebar bool                 `json:"hidden_from_sidebar,omitempty"`
+	diffSnapshot      map[string]string    // Last published raw changes, including lines omitted from previews.
 	queue             []queuedMessage
 	ReviewNotes       []config.SavedReviewNote `json:"-"`
 }
@@ -350,17 +350,17 @@ type MentionRef struct {
 
 // CreateThreadInput describes a remote request to launch a new agent task.
 type CreateThreadInput struct {
-	workflowSettings *WorkflowDesktopSettings
-	WorkflowNode   bool         `json:"-"`
-	RepoName       string       `json:"repo_name,omitempty"`
-	RepoPath       string       `json:"repo_path,omitempty"`
-	WorkspaceMode  string       `json:"workspace_mode"` // "worktree", "main", or "quick"
-	BaseBranch     string       `json:"base_branch,omitempty"`
-	Provider       string       `json:"provider"`
-	Model          string       `json:"model,omitempty"`    // Legacy model field.
-	ModelID        *string      `json:"model_id,omitempty"` // An explicit empty ID selects the CLI default.
-	ModelLabel     string       `json:"model_label,omitempty"`
-	Effort         string       `json:"effort,omitempty"`
+	workflowSettings  *WorkflowDesktopSettings
+	WorkflowNode      bool         `json:"-"`
+	RepoName          string       `json:"repo_name,omitempty"`
+	RepoPath          string       `json:"repo_path,omitempty"`
+	WorkspaceMode     string       `json:"workspace_mode"` // "worktree", "main", or "quick"
+	BaseBranch        string       `json:"base_branch,omitempty"`
+	Provider          string       `json:"provider"`
+	Model             string       `json:"model,omitempty"`    // Legacy model field.
+	ModelID           *string      `json:"model_id,omitempty"` // An explicit empty ID selects the CLI default.
+	ModelLabel        string       `json:"model_label,omitempty"`
+	Effort            string       `json:"effort,omitempty"`
 	Prompt            string       `json:"prompt"`
 	Title             string       `json:"title,omitempty"`
 	QuotedFiles       []string     `json:"quoted_files,omitempty"`

@@ -208,7 +208,7 @@ func renderBrowserView(ctx context.Context, req sdui.ViewRequest, eng *browserEn
 							"已内置释放至本地目录；打开 chrome://extensions 开启「开发者模式」后选择「加载已解压的扩展程序」即可自动连接。",
 							"Bundled locally. Open chrome://extensions, enable Developer Mode, and Load unpacked from this folder.",
 						), 11.5, "", true, ""),
-						sdui.UINode{
+						{
 							ID:    "b-inset-ext-path",
 							Kind:  sdui.NodeText,
 							Props: map[string]any{"text": extDirShort, "size": 11, "mono": true, "muted": true},

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS installed_plugins (
 	enabled INTEGER NOT NULL DEFAULT 0,
 	verified INTEGER NOT NULL DEFAULT 0,
 	source TEXT NOT NULL DEFAULT '',
+	source_url TEXT NOT NULL DEFAULT '',
 	current_version TEXT NOT NULL DEFAULT '',
 	previous_version TEXT NOT NULL DEFAULT '',
 	archive_digest TEXT NOT NULL DEFAULT '',
@@ -154,6 +155,21 @@ func (s *SQLiteStore) migrate(ctx context.Context) error {
 	); err != nil {
 		return fmt.Errorf("pluginhost/store: record schema version: %w", err)
 	}
+	hasSourceURL, err := tableHasColumn(ctx, tx, "installed_plugins", "source_url")
+	if err != nil {
+		return fmt.Errorf("pluginhost/store: inspect installed_plugins columns: %w", err)
+	}
+	if !hasSourceURL {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE installed_plugins ADD COLUMN source_url TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("pluginhost/store: add source_url column: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (2, ?)`,
+		now,
+	); err != nil {
+		return fmt.Errorf("pluginhost/store: record schema version 2: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("pluginhost/store: commit migration: %w", err)
 	}
@@ -230,15 +246,16 @@ func (s *SQLiteStore) UpsertPlugin(ctx context.Context, p *plugin.InstalledPlugi
 
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO installed_plugins (
-			id, enabled, verified, source, current_version, previous_version,
+			id, enabled, verified, source, source_url, current_version, previous_version,
 			archive_digest, extract_dir, manifest_json, config_plain_json,
 			encrypted_secrets, granted_permissions_json, disabled_patch_ids_json,
 			disabled_slot_ids_json, state, metrics_json, installed_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			enabled = excluded.enabled,
 			verified = excluded.verified,
 			source = excluded.source,
+			source_url = excluded.source_url,
 			current_version = excluded.current_version,
 			previous_version = excluded.previous_version,
 			archive_digest = excluded.archive_digest,
@@ -258,6 +275,7 @@ func (s *SQLiteStore) UpsertPlugin(ctx context.Context, p *plugin.InstalledPlugi
 		boolToInt(p.Enabled),
 		boolToInt(p.Verified),
 		p.Source,
+		p.SourceURL,
 		p.CurrentVersion,
 		p.PreviousVersion,
 		p.ArchiveDigest,
@@ -286,7 +304,7 @@ func (s *SQLiteStore) GetPlugin(ctx context.Context, id string) (*plugin.Install
 	}
 	row := s.db.QueryRowContext(ctx, `
 		SELECT
-			id, enabled, verified, source, current_version, previous_version,
+			id, enabled, verified, source, source_url, current_version, previous_version,
 			archive_digest, extract_dir, manifest_json, config_plain_json,
 			encrypted_secrets, granted_permissions_json, disabled_patch_ids_json,
 			disabled_slot_ids_json, state, metrics_json, installed_at, updated_at
@@ -306,7 +324,7 @@ func (s *SQLiteStore) GetPlugin(ctx context.Context, id string) (*plugin.Install
 func (s *SQLiteStore) ListPlugins(ctx context.Context) ([]plugin.InstalledPlugin, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT
-			id, enabled, verified, source, current_version, previous_version,
+			id, enabled, verified, source, source_url, current_version, previous_version,
 			archive_digest, extract_dir, manifest_json, config_plain_json,
 			encrypted_secrets, granted_permissions_json, disabled_patch_ids_json,
 			disabled_slot_ids_json, state, metrics_json, installed_at, updated_at
@@ -623,6 +641,31 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+func tableHasColumn(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			return false, err
+		}
+		if strings.EqualFold(name, column) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 func scanInstalledPlugin(sc rowScanner) (*plugin.InstalledPlugin, error) {
 	var (
 		pl                                     plugin.InstalledPlugin
@@ -636,6 +679,7 @@ func scanInstalledPlugin(sc rowScanner) (*plugin.InstalledPlugin, error) {
 		&enabledInt,
 		&verifiedInt,
 		&pl.Source,
+		&pl.SourceURL,
 		&pl.CurrentVersion,
 		&pl.PreviousVersion,
 		&pl.ArchiveDigest,

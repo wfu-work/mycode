@@ -83,6 +83,7 @@ func initSDUIIcons() map[string]sduiIconSpec {
 			"eye_off":       {svg: sduiSVG24(`<path d="M3.6 3.6l16.8 16.8"/><path d="M10.4 6.2A9.2 9.2 0 0 1 12 6.0c5.0 0 8.6 4.4 9.2 6.0a11.4 11.4 0 0 1-2.5 3.4"/><path d="M6.4 8.2A11.8 11.8 0 0 0 2.8 12c.7 1.6 4.2 6.0 9.2 6.0 1.4 0 2.7-.3 3.9-.9"/><path d="M9.8 9.8a3.1 3.1 0 0 0 4.4 4.4"/>`)},
 			"sort":          {svg: sduiSVG24(`<path d="M4.2 6.8h15.6M6.8 12.0h10.4M9.6 17.2h4.8"/>`)},
 			"git_branch":    {svg: sduiSVG24(`<path d="M6.8 3.8v11.6"/><circle cx="17.2" cy="6.6" r="2.6"/><circle cx="6.8" cy="18.0" r="2.6"/><path d="M17.2 9.2a8.8 8.8 0 0 1-7.8 8.7"/>`)},
+			"workflow":      {svg: sduiSVG24(`<rect x="3.2" y="3.2" width="7.2" height="7.2" rx="1.8"/><path d="M6.8 10.4v4.6a2.2 2.2 0 0 0 2.2 2.2h4.6"/><rect x="13.6" y="13.6" width="7.2" height="7.2" rx="1.8"/>`)},
 			"copy":          {svg: sduiSVG16(`<rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.6"/><path d="M10.5 5.5V4.2A1.2 1.2 0 0 0 9.3 3H4.2A1.2 1.2 0 0 0 3 4.2v5.1a1.2 1.2 0 0 0 1.2 1.2h1.3"/>`)},
 			"at":            {svg: sduiSVG24(`<circle cx="12" cy="12" r="3.6"/><path d="M15.6 8.4v4.4a2.4 2.4 0 0 0 4.8 0V12a8.4 8.4 0 1 0-3.4 6.7"/>`)},
 			"folder_tree":   {svg: sduiSVG24(`<path d="M19.6 10.0a1.2 1.2 0 0 0 1.2-1.2V6.2a1.2 1.2 0 0 0-1.2-1.2h-2.4a1.0 1.0 0 0 1-.8-.4l-.8-1.0a1.0 1.0 0 0 0-.8-.4h-1.8a1.2 1.2 0 0 0-1.2 1.2v4.4a1.2 1.2 0 0 0 1.2 1.2h6.6z"/><path d="M19.6 20.6a1.2 1.2 0 0 0 1.2-1.2v-2.6a1.2 1.2 0 0 0-1.2-1.2h-2.6a1.0 1.0 0 0 1-.8-.5l-.5-.9a1.0 1.0 0 0 0-.9-.5h-1.8a1.2 1.2 0 0 0-1.2 1.2v4.5a1.2 1.2 0 0 0 1.2 1.2h6.6z"/><path d="M3.6 5.2a2.0 2.0 0 0 0 2.0 2.0h2.8M3.6 3.4v12.4a2.0 2.0 0 0 0 2.0 2.0h2.8"/>`)},
@@ -113,7 +114,12 @@ func initSDUIIcons() map[string]sduiIconSpec {
 			"chat":          {svg: sduiSVG24(`<path d="M4.2 6.8a2.6 2.6 0 0 1 2.6-2.6h10.4a2.6 2.6 0 0 1 2.6 2.6v6.8a2.6 2.6 0 0 1-2.6 2.6H8.8L4.2 19.6V6.8z"/><path d="M8.6 9.0h6.8M8.6 12.2h4.4"/>`)},
 			"sparkles":      {svg: sduiSVG24(`<path d="M12 3.4l1.9 5.3 5.3 1.9-5.3 1.9L12 17.8l-1.9-5.3-5.3-1.9 5.3-1.9L12 3.4z"/><path d="M18.6 15.2l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9z" fill="currentColor" stroke="none"/>`)},
 			"arrow_up":      {svg: sduiSVG24(`<path d="M12 18.8V5.2M6.4 10.8L12 5.2l5.6 5.6"/>`)},
+			"arrow_down":    {svg: sduiSVG24(`<path d="M12 5.2v13.6M6.4 13.2L12 18.8l5.6-5.6"/>`)},
+			"arrow_left":    {svg: sduiSVG24(`<path d="M18.8 12H5.2M10.8 6.4L5.2 12l5.6 5.6"/>`)},
 			"arrow_right":   {svg: sduiSVG24(`<path d="M5.2 12h13.6M13.2 6.4L18.8 12l-5.6 5.6"/>`)},
+			"clock":         {svg: sduiSVG24(`<circle cx="12" cy="12" r="8.6"/><path d="M12 7.6v4.6l3.2 1.8"/>`)},
+			"layers":        {svg: sduiSVG24(`<path d="M12 3.8L3.6 8.2 12 12.6l8.4-4.4L12 3.8z"/><path d="M3.6 12.2L12 16.6l8.4-4.4"/><path d="M3.6 16.2L12 20.6l8.4-4.4"/>`)},
+			"code":          {svg: sduiSVG24(`<path d="M8.4 7.6L3.8 12l4.6 4.4M15.6 7.6L20.2 12l-4.6 4.4M13.4 5.4l-2.8 13.2"/>`)},
 			"wrench":        {svg: sduiSVG24(`<path d="M14.6 6.4a1.0 1.0 0 0 0 0 1.4l1.6 1.6a1.0 1.0 0 0 0 1.4 0l3.4-3.4a5.6 5.6 0 0 1-7.4 7.4l-6.6 6.6a2.0 2.0 0 1 1-2.8-2.8l6.6-6.6a5.6 5.6 0 0 1 7.4-7.4l-3.6 3.2z"/>`)},
 
 			// Official 9 IM platform brand badges (full-color rounded icon tiles)

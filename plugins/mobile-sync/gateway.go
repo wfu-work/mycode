@@ -69,6 +69,7 @@ type tailscaleProbe func(ctx context.Context) string
 
 type mobileGateway struct {
 	mu          sync.RWMutex
+	initMu      sync.Mutex
 	cfg         gatewayConfig
 	stateDir    string
 	upstream    *sidecar.RemoteBridgeEndpoint
@@ -329,6 +330,19 @@ func (g *mobileGateway) ensureBridgeAndHandler(ctx context.Context) (http.Handle
 		g.mu.RUnlock()
 		return h, ep, nil
 	}
+	g.mu.RUnlock()
+
+	// Serialize concurrent LAN + Relay startup so both channels always share a
+	// single *deviceAuthStore and http.Handler (preventing split pairing tickets).
+	g.initMu.Lock()
+	defer g.initMu.Unlock()
+
+	g.mu.RLock()
+	if g.handler != nil && g.upstream != nil && g.auth != nil {
+		h, ep := g.handler, g.upstream
+		g.mu.RUnlock()
+		return h, ep, nil
+	}
 	fetcher := g.fetchEndpoint
 	auth := g.auth
 	g.mu.RUnlock()
@@ -366,8 +380,10 @@ func (g *mobileGateway) ensureBridgeAndHandler(ctx context.Context) (http.Handle
 	g.upstream = ep
 	g.auth = auth
 	g.handler = handler
-	if g.pairingCode == "" {
+	if g.pairingCode == "" || !auth.HasValidPairingCode(g.pairingCode) {
 		g.pairingCode = auth.CreatePairingCode(10 * time.Minute)
+		g.qrURI = ""
+		g.qrDataURI = ""
 	}
 	g.mu.Unlock()
 	return handler, ep, nil
@@ -411,8 +427,10 @@ func (g *mobileGateway) Start(ctx context.Context) error {
 	g.listener = ln
 	g.listenAddr = actualAddr
 	g.lanURL = lanURL
-	if g.auth != nil {
+	if g.auth != nil && (g.pairingCode == "" || !g.auth.HasValidPairingCode(g.pairingCode)) {
 		g.pairingCode = g.auth.CreatePairingCode(10 * time.Minute)
+		g.qrURI = ""
+		g.qrDataURI = ""
 	}
 	g.lastErr = ""
 	g.cfg.Enabled = true

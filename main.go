@@ -323,7 +323,7 @@ func main() {
 		}
 		if !safeMode {
 			bundledChanged := false
-			for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror", "mycode-live-tasks", "mycode-ssh-remote", "mycode-model-catalog", "mycode-mobile-sync"} {
+			for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror", "mycode-live-tasks", "mycode-ssh-remote", "mycode-model-catalog", "mycode-mobile-sync", "mycode-workflow-templates"} {
 				if err := pluginMgr.EnsureBundledPlugin(context.Background(), bundledID); err != nil {
 					log.Printf("bundled %s plugin warning: %v", bundledID, err)
 				} else {

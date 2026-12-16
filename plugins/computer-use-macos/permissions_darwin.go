@@ -10,11 +10,11 @@ import (
 )
 
 type darwinPermSyms struct {
-	once             sync.Once
-	axTrusted        func() bool
-	cgPreflight      func() bool
-	cgRequestScreen  func() bool
-	loadErr          string
+	once            sync.Once
+	axTrusted       func() bool
+	cgPreflight     func() bool
+	cgRequestScreen func() bool
+	loadErr         string
 }
 
 var macPermSyms darwinPermSyms

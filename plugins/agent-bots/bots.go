@@ -1274,13 +1274,13 @@ func (m *botManager) StartRoomTurnAsync(roomID, text string) error {
 			if r := m.rooms[roomID]; r != nil {
 				r.LastError = err.Error()
 				r.Messages = append(r.Messages, RoomMessage{
-					ID:        fmt.Sprintf("rm-err-%d", m.now().UnixNano()),
-					Sender:    "system",
+					ID:         fmt.Sprintf("rm-err-%d", m.now().UnixNano()),
+					Sender:     "system",
 					SenderName: "系统提示",
-					Avatar:    "SYS",
-					Text:      "执行失败：" + err.Error(),
-					IsError:   true,
-					Timestamp: m.now().UTC(),
+					Avatar:     "SYS",
+					Text:       "执行失败：" + err.Error(),
+					IsError:    true,
+					Timestamp:  m.now().UTC(),
 				})
 			}
 			m.mu.Unlock()

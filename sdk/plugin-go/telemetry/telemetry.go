@@ -692,14 +692,14 @@ type Reporter struct {
 	client    *http.Client
 	nowFn     func() time.Time
 
-	mu                sync.Mutex
-	status            ReporterStatus
-	acked             map[string]Bucket
-	lastFullSyncAt    time.Time
-	disabledRetryAt   time.Time
-	cancel            context.CancelFunc
-	done              chan struct{}
-	triggerCh         chan struct{}
+	mu              sync.Mutex
+	status          ReporterStatus
+	acked           map[string]Bucket
+	lastFullSyncAt  time.Time
+	disabledRetryAt time.Time
+	cancel          context.CancelFunc
+	done            chan struct{}
+	triggerCh       chan struct{}
 }
 
 // NewReporter validates cfg and returns an idle Reporter.

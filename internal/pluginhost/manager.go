@@ -94,7 +94,8 @@ type ManagerConfig struct {
 
 // InstallOptions controls permissions and initial activation during Install or Upgrade.
 type InstallOptions struct {
-	Source             string // "official" | "catalog" | "local_file" | "dev"
+	Source             string // "official" | "catalog" | "github" | "remote_url" | "local_file" | "dev"
+	SourceURL          string // optional canonical remote origin URL (e.g. GitHub repo/release or download URL)
 	GrantedPermissions []plugin.Permission
 	HasGrantedOverride bool // set true on Upgrade to replace GrantedPermissions even with empty slice
 	RequireSignature   bool // enforce trusted Ed25519 signature verification for this operation
@@ -372,6 +373,7 @@ func (m *Manager) SidecarProcess(pluginID string) (*sidecar.Process, bool) {
 
 // Start loads persisted plugins from storage and activates those applicable to HostRole.
 func (m *Manager) Start(ctx context.Context) error {
+	m.cleanupStaleRemoteStaging()
 	list, err := m.store.ListPlugins(ctx)
 	if err != nil {
 		return fmt.Errorf("pluginhost: list persisted plugins: %w", err)

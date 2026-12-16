@@ -300,7 +300,7 @@ func renderRoomWorkspace(mgr *botManager, room GroupRoom, allBots []BotPersona, 
 
 	// ---- Slim, Calm Top Header Bar ----
 	leftHdr := []sdui.UINode{
-		sdui.UINode{
+		{
 			ID:   "bots-rm-hdr-name",
 			Kind: sdui.NodeText,
 			Props: map[string]any{
@@ -311,7 +311,7 @@ func renderRoomWorkspace(mgr *botManager, room GroupRoom, allBots []BotPersona, 
 				"no_shrink": true,
 			},
 		},
-		sdui.UINode{
+		{
 			ID:       "bots-rm-hdr-mcount",
 			Kind:     sdui.NodeButton,
 			ActionID: "toggle_manage_members",
@@ -575,7 +575,7 @@ func renderRoomWorkspace(mgr *botManager, room GroupRoom, allBots []BotPersona, 
 							),
 							sdui.TextL(msgID+"-ts", ts, 11, "regular", true, sdui.ToneNeutral),
 						),
-						sdui.UINode{
+						{
 							ID:    msgID + "-md",
 							Kind:  sdui.NodeMarkdown,
 							Props: map[string]any{"text": msg.Text},
@@ -1115,7 +1115,7 @@ func renderArchivesTab(mgr *botManager, bots []BotPersona, uiSt UIState) sdui.UI
 			"gap":     10,
 		},
 		Children: []sdui.UINode{
-			sdui.UINode{
+			{
 				ID:       "bots-arc-search",
 				Kind:     sdui.NodeInput,
 				BindKey:  "archive_search",

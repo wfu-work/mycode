@@ -70,6 +70,7 @@ type RenderOptions struct {
 	IsCapsuleActive func() bool
 	OnCapsuleHover  func(actionID string, hovered bool)
 	ClaimedMetrics  map[string]bool
+	DragTopHeader   bool
 	RunOnUI         func(func())
 
 	// testNodeHook is used exclusively by white-box tests (e.g. panic boundary verification).

@@ -363,4 +363,3 @@ func TestLinearTrackerRemoteSyncAndFeatureToggles(t *testing.T) {
 		t.Fatalf("expected test report card disabled when RenderTestReports=false")
 	}
 }
-

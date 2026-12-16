@@ -455,23 +455,24 @@ type PopoverTarget struct {
 
 // UIResponse is returned by a plugin after rendering a view or handling a UIEvent.
 type UIResponse struct {
-	Root            *UINode            `json:"root,omitempty"`
-	Deltas          []NodeDelta        `json:"deltas,omitempty"`
-	Toast           *ToastMessage      `json:"toast,omitempty"`
-	CopyText        string             `json:"copy_text,omitempty"`
-	InsertPrompt    string             `json:"insert_prompt,omitempty"`
-	QuoteFile       string             `json:"quote_file,omitempty"`
-	OpenFilePreview *FilePreviewTarget `json:"open_file_preview,omitempty"`
-	OpenPluginTab   *PluginTabTarget   `json:"open_plugin_tab,omitempty"`
-	OpenNewSession  *NewSessionTarget  `json:"open_new_session,omitempty"`
-	OpenThreadID    string             `json:"open_thread_id,omitempty"`
-	StopThreadID    string             `json:"stop_thread_id,omitempty"`
-	OpenInspector   *InspectorTarget   `json:"open_inspector,omitempty"`
-	OpenPopover     *PopoverTarget     `json:"open_popover,omitempty"`
-	ClosePopover    bool               `json:"close_popover,omitempty"`
-	OpenModal       string             `json:"open_modal,omitempty"`
-	OpenExternalURL string             `json:"open_external_url,omitempty"`
-	RefreshHost     []string           `json:"refresh_host,omitempty"`
+	Root                  *UINode            `json:"root,omitempty"`
+	Deltas                []NodeDelta        `json:"deltas,omitempty"`
+	Toast                 *ToastMessage      `json:"toast,omitempty"`
+	CopyText              string             `json:"copy_text,omitempty"`
+	InsertPrompt          string             `json:"insert_prompt,omitempty"`
+	QuoteFile             string             `json:"quote_file,omitempty"`
+	OpenFilePreview       *FilePreviewTarget `json:"open_file_preview,omitempty"`
+	OpenPluginTab         *PluginTabTarget   `json:"open_plugin_tab,omitempty"`
+	OpenNewSession        *NewSessionTarget  `json:"open_new_session,omitempty"`
+	OpenThreadID          string             `json:"open_thread_id,omitempty"`
+	StopThreadID          string             `json:"stop_thread_id,omitempty"`
+	OpenInspector         *InspectorTarget   `json:"open_inspector,omitempty"`
+	OpenPopover           *PopoverTarget     `json:"open_popover,omitempty"`
+	ClosePopover          bool               `json:"close_popover,omitempty"`
+	OpenModal             string             `json:"open_modal,omitempty"`
+	OpenExternalURL       string             `json:"open_external_url,omitempty"`
+	LoadWorkflowDraftJSON string             `json:"load_workflow_draft_json,omitempty"`
+	RefreshHost           []string           `json:"refresh_host,omitempty"`
 }
 
 // UIManifestBundle aggregates all active plugin UI contributions for the current desktop session.

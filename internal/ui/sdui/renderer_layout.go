@@ -113,7 +113,11 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 		if propBool(node.Props, "bottom_divider", false) {
 			attrs = append(attrs, s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(pal.BorderSubtle))
 		}
-		ui.Row().Key(key).Style(attrs...).Children(func() {
+		row := ui.Row().Key(key).Style(attrs...)
+		if propBool(node.Props, "drag_window", false) || (opts.DragTopHeader && depth == 1 && pathID == "root.0") {
+			row.DragWindow()
+		}
+		row.Children(func() {
 			renderChildren(opts, node.Children, pathID, depth)
 		})
 
@@ -385,8 +389,9 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 	case contractsdui.NodeInset:
 		pad := propFloat(node.Props, "padding", 10)
 		inVar := strings.ToLower(strings.TrimSpace(propString(node.Props, "variant", opts.Locale)))
+		growInset := propBool(node.Props, "grow", false)
 		if inVar == "quiet" {
-			ui.Column().Key(key).Style(
+			qAttrs := []s.Attr{
 				s.Width(s.Fill),
 				s.Radius(8),
 				s.Background(s.LightDark(pal.Background.Alpha(0.58), pal.Background.Alpha(0.28))),
@@ -394,17 +399,30 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 				s.BorderColor(pal.BorderSubtle.Alpha(0.55)),
 				s.Padding(pad),
 				s.Gap(propFloat(node.Props, "gap", 6)),
-			).Children(func() {
+			}
+			if growInset {
+				qAttrs = append(qAttrs, s.Grow(1))
+			}
+			ui.Column().Key(key).Style(qAttrs...).Children(func() {
 				renderChildren(opts, node.Children, pathID, depth)
 			})
 			break
 		}
-		components.Inset(pal).Key(key).Style(s.Padding(pad), s.Gap(propFloat(node.Props, "gap", 6))).Children(func() {
+		inAttrs := []s.Attr{s.Padding(pad), s.Gap(propFloat(node.Props, "gap", 6))}
+		if growInset {
+			inAttrs = append(inAttrs, s.Grow(1))
+		}
+		components.Inset(pal).Key(key).Style(inAttrs...).Children(func() {
 			renderChildren(opts, node.Children, pathID, depth)
 		})
 
 	case contractsdui.NodeDivider:
-		components.Divider(pal).Key(key)
+		if propBool(node.Props, "vertical", false) {
+			h := propFloat(node.Props, "height", 12)
+			ui.Box().Key(key).Style(s.Width(1), s.Height(h), s.Background(pal.Border), s.NoShrink(true))
+		} else {
+			components.Divider(pal).Key(key)
+		}
 
 	case contractsdui.NodeSpacer:
 		if propBool(node.Props, "grow", false) {
@@ -529,6 +547,7 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 
 	case contractsdui.NodeCollapsible:
 		title := propString(node.Props, "title", opts.Locale)
+		leadIcon := propString(node.Props, "icon", opts.Locale)
 		openSig := opts.State.OpenSignal(key, propBool(node.Props, "default_open", false))
 		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			hdr := ui.ButtonBase().Key(key+"-toggle").Label(title).Style(
@@ -537,6 +556,7 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 				s.Radius(components.RadiusControl),
 				s.Justify(s.SpaceBetween),
 				s.Align(s.Center),
+				s.Gap(8),
 				s.Cursor(s.CursorPointer),
 				s.Hover(s.Background(pal.SurfaceHover)),
 				components.HoverTransition,
@@ -544,13 +564,29 @@ func renderLayoutNode(opts RenderOptions, node contractsdui.UINode, pathID strin
 				openSig.Set(!openSig.Peek())
 			})
 			hdr.Children(func() {
-				ui.Text(title).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
-				ui.Text(func() string {
-					if openSig.Get() {
-						return "▾"
+				ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Grow(1), s.MinWidth(0)).Children(func() {
+					if svg, _, ok := resolveSDUIIcon(leadIcon, pal); ok {
+						ui.Icon(svg).Style(s.FontSize(13.5), s.TextColor(pal.TextMuted), s.NoShrink(true))
 					}
-					return "▸"
-				}).Style(s.FontSize(11), s.TextColor(pal.TextMuted))
+					ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true), s.MinWidth(0))
+				})
+				chevOpen, _, okDown := resolveSDUIIcon("chevron_down", pal)
+				chevClosed, _, okRight := resolveSDUIIcon("chevron_right", pal)
+				if okDown && okRight {
+					ui.Icon(func() *ui.SVG {
+						if openSig.Get() {
+							return chevOpen
+						}
+						return chevClosed
+					}).Style(s.FontSize(13), s.TextColor(pal.TextMuted), s.NoShrink(true))
+				} else {
+					ui.Text(func() string {
+						if openSig.Get() {
+							return "▾"
+						}
+						return "▸"
+					}).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.NoShrink(true))
+				}
 			})
 			ui.Show(openSig, func() {
 				ui.Column().Key(key+"-body").Style(s.Width(s.Fill), s.Padding(0, 0, 0, 12), s.BorderWidth(0, 0, 0, 2), s.BorderColor(pal.BorderSubtle), s.Gap(6)).Children(func() {

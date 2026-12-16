@@ -440,14 +440,14 @@ func TestUsageModalDelegatesLocalScanToQuotaMonitorRPC(t *testing.T) {
 			return json.Marshal(map[string]any{
 				"total_files": 1,
 				"events": []sessionlog.UsageEvent{{
-					Provider:   "codex",
-					Model:      "gpt-5.3-codex",
-					SessionID:  "rpc-codex-1",
-					Timestamp:  now.Add(-30 * time.Minute),
-					Input:      20000,
-					Output:     5000,
-					CacheRead:  80000,
-					DedupKey:   "codex:rpc-1",
+					Provider:  "codex",
+					Model:     "gpt-5.3-codex",
+					SessionID: "rpc-codex-1",
+					Timestamp: now.Add(-30 * time.Minute),
+					Input:     20000,
+					Output:    5000,
+					CacheRead: 80000,
+					DedupKey:  "codex:rpc-1",
 				}},
 			})
 		},

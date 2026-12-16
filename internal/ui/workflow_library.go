@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"mycode/internal/core/workflow"
@@ -19,8 +20,9 @@ import (
 )
 
 const (
-	workflowJSONLimit     = 4 << 20
-	workflowTemplateLimit = 32
+	workflowJSONLimit         = 4 << 20
+	workflowTemplateLimit     = 32
+	workflowTemplatesPluginID = "mycode-workflow-templates"
 )
 
 // Preserve incomplete inputs, including an unfinished decimal. A draft must
@@ -103,6 +105,7 @@ type workflowLibrary struct {
 	last                                   workflowDraftData
 	revision                               atomic.Uint64
 	loading, loadFailed, saving, importing bool
+	draftPinned                            bool
 	manage                                 bool
 	replace                                *workflowDraft
 	confirmDelete                          int // index + 1
@@ -179,10 +182,14 @@ func (a *App) openWorkflowLibrary(path string) {
 			if !badTemplates {
 				lib.templates = templates
 			}
-			if present && !badDraft {
+			if present && !badDraft && !lib.draftPinned {
 				w.draft = draft.draft()
 			}
-			lib.last = ui.Untrack(w.draft.data)
+			if lib.draftPinned {
+				a.flushWorkflowDraft()
+			} else {
+				lib.last = ui.Untrack(w.draft.data)
+			}
 			bumpSig(w.rev)
 		})
 	})
@@ -267,17 +274,98 @@ func (a *App) saveWorkflowTemplate() {
 		return
 	}
 	a.writeWorkflowTemplates(append([]workflow.Spec{spec}, lib.templates...))
+	if w.templateTab != nil {
+		w.templateTab.Set(1)
+	}
 }
 
 func (a *App) replaceWorkflowDraft(d *workflowDraft) {
 	w := &a.workflows
 	w.draft = d
+	w.library.draftPinned = true
 	w.library.manage = false
 	w.library.replace = nil
 	w.run.Set("")
 	w.graphScroll.ScrollTo(0, 0)
 	w.choose("")
 	a.flushWorkflowDraft()
+}
+
+func (a *App) workflowTemplatesPluginEntry() *pluginSettingsEntry {
+	for _, entry := range a.allPluginSettingsEntries() {
+		if entry.PluginID == workflowTemplatesPluginID && entry.HasSDUI && entry.Tab != nil {
+			cp := entry
+			return &cp
+		}
+	}
+	return nil
+}
+
+func (a *App) workflowTemplatesSettingsKey() string {
+	if entry := a.workflowTemplatesPluginEntry(); entry != nil {
+		return entry.Key
+	}
+	return ""
+}
+
+func (a *App) openWorkflowTemplatesPlugin() bool {
+	key := a.workflowTemplatesSettingsKey()
+	if key == "" {
+		return false
+	}
+	w := &a.workflows
+	if w.open != nil {
+		w.open.Set(false)
+	}
+	a.OpenSettings()
+	a.selectPluginSettingsEntry(key)
+	a.Sync()
+	return true
+}
+
+// loadWorkflowDraftFromPluginJSON validates a workflow.Spec JSON payload emitted
+// by a plugin (e.g. mycode-workflow-templates), resolves any missing or
+// unavailable node provider to the user's preferred installed agent, loads it
+// into the native Workflow Panel draft editor, and opens the Workflow Panel
+// without auto-starting execution.
+func (a *App) loadWorkflowDraftFromPluginJSON(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > workflowJSONLimit {
+		return errWorkflowFile
+	}
+	var spec workflow.Spec
+	if err := json.Unmarshal([]byte(raw), &spec, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	fallbackProvider := string(a.preferredAgent(a.selectableAgents()).Provider)
+	for i := range spec.Nodes {
+		prov := strings.TrimSpace(spec.Nodes[i].Provider)
+		if prov == "" || strings.EqualFold(prov, "default") || strings.EqualFold(prov, "auto") || !a.canSelectAgent(Provider(prov)) {
+			if fallbackProvider != "" {
+				spec.Nodes[i].Provider = fallbackProvider
+				spec.Nodes[i].Model = ""
+			}
+		}
+	}
+	if spec.Parallelism <= 0 {
+		spec.Parallelism = workflow.DefaultParallelism
+	}
+	if err := workflow.Validate(spec); err != nil {
+		return err
+	}
+	a.ShowSettings = false
+	a.ShowPluginCenter = false
+	a.markScreen()
+	a.openWorkflowPanel()
+	w := &a.workflows
+	if w.library == nil {
+		w.library = &workflowLibrary{path: a.PrefsPath}
+	}
+	w.background = false
+	w.problem = ""
+	a.replaceWorkflowDraft(draftFromWorkflow(spec))
+	a.Sync()
+	return nil
 }
 
 func (a *App) pickWorkflowFile(export *workflow.Spec) {

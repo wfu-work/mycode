@@ -179,7 +179,7 @@ func renderTaskEditorCard(snap tasksUISnapshot, cfg schedulerConfig, repos []str
 	if len(repos) > 0 || strings.TrimSpace(snap.draftProject) != "" {
 		repoChips := []sdui.UINode{
 			sdui.TextL("sched-repo-lbl", sdui.Bi("快捷选择：", "Quick Pick:"), 11.5, "medium", true, ""),
-			sdui.UINode{
+			{
 				ID:       "sched-repo-quick",
 				Kind:     sdui.NodeButton,
 				ActionID: "select_project:",
@@ -244,7 +244,7 @@ func renderTaskEditorCard(snap tasksUISnapshot, cfg schedulerConfig, repos []str
 				true,
 				"",
 			),
-			sdui.UINode{
+			{
 				ID:    "sched-form-btns",
 				Kind:  sdui.NodeRow,
 				Props: map[string]any{"gap": 8, "align": "center", "fit_content": true},
@@ -445,12 +445,12 @@ func renderTaskItemCard(t ScheduledTask, now time.Time) sdui.UINode {
 		sdui.Inset("prompt-box-"+t.ID,
 			sdui.TextL("prompt-txt-"+t.ID, truncateText(t.Prompt, 180), 12, "regular", false, ""),
 		),
-		sdui.UINode{
+		{
 			ID:    "foot-" + t.ID,
 			Kind:  sdui.NodeRow,
 			Props: map[string]any{"gap": 10, "justify": "between", "align": "center", "wrap": true},
 			Children: []sdui.UINode{
-				sdui.UINode{
+				{
 					ID:    "stats-" + t.ID,
 					Kind:  sdui.NodeRow,
 					Props: map[string]any{"gap": 12, "align": "center", "grow": true, "wrap": true},
@@ -470,7 +470,7 @@ func renderTaskItemCard(t ScheduledTask, now time.Time) sdui.UINode {
 						),
 					},
 				},
-				sdui.UINode{
+				{
 					ID:       "acts-" + t.ID,
 					Kind:     sdui.NodeRow,
 					Props:    map[string]any{"gap": 6, "align": "center", "fit_content": true, "wrap": true},
@@ -682,7 +682,7 @@ func renderQuickTemplateStrip() sdui.UINode {
 				Kind:  sdui.NodeColumn,
 				Props: map[string]any{"grow": true, "gap": 2},
 				Children: []sdui.UINode{
-					sdui.UINode{
+					{
 						ID:   "sched-quick-tpl-title",
 						Kind: sdui.NodeText,
 						Props: map[string]any{
@@ -752,7 +752,7 @@ func renderTemplatesAndGuideSection() []sdui.UINode {
 					Kind:  sdui.NodeColumn,
 					Props: map[string]any{"grow": true, "gap": 2},
 					Children: []sdui.UINode{
-						sdui.UINode{
+						{
 							ID:   "sched-all-tpl-title",
 							Kind: sdui.NodeText,
 							Props: map[string]any{
@@ -801,7 +801,7 @@ func renderTemplateCard(tpl taskTemplate, compact bool) sdui.UINode {
 			"gap":         8,
 		},
 		Children: []sdui.UINode{
-			sdui.UINode{
+			{
 				ID:   "tpl-title-" + tpl.ID,
 				Kind: sdui.NodeText,
 				Props: map[string]any{
@@ -826,7 +826,7 @@ func renderTemplateCard(tpl taskTemplate, compact bool) sdui.UINode {
 				},
 			),
 			sdui.TextL("tpl-sum-"+tpl.ID, sdui.Bi(tpl.SummaryZh, tpl.SummaryEn), 11.5, "regular", true, ""),
-			sdui.UINode{
+			{
 				ID:    "tpl-in-" + tpl.ID,
 				Kind:  sdui.NodeInset,
 				Props: map[string]any{"variant": "quiet", "padding": 8, "gap": 4},
@@ -834,7 +834,7 @@ func renderTemplateCard(tpl taskTemplate, compact bool) sdui.UINode {
 					sdui.TextL("tpl-pr-"+tpl.ID, sdui.Bi(promptZh, promptEn), 11, "regular", true, ""),
 				},
 			},
-			sdui.UINode{
+			{
 				ID:    "tpl-sp-" + tpl.ID,
 				Kind:  sdui.NodeSpacer,
 				Props: map[string]any{"grow": true},

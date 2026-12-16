@@ -212,7 +212,7 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 					if dotPulse {
 						components.BreathingDot(key+"-dot-pulse", dotCol, 6)
 					} else {
-						ui.Box().Key(key + "-dot").Style(
+						ui.Box().Key(key+"-dot").Style(
 							s.Width(6),
 							s.Height(6),
 							s.Radius(components.RadiusPill),
@@ -463,8 +463,22 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 			if svg, _, ok := resolveSDUIIcon(propString(node.Props, "icon", opts.Locale), pal); ok {
 				subSVG = svg
 			}
-			btn = ui.ButtonBase().Group().Key(key).Label(label).Style(
-				s.Padding(5, 10),
+			icCol := pal.TextMuted
+			icHoverCol := pal.TextSecondary
+			if node.Tone != "" && node.Tone != contractsdui.ToneNeutral {
+				_, icCol = toneColors(pal, node.Tone)
+				icHoverCol = icCol
+			}
+			subPadH := float32(10)
+			if label == "" {
+				subPadH = 7
+			}
+			accessLbl := label
+			if accessLbl == "" {
+				accessLbl = tooltip
+			}
+			btn = ui.ButtonBase().Group().Key(key).Label(accessLbl).Style(
+				s.Padding(5, subPadH),
 				s.Radius(components.RadiusControl),
 				s.Background(s.LightDark(pal.Background.Alpha(0.76), pal.SurfaceHover.Alpha(0.62))),
 				s.BorderWidth(0.5),
@@ -482,16 +496,18 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 				components.HoverTransition,
 			).Children(func() {
 				if subSVG != nil {
-					ui.Icon(subSVG).Style(s.FontSize(12.5), s.TextColor(pal.TextMuted), s.GroupHover(s.TextColor(pal.TextSecondary)), s.NoShrink(true))
+					ui.Icon(subSVG).Style(s.FontSize(12.5), s.TextColor(icCol), s.GroupHover(s.TextColor(icHoverCol)), s.NoShrink(true))
 				}
-				ui.Text(label).Style(
-					s.FontSize(11.5),
-					s.FontWeight(components.WeightMedium),
-					s.TextColor(pal.TextSecondary),
-					s.GroupHover(s.TextColor(pal.Text)),
-					s.SingleLine(true),
-					components.HoverTransition,
-				)
+				if label != "" {
+					ui.Text(label).Style(
+						s.FontSize(11.5),
+						s.FontWeight(components.WeightMedium),
+						s.TextColor(pal.TextSecondary),
+						s.GroupHover(s.TextColor(pal.Text)),
+						s.SingleLine(true),
+						components.HoverTransition,
+					)
+				}
 			})
 		case "send_circle":
 			icName := propString(node.Props, "icon", opts.Locale)

@@ -699,7 +699,41 @@ func (a *App) renderPluginDetailOverviewTab(pal components.Palette, st *pluginCe
 					renderDetailKVRow(pal, a.t("plugins.fieldMinHost"), "v"+mf.MinHostVersion, true)
 				}
 				if source != "" {
-					renderDetailKVRow(pal, a.t("plugins.fieldSource"), source, false)
+					renderDetailKVRow(pal, a.t("plugins.fieldSource"), a.pluginSourceLabel(source), false)
+				}
+				sourceURL := ""
+				if installed != nil && strings.TrimSpace(installed.SourceURL) != "" {
+					sourceURL = strings.TrimSpace(installed.SourceURL)
+				} else if catalog != nil && strings.TrimSpace(catalog.SourceURL) != "" {
+					sourceURL = strings.TrimSpace(catalog.SourceURL)
+				}
+				if sourceURL != "" {
+					openTarget := sourceURL
+					ui.Row().Key("plug-ov-source-url").Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+						ui.Text(a.t("plugins.fieldSourceURL")).Style(s.FontSize(12), s.TextColor(pal.TextMuted), s.NoShrink(true))
+						linkBtn := ui.ButtonBase().Key("plug-open-source-url").Label(openTarget).Tooltip(openTarget).Style(
+							s.Padding(2, 6),
+							s.Radius(5),
+							s.Gap(4),
+							s.Align(s.Center),
+							s.Cursor(s.CursorPointer),
+							s.MinWidth(0),
+							s.Hover(s.Background(pal.SurfaceHover)),
+							components.HoverTransition,
+						).OnClick(func() {
+							a.openExternalURL(openTarget)
+						})
+						linkBtn.Children(func() {
+							ui.Text(strings.TrimPrefix(openTarget, "https://")).Style(
+								s.Font(pal.EffectiveMonoFont()),
+								s.FontSize(11.5),
+								s.TextColor(pal.Link),
+								s.SingleLine(true),
+								s.MinWidth(0),
+							)
+							ui.Icon(icons.external).Style(s.FontSize(11), s.TextColor(pal.Link), s.NoShrink(true))
+						})
+					})
 				}
 				if digest != "" {
 					short := digest

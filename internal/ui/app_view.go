@@ -211,7 +211,7 @@ func (a *App) View() {
 		}
 		if a.ShowPluginCenter {
 			st := a.ensurePluginCenterState()
-			if a.CommandPalette.Open || a.Update.ModalOpen || st.permModalOpen.Peek() || st.uninstallOpen.Peek() || st.rollbackOpen.Peek() {
+			if a.CommandPalette.Open || a.Update.ModalOpen || st.installModalOpen.Peek() || st.permModalOpen.Peek() || st.uninstallOpen.Peek() || st.rollbackOpen.Peek() {
 				return
 			}
 			if st.detailModeSig.Peek() != "" {
@@ -220,6 +220,21 @@ func (a *App) View() {
 				st.searchSig.Set("")
 			} else {
 				a.ClosePluginCenter()
+			}
+			return
+		}
+		if a.isWorkflowPageActive() {
+			if a.CommandPalette.Open || a.Update.ModalOpen {
+				return
+			}
+			if a.workflows.library != nil && a.workflows.library.replace != nil {
+				a.workflows.library.replace = nil
+				bumpSig(a.workflows.rev)
+			} else if a.workflows.library != nil && a.workflows.library.manage {
+				a.workflows.library.manage = false
+				bumpSig(a.workflows.rev)
+			} else {
+				a.closeWorkflowPage()
 			}
 			return
 		}
@@ -401,7 +416,6 @@ func (a *App) View() {
 			a.renderFontPickerPopover(activePal)
 			a.renderUpdateModal(activePal)
 			a.renderUsageModal(activePal)
-			a.renderWorkflowPanel(activePal)
 			a.renderPluginModals(activePal)
 			a.renderImageLightbox(activePal)
 			a.renderCommandPalette(activePal)
@@ -508,6 +522,54 @@ const (
 
 func (a *App) renderMainArea(pal components.Palette) {
 	tok := components.MesoSettingsTokens()
+	renderPureCardPage := func(stageDragKey string, content func()) {
+		ui.Column().Style(
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+		).Children(func() {
+			ui.Show(func() bool { return a.sig.floatingCanvas.Get() }, func() {
+				ui.Box().Key(stageDragKey).DragWindow().Style(
+					style.Width(style.Fill),
+					style.Height(floatingCardInset),
+					style.NoShrink(true),
+				)
+			})
+			ui.Box().Style(
+				style.Grow(1),
+				style.Width(style.Fill),
+				style.MinHeight(0),
+				style.Dynamic(func() style.Attr {
+					if !a.sig.floatingCanvas.Get() {
+						return style.Padding(0)
+					}
+					padL := float32(0)
+					if a.sig.sidebarHidden.Get() {
+						padL = floatingCardInset
+					}
+					return style.Padding(0, floatingCardInset, floatingCardInset, padL)
+				}),
+			).Children(func() {
+				ui.Box().Style(
+					style.Width(style.Fill),
+					style.Height(style.Fill),
+					style.Dynamic(func() style.Attr {
+						if !a.sig.floatingCanvas.Get() {
+							return style.Of(style.Radius(0), style.BorderWidth(0))
+						}
+						return style.Of(
+							style.Background(pal.Background),
+							style.Radius(floatingCardRadius),
+							style.BorderWidth(0.5),
+							style.BorderColor(tok.FrameRim),
+							style.Overflow(style.Clip),
+						)
+					}),
+				).Children(content)
+			})
+		})
+	}
+
+	wfOpen := a.ensureWorkflowSignals().open
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
@@ -537,57 +599,36 @@ func (a *App) renderMainArea(pal components.Palette) {
 	).Children(func() {
 		ui.Show(func() bool { return a.sig.showPluginCenter.Get() },
 			func() {
-				ui.Box().Style(
-					style.Width(style.Fill),
-					style.Height(style.Fill),
-					style.Dynamic(func() style.Attr {
-						if !a.sig.floatingCanvas.Get() {
-							return style.Padding(0)
-						}
-						padL := float32(0)
-						if a.sig.sidebarHidden.Get() {
-							padL = floatingCardInset
-						}
-						return style.Padding(floatingCardInset, floatingCardInset, floatingCardInset, padL)
-					}),
-				).Children(func() {
-					ui.Box().Style(
-						style.Width(style.Fill),
-						style.Height(style.Fill),
-						style.Dynamic(func() style.Attr {
-							if !a.sig.floatingCanvas.Get() {
-								return style.Of(style.Radius(0), style.BorderWidth(0))
-							}
-							return style.Of(
-								style.Background(pal.Background),
-								style.Radius(floatingCardRadius),
-								style.BorderWidth(0.5),
-								style.BorderColor(tok.FrameRim),
-								style.Overflow(style.Clip),
-							)
-						}),
-					).Children(func() {
-						a.renderPluginCenterPage(pal)
-					})
+				renderPureCardPage("plugin-center-stage-drag", func() {
+					a.renderPluginCenterPage(pal)
 				})
 			},
 			func() {
-				ui.Show(func() bool { return a.sig.rightPanelVisible.Get() },
+				ui.Show(func() bool { return wfOpen.Get() },
 					func() {
-						ui.Show(func() bool { return a.sig.rightPanelExpanded.Get() },
-							func() {
-								a.renderRightPanel(pal)
-							},
-							func() {
-								ui.SplitPercent(a.sig.diffChatPct,
-									func() { a.renderWorkspaceChatColumn(pal) },
-									func() { a.renderRightPanel(pal) },
-								).Gap(0).Reset(62).DrawOver(nil).Style(style.Width(style.Fill), style.Height(style.Fill))
-							},
-						)
+						renderPureCardPage("workflow-stage-drag", func() {
+							a.renderWorkflowPage(pal)
+						})
 					},
 					func() {
-						a.renderWorkspaceChatColumn(pal)
+						ui.Show(func() bool { return a.sig.rightPanelVisible.Get() },
+							func() {
+								ui.Show(func() bool { return a.sig.rightPanelExpanded.Get() },
+									func() {
+										a.renderRightPanel(pal)
+									},
+									func() {
+										ui.SplitPercent(a.sig.diffChatPct,
+											func() { a.renderWorkspaceChatColumn(pal) },
+											func() { a.renderRightPanel(pal) },
+										).Gap(0).Reset(62).DrawOver(nil).Style(style.Width(style.Fill), style.Height(style.Fill))
+									},
+								)
+							},
+							func() {
+								a.renderWorkspaceChatColumn(pal)
+							},
+						)
 					},
 				)
 			},

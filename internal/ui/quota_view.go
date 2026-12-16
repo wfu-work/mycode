@@ -28,6 +28,7 @@ func (a *App) openQuotaView() {
 	}
 	a.ShowSettings = false
 	a.ShowPluginCenter = false
+	a.closeWorkflowPage()
 	a.ClosePluginPopover()
 	a.CloseTaskOverview()
 	a.closeTopBarMenu()
@@ -592,7 +593,7 @@ func (a *App) renderAgentQuotaRefreshButton(pal components.Palette, model modelO
 	refreshing := a.isRefreshingAgentQuota(provider)
 	canRefresh := a.canRefreshAgentQuota(provider)
 	btn := ui.ButtonBase().Group().
-		Key("quota-refresh-" + string(provider)).
+		Key("quota-refresh-"+string(provider)).
 		Label(a.tf("quota.refreshAgent", map[string]any{"agent": model.Name})).
 		Tooltip(a.t("quota.refresh")).
 		Disabled(!canRefresh).
@@ -1062,7 +1063,7 @@ func (a *App) renderQuotaTopBarSettingsRow(pal components.Palette) {
 								s.Hover(s.Background(pal.SurfaceHover)),
 							)
 						}
-						btn := ui.ButtonBase().Key("quota-tb-win-"+pKey).Label(lbl).Style(attrs...).OnClick(func() {
+						btn := ui.ButtonBase().Key("quota-tb-win-" + pKey).Label(lbl).Style(attrs...).OnClick(func() {
 							a.toggleQuotaTopBarWindow(pKey)
 						})
 						btn.Children(func() {

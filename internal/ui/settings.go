@@ -83,6 +83,7 @@ func (a *App) renderSettingsPage(pal components.Palette) {
 	shellBg := pal.Stage
 
 	settingsScroll := ui.NewScrollState()
+	a.pluginUI.settingsScroll = settingsScroll
 	ui.Watch(func() string {
 		sec := a.sig.settingsSection.Get()
 		pk := a.sig.activePluginSettingsKey.Get()
