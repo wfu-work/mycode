@@ -153,6 +153,46 @@ func inlineDiffFiles(t *Thread, block *InlineDiffBlock) []*DiffFile {
 	return scoped
 }
 
+// changedFileProjectRelPath returns the project-root-relative path split into
+// (dirWithoutTrailingSlash, fileName, fullRelPath). Absolute prefixes matching the
+// thread's worktree or repository root (or leading "./") are stripped so files render
+// cleanly as "README.md" or "docs/plan.md".
+func (a *App) changedFileProjectRelPath(t *Thread, file *DiffFile) (dir string, base string, fullRel string) {
+	if file == nil {
+		return "", "", ""
+	}
+	raw := strings.TrimSpace(file.Path)
+	if raw == "" {
+		raw = strings.TrimSpace(file.Name)
+	}
+	root := ""
+	if t != nil {
+		root = expandHome(t.WorktreePath)
+		if root == "" {
+			if repo := a.repoByID(t.RepoID); repo != nil {
+				root = expandHome(repo.Path)
+			}
+		}
+	}
+	if root != "" && raw != "" {
+		raw = agent.RelativizeToolTarget(raw, root, userHomeDir())
+	}
+	cleaned := cleanRelPath(raw)
+	if cleaned == "" || cleaned == "." {
+		base = strings.TrimSpace(file.Name)
+		return "", base, base
+	}
+	base = path.Base(cleaned)
+	if base == "" || base == "." || base == "/" {
+		base = strings.TrimSpace(file.Name)
+	}
+	d := path.Dir(cleaned)
+	if d != "." && d != "/" && d != "" {
+		dir = d
+	}
+	return dir, base, cleaned
+}
+
 func changedFileDirAndExt(relPath string) (dir string, ext string, isCode bool) {
 	cleaned := strings.TrimPrefix(strings.ReplaceAll(relPath, "\\", "/"), "./")
 	d := path.Dir(cleaned)
@@ -244,7 +284,8 @@ func (a *App) renderChangedFilesCard(pal components.Palette, pane *ChatPane, t *
 		scrollSt := block.scrollState(pane.ID)
 		list := ui.List(files, diffPath, func(file *DiffFile, r ui.ListRow) {
 			idx := ui.Untrack(r.Index)
-			dir, ext, isCode := changedFileDirAndExt(file.Path)
+			dir, baseName, fullRel := a.changedFileProjectRelPath(t, file)
+			_, ext, isCode := changedFileDirAndExt(fullRel)
 			fileIcon := icons.file
 			if isCode {
 				fileIcon = icons.fileCode
@@ -278,18 +319,43 @@ func (a *App) renderChangedFilesCard(pal components.Palette, pane *ChatPane, t *
 			} else {
 				rowAttrs = append(rowAttrs, style.Hover(style.Background(pal.SurfaceHover)))
 			}
+			rowLabel := baseName
+			if rowLabel == "" {
+				rowLabel = file.Name
+			}
 			row := ui.ButtonBase().Key("cf-" + file.Path).
 				Style(rowAttrs...).
-				Label(file.Name)
+				Label(rowLabel).
+				Tooltip(fullRel)
 			row.Children(func() {
 				ui.Row().Style(style.Gap(9), style.Align(style.Center), style.Grow(1), style.MinWidth(0)).Children(func() {
 					ui.Icon(fileIcon).Style(style.FontSize(14), style.TextColor(pal.TextMuted), style.NoShrink(true))
-					ui.Text(file.Name).Style(style.FontSize(13), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+					ui.Row().Style(style.Gap(0), style.Align(style.Center), style.Grow(1), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
+						if dir != "" {
+							ui.Text(dir).Style(
+								style.FontSize(12.5),
+								style.TextColor(pal.TextMuted),
+								style.SingleLine(true),
+								style.Shrink(1),
+								style.MinWidth(0),
+							)
+							ui.Text("/").Style(
+								style.FontSize(12.5),
+								style.TextColor(pal.TextMuted),
+								style.SingleLine(true),
+								style.NoShrink(true),
+							)
+						}
+						ui.Text(rowLabel).Style(
+							style.FontSize(13),
+							style.FontWeight(components.WeightMedium),
+							style.TextColor(pal.Text),
+							style.SingleLine(true),
+							style.NoShrink(true),
+						)
+					})
 				})
 				ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-					if dir != "" {
-						ui.Text(dir).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true))
-					}
 					if file.Added > 0 || file.Deleted > 0 {
 						ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 							if file.Added > 0 {

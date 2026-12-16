@@ -848,33 +848,40 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 		})
 	}
 	if m.IsUser {
-		ui.Column().Key(m.ID).Group().Style(style.Width(style.Fill), style.Align(style.End), components.ContentEnterTransition).Children(func() {
-			ui.Column().
-				Style(
-					style.MaxWidth(540),
-					style.Padding(10, 15),
-					style.Gap(8),
-					style.Radius(18),
-					style.Background(pal.SurfaceMuted),
-					style.BorderWidth(1),
-					style.BorderColor(pal.BorderSubtle),
-				).
-				Children(func() {
-					if len(m.Attachments) > 0 {
-						a.renderAttachmentStrip(pal, "msg-att-"+m.ID, m.Attachments, false, nil)
-					}
-					if strings.TrimSpace(m.Text) != "" {
-						wt := ""
-						if t != nil {
-							wt = t.WorktreePath
+		imgAtts, fileAtts := splitAttachmentsByImage(m.Attachments)
+		hasText := strings.TrimSpace(m.Text) != ""
+		ui.Column().Key(m.ID).Group().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(6), components.ContentEnterTransition).Children(func() {
+			if len(imgAtts) > 0 {
+				a.renderUserMessageImageRow(pal, "msg-img-"+m.ID, imgAtts)
+			}
+			if len(fileAtts) > 0 || hasText {
+				ui.Column().
+					Style(
+						style.MaxWidth(540),
+						style.Padding(10, 15),
+						style.Gap(8),
+						style.Radius(18),
+						style.Background(pal.SurfaceMuted),
+						style.BorderWidth(1),
+						style.BorderColor(pal.BorderSubtle),
+					).
+					Children(func() {
+						if len(fileAtts) > 0 {
+							a.renderAttachmentStrip(pal, "msg-att-"+m.ID, fileAtts, false, nil)
 						}
-						if md, ok := formatUserMessageLinksAsMarkdown(m.Text, wt); ok {
-							markdown.View(md, a.markdownLinkOptions(&a.UserMDOpts, pane, t))
-						} else {
-							ui.Text(m.Text).Selectable().Style(style.FontSize(13), style.TextColor(pal.Text))
+						if hasText {
+							wt := ""
+							if t != nil {
+								wt = t.WorktreePath
+							}
+							if md, ok := formatUserMessageLinksAsMarkdown(m.Text, wt); ok {
+								markdown.View(md, a.markdownLinkOptions(&a.UserMDOpts, pane, t))
+							} else {
+								ui.Text(m.Text).Selectable().Style(style.FontSize(13), style.TextColor(pal.Text))
+							}
 						}
-					}
-				})
+					})
+			}
 			a.renderUserActions(pal, pane, tab, t, m)
 		})
 		return

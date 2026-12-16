@@ -2920,8 +2920,15 @@ func TestChangedFilesCardDisplaysSummaryAndOpensDiffPanel(t *testing.T) {
 	if !tester.HasText("2 个已更改的文件") {
 		t.Fatalf("expected changed files count header '2 个已更改的文件'")
 	}
-	if !tester.HasText("internal/middleware/") || !tester.HasText("internal/api/") || !tester.HasText("· GO") {
-		t.Fatalf("expected directory paths and uppercase extension badges on changed-files rows")
+	if !tester.HasText("internal/middleware") || !tester.HasText("internal/api") || !tester.HasText("routes.go") || !tester.HasText("· GO") {
+		t.Fatalf("expected project-relative paths and uppercase extension badges on changed-files rows")
+	}
+	if dirRect, ok := tester.Find("internal/api"); ok {
+		if rowRect, ok2 := tester.Find("routes.go"); ok2 {
+			if dirRect.X < rowRect.X || dirRect.X > rowRect.X+60 {
+				t.Fatalf("expected project-relative dir prefix directly after icon on left, got dir.X=%.1f row.X=%.1f", dirRect.X, rowRect.X)
+			}
+		}
 	}
 	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 		savePNG(t, filepath.Join(dir, "mycode-changed-files-card-dark-zh.png"), tester.Image())
@@ -2942,6 +2949,72 @@ func TestChangedFilesCardDisplaysSummaryAndOpensDiffPanel(t *testing.T) {
 	}
 	if !app.ShowDiff || app.ActiveFileIdx != 1 {
 		t.Fatalf("expected ShowDiff=true and ActiveFileIdx=1, got show=%v idx=%d", app.ShowDiff, app.ActiveFileIdx)
+	}
+}
+
+func TestChangedFilesCardPreservesFullFilenameAndStripsProjectRoot(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+
+	th := app.activeThread()
+	if th == nil {
+		t.Fatalf("expected active thread")
+	}
+	th.WorktreePath = "/Users/dev/workspace/myproj"
+
+	// Unit-check root stripping: README.md, docs/plan.md, and deep relative paths.
+	cases := []struct {
+		rawPath  string
+		wantDir  string
+		wantBase string
+		wantFull string
+	}{
+		{"/Users/dev/workspace/myproj/README.md", "", "README.md", "README.md"},
+		{"/Users/dev/workspace/myproj/docs/plan.md", "docs", "plan.md", "docs/plan.md"},
+		{"./docs/plan.md", "docs", "plan.md", "docs/plan.md"},
+		{"mycode/mycode-app/android/app/src/main/java/com/xiaoxi/mycode/ui/screens/ThreadDetailScreen.kt",
+			"mycode/mycode-app/android/app/src/main/java/com/xiaoxi/mycode/ui/screens",
+			"ThreadDetailScreen.kt",
+			"mycode/mycode-app/android/app/src/main/java/com/xiaoxi/mycode/ui/screens/ThreadDetailScreen.kt"},
+	}
+	for _, tc := range cases {
+		dir, base, full := app.changedFileProjectRelPath(th, &DiffFile{Name: filepath.Base(tc.rawPath), Path: tc.rawPath})
+		if dir != tc.wantDir || base != tc.wantBase || full != tc.wantFull {
+			t.Fatalf("changedFileProjectRelPath(%q) = (%q, %q, %q), want (%q, %q, %q)",
+				tc.rawPath, dir, base, full, tc.wantDir, tc.wantBase, tc.wantFull)
+		}
+	}
+
+	// Render a very deep Java/Kotlin path in a compact window and ensure the filename is never crushed to "T...".
+	deepPath := "mycode/mycode-app/android/app/src/main/java/com/xiaoxi/mycode/ui/screens/ThreadDetailScreen.kt"
+	deepFile := &DiffFile{Name: "ThreadDetailScreen.kt", Path: deepPath, Added: 90, Deleted: 34}
+	rootFile := &DiffFile{Name: "README.md", Path: "/Users/dev/workspace/myproj/README.md", Added: 5, Deleted: 1}
+	th.Files = []*DiffFile{deepFile, rootFile}
+	th.Messages = []*Message{
+		{ID: "u-deep", IsUser: true, Text: "check paths"},
+		{ID: "a-deep", Text: "done", InlineDiff: &InlineDiffBlock{Paths: []string{deepPath, rootFile.Path}, Files: []*DiffFile{deepFile, rootFile}}},
+	}
+	app.markChat()
+	tester.Resize(900, 720)
+	tester.Frame()
+
+	dirRect, ok := tester.Find("mycode/mycode-app/android/app/src/main/java/com/xiaoxi/mycode/ui/screens")
+	if !ok {
+		t.Fatalf("expected deep relative directory prefix rendered")
+	}
+	plusRect, ok := tester.Find("+90")
+	if !ok {
+		t.Fatalf("expected +90 diff stat rendered")
+	}
+	// The space between dir end and +90 must leave ample room for the full "ThreadDetailScreen.kt" filename (~135px),
+	// proving the directory prefix shrunk while the filename stayed NoShrink.
+	availForName := plusRect.X - (dirRect.X + dirRect.W)
+	if availForName < 110 {
+		t.Fatalf("expected full untruncated width (>=110px) for ThreadDetailScreen.kt between dir end (%.1f) and +90 (%.1f), got %.1f",
+			dirRect.X+dirRect.W, plusRect.X, availForName)
+	}
+	if !tester.HasText("README.md") || tester.HasText("/Users/dev/workspace/myproj") {
+		t.Fatalf("expected README.md without project root prefix")
 	}
 }
 

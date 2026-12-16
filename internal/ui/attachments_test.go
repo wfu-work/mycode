@@ -223,3 +223,100 @@ func TestComposerPasteImageFilesDragDropAndSend(t *testing.T) {
 		t.Fatalf("expected attached image and file paths in agent prompt, got %q", req.Prompt)
 	}
 }
+
+func TestUserMessageAndComposerSquareImageThumbnails(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+	app.attachmentDir = t.TempDir()
+	runner := &mockAgentRunner{}
+	app.Runner = runner
+	th := app.activeThread()
+	th.IsDemo = false
+	tab := app.activeTab()
+
+	sampleDir := t.TempDir()
+	imgPath := filepath.Join(sampleDir, "square-shot-preview.png")
+	if err := os.WriteFile(imgPath, makeSyntheticPNG(t, 120, 80), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	img2Path := filepath.Join(sampleDir, "second-shot-remove.png")
+	if err := os.WriteFile(img2Path, makeSyntheticPNG(t, 80, 120), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app.addAttachmentPathsToTab(tab, []string{imgPath, img2Path})
+	app.markChat()
+	tester.Resize(1280, 820)
+	tester.Frame()
+
+	// 1. Composer image attachments must render as fixed squares (no visible filename/size text).
+	compRect, ok := tester.Find("square-shot-preview.png")
+	if !ok {
+		t.Fatalf("expected composer image preview button accessible by label")
+	}
+	if compRect.W != compRect.H || compRect.W < 44 || compRect.W > 64 {
+		t.Fatalf("expected composer image tile to be a fixed square (~52px), got %.1fx%.1f", compRect.W, compRect.H)
+	}
+	if st, err := os.Stat(imgPath); err == nil && tester.HasText(formatByteSize(st.Size())) {
+		t.Fatalf("expected composer square image tile to hide file size label %q", formatByteSize(st.Size()))
+	}
+
+	// Clicking the composer square thumbnail opens the lightbox preview.
+	if err := tester.Click("square-shot-preview.png"); err != nil {
+		t.Fatalf("click composer image thumbnail for preview: %v", err)
+	}
+	tester.Frame()
+	if app.LightboxImagePath != imgPath || len(app.LightboxImages) != 2 {
+		t.Fatalf("expected lightbox opened on %q with 2 images, got path=%q list=%v", imgPath, app.LightboxImagePath, app.LightboxImages)
+	}
+	app.closeImageLightbox()
+	app.markOverlays()
+	tester.Frame()
+
+	// Clicking the corner remove button removes second-shot-remove.png without opening preview.
+	if err := tester.Click("移除 second-shot-remove.png"); err != nil {
+		t.Fatalf("click corner remove button on composer image tile: %v", err)
+	}
+	tester.Frame()
+	if len(tab.Attachments) != 1 || tab.Attachments[0].Name != "square-shot-preview.png" {
+		t.Fatalf("expected only square-shot-preview.png remaining, got %+v", tab.Attachments)
+	}
+	if app.LightboxImagePath != "" {
+		t.Fatalf("expected remove click not to open lightbox, got %q", app.LightboxImagePath)
+	}
+
+	// 2. Sent user message renders image outside & strictly ABOVE the text bubble as a square with no filename text.
+	const promptText = "请检查这张正方形置顶预览图"
+	tab.ComposerInput = promptText
+	app.markChat()
+	tester.Frame()
+	if err := tester.Click("发送"); err != nil {
+		t.Fatalf("click 发送: %v", err)
+	}
+	tester.Frame()
+
+	sentImgRect, ok := tester.Find("square-shot-preview.png")
+	if !ok {
+		t.Fatalf("expected sent user message image thumbnail button")
+	}
+	if sentImgRect.W != sentImgRect.H || sentImgRect.W < 56 || sentImgRect.W > 80 {
+		t.Fatalf("expected sent user image tile to be a fixed square (~68px), got %.1fx%.1f", sentImgRect.W, sentImgRect.H)
+	}
+	sentTextRect, ok := tester.Find(promptText)
+	if !ok {
+		t.Fatalf("expected sent user text bubble %q", promptText)
+	}
+	if sentImgRect.Y+sentImgRect.H >= sentTextRect.Y {
+		t.Fatalf("expected sent user image strictly above text bubble: img bottom=%.1f, text top=%.1f",
+			sentImgRect.Y+sentImgRect.H, sentTextRect.Y)
+	}
+
+	// Clicking sent user image opens the lightbox.
+	if err := tester.Click("square-shot-preview.png"); err != nil {
+		t.Fatalf("click sent user image thumbnail: %v", err)
+	}
+	tester.Frame()
+	if app.LightboxImagePath != imgPath {
+		t.Fatalf("expected lightbox opened for sent image %q, got %q", imgPath, app.LightboxImagePath)
+	}
+}

@@ -296,15 +296,208 @@ func cloneAttachments(atts []Attachment) []Attachment {
 	return out
 }
 
-// renderAttachmentStrip renders compact image thumbnail pills and file chips
-// inside a composer (removable) or user message bubble (read-only).
+// splitAttachmentsByImage partitions atts into image attachments and non-image file/folder attachments
+// while preserving original order within each group.
+func splitAttachmentsByImage(atts []Attachment) (images []Attachment, files []Attachment) {
+	for _, att := range atts {
+		if att.IsImage {
+			images = append(images, att)
+		} else {
+			files = append(files, att)
+		}
+	}
+	return images, files
+}
+
+func (a *App) attachmentImageSource(att Attachment) ui.ImageSource {
+	if att.Thumb != nil {
+		return att.Thumb
+	}
+	if att.IsImage && att.Path != "" {
+		entry := a.loadCachedImage(att.Path)
+		entry.mu.Lock()
+		src := entry.src
+		entry.mu.Unlock()
+		return src
+	}
+	return nil
+}
+
+// renderUserMessageImageRow renders sent user image attachments outside and above
+// the user text bubble as uniform fixed rounded-square thumbnails (no filename label)
+// aligned with the right-hand user message column.
+func (a *App) renderUserMessageImageRow(pal components.Palette, keyPrefix string, imgAtts []Attachment) {
+	if len(imgAtts) == 0 {
+		return
+	}
+	const tileSize float32 = 68
+	ui.Row().Key(keyPrefix).Style(
+		style.MaxWidth(540),
+		style.Gap(8),
+		style.Wrap(true),
+		style.Justify(style.End),
+		style.Align(style.Center),
+	).Children(func() {
+		for _, item := range imgAtts {
+			att := item
+			src := a.attachmentImageSource(att)
+			tile := ui.ButtonBase().
+				Key("open-att-"+keyPrefix+"-"+att.ID).
+				Label(att.Name).
+				Style(
+					style.Width(tileSize),
+					style.Height(tileSize),
+					style.Radius(10),
+					style.Overflow(style.Clip),
+					style.Background(pal.SurfaceMuted),
+					style.BorderWidth(1),
+					style.BorderColor(pal.BorderSubtle),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Cursor(style.CursorPointer),
+					style.NoShrink(true),
+					style.Hover(style.BorderColor(pal.Border)),
+					components.PressScale(0.97),
+					components.HoverTransition,
+				).
+				OnClick(func() {
+					if strings.TrimSpace(att.Path) != "" {
+						a.openImageLightbox(att.Path)
+						a.markOverlays()
+					}
+				})
+			tile.Children(func() {
+				if src != nil {
+					imgSrc := src
+					ui.Image(func() ui.ImageSource { return imgSrc }).
+						Fit(ui.Cover).
+						Style(style.Width(tileSize), style.Height(tileSize))
+				} else {
+					ui.Icon(icons.file).Style(style.FontSize(18), style.TextColor(pal.TextMuted))
+				}
+			})
+		}
+	})
+}
+
+// renderAttachmentStrip renders rounded-square image thumbnails (with corner remove
+// button when removable, no filename label, click-to-preview) and compact file chips
+// inside a composer or user message bubble.
 func (a *App) renderAttachmentStrip(pal components.Palette, keyPrefix string, atts []Attachment, removable bool, onRemove func(string)) {
 	if len(atts) == 0 {
 		return
 	}
-	ui.Row().Key(keyPrefix).Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true), style.Align(style.Center)).Children(func() {
+	var composerImgs []string
+	if removable {
+		for _, aItem := range atts {
+			if aItem.IsImage && strings.TrimSpace(aItem.Path) != "" {
+				composerImgs = append(composerImgs, aItem.Path)
+			}
+		}
+	}
+
+	ui.Row().Key(keyPrefix).Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
 		for _, item := range atts {
 			att := item
+			if att.IsImage {
+				const (
+					tileSize  float32 = 52
+					badgeSize float32 = 18
+					padInset  float32 = 5
+				)
+				src := a.attachmentImageSource(att)
+				wrapW := tileSize
+				wrapH := tileSize
+				if removable {
+					wrapW = tileSize + padInset
+					wrapH = tileSize + padInset
+				}
+				wrapAttrs := []style.Attr{
+					style.Width(wrapW),
+					style.Height(wrapH),
+					style.Position(style.Relative),
+					style.NoShrink(true),
+				}
+				if removable {
+					wrapAttrs = append(wrapAttrs, style.Padding(padInset, padInset, 0, 0))
+				}
+				ui.Box().Key(keyPrefix+"-"+att.ID).Style(wrapAttrs...).Children(func() {
+					previewBtn := ui.ButtonBase().
+						Key("open-att-"+keyPrefix+"-"+att.ID).
+						Label(att.Name).
+						Style(
+							style.Width(tileSize),
+							style.Height(tileSize),
+							style.Radius(10),
+							style.Overflow(style.Clip),
+							style.Background(pal.SurfaceMuted),
+							style.BorderWidth(1),
+							style.BorderColor(pal.BorderSubtle),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.BorderColor(pal.Border)),
+							components.PressScale(0.97),
+							components.HoverTransition,
+						).
+						OnClick(func() {
+							if strings.TrimSpace(att.Path) == "" {
+								return
+							}
+							if removable {
+								a.openImageLightboxWithList(composerImgs, att.Path)
+							} else {
+								a.openImageLightbox(att.Path)
+							}
+							a.markOverlays()
+						})
+					previewBtn.Children(func() {
+						if src != nil {
+							imgSrc := src
+							ui.Image(func() ui.ImageSource { return imgSrc }).
+								Fit(ui.Cover).
+								Style(style.Width(tileSize), style.Height(tileSize))
+						} else {
+							ui.Icon(icons.file).Style(style.FontSize(16), style.TextColor(pal.TextMuted))
+						}
+					})
+
+					if removable {
+						attID := att.ID
+						rm := ui.ButtonBase().
+							Key("rm-att-"+attID).
+							Label(a.tf("chat.removeAttachment", map[string]any{"name": att.Name})).
+							Style(
+								style.Position(style.Absolute),
+								style.Top(0),
+								style.Right(0),
+								style.ZIndex(2),
+								style.Width(badgeSize),
+								style.Height(badgeSize),
+								style.Radius(components.RadiusPill),
+								style.Background(style.LightDark(style.RGBA(24, 24, 28, 0.80), style.RGBA(42, 44, 52, 0.92))),
+								style.BorderWidth(1),
+								style.BorderColor(style.LightDark(style.RGBA(255, 255, 255, 0.85), style.RGBA(255, 255, 255, 0.22))),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.Cursor(style.CursorPointer),
+								style.Hover(style.Background(style.RGBA(18, 18, 22, 0.96))),
+								components.PressScale(0.9),
+								components.HoverTransition,
+							).
+							OnClick(func() {
+								if onRemove != nil {
+									onRemove(attID)
+								}
+							})
+						rm.Children(func() {
+							ui.Icon(icons.closeX).Style(style.FontSize(9.5), style.TextColor(style.Hex("#FFFFFF")))
+						})
+					}
+				})
+				continue
+			}
+
 			chip := ui.Row().Key(keyPrefix+"-"+att.ID).
 				Style(
 					style.Padding(4, 8, 4, 5),
@@ -316,79 +509,31 @@ func (a *App) renderAttachmentStrip(pal components.Palette, keyPrefix string, at
 					style.BorderColor(pal.BorderSubtle),
 				)
 			chip.Children(func() {
-				thumb := att.Thumb
-				if att.IsImage && thumb == nil && att.Path != "" {
-					entry := a.loadCachedImage(att.Path)
-					entry.mu.Lock()
-					thumb = entry.src
-					entry.mu.Unlock()
+				_, _, isCode := changedFileDirAndExt(att.Name)
+				ic := icons.file
+				if att.IsDir {
+					ic = icons.folder
+				} else if isCode {
+					ic = icons.fileCode
 				}
+				ui.Box().Style(
+					style.Width(24),
+					style.Height(24),
+					style.Radius(6),
+					style.Background(pal.Surface),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.NoShrink(true),
+				).Children(func() {
+					ui.Icon(ic).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
+				})
 
-				renderContent := func() {
-					if att.IsImage && thumb != nil {
-						src := thumb
-						ui.Box().Style(
-							style.Width(26),
-							style.Height(26),
-							style.Radius(6),
-							style.Overflow(style.Clip),
-							style.BorderWidth(1),
-							style.BorderColor(pal.BorderSubtle),
-							style.NoShrink(true),
-						).Children(func() {
-							ui.Image(func() ui.ImageSource { return src }).Style(style.Width(26), style.Height(26))
-						})
-					} else {
-						_, _, isCode := changedFileDirAndExt(att.Name)
-						ic := icons.file
-						if att.IsDir {
-							ic = icons.folder
-						} else if isCode {
-							ic = icons.fileCode
-						}
-						ui.Box().Style(
-							style.Width(24),
-							style.Height(24),
-							style.Radius(6),
-							style.Background(pal.Surface),
-							style.Align(style.Center),
-							style.Justify(style.Center),
-							style.NoShrink(true),
-						).Children(func() {
-							ui.Icon(ic).Style(style.FontSize(12), style.TextColor(pal.TextMuted))
-						})
+				ui.Column().Style(style.Gap(1)).Children(func() {
+					ui.Text(truncateRunes(att.Name, 24)).Style(style.FontSize(11.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
+					if att.Size > 0 {
+						ui.Text(formatByteSize(att.Size)).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(10), style.TextColor(pal.TextMuted), style.SingleLine(true))
 					}
-
-					ui.Column().Style(style.Gap(1)).Children(func() {
-						ui.Text(truncateRunes(att.Name, 24)).Style(style.FontSize(11.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
-						if att.Size > 0 {
-							ui.Text(formatByteSize(att.Size)).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(10), style.TextColor(pal.TextMuted), style.SingleLine(true))
-						}
-					})
-				}
-
-				if att.IsImage && att.Path != "" {
-					previewBtn := ui.ButtonBase().Key("open-att-"+keyPrefix+"-"+att.ID).
-						Label(att.Name).
-						Style(style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).
-						OnClick(func() {
-							if removable {
-								var composerImgs []string
-								for _, aItem := range atts {
-									if aItem.IsImage && strings.TrimSpace(aItem.Path) != "" {
-										composerImgs = append(composerImgs, aItem.Path)
-									}
-								}
-								a.openImageLightboxWithList(composerImgs, att.Path)
-							} else {
-								a.openImageLightbox(att.Path)
-							}
-							a.markOverlays()
-						})
-					previewBtn.Children(renderContent)
-				} else {
-					renderContent()
-				}
+				})
 
 				if removable {
 					attID := att.ID
