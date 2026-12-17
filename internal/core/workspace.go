@@ -16,6 +16,7 @@ type Workspace interface {
 	ListEntriesBackend
 	QuotaBackend
 	ExecutionBackend
+	HandoffBackend
 }
 
 var _ Workspace = (*Engine)(nil)
@@ -68,4 +69,11 @@ type ExecutionBackend interface {
 
 type ThreadPageBackend interface {
 	ThreadPage(context.Context, string, int, string) (Thread, error)
+}
+
+// HandoffBackend prepares and launches cross-agent conversation handoffs
+// (continue, review changes, verify requirements) in the source thread's workspace.
+type HandoffBackend interface {
+	PreviewHandoff(ctx context.Context, threadID string, in HandoffPreviewInput) (HandoffPreview, error)
+	CreateHandoff(ctx context.Context, threadID string, in HandoffInput) (Thread, error)
 }

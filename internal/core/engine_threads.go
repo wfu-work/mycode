@@ -108,7 +108,7 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 		}
 		e.mu.RUnlock()
 
-		if text != "" && in.Workflow == nil {
+		if text != "" && in.Workflow == nil && in.HandoffPrompt == "" {
 			rewritten, handledOnly, cmdErr := e.ApplyPluginComposerCommand(ctx, threadID, worktreePath, text)
 			if cmdErr != nil {
 				return Message{}, cmdErr
@@ -139,7 +139,7 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 			}
 		}
 
-		if in.Workflow == nil {
+		if in.Workflow == nil && in.HandoffPrompt == "" {
 			in.Mentions = e.ResolveMentions(ctx, threadID, worktreePath, text, in.Mentions)
 		}
 		if text == "" && len(in.Mentions) > 0 {
@@ -232,6 +232,9 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 		Text:            text,
 		SentAt:          time.Now().UTC(),
 		AttachedSummary: strings.TrimSpace(in.AttachedSummary),
+		HandoffFrom:     in.HandoffFrom,
+		HandoffTo:       in.HandoffTo,
+		AutoHandoff:     in.AutoHandoff,
 	}
 	for _, attachment := range attachments {
 		if attachment.IsImage {
@@ -297,8 +300,11 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	th.LastActiveUnix = now.Unix()
 
 	promptForAgent := userMsg.Text
+	if in.HandoffPrompt != "" {
+		promptForAgent = in.HandoffPrompt
+	}
 	if len(in.QuotedFiles) > 0 {
-		promptForAgent = fmt.Sprintf("Referenced files: %s\n\n%s", strings.Join(in.QuotedFiles, ", "), userMsg.Text)
+		promptForAgent = fmt.Sprintf("Referenced files: %s\n\n%s", strings.Join(in.QuotedFiles, ", "), promptForAgent)
 	}
 	if ctxBlocks := FormatMentionContextBlocks(in.Mentions); ctxBlocks != "" {
 		promptForAgent = ctxBlocks + promptForAgent
@@ -307,6 +313,7 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	promptForAgent, images, files := AttachmentPrompt(promptForAgent, attachments)
 	agents := e.agentsLocked()
 	req := agents.RunRequest(th, promptForAgent, images, files, in.PermissionMode)
+	req.HandoffSnapshot = in.HandoffSnapshot
 	if strings.TrimSpace(in.PermissionMode) != "" {
 		th.PermissionMode = req.Mode
 	}

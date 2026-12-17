@@ -24,6 +24,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, dev 
 		s.auth.workflowPushTargets()[dev.APNSDeviceToken].ID == dev.ID
 	_, queue := s.engine.(queueBackend)
 	_, quotas := s.engine.(quotaBackend)
+	_, handoff := s.engine.(handoffBackend)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"protocol_version": workspaceProtocolVersion,
 		"capabilities": map[string]bool{
@@ -36,6 +37,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, dev 
 			"workflow_queue":    workflows,
 			"queue":             queue,
 			"quotas":            quotas,
+			"handoff":           handoff,
 			"thread_pagination": true,
 			"diff_pagination":   true,
 			"event_replay":      s.engine != nil && s.engine.Bus() != nil,
@@ -89,6 +91,14 @@ func writeWorkspaceError(w http.ResponseWriter, status int, err error) {
 		code = "invalid_answer"
 	case errors.Is(err, core.ErrWorktreeBusy):
 		code = "worktree_busy"
+	case errors.Is(err, core.ErrHandoffBusy):
+		status, code = http.StatusConflict, "handoff_busy"
+	case errors.Is(err, core.ErrHandoffUnavailable):
+		status, code = http.StatusBadRequest, "handoff_unavailable"
+	case errors.Is(err, core.ErrHandoffEmpty):
+		status, code = http.StatusBadRequest, "handoff_empty"
+	case errors.Is(err, core.ErrHandoffInvalid):
+		status, code = http.StatusBadRequest, "handoff_invalid"
 	default:
 		writeJSONError(w, status, err.Error())
 		return

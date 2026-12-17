@@ -247,7 +247,7 @@ type Thread struct {
 	ServiceTier       string               `json:"-"`
 	Pinned            bool                 `json:"pinned,omitempty"`
 	Goal              *config.SavedGoal    `json:"-"`
-	HandoffSource     string               `json:"-"`
+	HandoffSource     string               `json:"handoff_source,omitempty"`
 	HandoffGoal       string               `json:"-"`
 	ContextWindowID   string               `json:"-"`
 	LastActiveUnix    int64                `json:"-"`
@@ -402,6 +402,11 @@ type UpdateThreadInput struct {
 // SendMessageInput describes a follow-up prompt sent to an existing thread.
 type SendMessageInput struct {
 	Workflow        *WorkflowTurn      `json:"-"`
+	HandoffPrompt   string             `json:"-"` // Full prompt sent to the agent when different from display Text.
+	HandoffSnapshot string             `json:"-"` // Extended omitted history attached via a temporary file.
+	HandoffFrom     string             `json:"-"`
+	HandoffTo       string             `json:"-"`
+	AutoHandoff     bool               `json:"-"`
 	RetryOf         string             `json:"retry_of,omitempty"` // Optional predecessor when explicitly retrying a terminal run.
 	Attachments     []AttachmentUpload `json:"attachments,omitempty"`
 	Text            string             `json:"text"`
@@ -409,6 +414,68 @@ type SendMessageInput struct {
 	QuotedFiles     []string           `json:"quoted_files,omitempty"`
 	Mentions        []MentionRef       `json:"mentions,omitempty"`
 	PermissionMode  string             `json:"permission_mode,omitempty"` // "ask", "auto_edit", "plan_only"
+}
+
+// HandoffKind selects which handoff workflow to prepare or launch.
+type HandoffKind string
+
+const (
+	HandoffKindContinue HandoffKind = "continue"
+	HandoffKindReview   HandoffKind = "review"
+	HandoffKindVerify   HandoffKind = "verify"
+)
+
+// HandoffPreviewInput configures a host-computed handoff preview for a source thread.
+type HandoffPreviewInput struct {
+	Kind            HandoffKind `json:"kind,omitempty"`
+	TargetProvider  string      `json:"target_provider,omitempty"`
+	Goal            string      `json:"goal,omitempty"`
+	Instructions    string      `json:"instructions,omitempty"`
+	ExtendedHistory bool        `json:"extended_history,omitempty"`
+	IncludeAdded    bool        `json:"include_added,omitempty"`
+}
+
+// HandoffAgentOption describes one eligible target agent for a handoff.
+type HandoffAgentOption struct {
+	Provider        string               `json:"provider"`
+	Name            string               `json:"name"`
+	DefaultModel    string               `json:"default_model,omitempty"`
+	PermissionMode  agent.PermissionMode `json:"permission_mode,omitempty"`
+	PermissionLabel string               `json:"permission_label,omitempty"`
+	ReadOnly        bool                 `json:"read_only,omitempty"`
+}
+
+// HandoffPreview returns selectable target agents, defaults, validation flags, and
+// the exact rendered prompt/snapshot that CreateHandoff will send.
+type HandoffPreview struct {
+	Kind            HandoffKind          `json:"kind"`
+	SourceThreadID  string               `json:"source_thread_id"`
+	SourceProvider  string               `json:"source_provider"`
+	SourceTitle     string               `json:"source_title"`
+	Branch          string               `json:"branch,omitempty"`
+	DefaultGoal     string               `json:"default_goal,omitempty"`
+	TargetProvider  string               `json:"target_provider,omitempty"`
+	TargetModel     string               `json:"target_model,omitempty"`
+	PermissionMode  agent.PermissionMode `json:"permission_mode,omitempty"`
+	PermissionLabel string               `json:"permission_label,omitempty"`
+	ReadOnly        bool                 `json:"read_only,omitempty"`
+	HasChanges      bool                 `json:"has_changes,omitempty"`
+	PartialPatch    bool                 `json:"partial_patch,omitempty"`
+	PreviewText     string               `json:"preview_text,omitempty"`
+	PreviewSnapshot string               `json:"preview_snapshot,omitempty"`
+	Agents          []HandoffAgentOption `json:"agents"`
+	Busy            bool                 `json:"busy,omitempty"`
+	BusyReason      string               `json:"busy_reason,omitempty"`
+}
+
+// HandoffInput requests creating a new sibling handoff thread in the same workspace.
+type HandoffInput struct {
+	Kind            HandoffKind `json:"kind,omitempty"`
+	TargetProvider  string      `json:"target_provider"`
+	Goal            string      `json:"goal,omitempty"`
+	Instructions    string      `json:"instructions,omitempty"`
+	ExtendedHistory bool        `json:"extended_history,omitempty"`
+	IncludeAdded    bool        `json:"include_added,omitempty"`
 }
 
 // PRResult reports a newly created GitHub pull request.

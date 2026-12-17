@@ -58,6 +58,8 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("GET /api/v1/threads/{id}/diff", s.requireAuth(s.handleGetThreadDiff))
 	mux.HandleFunc("POST /api/v1/threads/{id}/messages", s.requireAuth(s.handleSendMessage))
 	mux.HandleFunc("POST /api/v1/threads/{id}/messages/attachments", s.requireAuth(s.handleSendAttachmentMessage))
+	mux.HandleFunc("POST /api/v1/threads/{id}/handoff/preview", s.requireAuth(s.handlePreviewHandoff))
+	mux.HandleFunc("POST /api/v1/threads/{id}/handoff", s.requireAuth(s.handleCreateHandoff))
 	mux.HandleFunc("POST /api/v1/threads/{id}/queue/{message}/{action}", s.requireAuth(s.handleQueueAction))
 	mux.HandleFunc("POST /api/v1/threads/{id}/cancel", s.requireAuth(s.handleCancelThread))
 	mux.HandleFunc("POST /api/v1/threads/{id}/git/commit", s.requireAuth(s.handleCommitAndPush))
@@ -277,6 +279,54 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request, _ Pa
 	writeJSON(w, http.StatusCreated, th)
 }
 
+func (s *Server) handlePreviewHandoff(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	backend, ok := s.engine.(handoffBackend)
+	if !ok {
+		writeJSONError(w, http.StatusNotImplemented, "handoff is not supported by this host")
+		return
+	}
+	var in core.HandoffPreviewInput
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := decodeJSON(w, r, &in); err != nil && !errors.Is(err, io.EOF) {
+			writeJSONError(w, http.StatusBadRequest, "invalid json")
+			return
+		}
+	}
+	preview, err := backend.PreviewHandoff(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, core.ErrThreadNotFound) {
+			status = http.StatusNotFound
+		}
+		writeWorkspaceError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
+}
+
+func (s *Server) handleCreateHandoff(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	backend, ok := s.engine.(handoffBackend)
+	if !ok {
+		writeJSONError(w, http.StatusNotImplemented, "handoff is not supported by this host")
+		return
+	}
+	var in core.HandoffInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	th, err := backend.CreateHandoff(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, core.ErrThreadNotFound) {
+			status = http.StatusNotFound
+		}
+		writeWorkspaceError(w, status, err)
+		return
+	}
+	s.writeThreadDetailWithStatus(w, http.StatusCreated, th)
+}
+
 func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
 	id := r.PathValue("id")
 	query := r.URL.Query()
@@ -323,6 +373,10 @@ func stripThreadDiffLines(th *core.Thread) {
 }
 
 func (s *Server) writeThreadDetail(w http.ResponseWriter, th core.Thread) {
+	s.writeThreadDetailWithStatus(w, http.StatusOK, th)
+}
+
+func (s *Server) writeThreadDetailWithStatus(w http.ResponseWriter, status int, th core.Thread) {
 	repoPaths := s.registeredRepoPaths()
 	for i := range th.Messages {
 		message := &th.Messages[i]
@@ -333,7 +387,7 @@ func (s *Server) writeThreadDetail(w http.ResponseWriter, th core.Thread) {
 			message.Files = append(message.Files, file.MessageFile)
 		}
 	}
-	writeJSON(w, http.StatusOK, th)
+	writeJSON(w, status, th)
 }
 
 func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {

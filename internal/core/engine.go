@@ -21,11 +21,15 @@ import (
 )
 
 var (
-	ErrThreadNotFound   = errors.New("thread not found")
-	ErrWorktreeBusy     = errors.New("worktree is busy")
-	ErrRepoNotFound     = errors.New("repo not found")
-	ErrApprovalNotFound = errors.New("approval not found")
-	ErrInvalidFilePath  = errors.New("invalid file path")
+	ErrThreadNotFound     = errors.New("thread not found")
+	ErrWorktreeBusy       = errors.New("worktree is busy")
+	ErrRepoNotFound       = errors.New("repo not found")
+	ErrApprovalNotFound   = errors.New("approval not found")
+	ErrInvalidFilePath    = errors.New("invalid file path")
+	ErrHandoffBusy        = errors.New("workspace is busy for handoff")
+	ErrHandoffUnavailable = errors.New("no other enabled installed agent available for handoff")
+	ErrHandoffEmpty       = errors.New("no shareable text changes selected for review handoff")
+	ErrHandoffInvalid     = errors.New("invalid handoff request")
 )
 
 // Notifier receives high-priority host events (such as PreToolUse approval gates

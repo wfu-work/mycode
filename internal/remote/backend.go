@@ -13,6 +13,7 @@ type queueBackend = core.QueueBackend
 type pagedDiffBackend = core.PagedDiffBackend
 type listEntriesBackend = core.ListEntriesBackend
 type quotaBackend = core.QuotaBackend
+type handoffBackend = core.HandoffBackend
 
 // DefaultAuthPath returns the shared paired-devices store path used by both
 // desktop MyCode and headless `mycode serve` so paired phones stay authenticated.
