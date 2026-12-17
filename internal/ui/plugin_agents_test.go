@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/contract/plugin"
@@ -199,5 +201,126 @@ func TestMissingProviderFallbackBannerLightAndDark(t *testing.T) {
 				t.Fatalf("expected neutral terminal icon fallback for unknown provider")
 			}
 		})
+	}
+}
+
+// TestHeadlessPluginStartDoesNotDeadlockOnTestMu guards against the startup
+// deadlock where reg.Subscribe ran RefreshPluginUI inside postOnUI's a.testMu
+// lock while a slot plugin (like mycode-context-window) called back into
+// App.SessionSnapshot -> runOnUISync -> a.testMu.Lock(), stalling 5s per agent.
+func TestHeadlessPluginStartDoesNotDeadlockOnTestMu(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, err := signing.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app := NewApp()
+	app.DisableLiveTerminal()
+	reg := agent.NewCoreRegistry()
+	app.SetRegistry(reg)
+
+	dataDir := t.TempDir()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir:          dataDir,
+		Role:             plugin.RoleDesktop,
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+		SessionProvider:  app.SessionSnapshot,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	// Pre-install 5 ACP agent plugins so Start() has multiple providers to sync.
+	svg := `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9"/></svg>`
+	for i := range 5 {
+		pid := "agent-batch-" + string(rune('a'+i))
+		raw := buildTestACPAgentArchive(t, priv, "official-"+pid, pid, "Batch "+pid, svg)
+		if _, err := mgr.InstallFromArchive(ctx, bytes.NewReader(raw), pluginhost.InstallOptions{Enable: true}); err != nil {
+			t.Fatalf("InstallFromArchive(%s): %v", pid, err)
+		}
+	}
+	if err := mgr.Close(ctx); err != nil {
+		t.Fatalf("close setup mgr: %v", err)
+	}
+
+	// Simulate cold desktop startup: AttachPluginManager before Window/Tester exists,
+	// with a slot plugin whose RenderView calls SessionSnapshot via HostCallbacks.
+	mgr2, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir:          dataDir,
+		Role:             plugin.RoleDesktop,
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+		SessionProvider:  app.SessionSnapshot,
+	})
+	if err != nil {
+		t.Fatalf("NewManager(cold): %v", err)
+	}
+
+	var sessionCallbacks atomic.Int32
+	slotMF := plugin.Manifest{
+		ID:          "slot-session-callback",
+		Name:        sdui.LocalizedText{"en": "Slot Session Callback"},
+		Version:     "1.0.0",
+		Runtime:     plugin.RuntimeInProcess,
+		Permissions: []plugin.Permission{plugin.PermUISlot, plugin.PermSessionRead},
+		Slots: []sdui.SlotDeclaration{
+			{SlotID: sdui.SlotTopBarRightActions, Title: sdui.LocalizedText{"en": "Top Bar"}, Priority: 1},
+		},
+	}
+	if err := mgr2.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 slotMF.ID,
+		Enabled:            true,
+		Verified:           true,
+		Source:             "builtin",
+		Manifest:           slotMF,
+		GrantedPermissions: slotMF.Permissions,
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(rctx context.Context, _ pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			if _, err := mgr2.HostCallbacks().SessionInfo(rctx, "slot-session-callback", ""); err != nil {
+				return nil, err
+			}
+			sessionCallbacks.Add(1)
+			root := sdui.UINode{
+				ID:   "cb-pill",
+				Kind: sdui.NodeStatusPill,
+				Props: map[string]any{
+					"label": "ok",
+				},
+			}
+			return &sdui.UIResponse{Root: &root}, nil
+		},
+	}); err != nil {
+		t.Fatalf("RegisterInProcessPlugin: %v", err)
+	}
+
+	var subCalls atomic.Int32
+	unsub := reg.Subscribe(func() { subCalls.Add(1) })
+	defer unsub()
+
+	app.AttachPluginManager(mgr2)
+	defer app.Close()
+
+	start := time.Now()
+	if err := mgr2.Start(ctx); err != nil {
+		t.Fatalf("mgr2.Start: %v", err)
+	}
+	elapsed := time.Since(start)
+
+	if elapsed >= 2*time.Second {
+		t.Fatalf("mgr2.Start deadlocked or stalled: took %v (want < 2s)", elapsed)
+	}
+	if subCalls.Load() != 1 {
+		t.Fatalf("expected 1 batched registry notification for 5 agents, got %d", subCalls.Load())
+	}
+	if sessionCallbacks.Load() == 0 {
+		t.Fatalf("expected slot plugin to invoke SessionInfo callback cleanly")
+	}
+	for i := range 5 {
+		pid := agent.Provider("agent-batch-" + string(rune('a'+i)))
+		if _, ok := reg.Get(pid); !ok {
+			t.Fatalf("expected agent %s to be registered", pid)
+		}
 	}
 }

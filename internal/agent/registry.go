@@ -171,6 +171,69 @@ func (r *ProviderRegistry) Unregister(id Provider) {
 	}
 }
 
+// SyncPluginProviders atomically removes providers owned by removePluginIDs and
+// registers all valid providers in register, notifying subscribers at most once.
+func (r *ProviderRegistry) SyncPluginProviders(removePluginIDs []string, register []AgentProvider) []error {
+	notify, errs := r.SyncPluginProvidersDeferred(removePluginIDs, register)
+	if notify != nil {
+		notify()
+	}
+	return errs
+}
+
+// SyncPluginProvidersDeferred atomically applies provider removals and additions
+// under the registry lock and returns an optional notify callback so callers can
+// invoke registry subscribers after releasing their own mutexes.
+func (r *ProviderRegistry) SyncPluginProvidersDeferred(removePluginIDs []string, register []AgentProvider) (func(), []error) {
+	if r == nil {
+		return nil, nil
+	}
+	removeSet := make(map[string]struct{}, len(removePluginIDs))
+	for _, pid := range removePluginIDs {
+		if trimmed := strings.TrimSpace(pid); trimmed != "" {
+			removeSet[trimmed] = struct{}{}
+		}
+	}
+
+	var errs []error
+	r.mu.Lock()
+	changed := false
+	if len(removeSet) > 0 {
+		for id, p := range r.providers {
+			if _, drop := removeSet[p.Descriptor().PluginID]; drop {
+				delete(r.providers, id)
+				changed = true
+			}
+		}
+	}
+	for _, p := range register {
+		if p == nil {
+			errs = append(errs, errors.New("agent: provider is nil"))
+			continue
+		}
+		desc := p.Descriptor()
+		id := Provider(strings.TrimSpace(string(desc.ID)))
+		if id == "" {
+			errs = append(errs, errors.New("agent: provider descriptor ID is required"))
+			continue
+		}
+		r.providers[id] = p
+		changed = true
+	}
+	var listeners []func()
+	if changed {
+		listeners = r.snapshotListenersLocked()
+	}
+	r.mu.Unlock()
+
+	if len(listeners) == 0 {
+		return nil, errs
+	}
+	return func() {
+		notifyRegistryListeners(listeners)
+	}, errs
+}
+
 // UnregisterByPlugin removes all providers owned by pluginID and notifies subscribers.
 func (r *ProviderRegistry) UnregisterByPlugin(pluginID string) {
 	if r == nil || strings.TrimSpace(pluginID) == "" {

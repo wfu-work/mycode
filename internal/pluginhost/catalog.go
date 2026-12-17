@@ -127,6 +127,9 @@ func (m *Manager) ListCatalog(ctx context.Context) ([]plugin.CatalogEntry, error
 			go func() {
 				defer wg.Done()
 				for idx := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
 					if item, err := m.InspectArchiveFile(archivePaths[idx]); err == nil {
 						inspected[idx] = item
 					}
@@ -325,12 +328,13 @@ func (m *Manager) InstallFromCatalog(ctx context.Context, pluginID string, opts 
 
 // EnsureBundledPlugin installs a local bundled official plugin once if it has not
 // yet been installed or previously bootstrapped (so user uninstalls are respected).
-func (m *Manager) EnsureBundledPlugin(ctx context.Context, pluginID string) error {
+// It reports whether a new installation was performed.
+func (m *Manager) EnsureBundledPlugin(ctx context.Context, pluginID string) (bool, error) {
 	if m == nil || m.SafeMode() || strings.TrimSpace(pluginID) == "" {
-		return nil
+		return false, nil
 	}
 	if _, err := m.Get(ctx, pluginID); err == nil {
-		return nil
+		return false, nil
 	}
 	markerPath := filepath.Join(m.dataDir, "bootstrapped_bundled.json")
 	seen := map[string]bool{}
@@ -338,11 +342,11 @@ func (m *Manager) EnsureBundledPlugin(ctx context.Context, pluginID string) erro
 		_ = json.Unmarshal(raw, &seen)
 	}
 	if seen[pluginID] {
-		return nil
+		return false, nil
 	}
 	entries, err := m.ListCatalog(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var target *plugin.CatalogEntry
 	for i := range entries {
@@ -352,21 +356,24 @@ func (m *Manager) EnsureBundledPlugin(ctx context.Context, pluginID string) erro
 		}
 	}
 	if target == nil {
-		return nil
+		return false, nil
 	}
 	if _, err := m.InstallFromFile(ctx, target.LocalPath, InstallOptions{
 		Source:             "official",
 		GrantedPermissions: target.Manifest.Permissions,
 		HasGrantedOverride: true,
 		Enable:             true,
-	}); err != nil && !errors.Is(err, ErrPluginAlreadyExist) {
-		return err
+	}); err != nil {
+		if errors.Is(err, ErrPluginAlreadyExist) {
+			return false, nil
+		}
+		return false, err
 	}
 	seen[pluginID] = true
 	if raw, err := json.MarshalIndent(seen, "", "  "); err == nil {
 		_ = os.WriteFile(markerPath, raw, 0o600)
 	}
-	return nil
+	return true, nil
 }
 
 // UpgradeOfficialBundledPlugins automatically upgrades already-installed official

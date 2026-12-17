@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"fmt"
 	"encoding/json"
 	"errors"
 	"os"
@@ -325,5 +326,79 @@ func TestInspectArchiveFileCachesByMtimeAndOverlaysInstalled(t *testing.T) {
 	third, err := mgr.ListCatalog(ctx)
 	if err != nil || len(third) != 1 || third[0].Manifest.Version != "2.0.0" || third[0].InstalledVer != "1.0.0" {
 		t.Fatalf("expected cache invalidation on modified archive, got %+v (err=%v)", third, err)
+	}
+}
+
+func TestBuildUIManifestRendersSlotsConcurrently(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	const numPlugins = 4
+	for i := range numPlugins {
+		id := fmt.Sprintf("slot-worker-%d", i)
+		prio := numPlugins - i
+		mf := plugin.Manifest{
+			ID:          id,
+			Name:        sdui.LocalizedText{"en": id},
+			Version:     "1.0.0",
+			Runtime:     plugin.RuntimeInProcess,
+			Permissions: []plugin.Permission{plugin.PermUISlot},
+			Slots: []sdui.SlotDeclaration{
+				{
+					SlotID:   sdui.SlotSidebarFooterWidgets,
+					Title:    sdui.LocalizedText{"en": id},
+					Priority: prio,
+				},
+			},
+		}
+		if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+			ID:                 mf.ID,
+			Enabled:            true,
+			Verified:           true,
+			Source:             "builtin",
+			Manifest:           mf,
+			GrantedPermissions: mf.Permissions,
+		}, &InProcessHandler{
+			RenderView: func(_ context.Context, _ ViewRequest) (*sdui.UIResponse, error) {
+				time.Sleep(120 * time.Millisecond)
+				root := sdui.UINode{
+					ID:   "pill-" + id,
+					Kind: sdui.NodeStatusPill,
+					Props: map[string]any{
+						"label": id,
+					},
+				}
+				return &sdui.UIResponse{Root: &root}, nil
+			},
+		}); err != nil {
+			t.Fatalf("RegisterInProcessPlugin(%s): %v", id, err)
+		}
+	}
+
+	start := time.Now()
+	bundle, err := mgr.BuildUIManifest(ctx, false)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("BuildUIManifest: %v", err)
+	}
+	if len(bundle.Slots) != numPlugins {
+		t.Fatalf("expected %d rendered slots, got %d", numPlugins, len(bundle.Slots))
+	}
+	// Serial execution would take >= 480ms; concurrent pool should finish well under 360ms.
+	if elapsed >= 360*time.Millisecond {
+		t.Fatalf("expected concurrent slot rendering (<360ms), took %v", elapsed)
+	}
+	// Verify deterministic Priority sorting is preserved.
+	for i := 1; i < len(bundle.Slots); i++ {
+		if bundle.Slots[i-1].Priority > bundle.Slots[i].Priority {
+			t.Fatalf("slots not sorted by priority: %+v", bundle.Slots)
+		}
 	}
 }

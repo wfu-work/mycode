@@ -129,8 +129,9 @@ type Manager struct {
 	upgrading    map[string]struct{}
 	closed       bool
 
-	safeMode   atomic.Bool
-	uiRevision atomic.Int64
+	safeMode       atomic.Bool
+	uiRevision     atomic.Int64
+	notifyBatching atomic.Int32
 
 	agentRegMu       sync.Mutex
 	providerReg      *agent.ProviderRegistry
@@ -389,6 +390,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Unlock()
 
 	if !m.SafeMode() {
+		m.notifyBatching.Add(1)
 		for _, pl := range list {
 			if !pl.Enabled || !m.shouldActivateForRole(pl) {
 				continue
@@ -401,6 +403,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		if m.allowsCron() {
 			m.cron.Start(ctx)
 		}
+		m.notifyBatching.Add(-1)
 	}
 	m.notifyChanged(true)
 	return nil
@@ -428,6 +431,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 	}
 	m.mu.RUnlock()
 
+	m.notifyBatching.Add(1)
 	// Stop removed or disabled plugins.
 	for id, prev := range existing {
 		next, exists := diskByID[id]
@@ -472,6 +476,7 @@ func (m *Manager) Reload(ctx context.Context) error {
 	if !m.SafeMode() && m.allowsCron() {
 		m.cron.Start(ctx)
 	}
+	m.notifyBatching.Add(-1)
 	m.notifyChanged(true)
 	return nil
 }

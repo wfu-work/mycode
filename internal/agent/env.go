@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"mycode/internal/process"
@@ -60,6 +61,58 @@ func (req RunRequest) resolveCLI(name string) (string, error) {
 	return resolveCLI(name, lookPath, path)
 }
 
+var (
+	shellPATHMu          sync.Mutex
+	shellPATHCachedShell string
+	shellPATHCachedValue string
+	shellPATHCachedAt    time.Time
+)
+
+const shellPATHProbeCacheTTL = 5 * time.Second
+
+func probeLoginShellPATHCached() string {
+	shell := strings.TrimSpace(os.Getenv("SHELL"))
+	if shellPATHCachedValue != "" && shellPATHCachedShell == shell && time.Since(shellPATHCachedAt) < shellPATHProbeCacheTTL {
+		return shellPATHCachedValue
+	}
+	probed := probeLoginShellPATH()
+	if probed != "" {
+		shellPATHCachedShell = shell
+		shellPATHCachedValue = probed
+		shellPATHCachedAt = time.Now()
+	}
+	return probed
+}
+
+// HydrateCommonPATH enriches PATH with well-known local CLI directories
+// without spawning a login shell subprocess. Suitable for the synchronous
+// pre-window startup critical path.
+func HydrateCommonPATH() {
+	shellPATHMu.Lock()
+	defer shellPATHMu.Unlock()
+	home, _ := os.UserHomeDir()
+	if runtime.GOOS == "windows" {
+		if pathext := mergeWindowsPATHEXT(os.Getenv("PATHEXT")); pathext != "" && pathext != os.Getenv("PATHEXT") {
+			_ = os.Setenv("PATHEXT", pathext)
+		}
+		merged := mergePATHList(
+			"",
+			os.Getenv("PATH"),
+			commonWindowsCLIDirs(home, os.Getenv),
+			os.PathListSeparator,
+			true,
+		)
+		if merged != "" && merged != os.Getenv("PATH") {
+			_ = os.Setenv("PATH", merged)
+		}
+		return
+	}
+	merged := mergePATH("", os.Getenv("PATH"), commonCLIDirs(home))
+	if merged != "" && merged != os.Getenv("PATH") {
+		_ = os.Setenv("PATH", merged)
+	}
+}
+
 // HydrateShellPATH enriches the current process PATH with the user's shell /
 // registry PATH plus common CLI installation directories on macOS, Linux, and
 // Windows.
@@ -69,6 +122,8 @@ func (req RunRequest) resolveCLI(name string) (string, error) {
 // Windows can inherit a stale PATH or miss user-level npm/pnpm/scoop/local
 // shims unless we hydrate PATH (and PATHEXT on Windows) at startup.
 func HydrateShellPATH() {
+	shellPATHMu.Lock()
+	defer shellPATHMu.Unlock()
 	home, _ := os.UserHomeDir()
 	if runtime.GOOS == "windows" {
 		if pathext := mergeWindowsPATHEXT(os.Getenv("PATHEXT")); pathext != "" && pathext != os.Getenv("PATHEXT") {
@@ -86,7 +141,7 @@ func HydrateShellPATH() {
 		}
 		return
 	}
-	merged := hydratePATHWithProbe(home, probeLoginShellPATH)
+	merged := hydratePATHWithProbe(home, probeLoginShellPATHCached)
 	if merged != "" && merged != os.Getenv("PATH") {
 		_ = os.Setenv("PATH", merged)
 	}

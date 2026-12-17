@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
@@ -50,6 +51,12 @@ func (m *Manager) BuildUIManifest(ctx context.Context, patchesEnabled bool) (*sd
 	m.mu.RUnlock()
 
 	sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
+
+	type slotTask struct {
+		pl   plugin.InstalledPlugin
+		decl sdui.SlotDeclaration
+	}
+	var slotTasks []slotTask
 
 	for _, pl := range active {
 		canSlot := hasPermission(&pl, plugin.PermUISlot)
@@ -96,19 +103,7 @@ func (m *Manager) BuildUIManifest(ctx context.Context, patchesEnabled bool) (*sd
 				if isSlotDisabled(pl.DisabledSlotIDs, slotDecl.SlotID) {
 					continue
 				}
-				contrib, err := m.renderSlotInternal(ctx, &pl, slotDecl, "")
-				if err != nil {
-					m.appendLog(pl.ID, "error", fmt.Sprintf("slot %s render failed: %v", slotDecl.SlotID, err))
-					contrib = &sdui.SlotContribution{
-						PluginID: pl.ID,
-						SlotID:   slotDecl.SlotID,
-						Title:    slotDecl.Title,
-						Priority: slotDecl.Priority,
-						Enabled:  true,
-						Root:     isolatedErrorCard(pl.ID, string(slotDecl.SlotID), err),
-					}
-				}
-				bundle.Slots = append(bundle.Slots, *contrib)
+				slotTasks = append(slotTasks, slotTask{pl: pl, decl: slotDecl})
 			}
 		}
 
@@ -142,6 +137,48 @@ func (m *Manager) BuildUIManifest(ctx context.Context, patchesEnabled bool) (*sd
 				bundle.Patches = append(bundle.Patches, p)
 			}
 		}
+	}
+
+	if len(slotTasks) > 0 {
+		rendered := make([]sdui.SlotContribution, len(slotTasks))
+		renderOne := func(idx int) {
+			task := slotTasks[idx]
+			contrib, err := m.renderSlotInternal(ctx, &task.pl, task.decl, "")
+			if err != nil {
+				m.appendLog(task.pl.ID, "error", fmt.Sprintf("slot %s render failed: %v", task.decl.SlotID, err))
+				contrib = &sdui.SlotContribution{
+					PluginID: task.pl.ID,
+					SlotID:   task.decl.SlotID,
+					Title:    task.decl.Title,
+					Priority: task.decl.Priority,
+					Enabled:  true,
+					Root:     isolatedErrorCard(task.pl.ID, string(task.decl.SlotID), err),
+				}
+			}
+			rendered[idx] = *contrib
+		}
+		if len(slotTasks) == 1 {
+			renderOne(0)
+		} else {
+			workers := min(len(slotTasks), 6)
+			jobs := make(chan int, len(slotTasks))
+			for i := range slotTasks {
+				jobs <- i
+			}
+			close(jobs)
+			var wg sync.WaitGroup
+			wg.Add(workers)
+			for range workers {
+				go func() {
+					defer wg.Done()
+					for idx := range jobs {
+						renderOne(idx)
+					}
+				}()
+			}
+			wg.Wait()
+		}
+		bundle.Slots = append(bundle.Slots, rendered...)
 	}
 
 	sort.SliceStable(bundle.Pages, func(i, j int) bool {

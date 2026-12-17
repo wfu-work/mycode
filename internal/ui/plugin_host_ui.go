@@ -247,7 +247,18 @@ func (a *App) RefreshPluginUI() {
 	if err != nil {
 		return
 	}
-	apply(bundle, installed, catalog, mgr.SafeMode())
+	safe := mgr.SafeMode()
+	a.testMu.Lock()
+	hasUICtx := a.uiCtx != nil
+	if !hasUICtx {
+		a.deferSignalSync.Store(true)
+		apply(bundle, installed, catalog, safe)
+		a.deferSignalSync.Store(false)
+		a.testMu.Unlock()
+		return
+	}
+	a.testMu.Unlock()
+	apply(bundle, installed, catalog, safe)
 }
 
 func (a *App) markPluginUIAll() {
@@ -344,11 +355,7 @@ func (a *App) handlePluginUIDelta(pluginID string, delta sdui.NodeDelta) {
 			}
 		}
 	}
-	if a.Win != nil {
-		a.runOnUI(apply)
-		return
-	}
-	apply()
+	a.runOnUI(apply)
 }
 
 func (a *App) dispatchPluginUIEvent(vs *uisdui.ViewState, pluginID, viewID, actionID, contextID string, formValues map[string]any) {

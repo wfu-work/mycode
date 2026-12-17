@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,10 +78,8 @@ func (m *Manager) clearRegisteredAgents() {
 	m.registeredAgents = make(map[string]registeredAgentEntry)
 	m.agentRegMu.Unlock()
 
-	if reg != nil {
-		for _, pluginID := range ids {
-			reg.UnregisterByPlugin(pluginID)
-		}
+	if reg != nil && len(ids) > 0 {
+		reg.SyncPluginProviders(ids, nil)
 	}
 }
 
@@ -89,10 +88,10 @@ func (m *Manager) syncAgentProviders() {
 		return
 	}
 	m.agentRegMu.Lock()
-	defer m.agentRegMu.Unlock()
 
 	reg := m.providerReg
 	if reg == nil {
+		m.agentRegMu.Unlock()
 		return
 	}
 	if m.registeredAgents == nil {
@@ -125,16 +124,30 @@ func (m *Manager) syncAgentProviders() {
 	}
 	m.mu.RUnlock()
 
-	// Unregister plugins that are no longer active.
+	// Collect plugins that are no longer active.
+	var removePluginIDs []string
 	for pluginID := range m.registeredAgents {
 		if _, keep := desired[pluginID]; !keep {
-			reg.UnregisterByPlugin(pluginID)
+			removePluginIDs = append(removePluginIDs, pluginID)
 			delete(m.registeredAgents, pluginID)
 		}
 	}
 
-	// Register new or updated agent plugins.
-	for pluginID, pl := range desired {
+	// Collect new or updated agent plugins in deterministic order.
+	desiredIDs := make([]string, 0, len(desired))
+	for pluginID := range desired {
+		desiredIDs = append(desiredIDs, pluginID)
+	}
+	sort.Strings(desiredIDs)
+
+	var toRegister []agent.AgentProvider
+	type pendingRegistration struct {
+		pluginID string
+		entry    registeredAgentEntry
+	}
+	var pending []pendingRegistration
+	for _, pluginID := range desiredIDs {
+		pl := desired[pluginID]
 		entry := registeredAgentEntry{
 			providerID: agent.Provider(strings.TrimSpace(pl.Manifest.Agent.ProviderID)),
 			version:    pl.CurrentVersion,
@@ -149,11 +162,28 @@ func (m *Manager) syncAgentProviders() {
 			m.appendLog(pluginID, "error", "register agent provider failed: "+err.Error())
 			continue
 		}
-		if err := reg.Register(prov); err != nil {
-			m.appendLog(pluginID, "error", "registry.Register failed: "+err.Error())
-			continue
+		toRegister = append(toRegister, prov)
+		pending = append(pending, pendingRegistration{pluginID: pluginID, entry: entry})
+	}
+
+	if len(removePluginIDs) == 0 && len(toRegister) == 0 {
+		m.agentRegMu.Unlock()
+		return
+	}
+
+	notify, errs := reg.SyncPluginProvidersDeferred(removePluginIDs, toRegister)
+	for _, err := range errs {
+		m.appendLog("pluginhost", "error", "registry.SyncPluginProviders failed: "+err.Error())
+	}
+	for _, item := range pending {
+		if _, ok := reg.Get(item.entry.providerID); ok {
+			m.registeredAgents[item.pluginID] = item.entry
 		}
-		m.registeredAgents[pluginID] = entry
+	}
+	m.agentRegMu.Unlock()
+
+	if notify != nil {
+		notify()
 	}
 }
 

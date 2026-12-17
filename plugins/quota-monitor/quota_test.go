@@ -166,4 +166,20 @@ func TestQuotaMonitorManifestAndUICompliance(t *testing.T) {
 	if modalResp.OpenModal != "usage_quota" {
 		t.Fatalf("expected OpenModal=usage_quota, got %q", modalResp.OpenModal)
 	}
+
+	// 9. Cold-start slot render returns immediately without blocking on full log scan.
+	hCold := plugintest.StartPipeHarness(t, "mycode-quota-monitor-cold", func(in io.Reader, out io.Writer) *sidecar.Server {
+		return buildServer(in, out, env)
+	})
+	var slotResp sdui.UIResponse
+	if err := hCold.Call("ui.render_view", sdui.ViewRequest{
+		ViewID: "slot:sidebar.footer.widgets",
+		Kind:   "slot",
+		SlotID: sdui.SlotSidebarFooterWidgets,
+	}, &slotResp); err != nil {
+		t.Fatalf("cold slot render_view: %v", err)
+	}
+	if slotResp.Root == nil || slotResp.Root.ID != "quota-footer-pill" {
+		t.Fatalf("expected quota-footer-pill from cold slot render, got %+v", slotResp.Root)
+	}
 }

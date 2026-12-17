@@ -300,6 +300,9 @@ func (m *Manager) resolveEntrypointPath(pl plugin.InstalledPlugin) string {
 
 func (m *Manager) onRuntimeStateChange(pluginID string, state plugin.PluginState, lastErr string) {
 	m.persistState(context.Background(), pluginID, state, lastErr)
+	if m.notifyBatching.Load() > 0 {
+		return
+	}
 	m.notifyChanged(true)
 }
 

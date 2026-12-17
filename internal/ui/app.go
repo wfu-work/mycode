@@ -523,18 +523,37 @@ func (a *App) AttachPluginManager(mgr *pluginhost.Manager) {
 	a.syncCatalogFromRegistry()
 	a.RefreshPluginUI()
 	a.unsubRegistry = reg.Subscribe(func() {
-		a.runOnUI(func() {
-			a.syncCatalogFromRegistry()
+		a.testMu.Lock()
+		hasUI := a.Win != nil || a.uiCtx != nil
+		a.testMu.Unlock()
+		if hasUI {
+			a.runOnUI(func() {
+				a.syncCatalogFromRegistry()
+				a.RefreshPluginUI()
+				if a.Win != nil {
+					a.RefreshCLIStatus()
+				}
+				a.markSettings()
+				a.markChat()
+				a.markTabs()
+				a.markSidebar()
+				a.markOverlays()
+			})
+		} else {
+			// Without a window or tester frame, postOnUI runs synchronously while
+			// holding a.testMu. Run RefreshPluginUI outside a.testMu so reverse host
+			// callbacks during BuildUIManifest (e.g. host.session.info -> runOnUISync)
+			// cannot self-deadlock on a.testMu.
+			a.runOnUI(func() {
+				a.syncCatalogFromRegistry()
+				a.markSettings()
+				a.markChat()
+				a.markTabs()
+				a.markSidebar()
+				a.markOverlays()
+			})
 			a.RefreshPluginUI()
-			if a.Win != nil {
-				a.RefreshCLIStatus()
-			}
-			a.markSettings()
-			a.markChat()
-			a.markTabs()
-			a.markSidebar()
-			a.markOverlays()
-		})
+		}
 		if rc, ok := a.background.client.(interface{ ReloadPlugins(context.Context) error }); ok {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

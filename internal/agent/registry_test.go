@@ -323,3 +323,47 @@ func TestExecRunnerDispatchesCustomProviderAndMissingError(t *testing.T) {
 		t.Fatalf("expected CloseThread to propagate to plugin provider, got %v", stub.closedIDs)
 	}
 }
+
+func TestProviderRegistrySyncPluginProvidersBatchesNotifications(t *testing.T) {
+	reg := NewProviderRegistry()
+	notifyCount := 0
+	unsub := reg.Subscribe(func() { notifyCount++ })
+	defer unsub()
+
+	p1 := &stubAgentProvider{desc: ProviderDescriptor{ID: "p-one", PluginID: "plug-1", Name: "One"}}
+	p2 := &stubAgentProvider{desc: ProviderDescriptor{ID: "p-two", PluginID: "plug-2", Name: "Two"}}
+	p3 := &stubAgentProvider{desc: ProviderDescriptor{ID: "p-three", PluginID: "plug-3", Name: "Three"}}
+
+	if errs := reg.SyncPluginProviders(nil, []AgentProvider{p1, p2, p3}); len(errs) != 0 {
+		t.Fatalf("SyncPluginProviders errors: %v", errs)
+	}
+	if notifyCount != 1 {
+		t.Fatalf("expected 1 batched notification for 3 providers, got %d", notifyCount)
+	}
+	if len(reg.List()) != 3 {
+		t.Fatalf("expected 3 registered providers, got %d", len(reg.List()))
+	}
+
+	// No-op removal should not trigger a notification.
+	if errs := reg.SyncPluginProviders([]string{"nonexistent"}, nil); len(errs) != 0 {
+		t.Fatalf("unexpected errors on no-op sync: %v", errs)
+	}
+	if notifyCount != 1 {
+		t.Fatalf("expected no notification on no-op sync, got %d", notifyCount)
+	}
+
+	// Removing 2 plugins and replacing 1 should fire exactly 1 notification.
+	p4 := &stubAgentProvider{desc: ProviderDescriptor{ID: "p-four", PluginID: "plug-4", Name: "Four"}}
+	if errs := reg.SyncPluginProviders([]string{"plug-1", "plug-2"}, []AgentProvider{p4}); len(errs) != 0 {
+		t.Fatalf("SyncPluginProviders replace errors: %v", errs)
+	}
+	if notifyCount != 2 {
+		t.Fatalf("expected 2 total notifications after batch replace, got %d", notifyCount)
+	}
+	if _, ok := reg.Get("p-one"); ok {
+		t.Fatalf("expected p-one to be removed")
+	}
+	if _, ok := reg.Get("p-four"); !ok {
+		t.Fatalf("expected p-four to be registered")
+	}
+}

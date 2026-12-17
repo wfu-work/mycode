@@ -4,7 +4,7 @@
     "en": "Quota Monitor",
     "zh-Hans": "配额与成本"
   },
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": {
     "en": "Official Quota & Cost plugin: real-time subscription quota rings, sidebar quick-access Usage & Quota modal (⇧⌘U), hourly/daily spend & token charts, prompt cache savings, budget guardrails, and CLI/credential diagnostics.",
     "zh-Hans": "官方配额与成本插件：提供左侧栏底部快捷「额度与用量」弹窗（⇧⌘U）、实时订阅额度环形仪表盘、每小时/每日费用与 Token 趋势图、Prompt 缓存省钱统计、日/月预算护栏与本地 CLI 凭证诊断。"

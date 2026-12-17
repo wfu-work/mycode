@@ -37,9 +37,14 @@ type quotaUIState struct {
 	alertThresholdPct float64
 	scanLocalLogs     bool
 
-	statuses    []providerStatus
-	usage       UsageSnapshot
-	hasSnapshot bool
+	statuses     []providerStatus
+	hasStatuses  bool
+	statusesAt   time.Time
+	usage        UsageSnapshot
+	hasSnapshot  bool
+	scannedAt    time.Time
+	scanInFlight bool
+	bgWG         sync.WaitGroup
 }
 
 func newQuotaUIState() *quotaUIState {
@@ -75,35 +80,134 @@ func (st *quotaUIState) applyConfig(cfg map[string]any) {
 	}
 }
 
+func (st *quotaUIState) pickDefaultTimeRangeLocked() {
+	// Pick the tightest window that actually contains usage so the dashboard
+	// never greets users with empty bars when recent activity lives in 30d/all.
+	switch {
+	case st.usage.WeekTokens > 0:
+		st.timeRange = 1 // 7D
+	case st.usage.MonthTokens > 0:
+		st.timeRange = 2 // 30D
+	case st.usage.TotalTokens > 0:
+		st.timeRange = 3 // All
+	default:
+		st.timeRange = 1 // 7D
+	}
+}
+
+func (st *quotaUIState) ensureStatuses(env probeEnv, force bool) []providerStatus {
+	st.mu.Lock()
+	if !force && st.hasStatuses && time.Since(st.statusesAt) < 30*time.Second {
+		statuses := append([]providerStatus(nil), st.statuses...)
+		st.mu.Unlock()
+		return statuses
+	}
+	st.mu.Unlock()
+
+	scanned := env.scan()
+
+	st.mu.Lock()
+	st.statuses = scanned
+	st.hasStatuses = true
+	st.statusesAt = time.Now()
+	statuses := append([]providerStatus(nil), st.statuses...)
+	st.mu.Unlock()
+	return statuses
+}
+
 func (st *quotaUIState) ensureScanned(env probeEnv, scanner *UsageScanner, force bool) ([]providerStatus, UsageSnapshot) {
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if force || !st.hasSnapshot {
-		st.statuses = env.scan()
-		st.usage = scanner.Scan()
-		st.hasSnapshot = true
-		if !st.userPickedRange {
-			// Pick the tightest window that actually contains usage so the dashboard
-			// never greets users with empty bars when recent activity lives in 30d/all.
-			switch {
-			case st.usage.WeekTokens > 0:
-				st.timeRange = 1 // 7D
-			case st.usage.MonthTokens > 0:
-				st.timeRange = 2 // 30D
-			case st.usage.TotalTokens > 0:
-				st.timeRange = 3 // All
-			default:
-				st.timeRange = 1 // 7D
-			}
-		}
+	if !force && st.hasSnapshot && st.hasStatuses {
+		statuses := append([]providerStatus(nil), st.statuses...)
+		usage := st.usage
+		st.mu.Unlock()
+		return statuses, usage
+	}
+	st.mu.Unlock()
+
+	scannedStatuses := env.scan()
+	scannedUsage := scanner.Scan()
+
+	st.mu.Lock()
+	st.statuses = scannedStatuses
+	st.hasStatuses = true
+	st.statusesAt = time.Now()
+	st.usage = scannedUsage
+	st.hasSnapshot = true
+	st.scannedAt = time.Now()
+	if !st.userPickedRange {
+		st.pickDefaultTimeRangeLocked()
 	}
 	statuses := append([]providerStatus(nil), st.statuses...)
-	return statuses, st.usage
+	usage := st.usage
+	st.mu.Unlock()
+	return statuses, usage
+}
+
+// snapshotForSlot returns immediately using lightweight CLI/auth probes and
+// any cached usage snapshot, kicking off a non-blocking background log scan
+// when no fresh snapshot exists so startup slot rendering never blocks on disk I/O.
+func (st *quotaUIState) snapshotForSlot(env probeEnv, scanner *UsageScanner, bgCtx context.Context, onDelta func(sdui.UINode)) ([]providerStatus, UsageSnapshot) {
+	statuses := st.ensureStatuses(env, false)
+
+	st.mu.Lock()
+	usage := st.usage
+	needBg := (!st.hasSnapshot || time.Since(st.scannedAt) > 60*time.Second) && !st.scanInFlight && st.scanLocalLogs && bgCtx.Err() == nil
+	if needBg {
+		st.scanInFlight = true
+		st.bgWG.Add(1)
+	}
+	st.mu.Unlock()
+
+	if needBg {
+		go func() {
+			defer st.bgWG.Done()
+			defer func() {
+				st.mu.Lock()
+				st.scanInFlight = false
+				st.mu.Unlock()
+			}()
+			if bgCtx.Err() != nil {
+				return
+			}
+			scannedUsage := scanner.Scan()
+			if bgCtx.Err() != nil {
+				return
+			}
+			st.mu.Lock()
+			st.usage = scannedUsage
+			st.hasSnapshot = true
+			st.scannedAt = time.Now()
+			if !st.userPickedRange {
+				st.pickDefaultTimeRangeLocked()
+			}
+			curStatuses := append([]providerStatus(nil), st.statuses...)
+			prefs := st.snapshotPrefsLocked()
+			st.mu.Unlock()
+
+			if onDelta != nil && bgCtx.Err() == nil {
+				resp := renderQuotaView(sdui.ViewRequest{
+					ViewID: "slot:" + string(sdui.SlotSidebarFooterWidgets),
+					Kind:   "slot",
+					SlotID: sdui.SlotSidebarFooterWidgets,
+				}, curStatuses, scannedUsage, prefs)
+				if resp != nil && resp.Root != nil {
+					onDelta(*resp.Root)
+				}
+			}
+		}()
+	}
+
+	return statuses, usage
 }
 
 func (st *quotaUIState) snapshotPrefs() quotaViewPrefs {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	return st.snapshotPrefsLocked()
+}
+
+func (st *quotaUIState) snapshotPrefsLocked() quotaViewPrefs {
 	return quotaViewPrefs{
 		activeTab:         st.activeTab,
 		timeRange:         st.timeRange,
@@ -242,9 +346,15 @@ func buildServer(in io.Reader, out io.Writer, env probeEnv) *sidecar.Server {
 	scanner := newUsageScanner(env.home)
 	state := newQuotaUIState()
 
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+
 	srv.OnInit(func(_ context.Context, init sidecar.InitParams) error {
 		state.applyConfig(init.Config)
 		return nil
+	})
+	srv.OnShutdown(func() {
+		bgCancel()
+		state.bgWG.Wait()
 	})
 	srv.Handle("plugin.config_updated", func(_ context.Context, params json.RawMessage) (any, error) {
 		var payload struct {
@@ -287,7 +397,17 @@ func buildServer(in io.Reader, out io.Writer, env probeEnv) *sidecar.Server {
 	})
 	srv.HandleUI(
 		func(_ context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
-			statuses, usage := state.ensureScanned(env, scanner, req.Kind != "page")
+			if req.Kind == "slot" || req.SlotID == sdui.SlotSidebarFooterWidgets {
+				statuses, usage := state.snapshotForSlot(env, scanner, bgCtx, func(root sdui.UINode) {
+					_ = srv.NotifyUIDelta(sdui.NodeDelta{
+						TargetNodeID: root.ID,
+						Op:           "replace",
+						Node:         &root,
+					})
+				})
+				return renderQuotaView(req, statuses, usage, state.snapshotPrefs()), nil
+			}
+			statuses, usage := state.ensureScanned(env, scanner, false)
 			return renderQuotaView(req, statuses, usage, state.snapshotPrefs()), nil
 		},
 		func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
