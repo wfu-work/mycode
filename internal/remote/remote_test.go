@@ -502,6 +502,102 @@ func TestThreadMessageImages(t *testing.T) {
 	}
 }
 
+func TestThreadMessageImagesAgentArtifactRootsAndLinkFormats(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+
+	brainScratch := filepath.Join(fakeHome, ".gemini", "antigravity-cli", "brain", "conv-1", "scratch")
+	if err := os.MkdirAll(brainScratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	claudeDir := filepath.Join(fakeHome, ".claude", "shots")
+	if err := os.MkdirAll(claudeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := filepath.Join(fakeHome, "Documents")
+	if err := os.MkdirAll(outsideDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/Z1sAAAAASUVORK5CYII=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot1 := filepath.Join(brainScratch, "screen_1.png")
+	shot2 := filepath.Join(brainScratch, "screen_2.png")
+	shot3 := filepath.Join(claudeDir, "claude_shot.png")
+	outsideShot := filepath.Join(outsideDir, "secret.png")
+	nonImage := filepath.Join(brainScratch, "notes.md")
+	for _, f := range []struct {
+		p string
+		b []byte
+	}{
+		{shot1, png},
+		{shot2, png},
+		{shot3, png},
+		{outsideShot, png},
+		{nonImage, []byte("not an image")},
+	} {
+		if err := os.WriteFile(f.p, f.b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	auth, err := NewAuthStore(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := auth.ExchangePairingCode(auth.CreatePairingCode(time.Minute), "Test Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	linkMarkup := "[screen_1.png](file://" + filepath.ToSlash(shot1) + ")"
+	text := "1. 截图：" + linkMarkup + "\n" +
+		"2. 裸链接：file://" + filepath.ToSlash(shot2) + "\n" +
+		"3. 反引号：`" + filepath.ToSlash(shot3) + "`\n" +
+		"4. 越界：[secret.png](file://" + filepath.ToSlash(outsideShot) + ")\n" +
+		"5. 非图片：[notes.md](file://" + filepath.ToSlash(nonImage) + ")"
+
+	// Empty WorktreePath simulates Quick Chat mode.
+	server := NewServer(imageThreadBackend{thread: core.Thread{
+		ID: "quick-thread", WorktreePath: "", Messages: []core.Message{
+			{ID: "m1", Role: "assistant", Text: text},
+		},
+	}}, auth)
+
+	request := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		server.ServeHTTP(rec, req)
+		return rec
+	}
+
+	detail := request("/api/v1/threads/quick-thread")
+	var thread core.Thread
+	if err := json.Unmarshal(detail.Body.Bytes(), &thread); err != nil {
+		t.Fatal(err)
+	}
+	if len(thread.Messages) != 1 {
+		t.Fatalf("messages len = %d", len(thread.Messages))
+	}
+	imgs := thread.Messages[0].Images
+	if len(imgs) != 3 {
+		t.Fatalf("expected 3 allowed images (excluding outside & non-image), got %d: %+v", len(imgs), imgs)
+	}
+	if imgs[0].Markdown != linkMarkup {
+		t.Fatalf("expected link markdown %q, got %q", linkMarkup, imgs[0].Markdown)
+	}
+	for _, img := range imgs {
+		got := request("/api/v1/threads/quick-thread/messages/m1/images/" + img.ID)
+		if got.Code != http.StatusOK || got.Header().Get("Content-Type") != "image/png" || !bytes.Equal(got.Body.Bytes(), png) {
+			t.Fatalf("serve image %s failed: status=%d ct=%q", img.ID, got.Code, got.Header().Get("Content-Type"))
+		}
+	}
+}
+
 func TestPhoneAttachmentMessage(t *testing.T) {
 	root := t.TempDir()
 	requests := make(chan agent.RunRequest, 1)

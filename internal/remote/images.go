@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -20,10 +21,102 @@ import (
 
 const maxMessageImageBytes = 10 << 20
 
+var reBareFileImageURL = regexp.MustCompile(`(?i)file://[^\s)>"'` + "`" + `]+`)
+
 type messageImage struct {
 	core.MessageImage
 	root string
 	path string
+}
+
+func allowedMessageImageRoots(worktreePath string) []string {
+	var candidates []string
+	if worktreePath != "" {
+		candidates = append(candidates, worktreePath)
+	}
+	if prefs, err := config.DefaultPath(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(prefs), "media"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates,
+			filepath.Join(home, ".codex", "generated_images"),
+			filepath.Join(home, ".gemini", "antigravity-cli", "brain"),
+			filepath.Join(home, ".gemini", "antigravity", "brain"),
+			filepath.Join(home, ".gemini", "tmp"),
+			filepath.Join(home, ".claude"),
+		)
+	}
+	seen := make(map[string]struct{}, len(candidates))
+	roots := make([]string, 0, len(candidates))
+	for _, root := range candidates {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		clean := filepath.Clean(root)
+		if _, ok := seen[clean]; ok {
+			continue
+		}
+		seen[clean] = struct{}{}
+		roots = append(roots, clean)
+	}
+	return roots
+}
+
+func isSupportedImageExt(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
+		return true
+	default:
+		return false
+	}
+}
+
+func expandHomePath(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[min(2, len(p)):])
+		}
+	}
+	return p
+}
+
+func resolveLocalImageCandidate(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	trimmed = strings.TrimPrefix(trimmed, "<")
+	trimmed = strings.TrimSuffix(trimmed, ">")
+	if strings.HasPrefix(strings.ToLower(trimmed), "file://") {
+		dest, err := url.Parse(trimmed)
+		if err != nil {
+			return "", false
+		}
+		if dest.Host != "" && !strings.EqualFold(dest.Host, "localhost") {
+			return "", false
+		}
+		path := dest.Path
+		if runtime.GOOS == "windows" && len(path) > 2 && path[0] == '/' && path[2] == ':' {
+			path = path[1:]
+		}
+		if !isSupportedImageExt(path) {
+			return "", false
+		}
+		return filepath.FromSlash(path), true
+	}
+	// Strip optional #fragment or ?query before inspecting extension.
+	cleanRaw := trimmed
+	if idx := strings.IndexAny(cleanRaw, "#?"); idx >= 0 {
+		cleanRaw = cleanRaw[:idx]
+	}
+	if unescaped, err := url.PathUnescape(cleanRaw); err == nil {
+		cleanRaw = unescaped
+	}
+	cleanRaw = expandHomePath(cleanRaw)
+	if !isSupportedImageExt(cleanRaw) {
+		return "", false
+	}
+	return filepath.FromSlash(cleanRaw), true
 }
 
 func messageImages(thread core.Thread, message core.Message) []messageImage {
@@ -31,10 +124,16 @@ func messageImages(thread core.Thread, message core.Message) []messageImage {
 	positions := make(map[string]int)
 	appendImage := func(key, alt, remoteURL, root, path, markup string) {
 		if index, ok := positions[key]; ok {
-			// Tool output may already have registered this file before the prose.
-			if images[index].Markdown == "" && markup != "" {
+			// Tool output or an earlier link may already have registered this file.
+			// Prefer inline `![...]` markup over `[...]` link markup or empty markup.
+			existing := images[index].Markdown
+			shouldReplace := (existing == "" && markup != "") ||
+				(!strings.HasPrefix(existing, "![") && strings.HasPrefix(markup, "!["))
+			if shouldReplace {
 				images[index].Markdown = markup
-				images[index].Alt = alt
+				if alt != "" {
+					images[index].Alt = alt
+				}
 			}
 			return
 		}
@@ -46,14 +145,9 @@ func messageImages(thread core.Thread, message core.Message) []messageImage {
 		})
 	}
 
-	roots := []string{thread.WorktreePath}
-	if prefs, err := config.DefaultPath(); err == nil {
-		roots = append(roots, filepath.Join(filepath.Dir(prefs), "media"))
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		roots = append(roots, filepath.Join(home, ".codex", "generated_images"))
-	}
+	roots := allowedMessageImageRoots(thread.WorktreePath)
 	appendLocal := func(path, alt, markup string, attached bool) {
+		path = expandHomePath(path)
 		if !filepath.IsAbs(path) {
 			if !filepath.IsAbs(thread.WorktreePath) {
 				return
@@ -71,9 +165,6 @@ func messageImages(thread core.Thread, message core.Message) []messageImage {
 		// An Agent can write arbitrary Markdown. Resolve its images through a
 		// scoped directory handle so paths and symlinks cannot escape that root.
 		for _, root := range roots {
-			if !filepath.IsAbs(root) {
-				continue
-			}
 			rel, err := filepath.Rel(root, path)
 			if err == nil && filepath.IsLocal(rel) && rel != "." {
 				appendImage(path, alt, "", root, rel, markup)
@@ -84,51 +175,74 @@ func messageImages(thread core.Thread, message core.Message) []messageImage {
 	for _, path := range message.ImageFiles {
 		appendLocal(path, "", "", message.Role == "user")
 	}
-	if !strings.Contains(message.Text, "[") {
+	if strings.TrimSpace(message.Text) == "" {
+		return images
+	}
+	if !strings.Contains(message.Text, "[") &&
+		!strings.Contains(message.Text, "`") &&
+		!strings.Contains(strings.ToLower(message.Text), "file://") {
 		return images
 	}
 	doc := parser.Parse(message.Text)
 	for i := 0; i < doc.Len(); i++ {
 		inlines := doc.Inlines(i)
 		for j, node := range inlines {
-			if (node.Kind != parser.Image && node.Kind != parser.Link) || node.Pending {
+			if node.Pending {
 				continue
 			}
-			markup := ""
-			if node.Kind == parser.Image {
-				markup = message.Text[node.Start:node.End]
-			}
-			alt := parser.PlainText(inlines[j+1 : node.Next])
-			dest, err := url.Parse(node.Dest)
-			if err != nil {
-				continue
-			}
-			if node.Kind == parser.Link {
-				switch strings.ToLower(filepath.Ext(dest.Path)) {
-				case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
-				default:
+			switch node.Kind {
+			case parser.Image, parser.Link:
+				markup := ""
+				if node.Start >= 0 && node.End > node.Start && node.End <= len(message.Text) {
+					markup = message.Text[node.Start:node.End]
+				}
+				alt := parser.PlainText(inlines[j+1 : node.Next])
+				dest, err := url.Parse(node.Dest)
+				if err != nil {
 					continue
 				}
-				if dest.Scheme != "" && dest.Scheme != "file" {
-					continue
-				}
-			}
-			switch dest.Scheme {
-			case "https":
-				if dest.Hostname() != "" && dest.User == nil {
-					appendImage(dest.String(), alt, dest.String(), "", "", markup)
-				}
-			case "file":
-				if dest.Host == "" || strings.EqualFold(dest.Host, "localhost") {
-					path := dest.Path
-					if runtime.GOOS == "windows" && len(path) > 2 && path[0] == '/' && path[2] == ':' {
-						path = path[1:]
+				if node.Kind == parser.Link {
+					if !isSupportedImageExt(dest.Path) {
+						continue
 					}
-					appendLocal(filepath.FromSlash(path), alt, markup, false)
+					if dest.Scheme != "" && !strings.EqualFold(dest.Scheme, "file") {
+						continue
+					}
 				}
-			case "":
-				if dest.Host == "" && dest.Path != "" {
-					appendLocal(filepath.FromSlash(dest.Path), alt, markup, false)
+				switch strings.ToLower(dest.Scheme) {
+				case "https":
+					if dest.Hostname() != "" && dest.User == nil {
+						appendImage(dest.String(), alt, dest.String(), "", "", markup)
+					}
+				case "file":
+					if dest.Host == "" || strings.EqualFold(dest.Host, "localhost") {
+						path := dest.Path
+						if runtime.GOOS == "windows" && len(path) > 2 && path[0] == '/' && path[2] == ':' {
+							path = path[1:]
+						}
+						appendLocal(filepath.FromSlash(path), alt, markup, false)
+					}
+				case "":
+					if dest.Host == "" && dest.Path != "" {
+						appendLocal(filepath.FromSlash(dest.Path), alt, markup, false)
+					}
+				}
+			case parser.Code:
+				candidate := strings.TrimSpace(node.Text)
+				if strings.Contains(candidate, "/") || strings.Contains(candidate, `\`) || strings.HasPrefix(strings.ToLower(candidate), "file://") {
+					if localPath, ok := resolveLocalImageCandidate(candidate); ok {
+						appendLocal(localPath, "", "", false)
+					}
+				}
+			case parser.Text:
+				if !strings.Contains(strings.ToLower(node.Text), "file://") {
+					continue
+				}
+				for _, raw := range reBareFileImageURL.FindAllString(node.Text, -1) {
+					trimmed := strings.TrimRight(raw, ".,;:!?")
+					if localPath, ok := resolveLocalImageCandidate(trimmed); ok {
+						appendLocal(localPath, "", "", false)
+					}
 				}
 			}
 		}
