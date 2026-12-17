@@ -27,6 +27,22 @@ func TestMessageFilesExtractionDownloadRangeAndSecurity(t *testing.T) {
 	if err := os.WriteFile(apkPath, apkBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	pdfPath := filepath.Join(distDir, "architecture-report.pdf")
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.7\nmycode-report\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	videoPath := filepath.Join(distDir, "demo-walkthrough.mp4")
+	if err := os.WriteFile(videoPath, []byte("ftypmp42mock-video-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	swiftPath := filepath.Join(root, "HostSettingsSubPages.swift")
+	if err := os.WriteFile(swiftPath, []byte("struct HostSettingsSubPages {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kotlinPath := filepath.Join(root, "HostSettingsScreen.kt")
+	if err := os.WriteFile(kotlinPath, []byte("class HostSettingsScreen\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	sumsPath := filepath.Join(distDir, "SHA256SUMS.txt")
 	if err := os.WriteFile(sumsPath, []byte("deadbeef  MyCode-android-v0.1.0-android.apk\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -54,6 +70,10 @@ func TestMessageFilesExtractionDownloadRangeAndSecurity(t *testing.T) {
 
 	msgText := "Artifacts:\n" +
 		"- [MyCode-android-v0.1.0-android.apk](file://" + filepath.ToSlash(apkPath) + ")\n" +
+		"- [architecture-report.pdf](file://" + filepath.ToSlash(pdfPath) + ")\n" +
+		"- [demo-walkthrough.mp4](file://" + filepath.ToSlash(videoPath) + ")\n" +
+		"- [HostSettingsSubPages.swift](file://" + filepath.ToSlash(swiftPath) + "#L10)\n" +
+		"- [HostSettingsScreen.kt](file://" + filepath.ToSlash(kotlinPath) + "#L20)\n" +
 		"- [SHA256SUMS.txt](file://" + filepath.ToSlash(sumsPath) + "#L1)\n" +
 		"- [signing.env](file://" + filepath.ToSlash(secretPath) + ")\n" +
 		"- [outside.apk](file://" + filepath.ToSlash(outsideFile) + ")\n" +
@@ -69,7 +89,8 @@ func TestMessageFilesExtractionDownloadRangeAndSecurity(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
-	// 1. Thread detail extracts ONLY safe in-root files (blocks signing.env, outside.apk, and symlink escape).
+	// 1. Thread detail extracts ONLY valuable in-root downloadable artifacts
+	// (skips .swift/.kt/.txt source/text files, signing.env, outside.apk, and symlink escape).
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/threads/th-apk", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
@@ -88,16 +109,20 @@ func TestMessageFilesExtractionDownloadRangeAndSecurity(t *testing.T) {
 		t.Fatalf("expected 1 message, got %d", len(gotThread.Messages))
 	}
 	files := gotThread.Messages[0].Files
-	if len(files) != 2 {
-		t.Fatalf("expected exactly 2 safe downloadable files, got %d: %+v", len(files), files)
+	if len(files) != 3 {
+		t.Fatalf("expected exactly 3 valuable downloadable artifacts (apk, pdf, mp4), got %d: %+v", len(files), files)
 	}
 	apkMeta := files[0]
-	sumsMeta := files[1]
+	pdfMeta := files[1]
+	videoMeta := files[2]
 	if apkMeta.Name != "MyCode-android-v0.1.0-android.apk" || apkMeta.Size != int64(len(apkBytes)) || !apkMeta.Featured || apkMeta.Ext != "apk" {
 		t.Fatalf("unexpected apk metadata: %+v", apkMeta)
 	}
-	if sumsMeta.Name != "SHA256SUMS.txt" || sumsMeta.Featured || sumsMeta.Ext != "txt" {
-		t.Fatalf("unexpected sums metadata: %+v", sumsMeta)
+	if pdfMeta.Name != "architecture-report.pdf" || !pdfMeta.Featured || pdfMeta.Ext != "pdf" || pdfMeta.MimeType != "application/pdf" {
+		t.Fatalf("unexpected pdf metadata: %+v", pdfMeta)
+	}
+	if videoMeta.Name != "demo-walkthrough.mp4" || !videoMeta.Featured || videoMeta.Ext != "mp4" || videoMeta.MimeType != "video/mp4" {
+		t.Fatalf("unexpected video metadata: %+v", videoMeta)
 	}
 
 	// 2. Full download via message artifact endpoint returns exact bytes + APK MIME + attachment header.

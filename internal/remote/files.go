@@ -102,20 +102,26 @@ func isSensitiveFilePath(relPath string) bool {
 	return false
 }
 
-// isFeaturedArtifactExt reports whether a file is a build package, installer, archive,
-// document, or media artifact that should be promoted to the quick-action card beneath a turn.
-func isFeaturedArtifactExt(name string) bool {
-	lower := strings.ToLower(name)
+// isDownloadableArtifactExt reports whether a file is a valuable user-facing deliverable
+// (installer/app package, archive, rich document/report, video, or audio) that should be
+// exposed for mobile download inside assistant replies. Source code, Markdown, plain text,
+// and config files intentionally return false so chat prose is never cluttered with download
+// affordances for normal code references.
+func isDownloadableArtifactExt(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
 	for _, suffix := range []string{".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"} {
 		if strings.HasSuffix(lower, suffix) {
 			return true
 		}
 	}
 	switch strings.ToLower(filepath.Ext(lower)) {
-	case ".apk", ".aab", ".ipa", ".dmg", ".pkg", ".exe", ".msi", ".appimage", ".deb", ".rpm",
-		".zip", ".tar", ".gz", ".tgz", ".xz", ".7z", ".rar",
-		".pdf", ".epub", ".docx", ".xlsx", ".pptx", ".csv",
-		".mp4", ".mov", ".webm", ".mkv", ".mp3", ".wav", ".m4a", ".flac":
+	case ".apk", ".aab", ".xapk", ".apks", ".ipa", ".dmg", ".pkg", ".exe", ".msi", ".msix",
+		".appimage", ".deb", ".rpm", ".mcpkg", ".vsix",
+		".zip", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".zst", ".7z", ".rar",
+		".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+		".odt", ".ods", ".odp", ".pages", ".numbers", ".key", ".rtf", ".csv",
+		".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".flv", ".wmv",
+		".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg", ".opus":
 		return true
 	default:
 		return false
@@ -126,28 +132,72 @@ func detectDownloadMimeType(name string, header []byte) string {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".apk":
 		return "application/vnd.android.package-archive"
-	case ".aab":
-		return "application/octet-stream"
-	case ".ipa":
+	case ".aab", ".xapk", ".apks", ".ipa", ".mcpkg", ".vsix":
 		return "application/octet-stream"
 	case ".dmg":
 		return "application/x-apple-diskimage"
+	case ".pkg":
+		return "application/octet-stream"
+	case ".exe":
+		return "application/vnd.microsoft.portable-executable"
+	case ".msi":
+		return "application/x-msi"
+	case ".deb":
+		return "application/vnd.debian.binary-package"
+	case ".rpm":
+		return "application/x-rpm"
 	case ".pdf":
 		return "application/pdf"
+	case ".epub":
+		return "application/epub+zip"
+	case ".doc":
+		return "application/msword"
+	case ".docx":
+		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	case ".xls":
+		return "application/vnd.ms-excel"
+	case ".xlsx":
+		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	case ".ppt":
+		return "application/vnd.ms-powerpoint"
+	case ".pptx":
+		return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 	case ".zip":
 		return "application/zip"
 	case ".gz", ".tgz":
 		return "application/gzip"
+	case ".7z":
+		return "application/x-7z-compressed"
+	case ".rar":
+		return "application/vnd.rar"
 	case ".txt", ".log", ".md", ".csv", ".yaml", ".yml", ".toml", ".xml", ".go", ".kt", ".swift", ".ts", ".js", ".py", ".sh":
 		return "text/plain; charset=utf-8"
 	case ".json":
 		return "application/json; charset=utf-8"
-	case ".mp4":
+	case ".mp4", ".m4v":
 		return "video/mp4"
+	case ".mov":
+		return "video/quicktime"
+	case ".webm":
+		return "video/webm"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".avi":
+		return "video/x-msvideo"
 	case ".mp3":
 		return "audio/mpeg"
 	case ".wav":
 		return "audio/wav"
+	case ".m4a":
+		return "audio/mp4"
+	case ".flac":
+		return "audio/flac"
+	case ".aac":
+		return "audio/aac"
+	case ".ogg":
+		return "audio/ogg"
+	case ".opus":
+		return "audio/opus"
 	}
 	if byExt := mime.TypeByExtension(filepath.Ext(name)); byExt != "" {
 		return byExt
@@ -228,6 +278,9 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 		if isSupportedImageExt(rawPath) {
 			return
 		}
+		if !isDownloadableArtifactExt(rawPath) {
+			return
+		}
 		clean := filepath.Clean(expandHomePath(rawPath))
 		if !filepath.IsAbs(clean) {
 			if !filepath.IsAbs(thread.WorktreePath) {
@@ -249,6 +302,9 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 		if name == "" || name == "." {
 			name = strings.TrimSpace(displayName)
 		}
+		if !isDownloadableArtifactExt(name) {
+			return
+		}
 		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
 		hash := sha256.Sum256([]byte(clean))
 		positions[clean] = len(files)
@@ -261,7 +317,7 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 				Ext:       ext,
 				Markdown:  markup,
 				ModTimeMs: info.ModTime().UnixMilli(),
-				Featured:  isFeaturedArtifactExt(name),
+				Featured:  true,
 			},
 			root: root,
 			path: rel,
