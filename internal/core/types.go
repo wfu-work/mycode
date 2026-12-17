@@ -62,7 +62,7 @@ type ToolCall struct {
 	ExitCode   *int             `json:"exit_code,omitempty"`
 	Approval   string           `json:"approval,omitempty"`
 	TextOffset int              `json:"-"`
-	Action     agent.ToolAction `json:"-"`
+	Action     agent.ToolAction `json:"action,omitempty"`
 	ParentID   string           `json:"-"`
 	blockID    string
 	afterBlock string
@@ -275,10 +275,12 @@ type Approval struct {
 
 // ModelOption describes one selectable LLM model for a CLI agent provider.
 type ModelOption struct {
-	ID            string   `json:"id"`
-	Label         string   `json:"label"`
-	DefaultEffort string   `json:"default_effort,omitempty"`
-	Efforts       []string `json:"efforts,omitempty"`
+	ID            string            `json:"id"`
+	Label         string            `json:"label"`
+	IconKind      string            `json:"icon_kind,omitempty"`
+	DefaultEffort string            `json:"default_effort,omitempty"`
+	Efforts       []string          `json:"efforts,omitempty"`
+	EffortModels  map[string]string `json:"effort_models,omitempty"`
 }
 
 // PermissionOption is a provider-native mode and its host-localized label.
@@ -375,12 +377,13 @@ type CreateThreadInput struct {
 
 // UpdateThreadInput updates thread metadata (unread, custom title, pinned) and/or model settings.
 type UpdateThreadInput struct {
-	Unread     *bool   `json:"unread,omitempty"`
-	Title      *string `json:"title,omitempty"`
-	Pinned     *bool   `json:"pinned,omitempty"`
-	ModelID    string  `json:"model_id,omitempty"`
-	ModelLabel string  `json:"model_label,omitempty"`
-	Effort     string  `json:"effort,omitempty"`
+	Unread       *bool   `json:"unread,omitempty"`
+	Title        *string `json:"title,omitempty"`
+	Pinned       *bool   `json:"pinned,omitempty"`
+	ModelID      string  `json:"model_id,omitempty"`
+	ModelLabel   string  `json:"model_label,omitempty"`
+	Effort       string  `json:"effort,omitempty"`
+	MetadataOnly bool    `json:"metadata_only,omitempty"`
 }
 
 // SendMessageInput describes a follow-up prompt sent to an existing thread.

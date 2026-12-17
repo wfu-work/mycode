@@ -1616,11 +1616,14 @@ func TestRepoAndBranchDropdownPickersAndLocalizedTools(t *testing.T) {
 	tester.Frame()
 
 	// Expand unified Chinese work-log -> verify categorized tool summary & nested 推理 + multiline tool output.
-	if err := tester.Click("已完成用时4秒"); err != nil {
-		t.Fatalf("expected localized Chinese work-log header 已完成用时4秒: %v", err)
+	if err := tester.Click("已完成4秒"); err != nil {
+		t.Fatalf("expected localized Chinese work-log header 已完成4秒: %v", err)
 	}
 	if err := tester.Click("推理"); err != nil {
 		t.Fatalf("expand 推理 inside work-log: %v", err)
+	}
+	if err := tester.Click("读取了文件、搜索了代码 · 2 项"); err != nil {
+		t.Fatalf("expand concise exploration cluster inside work-log: %v", err)
 	}
 	if err := tester.Click("读取 routes.go detail"); err != nil {
 		t.Fatalf("expand 读取 routes.go multiline output card: %v", err)

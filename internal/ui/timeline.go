@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"mycode/internal/components"
+	"mycode/internal/config"
 	"mycode/internal/core"
 
 	"github.com/egoist/mygo/ui"
@@ -118,9 +119,13 @@ func (a *App) renderActivityGroup(pal components.Palette, pane *ChatPane, t *Thr
 	id := group.Peek().items[0].ID
 	open := ui.NewMemo(func() bool {
 		a.trackChat(&m.activityRev)
+		mode := a.effectiveThinkingDisplayMode()
 		first := group.Get().items[0]
 		if first.groupOpen != nil {
 			return *first.groupOpen
+		}
+		if mode == config.ThinkingDisplayMinimal {
+			return false
 		}
 		if !m.ThinkingLive || m.activityComplete {
 			return false
@@ -132,18 +137,31 @@ func (a *App) renderActivityGroup(pal components.Palette, pane *ChatPane, t *Thr
 		expanded := !open.Peek()
 		group.Peek().items[0].groupOpen = &expanded
 	}
-	ui.Show(func() bool {
+	hidePureReasoningInMinimal := ui.NewMemo(func() bool {
 		a.trackChat(&m.activityRev)
+		if a.effectiveThinkingDisplayMode() != config.ThinkingDisplayMinimal {
+			return false
+		}
 		items := group.Get().items
-		return len(items) == 1 && items[0].Kind == "reasoning"
-	}, func() {
-		a.renderReasoningTextRow(pal, pane, t, m, id, func() string { return group.Get().items[0].Detail }, open.Get, toggle)
-	}, func() {
-		a.renderToolGroup(pal, pane, t, m, "group-"+id, func() ToolCallGroup {
-			return ToolCallGroup{Open: open.Get(), Items: group.Get().items}
-		}, toggle, nil, func() bool {
-			return m.ThinkingLive && !open.Get() && slices.ContainsFunc(group.Get().items, func(item *ToolCallItem) bool {
-				return item.Running
+		if len(items) != 1 || items[0].Kind != "reasoning" {
+			return false
+		}
+		return strings.TrimSpace(m.Text) != "" || len(groups.Get()) > 1
+	})
+	ui.Show(func() bool { return !hidePureReasoningInMinimal.Get() }, func() {
+		ui.Show(func() bool {
+			a.trackChat(&m.activityRev)
+			items := group.Get().items
+			return len(items) == 1 && items[0].Kind == "reasoning"
+		}, func() {
+			a.renderReasoningTextRow(pal, pane, t, m, id, func() string { return group.Get().items[0].Detail }, open.Get, toggle)
+		}, func() {
+			a.renderToolGroup(pal, pane, t, m, "group-"+id, func() ToolCallGroup {
+				return ToolCallGroup{Open: open.Get(), Items: group.Get().items}
+			}, toggle, nil, func() bool {
+				return m.ThinkingLive && !open.Get() && slices.ContainsFunc(group.Get().items, func(item *ToolCallItem) bool {
+					return item.Running
+				})
 			})
 		})
 	})

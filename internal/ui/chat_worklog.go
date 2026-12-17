@@ -3,12 +3,15 @@ package mycodeui
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
+	"mycode/internal/config"
 	"mycode/internal/ui/chat"
 
 	"github.com/egoist/mygo/style"
@@ -246,6 +249,10 @@ func (a *App) renderWorkLog(pal components.Palette, pane *ChatPane, t *Thread, m
 	}
 	expanded := ui.NewMemo(func() bool {
 		a.trackChat(&m.activityRev)
+		mode := a.effectiveThinkingDisplayMode()
+		if mode == config.ThinkingDisplayMinimal {
+			return m.WorkOpen
+		}
 		return (m.ThinkingLive && !m.WorkLiveCollapsed) || (!m.ThinkingLive && m.WorkOpen)
 	})
 	canToggle := ui.NewMemo(func() bool {
@@ -261,7 +268,7 @@ func (a *App) renderWorkLog(pal components.Palette, pane *ChatPane, t *Thread, m
 			var toggle func()
 			if canToggle.Get() {
 				toggle = func() {
-					if m.ThinkingLive {
+					if m.ThinkingLive && a.effectiveThinkingDisplayMode() != config.ThinkingDisplayMinimal {
 						m.WorkLiveCollapsed = !m.WorkLiveCollapsed
 					} else {
 						m.WorkOpen = !m.WorkOpen
@@ -516,30 +523,249 @@ func (a *App) visibleToolItems(items []*ToolCallItem) []*ToolCallItem {
 	})
 }
 
-func (a *App) renderToolRail(pal components.Palette, pane *ChatPane, t *Thread, m *Message, items func() []*ToolCallItem) {
-	list := ui.NewMemoFunc(func() [][]*ToolCallItem {
-		a.trackChat(&m.activityRev)
-		// Group at render time so streamed completions can still address each invocation by ID.
-		all := m.topLevelTools(items())
-		rows := make([][]*ToolCallItem, 0, len(all))
+var (
+	reReasoningMdLink  = regexp.MustCompile(`\[([^\]\n]+)\]\([^)\n]+\)`)
+	reReasoningOrdered = regexp.MustCompile(`^\d+[.)]\s+`)
+)
+
+// extractReasoningPreview produces a crisp single-line summary snippet from a
+// reasoning Markdown block so collapsed reasoning rows are immediately scannable.
+func extractReasoningPreview(raw string, maxRunes int) string {
+	if maxRunes <= 0 {
+		maxRunes = 44
+	}
+	for _, rawLine := range strings.Split(raw, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "---") || strings.HasPrefix(line, "===") {
+			continue
+		}
+		line = strings.TrimLeft(line, "#>*+- \t")
+		line = reReasoningOrdered.ReplaceAllString(line, "")
+		line = reReasoningMdLink.ReplaceAllString(line, "$1")
+		line = strings.ReplaceAll(line, "**", "")
+		line = strings.ReplaceAll(line, "__", "")
+		line = strings.ReplaceAll(line, "`", "")
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" {
+			continue
+		}
+		if utf8.RuneCountInString(line) <= maxRunes {
+			return line
+		}
+		runes := []rune(line)
+		return strings.TrimSpace(string(runes[:maxRunes])) + "…"
+	}
+	return ""
+}
+
+type compactRailKind int
+
+const (
+	compactRailSingle compactRailKind = iota
+	compactRailHookGroup
+	compactRailReasoningSummary
+	compactRailToolCluster
+)
+
+type compactRailEntry struct {
+	key   string
+	kind  compactRailKind
+	items []*ToolCallItem
+}
+
+func compactToolClusterFamily(item *ToolCallItem) string {
+	if item == nil || item.Running || item.Failed || item.Kind == "reasoning" || item.Kind == "status" || hookName(item) != "" {
+		return ""
+	}
+	sem := resolveToolSemantic(item)
+	switch sem.Action {
+	case agent.ToolActionWebSearch, agent.ToolActionWebFetch:
+		return "web"
+	case agent.ToolActionRead, agent.ToolActionSearch, agent.ToolActionFind,
+		agent.ToolActionCommand, agent.ToolActionMCP, agent.ToolActionPlan, agent.ToolActionTool:
+		return "explore"
+	default:
+		return ""
+	}
+}
+
+// compactToolRailEntries transforms raw top-level tool & reasoning items into a
+// display-mode-appropriate render list without mutating the underlying data:
+// - detailed: preserves chronological order (grouping consecutive same-hook runs only)
+// - concise / minimal: consolidates interleaved reasoning into 1 collapsible header
+//   at the top of the rail (Option 1), and merges >=2 consecutive non-running,
+//   non-failed read-only / exploratory tools within the same phase into compact
+//   micro-groups while keeping edits, writes, deletes, subagents, failed, and
+//   active running tools as standalone rows.
+func compactToolRailEntries(all []*ToolCallItem, mode string) []compactRailEntry {
+	if len(all) == 0 {
+		return nil
+	}
+	norm := config.NormalizeThinkingDisplayMode(mode)
+	if norm == config.ThinkingDisplayDetailed {
+		rows := make([]compactRailEntry, 0, len(all))
 		for i := 0; i < len(all); {
 			name := hookName(all[i])
 			end := i + 1
 			for name != "" && end < len(all) && hookName(all[end]) == name {
 				end++
 			}
-			rows = append(rows, all[i:end])
+			if end-i > 1 {
+				rows = append(rows, compactRailEntry{key: "hook-" + all[i].ID, kind: compactRailHookGroup, items: all[i:end]})
+			} else {
+				rows = append(rows, compactRailEntry{key: "item-" + all[i].ID, kind: compactRailSingle, items: all[i : i+1]})
+			}
 			i = end
 		}
 		return rows
-	}, func(a, b [][]*ToolCallItem) bool {
-		return slices.EqualFunc(a, b, slices.Equal[[]*ToolCallItem])
+	}
+
+	var reasoningItems []*ToolCallItem
+	out := make([]compactRailEntry, 0, len(all))
+	var cluster []*ToolCallItem
+	clusterFamily := ""
+
+	flushCluster := func() {
+		if len(cluster) == 0 {
+			return
+		}
+		if len(cluster) == 1 {
+			out = append(out, compactRailEntry{key: "item-" + cluster[0].ID, kind: compactRailSingle, items: []*ToolCallItem{cluster[0]}})
+		} else {
+			cp := slices.Clone(cluster)
+			out = append(out, compactRailEntry{key: "cluster-" + cp[0].ID, kind: compactRailToolCluster, items: cp})
+		}
+		cluster = nil
+		clusterFamily = ""
+	}
+
+	for i := 0; i < len(all); {
+		it := all[i]
+		if it.Kind == "reasoning" {
+			flushCluster()
+			reasoningItems = append(reasoningItems, it)
+			i++
+			continue
+		}
+		if name := hookName(it); name != "" {
+			flushCluster()
+			end := i + 1
+			for end < len(all) && hookName(all[end]) == name {
+				end++
+			}
+			if end-i > 1 {
+				out = append(out, compactRailEntry{key: "hook-" + it.ID, kind: compactRailHookGroup, items: all[i:end]})
+			} else {
+				out = append(out, compactRailEntry{key: "item-" + it.ID, kind: compactRailSingle, items: all[i : i+1]})
+			}
+			i = end
+			continue
+		}
+		if fam := compactToolClusterFamily(it); fam != "" {
+			if clusterFamily != "" && clusterFamily != fam {
+				flushCluster()
+			}
+			clusterFamily = fam
+			cluster = append(cluster, it)
+			i++
+			continue
+		}
+		flushCluster()
+		out = append(out, compactRailEntry{key: "item-" + it.ID, kind: compactRailSingle, items: []*ToolCallItem{it}})
+		i++
+	}
+	flushCluster()
+
+	if len(reasoningItems) > 0 {
+		// If the rail only has reasoning items, render a single consolidated entry cleanly.
+		summary := compactRailEntry{
+			key:   "reasoning-sum-" + reasoningItems[0].ID,
+			kind:  compactRailReasoningSummary,
+			items: reasoningItems,
+		}
+		out = append([]compactRailEntry{summary}, out...)
+	}
+	return out
+}
+
+func (a *App) compactClusterLabelAndIcon(items []*ToolCallItem) (string, *ui.SVG) {
+	hasRead, hasSearch, hasCmd, hasTool, hasWeb := false, false, false, false, false
+	for _, it := range items {
+		switch resolveToolSemantic(it).Action {
+		case agent.ToolActionRead:
+			hasRead = true
+		case agent.ToolActionSearch, agent.ToolActionFind:
+			hasSearch = true
+		case agent.ToolActionCommand:
+			hasCmd = true
+		case agent.ToolActionWebSearch, agent.ToolActionWebFetch:
+			hasWeb = true
+		default:
+			hasTool = true
+		}
+	}
+	parts := make([]string, 0, 4)
+	if hasWeb {
+		parts = append(parts, a.t("chat.compactWeb"))
+	}
+	if hasRead {
+		parts = append(parts, a.t("chat.compactReadFiles"))
+	}
+	if hasSearch {
+		parts = append(parts, a.t("chat.compactSearched"))
+	}
+	if hasTool {
+		parts = append(parts, a.t("chat.compactUsedTools"))
+	}
+	if hasCmd {
+		parts = append(parts, a.t("chat.compactRanCmds"))
+	}
+	if len(parts) == 0 {
+		parts = append(parts, a.t("chat.compactUsedTools"))
+	}
+	joined := capitalizeLeadingASCII(strings.Join(parts, a.t("chat.summarySep")))
+	label := a.tf("chat.compactCount", map[string]any{"label": joined, "count": len(items)})
+
+	var icon *ui.SVG
+	switch {
+	case hasWeb && !hasRead && !hasSearch && !hasCmd && !hasTool:
+		icon = icons.globe
+	case hasCmd && !hasRead && !hasSearch && !hasTool && !hasWeb:
+		icon = icons.terminal
+	case hasSearch && !hasRead && !hasCmd && !hasTool && !hasWeb:
+		icon = icons.search
+	case hasTool && !hasRead && !hasSearch && !hasCmd && !hasWeb:
+		icon = icons.wrench
+	default:
+		icon = icons.file
+	}
+	return label, icon
+}
+
+func (a *App) renderToolRail(pal components.Palette, pane *ChatPane, t *Thread, m *Message, items func() []*ToolCallItem) {
+	list := ui.NewMemoFunc(func() []compactRailEntry {
+		a.trackChat(&m.activityRev)
+		mode := a.effectiveThinkingDisplayMode()
+		// Group at render time so streamed completions can still address each invocation by ID.
+		all := m.topLevelTools(items())
+		return compactToolRailEntries(all, mode)
+	}, func(a, b []compactRailEntry) bool {
+		return slices.EqualFunc(a, b, func(x, y compactRailEntry) bool {
+			return x.key == y.key && x.kind == y.kind && slices.Equal(x.items, y.items)
+		})
 	})
-	ui.ForStore(list, func(row []*ToolCallItem) string { return row[0].ID }, func(row *ui.Store[[]*ToolCallItem]) {
-		item := row.Peek()[0]
-		ui.Show(func() bool { return len(row.Get()) > 1 }, func() {
-			a.renderHookGroup(pal, pane, t, m, row)
-		}, func() {
+	ui.ForStore(list, func(row compactRailEntry) string { return row.key }, func(row *ui.Store[compactRailEntry]) {
+		kind := row.Peek().kind
+		switch kind {
+		case compactRailHookGroup:
+			runs := ui.NewMemoFunc(func() []*ToolCallItem { return row.Get().items }, slices.Equal[[]*ToolCallItem])
+			a.renderHookGroupItems(pal, pane, t, m, row.Peek().key, runs)
+		case compactRailReasoningSummary:
+			a.renderConsolidatedReasoningRow(pal, pane, t, m, row)
+		case compactRailToolCluster:
+			a.renderCompactToolCluster(pal, pane, t, m, row)
+		default:
+			item := row.Peek().items[0]
 			ui.Show(func() bool {
 				a.trackChat(&m.activityRev)
 				return item.Kind == "reasoning"
@@ -547,6 +773,153 @@ func (a *App) renderToolRail(pal components.Palette, pane *ChatPane, t *Thread, 
 				a.renderReasoningTextRow(pal, pane, t, m, item.ID, func() string { return item.Detail }, func() bool { return item.Open }, func() { item.Open = !item.Open })
 			}, func() {
 				a.renderToolRailItem(pal, pane, t, m, item, false)
+			})
+		}
+	})
+}
+
+func (a *App) renderConsolidatedReasoningRow(pal components.Palette, pane *ChatPane, t *Thread, m *Message, entry *ui.Store[compactRailEntry]) {
+	open := ui.NewSignal(false)
+	key := entry.Peek().key
+	title := ui.NewMemo(func() string {
+		_ = a.sig.locale.Get()
+		a.trackChat(&m.activityRev)
+		n := len(entry.Get().items)
+		if n <= 1 {
+			return a.t("chat.reasoningSummaryOne")
+		}
+		return a.tf("chat.reasoningSummary", map[string]any{"count": n})
+	})
+	preview := ui.NewMemo(func() string {
+		a.trackChat(&m.activityRev)
+		for _, it := range entry.Get().items {
+			if p := extractReasoningPreview(it.Detail, 46); p != "" {
+				return p
+			}
+		}
+		return ""
+	})
+	hasAnyBody := ui.NewMemo(func() bool {
+		a.trackChat(&m.activityRev)
+		for _, it := range entry.Get().items {
+			if strings.TrimSpace(it.Detail) != "" {
+				return true
+			}
+		}
+		return false
+	})
+	expanded := ui.NewMemo(func() bool { return hasAnyBody.Get() && open.Get() })
+
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+		row := ui.ButtonBase().Style(
+			style.Width(style.Fill),
+			style.Justify(style.Start),
+			style.Padding(4, 8),
+			style.Radius(7),
+			style.Gap(6),
+			style.Align(style.Center),
+			style.Cursor(style.CursorPointer),
+			components.HoverTransition,
+			style.Dynamic(func() style.Attr {
+				if hasAnyBody.Get() {
+					return style.Hover(style.Background(pal.SurfaceHover))
+				}
+				return style.Attr{}
+			}),
+		).Label(title)
+		row.Children(func() {
+			ui.Icon(icons.brain).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.NoShrink(true))
+			ui.Text(title).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+			ui.Show(func() bool { return preview.Get() != "" && !expanded.Get() }, func() {
+				ui.Text(func() string { return "· " + preview.Get() }).
+					Style(style.FontSize(11.5), style.TextColor(pal.TextMuted.Alpha(0.75)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			})
+			ui.Show(hasAnyBody, func() { components.AnimatedChevron(icons.chevronR, expanded, 11, pal.TextMuted) })
+		})
+		row.OnClick(func() {
+			if hasAnyBody.Peek() {
+				open.Set(!open.Peek())
+				a.markChatDisclosure(pane)
+			}
+		})
+
+		ui.Show(expanded, func() {
+			ui.Column().Key("rs-cons-body-"+key).Style(style.Padding(4, 8, 8, 22), style.Width(style.Fill), style.Gap(10), components.DisclosureTransition).Children(func() {
+				ui.Dynamic(func() {
+					a.trackChat(&m.activityRev)
+					_ = a.sig.locale.Get()
+					defer a.bindRenderThread(t)()
+					var bodies []string
+					for _, it := range entry.Get().items {
+						if txt := strings.TrimSpace(it.Detail); txt != "" {
+							bodies = append(bodies, txt)
+						}
+					}
+					for idx, txt := range bodies {
+						if len(bodies) > 1 {
+							ui.Text(a.tf("chat.reasoningStep", map[string]any{"index": idx + 1})).
+								Style(style.FontSize(10.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted))
+						}
+						markdown.View(formatMarkdownLinks(txt, t.WorktreePath, false), a.markdownLinkOptions(&a.ReasoningMDOpts, pane, t))
+					}
+				})
+			})
+		})
+	})
+}
+
+func (a *App) renderCompactToolCluster(pal components.Palette, pane *ChatPane, t *Thread, m *Message, entry *ui.Store[compactRailEntry]) {
+	open := ui.NewSignal(false)
+	key := entry.Peek().key
+	label := ui.NewMemo(func() string {
+		_ = a.sig.locale.Get()
+		a.trackChat(&m.activityRev)
+		lbl, _ := a.compactClusterLabelAndIcon(entry.Get().items)
+		return lbl
+	})
+	icon := ui.NewMemo(func() *ui.SVG {
+		a.trackChat(&m.activityRev)
+		_, ic := a.compactClusterLabelAndIcon(entry.Get().items)
+		return ic
+	})
+
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+		row := ui.ButtonBase().Style(
+			style.Width(style.Fill),
+			style.Justify(style.Start),
+			style.Padding(4, 8),
+			style.Radius(7),
+			style.Gap(7),
+			style.Align(style.Center),
+			style.Cursor(style.CursorPointer),
+			style.Hover(style.Background(pal.SurfaceHover)),
+			components.HoverTransition,
+		).Label(label)
+		row.Children(func() {
+			ui.Dynamic(func() {
+				ui.Icon(icon.Get()).Style(style.FontSize(12.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+			})
+			ui.Text(label).Style(style.FontSize(12), style.TextColor(pal.TextSecondary), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
+		})
+		row.OnClick(func() {
+			open.Set(!open.Peek())
+			a.markChatDisclosure(pane)
+		})
+
+		ui.Show(open, func() {
+			clusterItems := ui.NewMemoFunc(func() []*ToolCallItem {
+				a.trackChat(&m.activityRev)
+				return entry.Get().items
+			}, slices.Equal[[]*ToolCallItem])
+			ui.Column().Key("cluster-body-"+key).Style(
+				style.Width(style.Fill), style.Margin(1, 0, 3, 6), style.Padding(1, 0, 1, 10),
+				style.BorderColor(pal.BorderSubtle), style.Gap(2), style.BorderWidth(0, 0, 0, 1),
+				components.DisclosureTransition,
+			).Children(func() {
+				ui.ForStore(clusterItems, func(it *ToolCallItem) string { return it.ID }, func(it *ui.Store[*ToolCallItem]) {
+					a.renderToolRailItem(pal, pane, t, m, it.Peek(), false)
+				})
 			})
 		})
 	})
@@ -563,7 +936,7 @@ func (a *App) renderLegacyReasoning(pal components.Palette, pane *ChatPane, t *T
 	})
 }
 
-// renderReasoningTextRow renders an expandable heading and its Markdown.
+// renderReasoningTextRow renders an expandable heading with a single-line preview and its Markdown.
 func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *Thread, m *Message, key string, text func() string, open func() bool, toggle func()) {
 	label := ui.NewMemo(func() string {
 		_ = a.sig.locale.Get()
@@ -572,6 +945,9 @@ func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *
 	body := ui.NewMemo(func() string {
 		a.trackChat(&m.activityRev)
 		return strings.TrimSpace(text())
+	})
+	preview := ui.NewMemo(func() string {
+		return extractReasoningPreview(body.Get(), 46)
 	})
 	hasBody := ui.NewMemo(func() bool { return body.Get() != "" })
 	expanded := ui.NewMemo(func() bool {
@@ -598,7 +974,11 @@ func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *
 		).Label(label)
 		row.Children(func() {
 			ui.Icon(icons.brain).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.NoShrink(true))
-			ui.Text(label).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true))
+			ui.Text(label).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+			ui.Show(func() bool { return preview.Get() != "" && !expanded.Get() }, func() {
+				ui.Text(func() string { return "· " + preview.Get() }).
+					Style(style.FontSize(11.5), style.TextColor(pal.TextMuted.Alpha(0.75)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			})
 			ui.Show(hasBody, func() { components.AnimatedChevron(icons.chevronR, expanded, 11, pal.TextMuted) })
 		})
 		row.OnClick(func() {
@@ -619,7 +999,7 @@ func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *
 	})
 }
 
-func (a *App) renderHookGroup(pal components.Palette, pane *ChatPane, t *Thread, m *Message, runs *ui.Store[[]*ToolCallItem]) {
+func (a *App) renderHookGroupItems(pal components.Palette, pane *ChatPane, t *Thread, m *Message, key string, runs *ui.Memo[[]*ToolCallItem]) {
 	first := runs.Peek()[0]
 	open := ui.NewMemo(func() bool {
 		a.trackChat(&m.activityRev)
@@ -648,7 +1028,7 @@ func (a *App) renderHookGroup(pal components.Palette, pane *ChatPane, t *Thread,
 		}
 		return info
 	})
-	ui.Column().Key("hook-group-"+first.ID).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 		ui.DynamicOn(summary.Get, func(info hookSummary) {
 			row := ui.ButtonBase().
 				Style(style.Width(style.Fill), style.Padding(4, 8), style.Radius(7), style.Gap(7), style.Align(style.Center),

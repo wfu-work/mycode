@@ -214,16 +214,16 @@ func TestRetroactiveThinkingAndHistoricalTrailingReasoningCollapseUnderWorkLog(t
 		if groups := msg.activityGroups(replyProse{before: msg.Text}, false); len(groups) != 0 {
 			t.Fatalf("expected retroactive thinking anchored at 0 (no interleaved groups), got %+v", groups)
 		}
-		// Collapsed by default: "已完成用时6秒" and reply are visible, but standalone "推理" pill must NOT dangle below reply!
-		if !tester.HasText("已完成用时6秒") || !tester.HasText("我可以帮你处理软件开发与日常工程中的各类任务。") {
+		// Collapsed by default: "已完成6秒" and reply are visible, but standalone "推理" pill must NOT dangle below reply!
+		if !tester.HasText("已完成6秒") || !tester.HasText("我可以帮你处理软件开发与日常工程中的各类任务。") {
 			t.Fatalf("expected work header and reply visible, got %v", tester.Texts())
 		}
 		if tester.HasText("推理") {
 			t.Fatalf("expected reasoning hidden inside collapsed worklog, not dangling below reply; texts=%v", tester.Texts())
 		}
-		// Click "已完成用时6秒" -> expands reasoning strictly ABOVE the reply prose!
-		if err := tester.Click("已完成用时6秒"); err != nil {
-			t.Fatalf("click 已完成用时6秒: %v", err)
+		// Click "已完成6秒" -> expands reasoning strictly ABOVE the reply prose!
+		if err := tester.Click("已完成6秒"); err != nil {
+			t.Fatalf("click 已完成6秒: %v", err)
 		}
 		tester.Advance(300 * time.Millisecond)
 		reasonRect, hasReason := tester.Find("先分析用户意图并列举核心工程能力。")
@@ -262,10 +262,10 @@ func TestRetroactiveThinkingAndHistoricalTrailingReasoningCollapseUnderWorkLog(t
 			t.Fatalf("expected stranded historical trailing reasoning normalized into worklog, got %+v", groups)
 		}
 		if tester.HasText("推理") {
-			t.Fatalf("expected historical stranded reasoning collapsed under 已完成用时29秒, not shown below reply; texts=%v", tester.Texts())
+			t.Fatalf("expected historical stranded reasoning collapsed under 已完成29秒, not shown below reply; texts=%v", tester.Texts())
 		}
-		if err := tester.Click("已完成用时29秒"); err != nil {
-			t.Fatalf("click 已完成用时29秒: %v", err)
+		if err := tester.Click("已完成29秒"); err != nil {
+			t.Fatalf("click 已完成29秒: %v", err)
 		}
 		tester.Advance(300 * time.Millisecond)
 		reasonRect, hasReason := tester.Find("历史保存的内部思考过程。")

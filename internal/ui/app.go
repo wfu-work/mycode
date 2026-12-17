@@ -189,6 +189,7 @@ func (a *App) applyPortableSettings(p config.Preferences) {
 	a.DockBounce = p.DockBounce
 	a.HookPort = p.HookPort
 	a.HideHookOutput = p.HideHookOutput
+	a.ThinkingDisplayMode = config.NormalizeThinkingDisplayMode(p.ThinkingDisplayMode)
 	a.DisableAutoUpdate = p.DisableAutoUpdate
 	a.BackgroundRuns = p.BackgroundRuns == nil || *p.BackgroundRuns
 	a.RestartRecoveryMode = config.NormalizeRestartRecoveryMode(p.RestartRecoveryMode)

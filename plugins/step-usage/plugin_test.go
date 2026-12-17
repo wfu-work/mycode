@@ -131,7 +131,7 @@ func TestComplianceTopBarCapsulePopoverAndFilters(t *testing.T) {
 	rawPop, _ := json.Marshal(popResp.Root)
 	for _, want := range []string{
 		"按步查看 (4)", "总汇总", "su-steps-table",
-		"neon-4-xhigh", "47.9 tok/s", "6.1s", "153.7k / 133 / 217", "97.1%", "$0.041",
+		"neon-4-xhigh", "47.9 t/s", "6.1s", "153.7k / 133 / 217", "97.1%", "$0.041",
 		"17.4s", "80.7%", "61.6%", "0%", "tooltip",
 	} {
 		if !strings.Contains(string(rawPop), want) {

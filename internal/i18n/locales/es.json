@@ -1927,5 +1927,22 @@
   "plugins.sourceRemoteURL": "URL remota",
   "plugins.sourceLocalFile": "Archivo local",
   "plugins.sourceCatalog": "Catálogo",
-  "plugins.sourceBuiltin": "Integrado"
+  "plugins.sourceBuiltin": "Integrado",
+  "settings.chat.thinkingDisplay": "Visualización de razonamiento y actividad",
+  "settings.chat.thinkingDisplayDesc": "Controla cómo se agrupan los pasos de razonamiento y herramientas en el chat",
+  "settings.chat.thinkingConcise": "Conciso",
+  "settings.chat.thinkingDetailed": "Detallado",
+  "settings.chat.thinkingMinimal": "Mínimo",
+  "settings.chat.thinkingConciseDesc": "Agrupa pasos consecutivos de lectura y consolida el razonamiento manteniendo el detalle a un toque",
+  "settings.chat.thinkingDetailedDesc": "Muestra cada paso de razonamiento con vista previa y cada llamada de herramienta en orden",
+  "settings.chat.thinkingMinimalDesc": "Mantiene el razonamiento y las herramientas plegados por defecto hasta que se pulsen",
+  "chat.reasoningSummary": "Razonamiento · {count} pasos",
+  "chat.reasoningSummaryOne": "Razonamiento",
+  "chat.reasoningStep": "Paso {index}",
+  "chat.compactReadFiles": "Archivos leídos",
+  "chat.compactSearched": "Código buscado",
+  "chat.compactRanCmds": "Comandos ejecutados",
+  "chat.compactUsedTools": "Herramientas usadas",
+  "chat.compactWeb": "Búsqueda web",
+  "chat.compactCount": "{label} · {count}"
 }

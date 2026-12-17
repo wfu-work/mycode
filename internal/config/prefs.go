@@ -426,6 +426,7 @@ type Preferences struct {
 	DockBounce            bool              `json:"dock_bounce,omitempty"`
 	HookPort              string            `json:"hook_port,omitempty"`
 	HideHookOutput        bool              `json:"hide_hook_output,omitempty"`
+	ThinkingDisplayMode   string            `json:"thinking_display_mode,omitempty"` // "concise" (default), "detailed", or "minimal"
 	DisableAutoUpdate     bool              `json:"disable_auto_update,omitempty"`
 	SkippedVersion        string            `json:"skipped_version,omitempty"`
 	BackgroundRuns        *bool             `json:"background_runs_enabled,omitempty"`
@@ -490,6 +491,25 @@ func NormalizeTerminalPosition(raw string) string {
 		return TerminalPositionBottom
 	}
 	return TerminalPositionRight
+}
+
+// Thinking & activity display modes in the chat timeline.
+const (
+	ThinkingDisplayConcise  = "concise"
+	ThinkingDisplayDetailed = "detailed"
+	ThinkingDisplayMinimal  = "minimal"
+)
+
+// NormalizeThinkingDisplayMode returns "detailed", "minimal", or "concise" (default).
+func NormalizeThinkingDisplayMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case ThinkingDisplayDetailed:
+		return ThinkingDisplayDetailed
+	case ThinkingDisplayMinimal:
+		return ThinkingDisplayMinimal
+	default:
+		return ThinkingDisplayConcise
+	}
 }
 
 // DefaultPreferences returns initial first-launch defaults (follow system

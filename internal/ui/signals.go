@@ -97,6 +97,7 @@ type appSignals struct {
 	worktreeRoot             *ui.Signal[string]
 	defaultBaseBranch        *ui.Signal[string]
 	hookPort                 *ui.Signal[string]
+	thinkingDisplayMode      *ui.Signal[string]
 
 	// Modals, command palette, and floating pickers.
 	cmdPaletteOpen        *ui.Signal[bool]
@@ -211,6 +212,7 @@ func (a *App) ensureSignals() {
 	a.sig.worktreeRoot = ui.NewSignal(a.WorktreeRoot)
 	a.sig.defaultBaseBranch = ui.NewSignal(a.DefaultBaseBranch)
 	a.sig.hookPort = ui.NewSignal(a.HookPort)
+	a.sig.thinkingDisplayMode = ui.NewSignal(config.NormalizeThinkingDisplayMode(a.ThinkingDisplayMode))
 
 	a.sig.cmdPaletteOpen = ui.NewSignal(a.CommandPalette.Open)
 	a.sig.cmdPaletteQuery = ui.NewSignal(a.CommandPalette.Query)
@@ -638,6 +640,7 @@ func (a *App) syncScalarSignals() {
 	setIfDiff(a.sig.relayPairCode, a.RelayPairCode)
 	setIfDiff(a.sig.workspaceName, a.WorkspaceName)
 	setIfDiff(a.sig.worktreeRoot, a.WorktreeRoot)
+	setIfDiff(a.sig.thinkingDisplayMode, config.NormalizeThinkingDisplayMode(a.ThinkingDisplayMode))
 	setIfDiff(a.sig.defaultBaseBranch, a.DefaultBaseBranch)
 	setIfDiff(a.sig.hookPort, a.HookPort)
 

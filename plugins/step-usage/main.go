@@ -380,7 +380,7 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 		return sdui.EmptyState(
 			"su-steps-empty",
 			"暂无每步调用记录",
-			"完成至少一次模型请求后，将按倒序展示每一步的 tok/s、首字、上下文/思考/正文、缓存命中率与费用。",
+			"完成至少一次模型请求后，将按倒序展示每一步的 t/s、首字、上下文/思考/正文、缓存命中率与费用。",
 		)
 	}
 
@@ -601,7 +601,7 @@ func renderPageRoot(rep StepReport, prefs *stepViewPrefs) sdui.UINode {
 	hdr := sdui.PageHeader(
 		"su-page-hdr",
 		sdui.Bi("Token 每步调用明细监控", "Per-Step Token & Latency Monitor"),
-		sdui.Bi("按倒序追踪每次模型调用的速度、首字耗时、上下文压缩与费用明细", "Track per-step tok/s, TTFT, cache efficiency, and cost in reverse chronological order"),
+		sdui.Bi("按倒序追踪每次模型调用的速度、首字耗时、上下文压缩与费用明细", "Track per-step t/s, TTFT, cache efficiency, and cost in reverse chronological order"),
 		sdui.ButtonL("su-page-refresh", sdui.Bi("刷新数据", "Refresh"), "secondary", "refresh"),
 	)
 	if !rep.HasSession {

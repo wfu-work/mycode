@@ -377,7 +377,7 @@ func TestStackedBarCapsulePillAndDetailedKeyValue(t *testing.T) {
 				Props: map[string]any{
 					"compact": true,
 					"columns": []string{"步骤", "速度", "缓存"},
-					"rows":    [][]string{{"#75", "47.9 tok/s", "97.1%"}},
+					"rows":    [][]string{{"#75", "47.9 t/s", "97.1%"}},
 				},
 			},
 		},
@@ -403,7 +403,7 @@ func TestStackedBarCapsulePillAndDetailedKeyValue(t *testing.T) {
 	if _, ok := tester.Find("系统工具"); !ok {
 		t.Fatalf("expected detailed key_value_row rendered")
 	}
-	if _, ok := tester.Find("47.9 tok/s"); !ok {
+	if _, ok := tester.Find("47.9 t/s"); !ok {
 		t.Fatalf("expected compact data table rendered")
 	}
 	if err := tester.Click("◎ 99%"); err != nil {

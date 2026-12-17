@@ -147,16 +147,25 @@ func ConvertAgentModels(choices []agent.ModelChoice) []ModelOption {
 	out := make([]ModelOption, 0, len(choices))
 	for _, ch := range choices {
 		var efforts []string
+		var effortModels map[string]string
 		for _, ef := range ch.Efforts {
 			if ef.Level != "" {
 				efforts = append(efforts, ef.Level)
+				if ef.ModelID != "" {
+					if effortModels == nil {
+						effortModels = make(map[string]string, len(ch.Efforts))
+					}
+					effortModels[ef.Level] = ef.ModelID
+				}
 			}
 		}
 		out = append(out, ModelOption{
 			ID:            ch.ID,
 			Label:         ch.Label,
+			IconKind:      ch.IconKind,
 			DefaultEffort: ch.DefaultEffort,
 			Efforts:       efforts,
+			EffortModels:  effortModels,
 		})
 	}
 	return out

@@ -1927,5 +1927,22 @@
   "plugins.sourceRemoteURL": "Remote-URL",
   "plugins.sourceLocalFile": "Lokale Datei",
   "plugins.sourceCatalog": "Katalog",
-  "plugins.sourceBuiltin": "Integriert"
+  "plugins.sourceBuiltin": "Integriert",
+  "settings.chat.thinkingDisplay": "Denk- & Aktivitätsanzeige",
+  "settings.chat.thinkingDisplayDesc": "Steuert, wie Denkschritte und Tool-Aufrufe im Chat gruppiert werden",
+  "settings.chat.thinkingConcise": "Kompakt",
+  "settings.chat.thinkingDetailed": "Detailliert",
+  "settings.chat.thinkingMinimal": "Minimal",
+  "settings.chat.thinkingConciseDesc": "Fasst aufeinanderfolgende Lese- und Erkundungsschritte sowie Denkschritte übersichtlich zusammen",
+  "settings.chat.thinkingDetailedDesc": "Zeigt jeden Denkschritt mit Vorschau und jeden einzelnen Tool-Aufruf chronologisch an",
+  "settings.chat.thinkingMinimalDesc": "Hält Zwischenschritte und Tools standardmäßig eingeklappt, bis sie angeklickt werden",
+  "chat.reasoningSummary": "Denkvorgang · {count} Schritte",
+  "chat.reasoningSummaryOne": "Denkvorgang",
+  "chat.reasoningStep": "Schritt {index}",
+  "chat.compactReadFiles": "Dateien gelesen",
+  "chat.compactSearched": "Code durchsucht",
+  "chat.compactRanCmds": "Befehle ausgeführt",
+  "chat.compactUsedTools": "Tools verwendet",
+  "chat.compactWeb": "Web durchsucht",
+  "chat.compactCount": "{label} · {count}"
 }

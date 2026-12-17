@@ -305,8 +305,8 @@ func TestWorkStatusLiveThinkingTickerAndCompletedDuration(t *testing.T) {
 			live1s:     "正在思考1s...",
 			live2s:     "正在思考2s...",
 			live65s:    "正在思考1m 5s...",
-			done13m52s: "已完成用时13分钟52秒",
-			done41s:    "已完成用时41秒",
+			done13m52s: "已完成13分钟52秒",
+			done41s:    "已完成41秒",
 		},
 		{
 			locale:     "en",

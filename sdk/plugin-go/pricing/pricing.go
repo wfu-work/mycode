@@ -176,12 +176,12 @@ func FormatDurationSec(ms int64) string {
 	return fmt.Sprintf("%dm%.0fs", m, rem)
 }
 
-// FormatTPS formats generation throughput as "42.5 tok/s".
+// FormatTPS formats generation throughput as "42.5 t/s".
 func FormatTPS(tps float64) string {
 	if tps <= 0 {
 		return "—"
 	}
-	return fmt.Sprintf("%.1f tok/s", tps)
+	return fmt.Sprintf("%.1f t/s", tps)
 }
 
 // FormatShortTPS formats compact status-bar throughput as "42.5 t/s".

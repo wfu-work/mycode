@@ -307,6 +307,7 @@ func (a *App) currentPreferencesSnapshot() config.Preferences {
 		DockBounce:            a.DockBounce,
 		HookPort:              a.HookPort,
 		HideHookOutput:        a.HideHookOutput,
+		ThinkingDisplayMode:   config.NormalizeThinkingDisplayMode(a.ThinkingDisplayMode),
 		DisableAutoUpdate:     a.DisableAutoUpdate,
 		BackgroundRuns:        &backgroundRuns,
 		RestartRecoveryMode:   config.NormalizeRestartRecoveryMode(a.RestartRecoveryMode),

@@ -504,9 +504,10 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 
 func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in core.UpdateThreadInput) (core.Thread, error) {
 	hasModelPatch := in.HasModelPatch()
+	wantMessages := hasModelPatch && !in.MetadataOnly
 	var prefix core.Thread
 	var target *Thread
-	if hasModelPatch {
+	if wantMessages {
 		// Read only the immutable prefix off the UI thread. Capture the
 		// latest live tail together with the actual model change below.
 		var path string
@@ -524,7 +525,7 @@ func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in c
 	needsPublish := false
 	var updated core.Thread
 	err := d.withRealThread(ctx, true, id, func(th *Thread) error {
-		if hasModelPatch && target != th {
+		if wantMessages && target != th {
 			return core.ErrThreadNotFound
 		}
 		if in.Unread != nil {
@@ -556,13 +557,13 @@ func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in c
 		if needsPublish {
 			d.app.savePreferences()
 		}
-		updated = d.convertThreadLocked(th, nil, hasModelPatch)
+		updated = d.convertThreadLocked(th, nil, wantMessages)
 		return nil
 	})
 	if err != nil {
 		return core.Thread{}, err
 	}
-	if hasModelPatch {
+	if wantMessages {
 		updated.AttachHistory(prefix.Messages)
 	}
 	if needsPublish {

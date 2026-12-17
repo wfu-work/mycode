@@ -253,6 +253,7 @@ type AppGeneralPrefs struct {
 	TmuxPersist         bool
 	HookPort            string
 	HideHookOutput      bool
+	ThinkingDisplayMode string // "concise" (default), "detailed", or "minimal"
 	BackgroundRuns      bool
 	RestartRecoveryMode int // 0 prompt, 1 auto-resume (max 1x), 2 off
 	KeepInMenuBar       bool

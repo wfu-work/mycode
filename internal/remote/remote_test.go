@@ -848,6 +848,33 @@ func TestPatchThreadRenameAndPinPreservesModel(t *testing.T) {
 	if unpinned.Pinned || unpinned.CustomTitle != "" || unpinned.Title == "Custom Mobile Title" {
 		t.Fatalf("expected reset title & unpinned, got title=%q custom=%q pinned=%v", unpinned.Title, unpinned.CustomTitle, unpinned.Pinned)
 	}
+
+	// Metadata-only model patch must update model/effort without returning full message transcripts or diff lines.
+	reqLite, err := http.NewRequest(
+		http.MethodPatch,
+		ts.URL+"/api/v1/threads/"+created.ID+"?include_messages=0&include_diff_lines=0",
+		strings.NewReader(`{"model_id":"gemini-4-neon-xhigh","model_label":"Gemini 4 Neon","effort":"xhigh","metadata_only":true}`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqLite.Header.Set("Authorization", "Bearer "+token)
+	reqLite.Header.Set("Content-Type", "application/json")
+	respLite, err := http.DefaultClient.Do(reqLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer respLite.Body.Close()
+	if respLite.StatusCode != http.StatusOK {
+		t.Fatalf("metadata-only PATCH status = %d", respLite.StatusCode)
+	}
+	var liteOut core.Thread
+	if err := json.NewDecoder(respLite.Body).Decode(&liteOut); err != nil {
+		t.Fatal(err)
+	}
+	if liteOut.ModelID != "gemini-4-neon-xhigh" || liteOut.Effort != "xhigh" || len(liteOut.Messages) != 0 {
+		t.Fatalf("unexpected metadata-only model patch response: model=%q effort=%q msgs=%d", liteOut.ModelID, liteOut.Effort, len(liteOut.Messages))
+	}
 }
 
 func TestGetThreadLiteStripsDiffLinesAndSupportsGzip(t *testing.T) {

@@ -1927,5 +1927,22 @@
   "plugins.sourceRemoteURL": "リモート URL",
   "plugins.sourceLocalFile": "ローカルファイル",
   "plugins.sourceCatalog": "カタログ",
-  "plugins.sourceBuiltin": "組み込み"
+  "plugins.sourceBuiltin": "組み込み",
+  "settings.chat.thinkingDisplay": "思考とアクティビティ表示",
+  "settings.chat.thinkingDisplayDesc": "チャット内の推論ステップとツール実行の表示密度を設定します",
+  "settings.chat.thinkingConcise": "簡潔",
+  "settings.chat.thinkingDetailed": "詳細",
+  "settings.chat.thinkingMinimal": "最小",
+  "settings.chat.thinkingConciseDesc": "連続する読み取り探索ステップをまとめ、途中の推論も1行に集約します",
+  "settings.chat.thinkingDetailedDesc": "すべての推論ステップ要約と個別のツール呼び出しを時系列で表示します",
+  "settings.chat.thinkingMinimalDesc": "途中の思考とツール実行を既定で折りたたみ、タップ時のみ展開します",
+  "chat.reasoningSummary": "思考プロセス · {count} ステップ",
+  "chat.reasoningSummaryOne": "思考プロセス",
+  "chat.reasoningStep": "ステップ {index}",
+  "chat.compactReadFiles": "ファイルを読み取り",
+  "chat.compactSearched": "コードを検索",
+  "chat.compactRanCmds": "コマンドを実行",
+  "chat.compactUsedTools": "ツールを使用",
+  "chat.compactWeb": "Web を検索",
+  "chat.compactCount": "{label} · {count} 件"
 }

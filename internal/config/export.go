@@ -108,6 +108,9 @@ func applyPortablePreferences(dst *Preferences, src Preferences, overwriteAll bo
 		dst.HookPort = src.HookPort
 	}
 	dst.HideHookOutput = src.HideHookOutput
+	if overwriteAll || strings.TrimSpace(src.ThinkingDisplayMode) != "" {
+		dst.ThinkingDisplayMode = NormalizeThinkingDisplayMode(src.ThinkingDisplayMode)
+	}
 	dst.DisableAutoUpdate = src.DisableAutoUpdate
 	if overwriteAll || src.BackgroundRuns != nil {
 		dst.BackgroundRuns = cloneBoolPtr(src.BackgroundRuns)

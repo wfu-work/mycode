@@ -1927,5 +1927,22 @@
   "plugins.sourceRemoteURL": "Remote URL",
   "plugins.sourceLocalFile": "Local File",
   "plugins.sourceCatalog": "Catalog",
-  "plugins.sourceBuiltin": "Built-in"
+  "plugins.sourceBuiltin": "Built-in",
+  "settings.chat.thinkingDisplay": "Thinking & Activity Display",
+  "settings.chat.thinkingDisplayDesc": "Choose how reasoning steps and tool calls are grouped in chat",
+  "settings.chat.thinkingConcise": "Concise",
+  "settings.chat.thinkingDetailed": "Detailed",
+  "settings.chat.thinkingMinimal": "Minimal",
+  "settings.chat.thinkingConciseDesc": "Groups consecutive read-only steps and consolidates reasoning while keeping full details one tap away",
+  "settings.chat.thinkingDetailedDesc": "Shows every reasoning step with a preview and every individual tool call chronologically",
+  "settings.chat.thinkingMinimalDesc": "Keeps intermediate thinking and tools collapsed by default unless tapped",
+  "chat.reasoningSummary": "Thinking · {count} steps",
+  "chat.reasoningSummaryOne": "Thinking",
+  "chat.reasoningStep": "Step {index}",
+  "chat.compactReadFiles": "Read files",
+  "chat.compactSearched": "Searched code",
+  "chat.compactRanCmds": "Ran commands",
+  "chat.compactUsedTools": "Used tools",
+  "chat.compactWeb": "Searched web",
+  "chat.compactCount": "{label} · {count}"
 }

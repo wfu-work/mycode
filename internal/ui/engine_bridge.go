@@ -317,17 +317,30 @@ func cloneIntPtrUI(v *int) *int {
 func projectUIToolToCore(item *ToolCallItem, forRemote bool) core.ToolCall {
 	lbl := item.Label
 	hName := item.HookName
+	action := item.Action
+	target := item.Target
+	summary := item.Summary
 	if forRemote {
 		lbl = cmp.Or(strings.TrimSpace(item.Label), strings.TrimSpace(item.Target), strings.TrimSpace(item.Summary), item.Kind)
 		hName = hookName(item)
+		if item.Kind != "reasoning" && item.Kind != "status" {
+			sem := resolveToolSemantic(item)
+			action = sem.Action
+			if strings.TrimSpace(target) == "" {
+				target = sem.Target
+			}
+			if strings.TrimSpace(summary) == "" {
+				summary = sem.Summary
+			}
+		}
 	}
 	return core.ToolCall{
 		ID:           item.ID,
 		ParentID:     item.ParentID,
 		Kind:         item.Kind,
-		Action:       item.Action,
-		Target:       item.Target,
-		Summary:      item.Summary,
+		Action:       action,
+		Target:       target,
+		Summary:      summary,
 		Command:      item.command,
 		WorkerText:   item.workerText,
 		Label:        lbl,

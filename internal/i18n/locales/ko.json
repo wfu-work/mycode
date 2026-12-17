@@ -1927,5 +1927,22 @@
   "plugins.sourceRemoteURL": "원격 URL",
   "plugins.sourceLocalFile": "로컬 파일",
   "plugins.sourceCatalog": "카탈로그",
-  "plugins.sourceBuiltin": "기본 내장"
+  "plugins.sourceBuiltin": "기본 내장",
+  "settings.chat.thinkingDisplay": "사고 및 활동 표시",
+  "settings.chat.thinkingDisplayDesc": "대화에서 추론 과정과 도구 실행 단계의 표시 수준을 설정합니다",
+  "settings.chat.thinkingConcise": "간결",
+  "settings.chat.thinkingDetailed": "상세",
+  "settings.chat.thinkingMinimal": "최소",
+  "settings.chat.thinkingConciseDesc": "연속된 읽기·탐색 단계를 묶고 분산된 추론을 하나로 모아 보여줍니다",
+  "settings.chat.thinkingDetailedDesc": "모든 추론 요약과 개별 도구 호출을 시간순으로 표시합니다",
+  "settings.chat.thinkingMinimalDesc": "중간 사고와 도구 실행을 기본적으로 접어두고 클릭 시에만 펼칩니다",
+  "chat.reasoningSummary": "사고 과정 · {count}단계",
+  "chat.reasoningSummaryOne": "사고 과정",
+  "chat.reasoningStep": "{index}단계",
+  "chat.compactReadFiles": "파일 읽음",
+  "chat.compactSearched": "코드 검색함",
+  "chat.compactRanCmds": "명령 실행함",
+  "chat.compactUsedTools": "도구 사용함",
+  "chat.compactWeb": "웹 검색함",
+  "chat.compactCount": "{label} · {count}개"
 }

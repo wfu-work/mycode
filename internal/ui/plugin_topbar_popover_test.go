@@ -362,7 +362,7 @@ func TestPluginPopoverRefreshDoesNotRemountOrFlicker(t *testing.T) {
 	}
 	defer func() { _ = mgr.Close(ctx) }()
 
-	popText := "步骤 #1 · 198.9 tok/s"
+	popText := "步骤 #1 · 198.9 t/s"
 	manifest := plugin.Manifest{
 		ID:          "test-steady-popover",
 		Name:        sdui.LocalizedText{"en": "Steady Popover"},
@@ -426,7 +426,7 @@ func TestPluginPopoverRefreshDoesNotRemountOrFlicker(t *testing.T) {
 		t.Fatalf("open steady popover: %v", err)
 	}
 	tester.Advance(900 * time.Millisecond)
-	if !tester.HasText("步骤 #1 · 198.9 tok/s") {
+	if !tester.HasText("步骤 #1 · 198.9 t/s") {
 		t.Fatalf("expected initial popover content rendered")
 	}
 	if tester.Animating() {
@@ -462,10 +462,10 @@ func TestPluginPopoverRefreshDoesNotRemountOrFlicker(t *testing.T) {
 	}
 
 	// When data actually changes, content updates in place while the outer popover shell still never remounts.
-	popText = "步骤 #2 · 210.4 tok/s"
+	popText = "步骤 #2 · 210.4 t/s"
 	app.scheduleTopBarPluginRefresh()
 	tester.Frame()
-	if !tester.HasText("步骤 #2 · 210.4 tok/s") {
+	if !tester.HasText("步骤 #2 · 210.4 t/s") {
 		t.Fatalf("expected updated popover content after data change")
 	}
 	if tester.Animating() {

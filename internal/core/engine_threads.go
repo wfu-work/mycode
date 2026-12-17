@@ -424,8 +424,9 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		return Thread{}, ErrThreadNotFound
 	}
 	hasModelPatch := in.HasModelPatch()
+	wantMessages := hasModelPatch && !in.MetadataOnly
 	var prefix Thread
-	if hasModelPatch && th.History != nil && !th.hasDesktopRun() {
+	if wantMessages && th.History != nil && !th.hasDesktopRun() {
 		// Read before mutating so a missing prefix never reports failure
 		// after the new model has already been committed.
 		prefix.ID, prefix.History = th.ID, th.History
@@ -472,13 +473,13 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		return Thread{}, fmt.Errorf("persist thread update: %w", err)
 	}
 	var updated Thread
-	if hasModelPatch {
+	if wantMessages {
 		updated = e.threadDetailLocked(th)
 	} else {
 		updated = cloneThread(th, false)
 	}
 	e.mu.Unlock()
-	if hasModelPatch {
+	if wantMessages {
 		updated.AttachHistory(prefix.Messages)
 	}
 

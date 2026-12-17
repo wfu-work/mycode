@@ -303,17 +303,21 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ Paire
 		return
 	}
 	if query.Get("include_diff_lines") == "0" {
-		for i := range th.Diffs {
-			if len(th.Diffs[i].Lines) > 0 {
-				if th.Diffs[i].TotalLines < len(th.Diffs[i].Lines) {
-					th.Diffs[i].TotalLines = len(th.Diffs[i].Lines)
-				}
-				th.Diffs[i].Lines = nil
-				th.Diffs[i].Truncated = true
-			}
-		}
+		stripThreadDiffLines(&th)
 	}
 	writeThreadDetail(w, th)
+}
+
+func stripThreadDiffLines(th *core.Thread) {
+	for i := range th.Diffs {
+		if len(th.Diffs[i].Lines) > 0 {
+			if th.Diffs[i].TotalLines < len(th.Diffs[i].Lines) {
+				th.Diffs[i].TotalLines = len(th.Diffs[i].Lines)
+			}
+			th.Diffs[i].Lines = nil
+			th.Diffs[i].Truncated = true
+		}
+	}
 }
 
 func writeThreadDetail(w http.ResponseWriter, th core.Thread) {
@@ -333,6 +337,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request, _ Pa
 		writeJSONError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	query := r.URL.Query()
+	if query.Get("include_messages") == "0" || query.Get("metadata_only") == "1" {
+		in.MetadataOnly = true
+	}
 	if r.Method == http.MethodPut && in.Unread == nil {
 		writeJSONError(w, http.StatusBadRequest, "missing unread")
 		return
@@ -347,6 +355,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request, _ Pa
 		}
 		writeWorkspaceError(w, status, err)
 		return
+	}
+	if in.MetadataOnly {
+		th.Messages = nil
+		stripThreadDiffLines(&th)
+	} else if query.Get("include_diff_lines") == "0" {
+		stripThreadDiffLines(&th)
 	}
 	writeThreadDetail(w, th)
 }

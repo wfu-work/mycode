@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"mycode/internal/components"
+	"mycode/internal/config"
 	"mycode/internal/remote"
 
 	s "github.com/egoist/mygo/style"
@@ -218,43 +219,110 @@ func (a *App) claudeHookSnippet() string {
 }`
 }
 
+func (a *App) effectiveThinkingDisplayMode() string {
+	if a.sig.thinkingDisplayMode != nil {
+		return config.NormalizeThinkingDisplayMode(a.sig.thinkingDisplayMode.Get())
+	}
+	return config.NormalizeThinkingDisplayMode(a.ThinkingDisplayMode)
+}
+
+func (a *App) SetThinkingDisplayMode(mode string) {
+	norm := config.NormalizeThinkingDisplayMode(mode)
+	if config.NormalizeThinkingDisplayMode(a.ThinkingDisplayMode) == norm {
+		return
+	}
+	a.ThinkingDisplayMode = norm
+	if a.sig.thinkingDisplayMode != nil {
+		a.sig.thinkingDisplayMode.Set(norm)
+	}
+	a.savePreferences()
+	a.markChat()
+}
+
 func (a *App) renderSettingsChat(pal components.Palette, q string) bool {
 	c := ui.Current()
+	tdT, tdD := a.t("settings.chat.thinkingDisplay"), a.t("settings.chat.thinkingDisplayDesc")
 	shT, shD := a.t("settings.chat.showHookOutput"), a.t("settings.chat.showHookOutputDesc")
 	ptT, ptD := a.t("settings.notifications.hookPort"), a.t("settings.notifications.hookPortDesc")
 	hkT, hkD := a.t("settings.notifications.hookSetup"), a.t("settings.notifications.hookSetupDesc")
 
+	sTd := matchesQuery(q, tdT, tdD, "thinking", "reasoning", "concise", "detailed", "minimal", "思考", "推理", "简洁", "详细", "极简")
 	sSh := matchesQuery(q, shT, shD, "hook", "output", "runs", "chat", "reply", "对话", "输出")
 	sPt := matchesQuery(q, ptT, ptD, "port", "hook", "端口", "回调")
 	sHk := matchesQuery(q, hkT, hkD, "hook", "claude", "json", "配置")
-	if !sSh && !sPt && !sHk {
+	if !sTd && !sSh && !sPt && !sHk {
 		return false
 	}
 
 	ui.Column().Key("sec-chat").Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
 		renderSettingsSectionHeader(pal, a.t("settings.nav.chat"), a.t("settings.chat.subtitle"))
 
-		if sSh {
+		if sTd || sSh {
+			modeToIdx := func(m string) int {
+				switch config.NormalizeThinkingDisplayMode(m) {
+				case config.ThinkingDisplayDetailed:
+					return 1
+				case config.ThinkingDisplayMinimal:
+					return 2
+				default:
+					return 0
+				}
+			}
+			tdSig := ui.NewSignal(modeToIdx(a.ThinkingDisplayMode))
 			showSig := ui.NewSignal(!a.HideHookOutput)
 			ui.Effect(func() {
 				_ = a.sig.settingsRev.Get()
 				_ = a.sig.chatRev.Get()
+				if a.sig.thinkingDisplayMode != nil {
+					if next := modeToIdx(a.sig.thinkingDisplayMode.Get()); tdSig.Peek() != next {
+						tdSig.Set(next)
+					}
+				}
 				if cur := !a.HideHookOutput; showSig.Peek() != cur {
 					showSig.Set(cur)
 				}
 			})
 			components.GroupedSettings(pal, "set-grp-chat", "", "", func(g *components.SettingGroup) {
-				g.Row(shT, shD, func() {
-					components.Switch(pal, "sw-show-hook-output", showSig, "Toggle "+shT, func(on bool) {
-						if a.HideHookOutput == !on {
-							return
+				if sTd {
+					g.SegmentedRowSignal(tdT, tdD, tdSig, func(v int) {
+						switch v {
+						case 1:
+							a.SetThinkingDisplayMode(config.ThinkingDisplayDetailed)
+						case 2:
+							a.SetThinkingDisplayMode(config.ThinkingDisplayMinimal)
+						default:
+							a.SetThinkingDisplayMode(config.ThinkingDisplayConcise)
 						}
-						a.HideHookOutput = !on
-						a.savePreferences()
-						a.markChat()
+					}, a.t("settings.chat.thinkingConcise"), a.t("settings.chat.thinkingDetailed"), a.t("settings.chat.thinkingMinimal"))
+				}
+				if sSh {
+					g.Row(shT, shD, func() {
+						components.Switch(pal, "sw-show-hook-output", showSig, "Toggle "+shT, func(on bool) {
+							if a.HideHookOutput == !on {
+								return
+							}
+							a.HideHookOutput = !on
+							a.savePreferences()
+							a.markChat()
+						})
 					})
-				})
+				}
 			})
+			if sTd {
+				ui.Dynamic(func() {
+					_ = a.sig.locale.Get()
+					var hint string
+					switch tdSig.Get() {
+					case 1:
+						hint = a.t("settings.chat.thinkingDetailedDesc")
+					case 2:
+						hint = a.t("settings.chat.thinkingMinimalDesc")
+					default:
+						hint = a.t("settings.chat.thinkingConciseDesc")
+					}
+					ui.Text(hint).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.Padding(0, 4))
+				})
+			}
 		}
 
 		if sPt || sHk {
