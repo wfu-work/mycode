@@ -239,11 +239,17 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 		msg.Outcome = string(run.outcome)
 		msg.IsStreaming = false
 		msg.Questions = nil
-		if ev.Err != "" {
-			if msg.Text != "" {
-				msg.Text += "\n\n"
+		if errText := strings.TrimSpace(ev.Err); errText != "" {
+			formatted := i18n.Tf(e.prefs.Locale, "toast.agentError", map[string]any{"err": errText})
+			if strings.TrimSpace(formatted) == "" || formatted == "toast.agentError" {
+				formatted = "Agent error: " + errText
 			}
-			msg.Text += "Error: " + ev.Err
+			if !strings.HasSuffix(strings.TrimSpace(msg.Text), formatted) {
+				if msg.Text != "" {
+					msg.Text += "\n\n"
+				}
+				msg.Text += formatted
+			}
 		}
 		th.Snippet = "执行失败: " + truncate(ev.Err, 48)
 		pubPayload = map[string]any{"thread_id": threadID, "error": ev.Err}

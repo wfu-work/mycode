@@ -1944,5 +1944,13 @@
   "chat.compactRanCmds": "Commandes exécutées",
   "chat.compactUsedTools": "Outils utilisés",
   "chat.compactWeb": "Recherche web",
-  "chat.compactCount": "{label} · {count}"
+  "chat.compactCount": "{label} · {count}",
+  "chat.error.modelCapacity": "Modèle saturé",
+  "chat.error.modelCapacityHint": "Le modèle sélectionné est temporairement surchargé. Essayez un autre modèle ou réessayez plus tard.",
+  "chat.error.modelError": "Erreur du modèle",
+  "chat.error.network": "Erreur réseau",
+  "chat.error.networkHint": "Vérifiez votre connexion réseau ou proxy puis réessayez.",
+  "chat.error.auth": "Erreur d'authentification",
+  "chat.error.authHint": "Vérifiez la connexion de l'agent ou vos identifiants API.",
+  "chat.error.agent": "Erreur de l'agent"
 }

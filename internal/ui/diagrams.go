@@ -203,6 +203,9 @@ func (a *App) renderMarkdownBlock(d *parser.Document, i int) bool {
 	if a.renderMarkdownImageBlock(d, i) {
 		return true
 	}
+	if a.renderMarkdownAgentErrorBlock(d, i) {
+		return true
+	}
 	b := d.Block(i)
 	if b.Kind != parser.Paragraph || b.Open {
 		return false

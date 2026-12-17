@@ -1944,5 +1944,13 @@
   "chat.compactRanCmds": "运行了命令",
   "chat.compactUsedTools": "调用了工具",
   "chat.compactWeb": "搜索了网页",
-  "chat.compactCount": "{label} · {count} 项"
+  "chat.compactCount": "{label} · {count} 项",
+  "chat.error.modelCapacity": "模型服务繁忙",
+  "chat.error.modelCapacityHint": "当前模型暂时拥堵，可切换其他模型或稍后重试",
+  "chat.error.modelError": "模型请求失败",
+  "chat.error.network": "网络连接异常",
+  "chat.error.networkHint": "请检查网络连接或代理设置后重试",
+  "chat.error.auth": "认证或权限异常",
+  "chat.error.authHint": "请检查对应智能体的登录状态或 API 凭证",
+  "chat.error.agent": "Agent 执行出错"
 }

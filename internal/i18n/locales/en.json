@@ -1944,5 +1944,13 @@
   "chat.compactRanCmds": "Ran commands",
   "chat.compactUsedTools": "Used tools",
   "chat.compactWeb": "Searched web",
-  "chat.compactCount": "{label} · {count}"
+  "chat.compactCount": "{label} · {count}",
+  "chat.error.modelCapacity": "Model at Capacity",
+  "chat.error.modelCapacityHint": "Current model is temporarily overloaded. Try another model or retry shortly.",
+  "chat.error.modelError": "Model Error",
+  "chat.error.network": "Network Error",
+  "chat.error.networkHint": "Check your network or proxy settings and try again.",
+  "chat.error.auth": "Authentication Error",
+  "chat.error.authHint": "Check your agent sign-in status or API credentials.",
+  "chat.error.agent": "Agent Error"
 }

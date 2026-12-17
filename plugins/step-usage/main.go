@@ -22,39 +22,69 @@ type sessionReader interface {
 	SessionInfo(ctx context.Context, threadID string) (*sidecar.SessionSnapshot, error)
 }
 
-type stepViewPrefs struct {
-	mu        sync.Mutex
+type threadViewPref struct {
 	activeTab int    // 0 = 按步查看, 1 = 总汇总
 	filter    string // "all" | "slow_ttft" | "low_cache" | "compact" | "main" | "subagent"
 }
 
-func (p *stepViewPrefs) snapshot() (tab int, filter string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.filter == "" {
-		p.filter = "all"
-	}
-	return p.activeTab, p.filter
+type stepViewPrefs struct {
+	mu       sync.Mutex
+	byThread map[string]threadViewPref
 }
 
-func (p *stepViewPrefs) setTab(tab int) {
+func newStepViewPrefs() *stepViewPrefs {
+	return &stepViewPrefs{byThread: make(map[string]threadViewPref)}
+}
+
+func prefsKey(threadID, contextID string) string {
+	return firstNonEmpty(threadID, contextID, "_default")
+}
+
+func (p *stepViewPrefs) snapshot(key string) (tab int, filter string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ent := p.byThread[key]
+	if ent.filter == "" {
+		ent.filter = "all"
+	}
+	return ent.activeTab, ent.filter
+}
+
+func (p *stepViewPrefs) setTab(key string, tab int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if tab < 0 || tab > 1 {
 		tab = 0
 	}
-	p.activeTab = tab
+	if len(p.byThread) >= 64 {
+		if _, exists := p.byThread[key]; !exists {
+			clear(p.byThread)
+		}
+	}
+	ent := p.byThread[key]
+	if ent.filter == "" {
+		ent.filter = "all"
+	}
+	ent.activeTab = tab
+	p.byThread[key] = ent
 }
 
-func (p *stepViewPrefs) setFilter(f string) {
+func (p *stepViewPrefs) setFilter(key string, f string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if len(p.byThread) >= 64 {
+		if _, exists := p.byThread[key]; !exists {
+			clear(p.byThread)
+		}
+	}
+	ent := p.byThread[key]
 	switch f {
 	case "all", "slow_ttft", "low_cache", "compact", "main", "subagent":
-		p.filter = f
+		ent.filter = f
 	default:
-		p.filter = "all"
+		ent.filter = "all"
 	}
+	p.byThread[key] = ent
 }
 
 func buildServer(in io.Reader, out io.Writer, home string, reader sessionReader) *sidecar.Server {
@@ -63,7 +93,7 @@ func buildServer(in io.Reader, out io.Writer, home string, reader sessionReader)
 		reader = srv.Host()
 	}
 	collector := newStepCollector(home)
-	prefs := &stepViewPrefs{filter: "all"}
+	prefs := newStepViewPrefs()
 
 	loadReport := func(ctx context.Context, threadID string) StepReport {
 		snap, err := reader.SessionInfo(ctx, threadID)
@@ -107,22 +137,24 @@ func buildServer(in io.Reader, out io.Writer, home string, reader sessionReader)
 				}, nil
 
 			case action == "switch_tab":
+				rep := loadReport(ctx, ev.ContextID)
+				key := prefsKey(rep.ThreadID, ev.ContextID)
 				if raw, ok := ev.FormValues["su-tab"]; ok {
 					switch v := raw.(type) {
 					case float64:
-						prefs.setTab(int(v))
+						prefs.setTab(key, int(v))
 					case int:
-						prefs.setTab(v)
+						prefs.setTab(key, v)
 					}
 				}
-				rep := loadReport(ctx, ev.ContextID)
-				root := renderPanelRoot(rep, prefs, strings.HasPrefix(ev.ViewID, "inspector:"))
+				root := renderPanelRoot(rep, prefs, key, strings.HasPrefix(ev.ViewID, "inspector:"))
 				return &sdui.UIResponse{Root: &root}, nil
 
 			case strings.HasPrefix(action, "filter:"):
-				prefs.setFilter(strings.TrimPrefix(action, "filter:"))
 				rep := loadReport(ctx, ev.ContextID)
-				root := renderPanelRoot(rep, prefs, strings.HasPrefix(ev.ViewID, "inspector:"))
+				key := prefsKey(rep.ThreadID, ev.ContextID)
+				prefs.setFilter(key, strings.TrimPrefix(action, "filter:"))
+				root := renderPanelRoot(rep, prefs, key, strings.HasPrefix(ev.ViewID, "inspector:"))
 				return &sdui.UIResponse{Root: &root}, nil
 
 			case action == "refresh":
@@ -131,7 +163,8 @@ func buildServer(in io.Reader, out io.Writer, home string, reader sessionReader)
 					root := renderTopBarSlot(rep)
 					return &sdui.UIResponse{Root: &root}, nil
 				}
-				root := renderPanelRoot(rep, prefs, strings.HasPrefix(ev.ViewID, "inspector:"))
+				key := prefsKey(rep.ThreadID, ev.ContextID)
+				root := renderPanelRoot(rep, prefs, key, strings.HasPrefix(ev.ViewID, "inspector:"))
 				return &sdui.UIResponse{
 					Root: &root,
 					Toast: &sdui.ToastMessage{
@@ -151,15 +184,16 @@ func renderView(req sdui.ViewRequest, rep StepReport, prefs *stepViewPrefs) *sdu
 		root := renderTopBarSlot(rep)
 		return &sdui.UIResponse{Root: &root}
 	}
+	key := prefsKey(rep.ThreadID, req.ContextID)
 	if req.Kind == "inspector" {
-		root := renderPanelRoot(rep, prefs, true)
+		root := renderPanelRoot(rep, prefs, key, true)
 		return &sdui.UIResponse{Root: &root}
 	}
 	if req.Kind == "popover" {
-		root := renderPanelRoot(rep, prefs, false)
+		root := renderPanelRoot(rep, prefs, key, false)
 		return &sdui.UIResponse{Root: &root}
 	}
-	root := renderPageRoot(rep, prefs)
+	root := renderPageRoot(rep, prefs, key)
 	return &sdui.UIResponse{Root: &root}
 }
 
@@ -280,8 +314,8 @@ func renderTopBarSlot(rep StepReport) sdui.UINode {
 	return btn
 }
 
-func renderPanelRoot(rep StepReport, prefs *stepViewPrefs, compact bool) sdui.UINode {
-	tab, filter := prefs.snapshot()
+func renderPanelRoot(rep StepReport, prefs *stepViewPrefs, prefKey string, compact bool) sdui.UINode {
+	tab, filter := prefs.snapshot(prefKey)
 
 	if !rep.HasSession {
 		return sdui.EmptyState(
@@ -596,8 +630,8 @@ func renderSummaryTab(rep StepReport) sdui.UINode {
 	return sdui.Column("su-sum-section", 10, children...)
 }
 
-func renderPageRoot(rep StepReport, prefs *stepViewPrefs) sdui.UINode {
-	_, filter := prefs.snapshot()
+func renderPageRoot(rep StepReport, prefs *stepViewPrefs, prefKey string) sdui.UINode {
+	_, filter := prefs.snapshot(prefKey)
 	hdr := sdui.PageHeader(
 		"su-page-hdr",
 		sdui.Bi("Token 每步调用明细监控", "Per-Step Token & Latency Monitor"),

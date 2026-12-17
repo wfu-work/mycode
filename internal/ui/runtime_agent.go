@@ -702,14 +702,18 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 
 	case agent.EventError:
 		msg.outcome = core.TurnOutcome(msg.outcome, ev)
-		if ev.Err != "" {
-			msg.lastError = ev.Err
-			if msg.Text != "" {
-				msg.Text += "\n\n"
+		if errText := strings.TrimSpace(ev.Err); errText != "" {
+			formatted := i18n.Tf(a.currentLocaleTag(), "toast.agentError", map[string]any{"err": errText})
+			duplicate := strings.TrimSpace(msg.lastError) == errText || strings.HasSuffix(strings.TrimSpace(msg.Text), formatted)
+			msg.lastError = errText
+			if !duplicate {
+				if msg.Text != "" {
+					msg.Text += "\n\n"
+				}
+				msg.Text += formatted
+				th.TerminalLogs = append(th.TerminalLogs, "✕ "+errText)
 			}
-			msg.Text += i18n.Tf(a.currentLocaleTag(), "toast.agentError", map[string]any{"err": ev.Err})
-			th.TerminalLogs = append(th.TerminalLogs, "✕ "+ev.Err)
-			a.pendingToast = i18n.Tf(a.currentLocaleTag(), "toast.agentError", map[string]any{"err": ev.Err})
+			a.pendingToast = formatted
 		}
 
 	case agent.EventBackgroundTasks:

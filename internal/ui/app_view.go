@@ -55,6 +55,7 @@ func (a *App) resolvePalette() components.Palette {
 	mdTheme.Text = pal.Text
 	mdTheme.Muted = pal.TextMuted
 	mdTheme.Link = pal.Link
+	mdTheme.Code = style.LightDark(style.Hex("#2B5EA7"), style.Hex("#93B4E2"))
 	mdTheme.StrongWeight = components.WeightSemibold
 	mdTheme.LinkWeight = components.WeightMedium
 	for i := range mdTheme.Headings {
@@ -95,6 +96,7 @@ func (a *App) resolvePalette() components.Palette {
 	rsTheme.Text = pal.TextSecondary
 	rsTheme.Muted = pal.TextMuted
 	rsTheme.Link = pal.Link
+	rsTheme.Code = mdTheme.Code
 	rsTheme.StrongWeight = components.WeightMedium
 	rsTheme.LinkWeight = components.WeightMedium
 	for i := range rsTheme.Headings {

@@ -1944,5 +1944,13 @@
   "chat.compactRanCmds": "Comandos ejecutados",
   "chat.compactUsedTools": "Herramientas usadas",
   "chat.compactWeb": "Búsqueda web",
-  "chat.compactCount": "{label} · {count}"
+  "chat.compactCount": "{label} · {count}",
+  "chat.error.modelCapacity": "Modelo saturado",
+  "chat.error.modelCapacityHint": "El modelo seleccionado está temporalmente saturado. Prueba otro modelo o reintenta más tarde.",
+  "chat.error.modelError": "Error del modelo",
+  "chat.error.network": "Error de red",
+  "chat.error.networkHint": "Revisa tu conexión o configuración de proxy e inténtalo de nuevo.",
+  "chat.error.auth": "Error de autenticación",
+  "chat.error.authHint": "Revisa el inicio de sesión o las credenciales API del agente.",
+  "chat.error.agent": "Error del agente"
 }

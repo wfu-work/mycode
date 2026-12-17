@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -542,41 +543,47 @@ func FindAntigravityConversationDB(home, sessionID string) string {
 	return ""
 }
 
-// QueryAntigravitySQLite reads checkpoint step indices and `gen_metadata` blobs
-// read-only via the system `sqlite3` CLI (zero CGO, WAL-safe, 2s timeout).
-func QueryAntigravitySQLite(ctx context.Context, dbPath string) (*AntigravityDBSnapshot, bool) {
-	sqliteBin, err := exec.LookPath("sqlite3")
-	if err != nil || sqliteBin == "" {
-		return nil, false
+// sqliteReadOnlyImmutableURI builds a SQLite URI (`file:<path>?mode=ro&immutable=1`)
+// suitable for reading an idle WAL-mode SQLite database when no `-wal`/`-shm` sidecars
+// exist on disk (avoiding SQLITE_CANTOPEN error 14 from `-readonly` refusing to create `-shm`).
+func sqliteReadOnlyImmutableURI(dbPath string) string {
+	slash := filepath.ToSlash(dbPath)
+	var b strings.Builder
+	b.Grow(len(slash) + 32)
+	b.WriteString("file:")
+	// Windows drive-letter paths (e.g. C:/...) need a leading slash in file: URIs.
+	if len(slash) >= 2 && slash[1] == ':' && ((slash[0] >= 'A' && slash[0] <= 'Z') || (slash[0] >= 'a' && slash[0] <= 'z')) {
+		b.WriteByte('/')
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-
-	const query = ".timeout 300\n" +
-		"SELECT 'S|' || idx || '|' || step_type FROM steps WHERE step_type = 23 ORDER BY idx ASC;\n" +
-		"SELECT 'G|' || idx || '|' || hex(data) FROM gen_metadata WHERE data IS NOT NULL ORDER BY idx ASC;\n"
-
-	cmd := exec.CommandContext(qctx, sqliteBin, "-readonly", "-batch", "-noheader", dbPath)
-	cmd.Stdin = strings.NewReader(query)
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil && stdout.Len() == 0 {
-		qctx2, cancel2 := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel2()
-		cmd2 := exec.CommandContext(qctx2, sqliteBin, "-readonly", "-batch", "-noheader", dbPath,
-			"SELECT 'G|' || idx || '|' || hex(data) FROM gen_metadata WHERE data IS NOT NULL ORDER BY idx ASC;")
-		stdout.Reset()
-		cmd2.Stdout = &stdout
-		if err2 := cmd2.Run(); err2 != nil && stdout.Len() == 0 {
-			return nil, false
+	for i := 0; i < len(slash); i++ {
+		switch slash[i] {
+		case '%':
+			b.WriteString("%25")
+		case '?':
+			b.WriteString("%3F")
+		case '#':
+			b.WriteString("%23")
+		default:
+			b.WriteByte(slash[i])
 		}
 	}
+	b.WriteString("?mode=ro&immutable=1")
+	return b.String()
+}
 
+func hasLiveWALSidecars(dbPath string) (hasWal, hasShm bool) {
+	if info, err := os.Stat(dbPath + "-wal"); err == nil && !info.IsDir() && info.Size() > 0 {
+		hasWal = true
+	}
+	if info, err := os.Stat(dbPath + "-shm"); err == nil && !info.IsDir() && info.Size() > 0 {
+		hasShm = true
+	}
+	return hasWal, hasShm
+}
+
+func parseAntigravitySQLiteOutput(raw string) *AntigravityDBSnapshot {
 	snap := &AntigravityDBSnapshot{CheckpointSteps: make(map[int]bool)}
-	for _, rawLine := range strings.Split(stdout.String(), "\n") {
+	for _, rawLine := range strings.Split(raw, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
@@ -604,7 +611,92 @@ func QueryAntigravitySQLite(ctx context.Context, dbPath string) (*AntigravityDBS
 			}
 		}
 	}
-	return snap, len(snap.GenRows) > 0
+	return snap
+}
+
+// QueryAntigravitySQLite reads checkpoint step indices and `gen_metadata` blobs
+// read-only via the system `sqlite3` CLI (zero CGO, WAL-safe for both active and
+// idle closed WAL databases, 4s timeout per attempt).
+func QueryAntigravitySQLite(ctx context.Context, dbPath string) (*AntigravityDBSnapshot, bool) {
+	sqliteBin, err := exec.LookPath("sqlite3")
+	if err != nil || sqliteBin == "" {
+		return nil, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	const (
+		fullBody = "SELECT 'S|' || idx || '|' || step_type FROM steps WHERE step_type = 23 ORDER BY idx ASC;\n" +
+			"SELECT 'G|' || idx || '|' || hex(data) FROM gen_metadata WHERE data IS NOT NULL ORDER BY idx ASC;\n"
+		genOnlyBody = "SELECT 'G|' || idx || '|' || hex(data) FROM gen_metadata WHERE data IS NOT NULL ORDER BY idx ASC;\n"
+	)
+
+	type queryMode struct {
+		args      []string
+		queryOnly bool
+	}
+
+	immutableURI := sqliteReadOnlyImmutableURI(dbPath)
+	hasWal, hasShm := hasLiveWALSidecars(dbPath)
+
+	var modes []queryMode
+	switch {
+	case !hasWal && !hasShm:
+		// Idle WAL DB without -wal/-shm sidecars: `-readonly` fails with SQLITE_CANTOPEN (14)
+		// because SQLite refuses to create a missing `-shm` file in read-only mode.
+		modes = []queryMode{
+			{args: []string{"-batch", "-noheader", immutableURI}},
+			{args: []string{"-readonly", "-batch", "-noheader", dbPath}},
+		}
+	case hasWal && hasShm:
+		// Active WAL DB held by running writer: `-readonly` attaches to the live `-shm` and sees
+		// fresh uncommitted `-wal` frames; immutable fallback handles a close/checkpoint race.
+		modes = []queryMode{
+			{args: []string{"-readonly", "-batch", "-noheader", dbPath}},
+			{args: []string{"-batch", "-noheader", immutableURI}},
+		}
+	default:
+		// Uncheckpointed `-wal` without `-shm` (or vice versa): PRAGMA query_only prevents writes
+		// while allowing SQLite to read uncommitted WAL frames.
+		modes = []queryMode{
+			{args: []string{"-batch", "-noheader", dbPath}, queryOnly: true},
+			{args: []string{"-readonly", "-batch", "-noheader", dbPath}},
+			{args: []string{"-batch", "-noheader", immutableURI}},
+		}
+	}
+
+	runQuery := func(m queryMode, body string) (*AntigravityDBSnapshot, bool) {
+		qctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		var script strings.Builder
+		script.WriteString(".timeout 800\n")
+		if m.queryOnly {
+			script.WriteString("PRAGMA query_only = ON;\n")
+		}
+		script.WriteString(body)
+
+		cmd := exec.CommandContext(qctx, sqliteBin, m.args...)
+		cmd.Stdin = strings.NewReader(script.String())
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
+		_ = cmd.Run()
+		if stdout.Len() == 0 {
+			return nil, false
+		}
+		snap := parseAntigravitySQLiteOutput(stdout.String())
+		return snap, len(snap.GenRows) > 0
+	}
+
+	for _, m := range modes {
+		if snap, ok := runQuery(m, fullBody); ok {
+			return snap, true
+		}
+		if snap, ok := runQuery(m, genOnlyBody); ok {
+			return snap, true
+		}
+	}
+	return nil, false
 }
 
 // ParseAntigravityGenRows decodes Antigravity `gen_metadata` rows into per-step

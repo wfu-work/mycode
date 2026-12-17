@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	maxLogScanFiles = 1500
-	maxLogFileBytes = 32 << 20
+	maxLogScanFiles = sessionlog.DefaultMaxScanFiles
+	maxLogFileBytes = 64 << 20
 )
 
 // StepRecord is one row in the per-step token & latency table ("调用明细").
@@ -143,8 +143,9 @@ func (c *StepCollector) Collect(ctx context.Context, snap *sidecar.SessionSnapsh
 	}
 
 	if len(logSteps) > 0 {
-		rep.Steps = mergeLogStepsWithHost(logSteps, hostSteps, snap.Steps)
-		if hasHostSubSteps(snap) {
+		hasSub := hasHostSubSteps(snap)
+		rep.Steps = mergeLogStepsWithHost(logSteps, hostSteps, snap.Steps, hasSub)
+		if hasSub {
 			quality += " + 宿主首字对齐"
 		}
 	} else {
@@ -365,20 +366,34 @@ func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
 	return out
 }
 
-func mergeLogStepsWithHost(logSteps, hostSteps []StepRecord, rawHostSteps []sidecar.SessionUsageStep) []StepRecord {
+func mergeLogStepsWithHost(logSteps, hostSteps []StepRecord, rawHostSteps []sidecar.SessionUsageStep, allowTailAlign bool) []StepRecord {
 	merged := make([]StepRecord, len(logSteps))
 	copy(merged, logSteps)
 	if len(hostSteps) == 0 && len(rawHostSteps) == 0 {
 		return merged
 	}
 	byID := make(map[string]StepRecord, len(hostSteps)+len(rawHostSteps))
+	var subHostSteps []StepRecord
 	for _, rs := range rawHostSteps {
+		if rs.Role != "assistant" {
+			continue
+		}
 		if rs.StepID != "" && (rs.TTFTMs > 0 || rs.TokensPerSec > 0 || rs.DurationMs > 0) {
 			byID[rs.StepID] = StepRecord{
 				StepID:       rs.StepID,
 				TTFTMs:       rs.TTFTMs,
 				TokensPerSec: rs.TokensPerSec,
 				DurationMs:   rs.DurationMs,
+			}
+		}
+		if rs.IsSubStep || rs.StepID != "" {
+			if rs.TTFTMs > 0 || rs.TokensPerSec > 0 || rs.DurationMs > 0 {
+				subHostSteps = append(subHostSteps, StepRecord{
+					StepID:       rs.StepID,
+					TTFTMs:       rs.TTFTMs,
+					TokensPerSec: rs.TokensPerSec,
+					DurationMs:   rs.DurationMs,
+				})
 			}
 		}
 	}
@@ -396,12 +411,17 @@ func mergeLogStepsWithHost(logSteps, hostSteps []StepRecord, rawHostSteps []side
 			}
 		}
 	}
-	hi := len(hostSteps) - 1
+	// Never align coarse turn-level host aggregates onto fine-grained per-step log rows;
+	// only align real per-step host telemetry when the host captured sub-steps.
+	if !allowTailAlign || len(subHostSteps) == 0 {
+		return merged
+	}
+	hi := len(subHostSteps) - 1
 	for li := len(merged) - 1; li >= 0 && hi >= 0; li-- {
 		if matched[li] || merged[li].AgentRole == "subagent" {
 			continue
 		}
-		applyHostTiming(&merged[li], hostSteps[hi], false)
+		applyHostTiming(&merged[li], subHostSteps[hi], false)
 		hi--
 	}
 	return merged

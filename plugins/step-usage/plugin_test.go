@@ -376,3 +376,78 @@ func TestClaudeAndCodexPerStepMerge(t *testing.T) {
 		t.Fatalf("unexpected Codex multi-step report: %+v", cxRep.Steps)
 	}
 }
+
+func TestIdleWALAntigravitySQLiteAndTurnMergeAndThreadPrefsIsolation(t *testing.T) {
+	// 1. Idle WAL-mode SQLite DB (no -wal/-shm sidecars after writer closes) must NOT degrade to turn-level fallback.
+	if sqliteBin, err := exec.LookPath("sqlite3"); err == nil && sqliteBin != "" {
+		home := t.TempDir()
+		convDir := filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
+		if err := os.MkdirAll(convDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dbPath := filepath.Join(convDir, "conv-wal.db")
+		// Step 1 has TTFT=0 and Stream=0 to prove turn-level host steps are NOT merged into per-step SQLite records.
+		s1 := buildSyntheticAntigravityGenBlob("conv-wal", 1, "gemini-4-neon-xhigh", 30000, 10000, 500, 200, 0, 0, 0, 0)
+		s2 := buildSyntheticAntigravityGenBlob("conv-wal", 2, "gemini-4-neon-xhigh", 45000, 40000, 300, 150, 3, 200_000_000, 5, 0)
+		sql := fmt.Sprintf(`
+PRAGMA journal_mode = WAL;
+CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER);
+CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+INSERT INTO steps(idx, step_type, status) VALUES (1, 15, 3), (2, 15, 3);
+INSERT INTO gen_metadata(idx, data) VALUES (0, X'%s'), (1, X'%s');
+PRAGMA wal_checkpoint(TRUNCATE);
+`, hex.EncodeToString(s1), hex.EncodeToString(s2))
+		cmd := exec.Command(sqliteBin, dbPath)
+		cmd.Stdin = strings.NewReader(sql)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("seed WAL sqlite db: %v (%s)", err, string(out))
+		}
+		// Ensure sidecar files are absent just like an idle closed Antigravity conversation DB.
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
+
+		col := newStepCollector(home)
+		rep := col.Collect(context.Background(), &sidecar.SessionSnapshot{
+			ThreadID:  "th-wal",
+			Title:     "Idle WAL Conversation",
+			Provider:  "antigravity",
+			SessionID: "conv-wal",
+			ModelID:   "gemini-4-neon-xhigh",
+			// Turn-level host record (IsSubStep=false, StepID="") must NOT pollute per-step SQLite timing.
+			Steps: []sidecar.SessionUsageStep{
+				{
+					Index: 1, Role: "assistant", IsSubStep: false,
+					TTFTMs: 952000, DurationMs: 952000, TokensPerSec: 999.0,
+					InputTokens: 43700, ContextUsed: 43700,
+				},
+			},
+		})
+		if len(rep.Steps) != 2 || !strings.Contains(rep.SourceQuality, "SQLite") {
+			t.Fatalf("expected 2 SQLite steps from idle WAL DB, got quality=%q steps=%+v", rep.SourceQuality, rep.Steps)
+		}
+		if rep.Steps[0].TTFTMs != 0 || rep.Steps[0].TokensPerSec != 0 {
+			t.Fatalf("expected turn-level host timing NOT to contaminate per-step SQLite row 0, got %+v", rep.Steps[0])
+		}
+		if rep.Steps[1].TTFTMs != 3200 {
+			t.Fatalf("expected step 1 SQLite TTFTMs=3200, got %+v", rep.Steps[1])
+		}
+		// Verify immutable read did not create stray -shm/-wal files.
+		if _, err := os.Stat(dbPath + "-shm"); !os.IsNotExist(err) {
+			t.Fatalf("expected read-only immutable WAL query not to create -shm file")
+		}
+	}
+
+	// 2. Filter and activeTab preferences must be isolated per thread.
+	prefs := newStepViewPrefs()
+	prefs.setFilter("th-a", "slow_ttft")
+	prefs.setTab("th-a", 1)
+
+	tabA, filterA := prefs.snapshot("th-a")
+	if tabA != 1 || filterA != "slow_ttft" {
+		t.Fatalf("unexpected prefs for th-a: tab=%d filter=%q", tabA, filterA)
+	}
+	tabB, filterB := prefs.snapshot("th-b")
+	if tabB != 0 || filterB != "all" {
+		t.Fatalf("expected th-b to stay isolated with default tab=0 filter=all, got tab=%d filter=%q", tabB, filterB)
+	}
+}

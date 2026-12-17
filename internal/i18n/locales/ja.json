@@ -1944,5 +1944,13 @@
   "chat.compactRanCmds": "コマンドを実行",
   "chat.compactUsedTools": "ツールを使用",
   "chat.compactWeb": "Web を検索",
-  "chat.compactCount": "{label} · {count} 件"
+  "chat.compactCount": "{label} · {count} 件",
+  "chat.error.modelCapacity": "モデル混雑中",
+  "chat.error.modelCapacityHint": "選択中のモデルが混雑しています。別モデルへ切り替えるか少し待って再試行してください。",
+  "chat.error.modelError": "モデルエラー",
+  "chat.error.network": "ネットワークエラー",
+  "chat.error.networkHint": "ネットワーク接続またはプロキシ設定を確認して再試行してください。",
+  "chat.error.auth": "認証エラー",
+  "chat.error.authHint": "エージェントのログイン状態または API 認証情報を確認してください。",
+  "chat.error.agent": "Agent エラー"
 }

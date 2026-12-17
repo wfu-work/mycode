@@ -1944,5 +1944,13 @@
   "chat.compactRanCmds": "執行了指令",
   "chat.compactUsedTools": "呼叫了工具",
   "chat.compactWeb": "搜尋了網頁",
-  "chat.compactCount": "{label} · {count} 項"
+  "chat.compactCount": "{label} · {count} 項",
+  "chat.error.modelCapacity": "模型服務繁忙",
+  "chat.error.modelCapacityHint": "目前模型暫時擁堵，可切換其他模型或稍後重試",
+  "chat.error.modelError": "模型請求失敗",
+  "chat.error.network": "網路連線異常",
+  "chat.error.networkHint": "請檢查網路連線或代理設定後重試",
+  "chat.error.auth": "認證或權限異常",
+  "chat.error.authHint": "請檢查對應智能體的登入狀態或 API 憑證",
+  "chat.error.agent": "Agent 執行出錯"
 }

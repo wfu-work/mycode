@@ -1944,5 +1944,13 @@
   "chat.compactRanCmds": "Befehle ausgeführt",
   "chat.compactUsedTools": "Tools verwendet",
   "chat.compactWeb": "Web durchsucht",
-  "chat.compactCount": "{label} · {count}"
+  "chat.compactCount": "{label} · {count}",
+  "chat.error.modelCapacity": "Modell ausgelastet",
+  "chat.error.modelCapacityHint": "Das gewählte Modell ist vorübergehend überlastet. Wechsle das Modell oder versuche es später erneut.",
+  "chat.error.modelError": "Modellfehler",
+  "chat.error.network": "Netzwerkfehler",
+  "chat.error.networkHint": "Prüfe Netzwerkverbindung oder Proxy-Einstellungen und versuche es erneut.",
+  "chat.error.auth": "Authentifizierungsfehler",
+  "chat.error.authHint": "Prüfe Anmeldestatus oder API-Zugangsdaten des Agents.",
+  "chat.error.agent": "Agent-Fehler"
 }

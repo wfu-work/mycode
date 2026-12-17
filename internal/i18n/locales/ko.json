@@ -1944,5 +1944,13 @@
   "chat.compactRanCmds": "명령 실행함",
   "chat.compactUsedTools": "도구 사용함",
   "chat.compactWeb": "웹 검색함",
-  "chat.compactCount": "{label} · {count}개"
+  "chat.compactCount": "{label} · {count}개",
+  "chat.error.modelCapacity": "모델 사용량 초과",
+  "chat.error.modelCapacityHint": "현재 모델이 일시적으로 혼잡합니다. 다른 모델로 전환하거나 잠시 후 다시 시도하세요.",
+  "chat.error.modelError": "모델 요청 오류",
+  "chat.error.network": "네트워크 오류",
+  "chat.error.networkHint": "네트워크 연결 또는 프록시 설정을 확인한 뒤 다시 시도하세요.",
+  "chat.error.auth": "인증 오류",
+  "chat.error.authHint": "에이전트 로그인 상태 또는 API 자격 증명을 확인하세요.",
+  "chat.error.agent": "Agent 오류"
 }
