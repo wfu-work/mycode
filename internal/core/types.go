@@ -130,6 +130,18 @@ type MessageImage struct {
 	Markdown string `json:"markdown,omitempty"`
 }
 
+// MessageFile describes a downloadable local file referenced in a chat turn.
+type MessageFile struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	MimeType  string `json:"mime_type,omitempty"`
+	Ext       string `json:"ext,omitempty"`
+	Markdown  string `json:"markdown,omitempty"`
+	ModTimeMs int64  `json:"mod_time_ms,omitempty"`
+	Featured  bool   `json:"featured,omitempty"`
+}
+
 // Message represents one user or assistant turn in a thread transcript.
 type Message struct {
 	QueuePaused       bool                      `json:"queue_paused,omitempty"`
@@ -151,6 +163,7 @@ type Message struct {
 	Questions         []Questionnaire           `json:"questions,omitempty"`
 	ChangedFiles      []DiffFile                `json:"changed_files,omitempty"`
 	Images            []MessageImage            `json:"images,omitempty"`
+	Files             []MessageFile             `json:"files,omitempty"`
 	ImageFiles        []string                  `json:"-"` // Host-only attachment paths.
 	HandoffFrom       string                    `json:"handoff_from,omitempty"`
 	HandoffTo         string                    `json:"handoff_to,omitempty"`

@@ -45,6 +45,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("GET /api/v1/desktop/subscribe", s.requireAuth(s.handleDesktopSubscribe))
 	mux.HandleFunc("POST /api/v1/desktop/rpc", s.requireAuth(s.handleDesktopRPC))
 	mux.HandleFunc("GET /api/v1/fs/list", s.requireAuth(s.handleListDir))
+	mux.HandleFunc("GET /api/v1/fs/file", s.requireAuth(s.handleDownloadWorkspaceFile))
 	mux.HandleFunc("POST /api/v1/repos", s.requireAuth(s.handleRegisterRepo))
 	mux.HandleFunc("POST /api/v1/threads", s.requireAuth(s.handleCreateThread))
 	mux.HandleFunc("GET /api/v1/threads/{id}", s.requireAuth(s.handleGetThread))
@@ -53,6 +54,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("PUT /api/v1/threads/{id}/unread", s.requireAuth(s.handleUpdateThread))
 	mux.HandleFunc("DELETE /api/v1/threads/{id}", s.requireAuth(s.handleDeleteThread))
 	mux.HandleFunc("GET /api/v1/threads/{id}/messages/{message}/images/{image}", s.requireAuth(s.handleMessageImage))
+	mux.HandleFunc("GET /api/v1/threads/{id}/messages/{message}/files/{file}", s.requireAuth(s.handleMessageFile))
 	mux.HandleFunc("GET /api/v1/threads/{id}/diff", s.requireAuth(s.handleGetThreadDiff))
 	mux.HandleFunc("POST /api/v1/threads/{id}/messages", s.requireAuth(s.handleSendMessage))
 	mux.HandleFunc("POST /api/v1/threads/{id}/messages/attachments", s.requireAuth(s.handleSendAttachmentMessage))
@@ -305,7 +307,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ Paire
 	if query.Get("include_diff_lines") == "0" {
 		stripThreadDiffLines(&th)
 	}
-	writeThreadDetail(w, th)
+	s.writeThreadDetail(w, th)
 }
 
 func stripThreadDiffLines(th *core.Thread) {
@@ -320,11 +322,15 @@ func stripThreadDiffLines(th *core.Thread) {
 	}
 }
 
-func writeThreadDetail(w http.ResponseWriter, th core.Thread) {
+func (s *Server) writeThreadDetail(w http.ResponseWriter, th core.Thread) {
+	repoPaths := s.registeredRepoPaths()
 	for i := range th.Messages {
 		message := &th.Messages[i]
 		for _, image := range messageImages(th, *message) {
 			message.Images = append(message.Images, image.MessageImage)
+		}
+		for _, file := range messageFiles(th, *message, repoPaths) {
+			message.Files = append(message.Files, file.MessageFile)
 		}
 	}
 	writeJSON(w, http.StatusOK, th)
@@ -362,7 +368,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request, _ Pa
 	} else if query.Get("include_diff_lines") == "0" {
 		stripThreadDiffLines(&th)
 	}
-	writeThreadDetail(w, th)
+	s.writeThreadDetail(w, th)
 }
 
 func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
@@ -706,6 +712,7 @@ func (g *gzipJSONResponseWriter) WriteHeader(code int) {
 	ct := strings.ToLower(g.Header().Get("Content-Type"))
 	if code != http.StatusNoContent && code != http.StatusNotModified &&
 		strings.HasPrefix(ct, "application/json") &&
+		g.Header().Get("Content-Disposition") == "" &&
 		g.Header().Get("Content-Encoding") == "" {
 		g.Header().Del("Content-Length")
 		g.Header().Set("Content-Encoding", "gzip")
