@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,8 +100,26 @@ func TestLazySidecarPatchHelper(t *testing.T) {
 			continue
 		}
 		switch msg.Method {
-		case "plugin.init", "plugin.health":
+		case "plugin.init":
+			if delayStr := os.Getenv("MYCODE_LAZY_INIT_DELAY_MS"); delayStr != "" {
+				if ms, err := strconv.Atoi(delayStr); err == nil && ms > 0 {
+					time.Sleep(time.Duration(ms) * time.Millisecond)
+				}
+			}
 			_ = enc.Encode(sidecar.RPCMessage{JSONRPC: "2.0", ID: msg.ID, Result: json.RawMessage(`{"ok":true}`)})
+		case "plugin.health":
+			_ = enc.Encode(sidecar.RPCMessage{JSONRPC: "2.0", ID: msg.ID, Result: json.RawMessage(`{"ok":true}`)})
+		case "ui.render_view":
+			resp := sdui.UIResponse{
+				Root: &sdui.UINode{
+					ID:    "lazy-footer-pill",
+					Kind:  sdui.NodeStatusPill,
+					Tone:  sdui.ToneAccent,
+					Props: map[string]any{"label": "3 Repos"},
+				},
+			}
+			b, _ := json.Marshal(resp)
+			_ = enc.Encode(sidecar.RPCMessage{JSONRPC: "2.0", ID: msg.ID, Result: b})
 		case "plugin.shutdown":
 			os.Exit(0)
 		case "workspace.hook":
@@ -497,5 +518,107 @@ func TestLazySidecarWakesOnHookAndCron(t *testing.T) {
 	}
 	if p, ok := mgr.SidecarProcess("lazy-cron"); !ok || p.State() != plugin.StateRunning {
 		t.Fatalf("expected lazy-cron awake after runPluginCron, ok=%v state=%v", ok, p.State())
+	}
+}
+
+func TestLazySidecarConcurrentBuildUIManifestAndRenderSlot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	spawnLog := filepath.Join(t.TempDir(), "spawns.log")
+	mgr, err := NewManager(ctx, ManagerConfig{
+		DataDir:          t.TempDir(),
+		Role:             plugin.RoleDesktop,
+		DisableOSKeyring: true,
+		ReadinessTimeout: 5 * time.Second,
+		SidecarCmdOverride: func(plugin.InstalledPlugin, string) (string, []string, []string) {
+			return os.Args[0],
+				[]string{"-test.run=^TestLazySidecarPatchHelper$"},
+				[]string{
+					"MYCODE_LAZY_HELPER=1",
+					"MYCODE_LAZY_SPAWN_LOG=" + spawnLog,
+					"MYCODE_LAZY_INIT_DELAY_MS=150",
+				}
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	mf := plugin.Manifest{
+		ID:             "lazy-footer-insights",
+		Name:           sdui.LocalizedText{"en": "Lazy Footer Insights"},
+		Version:        "1.0.0",
+		Runtime:        plugin.RuntimeSidecar,
+		Entrypoint:     "lazy-bin",
+		LazyActivation: true,
+		Permissions:    []plugin.Permission{plugin.PermUISlot},
+		Slots: []sdui.SlotDeclaration{
+			{SlotID: sdui.SlotSidebarFooterWidgets, Priority: 25},
+		},
+	}
+	raw, _, err := signing.BuildArchiveBytes(mf, []signing.PackageFile{
+		{Name: "lazy-bin", Data: []byte("#!/bin/sh\n"), Mode: 0o755},
+	})
+	if err != nil {
+		t.Fatalf("BuildArchiveBytes: %v", err)
+	}
+	inst, err := mgr.InstallFromArchive(ctx, bytes.NewReader(raw), InstallOptions{Enable: true})
+	if err != nil || inst.State != plugin.StateSleeping {
+		t.Fatalf("InstallFromArchive: inst=%+v err=%v", inst, err)
+	}
+
+	// Trigger concurrent BuildUIManifest and RenderSlot calls while the lazy sidecar
+	// transitions through StateSleeping -> StateStarting -> StateRunning.
+	const callers = 6
+	gate := make(chan struct{})
+	errCh := make(chan error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		idx := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-gate
+			if idx%2 == 0 {
+				bundle, bErr := mgr.BuildUIManifest(ctx, true)
+				if bErr != nil {
+					errCh <- fmt.Errorf("BuildUIManifest[%d]: %w", idx, bErr)
+					return
+				}
+				if len(bundle.Slots) != 1 {
+					errCh <- fmt.Errorf("BuildUIManifest[%d]: expected 1 slot, got %d", idx, len(bundle.Slots))
+					return
+				}
+				if strings.HasPrefix(bundle.Slots[0].Root.ID, "err-boundary-") {
+					errCh <- fmt.Errorf("BuildUIManifest[%d]: got isolated error card: %+v", idx, bundle.Slots[0].Root)
+					return
+				}
+				return
+			}
+			contrib, rErr := mgr.RenderSlot(ctx, mf.ID, sdui.SlotSidebarFooterWidgets, "")
+			if rErr != nil {
+				errCh <- fmt.Errorf("RenderSlot[%d]: %w", idx, rErr)
+				return
+			}
+			if contrib == nil || strings.HasPrefix(contrib.Root.ID, "err-boundary-") {
+				errCh <- fmt.Errorf("RenderSlot[%d]: got isolated error card: %+v", idx, contrib)
+				return
+			}
+		}()
+	}
+	close(gate)
+	wg.Wait()
+	close(errCh)
+
+	for callErr := range errCh {
+		t.Fatalf("concurrent lazy UI render failed: %v", callErr)
+	}
+	if spawns := countSpawnLines(spawnLog); spawns != 1 {
+		t.Fatalf("expected exactly 1 sidecar spawn across %d concurrent callers, got %d", callers, spawns)
 	}
 }

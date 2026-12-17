@@ -27,7 +27,7 @@ func (m *Manager) EvaluateHooks(ctx context.Context, req plugin.HookRequest) (*p
 	m.mu.RLock()
 	candidates := make([]plugin.InstalledPlugin, 0)
 	for _, pl := range m.installed {
-		if !pl.Enabled || (pl.State != plugin.StateRunning && pl.State != plugin.StateSleeping) {
+		if !pl.Enabled || !isActivatableState(pl.State) {
 			continue
 		}
 		if !hasPermission(&pl, plugin.PermWorkspaceHook) {
@@ -356,6 +356,10 @@ func (m *Manager) getInstalledCached(ctx context.Context, pluginID string) (*plu
 	return &cp, nil
 }
 
+func isActivatableState(st plugin.PluginState) bool {
+	return st == plugin.StateRunning || st == plugin.StateSleeping || st == plugin.StateStarting
+}
+
 func (m *Manager) getActivePlugin(pluginID string) (*plugin.InstalledPlugin, error) {
 	if m.SafeMode() {
 		return nil, ErrPluginNotRunning
@@ -366,7 +370,7 @@ func (m *Manager) getActivePlugin(pluginID string) (*plugin.InstalledPlugin, err
 	if !ok {
 		return nil, plugin.ErrNotFound
 	}
-	if !pl.Enabled || (pl.State != plugin.StateRunning && pl.State != plugin.StateSleeping) {
+	if !pl.Enabled || !isActivatableState(pl.State) {
 		return nil, fmt.Errorf("%w: %s (state=%s)", ErrPluginNotRunning, pluginID, pl.State)
 	}
 	cp := cloneInstalled(pl)

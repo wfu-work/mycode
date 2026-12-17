@@ -134,6 +134,7 @@ type Process struct {
 
 	stopping    bool
 	drainWaiter chan struct{}
+	stateCh     chan struct{}
 	stopCh      chan struct{}
 	doneCh      chan struct{}
 
@@ -158,6 +159,7 @@ func NewProcess(spec ProcessSpec, cfg Config) *Process {
 		granted:     granted,
 		configPlain: cfgCopy,
 		state:       plugin.StateDisabled,
+		stateCh:     make(chan struct{}),
 	}
 }
 
@@ -171,29 +173,47 @@ func (p *Process) PrepareLazy() {
 	}
 }
 
-// EnsureStarted wakes a StateSleeping process on demand.
+// EnsureStarted wakes a StateSleeping process on demand and waits for any
+// in-flight startup or restart (StateStarting) to settle before returning.
 func (p *Process) EnsureStarted(ctx context.Context) error {
-	p.mu.RLock()
-	st := p.state
-	p.mu.RUnlock()
-	if st == plugin.StateRunning {
-		return nil
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p.mu.RLock()
+		st := p.state
+		waitCh := p.stateCh
+		p.mu.RUnlock()
+
+		switch st {
+		case plugin.StateRunning:
+			return nil
+		case plugin.StateStarting:
+			if waitCh == nil {
+				return nil
+			}
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		case plugin.StateSleeping:
+			p.startMu.Lock()
+			p.mu.RLock()
+			cur := p.state
+			p.mu.RUnlock()
+			if cur != plugin.StateSleeping {
+				p.startMu.Unlock()
+				continue
+			}
+			err := p.startLocked(ctx)
+			p.startMu.Unlock()
+			return err
+		default:
+			return nil
+		}
 	}
-	if st != plugin.StateSleeping {
-		return nil
-	}
-	p.startMu.Lock()
-	defer p.startMu.Unlock()
-	p.mu.RLock()
-	st = p.state
-	p.mu.RUnlock()
-	if st == plugin.StateRunning {
-		return nil
-	}
-	if st != plugin.StateSleeping {
-		return nil
-	}
-	return p.startLocked(ctx)
 }
 
 // Start launches the sidecar process, verifies initial health readiness within
@@ -1057,6 +1077,12 @@ func (p *Process) setStateLocked(st plugin.PluginState, lastErr string) {
 	p.state = st
 	if lastErr != "" || st == plugin.StateRunning {
 		p.lastError = lastErr
+	}
+	if prev != st {
+		if p.stateCh != nil {
+			close(p.stateCh)
+		}
+		p.stateCh = make(chan struct{})
 	}
 	cb := p.cfg.OnStateChange
 	id := p.spec.PluginID

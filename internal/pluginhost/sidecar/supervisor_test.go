@@ -48,7 +48,12 @@ func TestSidecarHelperProcess(t *testing.T) {
 			continue
 		}
 		switch msg.Method {
-		case "plugin.init", "plugin.health":
+		case "plugin.init":
+			if mode == "slow_init" {
+				time.Sleep(150 * time.Millisecond)
+			}
+			send(RPCMessage{ID: msg.ID, Result: json.RawMessage(`{"ok":true}`)})
+		case "plugin.health":
 			send(RPCMessage{ID: msg.ID, Result: json.RawMessage(`{"ok":true}`)})
 		case "plugin.shutdown":
 			os.Exit(0)
@@ -298,5 +303,93 @@ func TestProcessMetricsSamplesLiveRSS(t *testing.T) {
 	}
 	if after := proc.Metrics(); after.RSSBytes != 0 || after.PID != 0 {
 		t.Fatalf("expected cleared PID/RSSBytes after stop, got %+v", after)
+	}
+}
+
+func TestSupervisorConcurrentLazyWakeWaitsForStateStarting(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	sup := NewSupervisor(Config{
+		ReadinessTimeout: 5 * time.Second,
+		DrainTimeout:     2 * time.Second,
+	})
+	defer sup.StopAll(ctx)
+
+	proc := sup.RegisterLazy(ctx, helperSpec("lazy-slow", "slow_init", []plugin.Permission{plugin.PermWorkspaceHook}))
+	if proc.State() != plugin.StateSleeping {
+		t.Fatalf("expected StateSleeping, got %s", proc.State())
+	}
+
+	const workers = 6
+	startGate := make(chan struct{})
+	errCh := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startGate
+			dec, err := proc.EvaluateHook(ctx, plugin.HookRequest{Stage: plugin.HookPreToolUse})
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if dec == nil || !dec.Allow {
+				errCh <- fmt.Errorf("unexpected decision: %+v", dec)
+			}
+		}()
+	}
+	close(startGate)
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatalf("concurrent lazy wake failed: %v", err)
+	}
+	if proc.State() != plugin.StateRunning || proc.Metrics().PID == 0 {
+		t.Fatalf("expected StateRunning with PID, got state=%s pid=%d", proc.State(), proc.Metrics().PID)
+	}
+}
+
+func TestSupervisorEnsureStartedHonorsContextWhileStarting(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	sup := NewSupervisor(Config{
+		ReadinessTimeout: 5 * time.Second,
+		DrainTimeout:     2 * time.Second,
+	})
+	defer sup.StopAll(ctx)
+
+	proc := sup.RegisterLazy(ctx, helperSpec("lazy-slow-ctx", "slow_init", []plugin.Permission{plugin.PermWorkspaceHook}))
+
+	// Kick off wakeup in background.
+	wakeDone := make(chan error, 1)
+	go func() {
+		wakeDone <- proc.EnsureStarted(ctx)
+	}()
+
+	// Wait until process enters StateStarting.
+	deadline := time.Now().Add(2 * time.Second)
+	for proc.State() != plugin.StateStarting && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if proc.State() != plugin.StateStarting {
+		t.Fatalf("expected StateStarting during slow_init, got %s", proc.State())
+	}
+
+	// A caller with a short timeout should fail with context.DeadlineExceeded, not ErrProcessNotRunning.
+	shortCtx, shortCancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer shortCancel()
+	if err := proc.EnsureStarted(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded while waiting for StateStarting, got %v", err)
+	}
+
+	if err := <-wakeDone; err != nil {
+		t.Fatalf("background EnsureStarted failed: %v", err)
+	}
+	if proc.State() != plugin.StateRunning {
+		t.Fatalf("expected StateRunning after background wake, got %s", proc.State())
 	}
 }

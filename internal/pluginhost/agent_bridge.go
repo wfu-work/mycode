@@ -108,7 +108,7 @@ func (m *Manager) syncAgentProviders() {
 			if !pl.Enabled {
 				continue
 			}
-			if pl.State != plugin.StateRunning && pl.State != plugin.StateSleeping {
+			if !isActivatableState(pl.State) {
 				continue
 			}
 			if !hasPermission(&pl, plugin.PermAgentProvider) {

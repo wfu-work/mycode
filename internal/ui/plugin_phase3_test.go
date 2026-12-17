@@ -3,10 +3,12 @@ package mycodeui
 import (
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1022,5 +1024,106 @@ func TestPluginCenterConfigAndLogsNavigationAndVisibility(t *testing.T) {
 	tester.Frame()
 	if tester.HasText(app.t("plugins.detailTabLogs")) {
 		t.Fatalf("expected acp_spec detail page to omit Logs tab")
+	}
+}
+
+func TestSidebarFooterSlotRecoversAfterTransientError(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	var failRender atomic.Bool
+	failRender.Store(true)
+
+	mf := plugin.Manifest{
+		ID:          "demo-footer-insights",
+		Name:        sdui.LocalizedText{"en": "Footer Insights"},
+		Version:     "1.0.0",
+		Runtime:     plugin.RuntimeInProcess,
+		Permissions: []plugin.Permission{plugin.PermUISlot},
+		Slots: []sdui.SlotDeclaration{
+			{SlotID: sdui.SlotSidebarFooterWidgets, Priority: 25},
+		},
+	}
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 mf.ID,
+		Enabled:            true,
+		Verified:           true,
+		Source:             "builtin",
+		Manifest:           mf,
+		GrantedPermissions: mf.Permissions,
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(_ context.Context, _ pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			if failRender.Load() {
+				return nil, errors.New("sidecar: plugin process is not running")
+			}
+			return &sdui.UIResponse{
+				Root: &sdui.UINode{
+					ID:    "insights-footer-pill",
+					Kind:  sdui.NodeStatusPill,
+					Tone:  sdui.ToneAccent,
+					Props: map[string]any{"label": "3 Repos"},
+				},
+			}, nil
+		},
+	}); err != nil {
+		t.Fatalf("RegisterInProcessPlugin: %v", err)
+	}
+
+	app, tester := newHeadlessApp(false, "en")
+	app.AttachPluginManager(mgr)
+	app.Sync()
+	tester.Frame()
+
+	// Open the Local Service popover while plugin transiently fails -> caches isolatedErrorCard in ViewState.
+	if err := tester.Click(app.t("sidebar.localService")); err != nil {
+		t.Fatalf("open local service popover: %v", err)
+	}
+	tester.Frame()
+	scope := "sidebar-footer:" + mf.ID + ":" + string(sdui.SlotSidebarFooterWidgets)
+	vs := app.pluginViewState(scope, mf.ID, "slot:"+string(sdui.SlotSidebarFooterWidgets))
+	if cur := vs.Root.Peek(); cur == nil || !strings.HasPrefix(cur.ID, "err-boundary-") {
+		t.Fatalf("expected initial isolated error card in local service popover, got %+v", cur)
+	}
+	if !tester.HasText("Plugin UI isolated (" + mf.ID + ")") {
+		t.Fatalf("expected isolated error card rendered in popover, got %v", tester.Texts())
+	}
+
+	// Step 2: Plugin recovers -> RefreshPluginUI MUST replace stale isolatedErrorCard in cached ViewState.
+	failRender.Store(false)
+	app.RefreshPluginUI()
+	tester.Frame()
+	if cur := vs.Root.Peek(); cur == nil || cur.ID != "insights-footer-pill" {
+		t.Fatalf("expected RefreshPluginUI to replace stale error card with insights-footer-pill, got %+v", cur)
+	}
+	if !tester.HasText("3 Repos") {
+		t.Fatalf("expected popover to show '3 Repos' after RefreshPluginUI, got %v", tester.Texts())
+	}
+
+	// Step 3: Even without RefreshPluginUI, reopening a slot whose cached ViewState is an
+	// err-boundary card should self-heal via refreshDynamicSlot once the plugin is healthy.
+	staleErr := sdui.UINode{
+		ID:   "err-boundary-" + mf.ID + "-sidebar.footer.widgets",
+		Kind: sdui.NodeCard,
+		Tone: sdui.ToneDanger,
+	}
+	vs.SetRootIfChanged(&staleErr)
+	app.pluginUI.slotCtxKey = make(map[string]string)
+	app.markSidebar()
+	tester.Frame()
+	if cur := vs.Root.Peek(); cur == nil || cur.ID != "insights-footer-pill" {
+		t.Fatalf("expected renderPluginSlotInline to self-heal stale error boundary, got %+v", cur)
+	}
+	if !tester.HasText("3 Repos") {
+		t.Fatalf("expected rendered slot to show '3 Repos' after self-heal, got %v", tester.Texts())
 	}
 }

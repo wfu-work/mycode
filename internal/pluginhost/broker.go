@@ -43,7 +43,7 @@ func (m *Manager) BuildUIManifest(ctx context.Context, patchesEnabled bool) (*sd
 	m.mu.RLock()
 	active := make([]plugin.InstalledPlugin, 0, len(m.installed))
 	for _, pl := range m.installed {
-		if pl.Enabled && (pl.State == plugin.StateRunning || pl.State == plugin.StateSleeping) {
+		if pl.Enabled && isActivatableState(pl.State) {
 			active = append(active, cloneInstalled(pl))
 		}
 	}

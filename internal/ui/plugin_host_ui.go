@@ -144,6 +144,29 @@ func (a *App) RefreshPluginUI() {
 		a.pluginUI.slotCtxKey = make(map[string]string)
 		a.pluginUI.toolViews = nil
 		a.pluginUI.mentions = nil
+		if len(a.pluginUI.views) > 0 {
+			slotRoots := make(map[string]*sdui.UINode)
+			if bundle != nil {
+				for i := range bundle.Slots {
+					c := &bundle.Slots[i]
+					if !c.Enabled {
+						continue
+					}
+					cp := c.Root
+					slotRoots[c.PluginID+"\x00slot:"+string(c.SlotID)] = &cp
+				}
+			}
+			for _, vs := range a.pluginUI.views {
+				if vs == nil || !strings.HasPrefix(vs.ViewID, "slot:") {
+					continue
+				}
+				if root, ok := slotRoots[vs.PluginID+"\x00"+vs.ViewID]; ok {
+					vs.SetRootIfChanged(root)
+				} else {
+					vs.Root.Set(nil)
+				}
+			}
+		}
 		if a.pluginUI.popover.Open {
 			stillEnabled := false
 			for _, pl := range installed {
@@ -1260,11 +1283,13 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 	renderItem := func(c sdui.SlotContribution) {
 		scope := scopePrefix + ":" + c.PluginID + ":" + string(slotID)
 		vs := a.pluginViewState(scope, c.PluginID, "slot:"+string(slotID))
-		if vs.Root.Peek() == nil {
+		cur := vs.Root.Peek()
+		if cur == nil {
 			root := c.Root
 			vs.SetRootIfChanged(&root)
+			cur = vs.Root.Peek()
 		}
-		if slotID == sdui.SlotTopBarRightActions {
+		if slotID == sdui.SlotTopBarRightActions || (cur != nil && strings.HasPrefix(cur.ID, "err-boundary-")) {
 			a.refreshDynamicSlot(scope, c.PluginID, slotID, contextID, vs)
 		}
 		opts := a.buildSDUIRenderOptions(pal, scope, c.PluginID, "slot:"+string(slotID), contextID, vs)

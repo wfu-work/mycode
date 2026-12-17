@@ -40,7 +40,7 @@ func (m *Manager) MentionProviders() []RegisteredMentionProvider {
 
 	var out []RegisteredMentionProvider
 	for _, pl := range m.installed {
-		if !pl.Enabled || (pl.State != plugin.StateRunning && pl.State != plugin.StateSleeping) {
+		if !pl.Enabled || !isActivatableState(pl.State) {
 			continue
 		}
 		if !hasPermission(&pl, plugin.PermComposerExt) {
@@ -72,7 +72,7 @@ func (m *Manager) ComposerCommands() []RegisteredComposerCommand {
 
 	var out []RegisteredComposerCommand
 	for _, pl := range m.installed {
-		if !pl.Enabled || (pl.State != plugin.StateRunning && pl.State != plugin.StateSleeping) {
+		if !pl.Enabled || !isActivatableState(pl.State) {
 			continue
 		}
 		if !hasPermission(&pl, plugin.PermComposerExt) {
@@ -104,7 +104,7 @@ func (m *Manager) ToolOutputRenderers() []RegisteredToolRenderer {
 
 	var out []RegisteredToolRenderer
 	for _, pl := range m.installed {
-		if !pl.Enabled || (pl.State != plugin.StateRunning && pl.State != plugin.StateSleeping) {
+		if !pl.Enabled || !isActivatableState(pl.State) {
 			continue
 		}
 		if !hasPermission(&pl, plugin.PermUISlot) {
