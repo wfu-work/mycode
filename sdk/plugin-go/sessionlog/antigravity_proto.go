@@ -519,6 +519,42 @@ func (g *ProtoGeneratorMeta) ResolvedModel(fallback string) string {
 	return ""
 }
 
+// ResolvedDisplayModel returns a clean human-readable model display name
+// without effort suffixes (e.g. "Gemini 4 Neon").
+func (g *ProtoGeneratorMeta) ResolvedDisplayModel(rawModel string) string {
+	if g != nil {
+		if disp := strings.TrimSpace(g.ModelDisplayName); disp != "" && !strings.HasPrefix(strings.ToUpper(disp), "MODEL_PLACEHOLDER_") {
+			if formatted := pricing.FormatDisplayModel(disp); formatted != "" && formatted != "—" {
+				return formatted
+			}
+		}
+	}
+	return pricing.FormatDisplayModel(rawModel)
+}
+
+// ResolvedEffort extracts any canonical reasoning effort recorded on g (via
+// ExtraMeta, PlanModel, ModelDisplayName, or model ID suffix).
+func (g *ProtoGeneratorMeta) ResolvedEffort() string {
+	if g == nil {
+		return ""
+	}
+	for _, k := range []string{"reasoning_effort", "effort", "thinking_level", "thinking_effort"} {
+		if eff := pricing.NormalizeEffort(g.ExtraMeta[k]); eff != "" {
+			return eff
+		}
+	}
+	candidates := []string{g.PlanModel, g.ModelDisplayName, g.ResponseModel, g.Model}
+	if g.Usage != nil {
+		candidates = append(candidates, g.Usage.Model)
+	}
+	for _, c := range candidates {
+		if _, eff := pricing.SplitModelAndEffort(c, ""); eff != "" {
+			return eff
+		}
+	}
+	return ""
+}
+
 // StatAntigravityDB computes a WAL-aware cache key for an Antigravity SQLite DB.
 func StatAntigravityDB(path string) (DBCacheKey, bool) {
 	info, err := os.Stat(path)
@@ -774,6 +810,10 @@ func ParseAntigravityGenRows(sessionID, fallbackModel string, snap *AntigravityD
 		tps, bufferedBurst := ComputeStreamingTPS(totalOut, gm.StreamingMs)
 		durMs := gm.TTFTMs + gm.StreamingMs
 		cost := pricing.EstimateCostUSD(model, int64(uncachedIn), int64(totalOut), int64(u.CacheReadTokens), 0)
+		effort := gm.ResolvedEffort()
+		if effort == "" && pricing.SameModelFamily(model, fallbackModel) {
+			_, effort = pricing.SplitModelAndEffort(fallbackModel, "")
+		}
 
 		steps = append(steps, StepRecord{
 			StepNumber:     stepNum,
@@ -782,6 +822,8 @@ func ParseAntigravityGenRows(sessionID, fallbackModel string, snap *AntigravityD
 			AgentLabel:     "主",
 			Model:          model,
 			ShortModel:     pricing.FormatShortModel(model),
+			DisplayModel:   gm.ResolvedDisplayModel(model),
+			Effort:         effort,
 			TokensPerSec:   tps,
 			BufferedBurst:  bufferedBurst,
 			TTFTMs:         gm.TTFTMs,

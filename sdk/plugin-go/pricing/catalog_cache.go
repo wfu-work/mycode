@@ -137,8 +137,10 @@ func LoadCatalogCache(path string) (CatalogCache, error) {
 type compiledCatalogIndex struct {
 	overrideExact map[string]ModelPrice
 	overrideList  []ModelPrice
+	overrideNames map[string]string
 	remoteExact   map[string]ModelPrice
 	remoteList    []ModelPrice
+	remoteNames   map[string]string
 }
 
 var (
@@ -241,12 +243,25 @@ func currentCatalogIndex() *compiledCatalogIndex {
 func compileCatalogCache(c CatalogCache) *compiledCatalogIndex {
 	idx := &compiledCatalogIndex{
 		overrideExact: make(map[string]ModelPrice, len(c.Overrides)*2),
+		overrideNames: make(map[string]string, len(c.Overrides)*2),
 		remoteExact:   make(map[string]ModelPrice, len(c.Models)*2),
+		remoteNames:   make(map[string]string, len(c.Models)*2),
 	}
-	addEntry := func(exact map[string]ModelPrice, list *[]ModelPrice, m CatalogModel) {
+	addEntry := func(exact map[string]ModelPrice, names map[string]string, list *[]ModelPrice, m CatalogModel) {
 		id := normalizeModelKey(m.ID)
 		if id == "" {
 			return
+		}
+		if dispName := strings.TrimSpace(m.Name); dispName != "" {
+			if _, exists := names[id]; !exists {
+				names[id] = dispName
+			}
+			if slash := strings.IndexByte(id, '/'); slash > 0 && slash+1 < len(id) {
+				short := id[slash+1:]
+				if _, exists := names[short]; !exists {
+					names[short] = dispName
+				}
+			}
 		}
 		mp := catalogModelToPrice(m, id)
 		if mp.InputPer1M <= 0 && mp.OutputPer1M <= 0 && mp.DefaultWindow <= 0 {
@@ -266,10 +281,10 @@ func compileCatalogCache(c CatalogCache) *compiledCatalogIndex {
 		*list = append(*list, mp)
 	}
 	for _, m := range c.Overrides {
-		addEntry(idx.overrideExact, &idx.overrideList, m)
+		addEntry(idx.overrideExact, idx.overrideNames, &idx.overrideList, m)
 	}
 	for _, m := range c.Models {
-		addEntry(idx.remoteExact, &idx.remoteList, m)
+		addEntry(idx.remoteExact, idx.remoteNames, &idx.remoteList, m)
 	}
 	// Longer match keys first so specific variants (e.g. "gpt-5-mini") beat shorter ones ("gpt-5").
 	sortByMatchLen := func(list []ModelPrice) {
@@ -363,6 +378,50 @@ func LookupCached(model string) (ModelPrice, bool) {
 		return mp, true
 	}
 	return ModelPrice{}, false
+}
+
+// LookupCachedName resolves a model's human-readable catalog Name from the
+// synced model-catalog-cache.json (overrides > remote) for exact/stripped IDs.
+func LookupCachedName(model string) (string, bool) {
+	if name, ok := LookupCachedOverrideName(model); ok {
+		return name, true
+	}
+	return LookupCachedRemoteName(model)
+}
+
+func lookupNameInMap(norm string, names map[string]string) (string, bool) {
+	if len(names) == 0 || norm == "" {
+		return "", false
+	}
+	if name, ok := names[norm]; ok && name != "" {
+		return name, true
+	}
+	if slash := strings.IndexByte(norm, '/'); slash > 0 && slash+1 < len(norm) {
+		if name, ok := names[norm[slash+1:]]; ok && name != "" {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// LookupCachedOverrideName resolves a user-overridden model Name from cache.
+func LookupCachedOverrideName(model string) (string, bool) {
+	norm := normalizeModelKey(model)
+	idx := currentCatalogIndex()
+	if idx == nil {
+		return "", false
+	}
+	return lookupNameInMap(norm, idx.overrideNames)
+}
+
+// LookupCachedRemoteName resolves a remote synced catalog model Name from cache.
+func LookupCachedRemoteName(model string) (string, bool) {
+	norm := normalizeModelKey(model)
+	idx := currentCatalogIndex()
+	if idx == nil {
+		return "", false
+	}
+	return lookupNameInMap(norm, idx.remoteNames)
 }
 
 // BuiltinCatalogModels exposes the canonical offline baseline models in

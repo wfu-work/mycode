@@ -133,7 +133,7 @@ func buildServer(in io.Reader, out io.Writer, home string, reader sessionReader)
 						PluginID: pluginID,
 						ViewID:   popoverViewID,
 						Title:    title,
-						Width:    580,
+						Width:    608,
 					},
 				}, nil
 
@@ -279,8 +279,8 @@ func renderTopBarSlot(rep StepReport) sdui.UINode {
 
 	var tips []string
 	tips = append(tips, fmt.Sprintf("每步调用明细 (%d 步)", rep.Summary.StepCount))
-	if rep.Model != "" {
-		tips = append(tips, "模型: "+rep.Model)
+	if mLbl := formatModelWithEffort(firstNonEmpty(rep.DisplayModel, rep.Model), rep.Effort); mLbl != "" && mLbl != "—" {
+		tips = append(tips, "模型: "+mLbl)
 	}
 	if rep.LatestTPS > 0 || rep.LatestTTFTMs > 0 {
 		tips = append(tips, fmt.Sprintf("最新步: %s · 首字 %s", formatTPS(rep.LatestTPS), formatDurationSec(rep.LatestTTFTMs)))
@@ -343,7 +343,7 @@ func renderPanelRoot(rep StepReport, prefs *stepViewPrefs, prefKey string, compa
 
 	metaLeft := sdui.Row("su-meta-l", 6, "", "center",
 		sdui.Badge("su-provider", strings.ToUpper(firstNonEmpty(rep.Provider, "AGENT")), sdui.ToneNeutral),
-		sdui.Text("su-model", formatShortModel(rep.Model), 11.5, true),
+		sdui.Text("su-model", formatModelWithEffort(firstNonEmpty(rep.DisplayModel, rep.Model), rep.Effort), 11.5, true),
 	)
 	metaLeft.Props["fit_content"] = true
 
@@ -447,7 +447,7 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 	}
 
 	cols := []string{"步骤", "模型", "速度", "首字", "上下文 / 思考 / 正文", "缓存", "费用"}
-	weights := []float64{0.58, 1.32, 1.08, 0.66, 1.96, 0.76, 0.80}
+	weights := []float64{0.56, 1.76, 0.96, 0.62, 1.78, 0.72, 0.76}
 	aligns := []string{"start", "start", "right", "right", "right", "right", "right"}
 	if compact {
 		cols = []string{"步", "速度", "首字", "上下文/输出", "缓存"}
@@ -509,9 +509,10 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 			continue
 		}
 
+		modelText := formatModelWithEffort(firstNonEmpty(st.DisplayModel, st.Model, st.ShortModel), st.Effort)
 		rows = append(rows, []any{
 			map[string]any{"text": stepLbl, "mono": true, "muted": true, "tooltip": rowTip},
-			map[string]any{"text": st.ShortModel, "mono": true, "tooltip": rowTip},
+			map[string]any{"text": modelText, "mono": false, "tooltip": rowTip},
 			stepTPSCell(st, rowTip),
 			map[string]any{"text": formatDurationSec(st.TTFTMs), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
 			map[string]any{"text": ctxCombo, "mono": true, "tooltip": rowTip},
@@ -554,7 +555,15 @@ func stepTPSCell(st StepRecord, rowTip string) map[string]any {
 
 func buildStepTooltip(st StepRecord) string {
 	var lines []string
-	lines = append(lines, fmt.Sprintf("步骤 #%d · %s", st.StepNumber, firstNonEmpty(st.Model, st.ShortModel)))
+	disp := firstNonEmpty(st.DisplayModel, formatDisplayModel(st.Model), st.ShortModel)
+	if effLbl := formatEffortLabel(st.Effort); effLbl != "" {
+		lines = append(lines, fmt.Sprintf("步骤 #%d · %s（推理等级：%s）", st.StepNumber, disp, effLbl))
+	} else {
+		lines = append(lines, fmt.Sprintf("步骤 #%d · %s", st.StepNumber, disp))
+	}
+	if raw := strings.TrimSpace(st.Model); raw != "" && !strings.EqualFold(raw, disp) {
+		lines = append(lines, "原始模型: "+raw)
+	}
 	lines = append(lines, fmt.Sprintf("上下文: %s（新增 %s + 缓存 %s · 命中 %s）",
 		formatCompactTokens(st.ContextUsed),
 		formatCompactTokens(st.InputTokens),
@@ -647,7 +656,7 @@ func renderSummaryTab(rep StepReport) sdui.UINode {
 		mRows := make([]any, 0, len(sum.ByModel))
 		for _, m := range sum.ByModel {
 			mRows = append(mRows, []any{
-				map[string]any{"text": m.ShortModel, "mono": true, "weight": "medium"},
+				map[string]any{"text": firstNonEmpty(m.DisplayModel, m.ShortModel), "mono": false, "weight": "medium"},
 				map[string]any{"text": fmt.Sprintf("%d", m.StepCount), "mono": true},
 				map[string]any{"text": formatTPS(m.AvgTPS), "mono": true},
 				map[string]any{"text": formatDurationSec(m.AvgTTFTMs), "mono": true},
@@ -661,7 +670,7 @@ func renderSummaryTab(rep StepReport) sdui.UINode {
 			Props: map[string]any{
 				"columns":        []string{"模型", "步数", "均速", "均首字", "缓存", "费用"},
 				"rows":           mRows,
-				"column_weights": []float64{1.5, 0.55, 1.0, 0.75, 0.75, 0.85},
+				"column_weights": []float64{1.75, 0.52, 0.95, 0.72, 0.72, 0.84},
 				"column_aligns":  []string{"start", "right", "right", "right", "right", "right"},
 				"compact":        true,
 			},

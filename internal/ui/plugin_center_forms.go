@@ -253,6 +253,22 @@ func (a *App) renderPluginModals(pal components.Palette) {
 					})
 				}
 
+				newPermCount := 0
+				if st.permIsUpgrade {
+					for _, perm := range entry.Manifest.Permissions {
+						if !st.permPrevGranted[perm] {
+							newPermCount++
+						}
+					}
+				}
+				tp := mesoPluginTilePalette()
+				if st.permIsUpgrade && newPermCount > 0 {
+					components.Inset(pal).Key("perm-upgrade-new-hint").Style(s.Background(tp.blueBg), s.Padding(8, 10)).Children(func() {
+						ui.Text(a.tf("plugins.permUpgradeNewHint", map[string]any{"count": newPermCount})).
+							Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(tp.blueFg))
+					})
+				}
+
 				components.Inset(pal).Style(s.Padding(10, 12), s.Gap(6)).Children(func() {
 					if len(entry.Manifest.Permissions) == 0 {
 						ui.Text(a.t("plugins.permNone")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
@@ -260,10 +276,14 @@ func (a *App) renderPluginModals(pal components.Palette) {
 						for _, perm := range entry.Manifest.Permissions {
 							pm := perm
 							checked := st.permGranted[pm]
+							isNewPerm := st.permIsUpgrade && !st.permPrevGranted[pm]
 							swSig := ui.NewSignal(checked)
 							ui.Row().Key("perm-req-"+string(pm)).Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 								ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
 									ui.Text(string(pm)).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(12), s.TextColor(pal.Text), s.SingleLine(true))
+									if isNewPerm {
+										components.Badge(tp.blueBg, tp.blueFg, a.t("plugins.permNewBadge"))
+									}
 									if plugin.IsHighRiskPermission(pm) {
 										components.Badge(pal.WarningBg, pal.Warning, a.t("plugins.devGuideHighRisk"))
 									}
@@ -288,7 +308,11 @@ func (a *App) renderPluginModals(pal components.Palette) {
 							st.permEntry = nil
 							a.markOverlays()
 						})
-					components.PrimaryButton(pal, a.t("plugins.approveInstall"), icons.check).
+					approveLbl := a.t("plugins.approveInstall")
+					if st.permIsUpgrade {
+						approveLbl = a.t("plugins.approveUpgrade")
+					}
+					components.PrimaryButton(pal, approveLbl, icons.check).
 						Key("perm-review-approve").
 						OnClick(func() {
 							a.confirmInstallReviewedPlugin()

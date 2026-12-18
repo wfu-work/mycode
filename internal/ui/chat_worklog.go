@@ -208,7 +208,8 @@ func (a *App) workThinkingLabel(start, now time.Time) string {
 	if !start.IsZero() && now.After(start) {
 		elapsed = now.Sub(start)
 	}
-	return a.tf("chat.thinkingLive", map[string]any{"duration": formatElapsedDuration(elapsed)})
+	dur := chat.FormatCompletedWorkDuration(a.currentLocaleTag(), formatElapsedDuration(elapsed))
+	return a.tf("chat.thinkingLive", map[string]any{"duration": dur})
 }
 
 // Keep the clicked header under the pointer when details expand. Only a user
@@ -221,7 +222,7 @@ func (a *App) markChatDisclosure(pane *ChatPane) {
 }
 
 // renderWorkLog renders the Orca-style collapsible turn work-log:
-// Level 0: "Completed in Xs ⌄" / live "Thinking Xs..." + full-width subtle hairline.
+// Level 0: "Completed in Xs ⌄" / live "Thinking Xs" + full-width subtle hairline.
 // Level 1: "🔧 Used X tools, edited Y files, ran Z commands ⌄"
 // Level 2: Single vertical left guide rail containing interleaved "🧠 Reasoning"
 // prose (inline Markdown) and tool/command items (scrollable monospace cards).
@@ -463,8 +464,8 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 			).
 			Label(groupLabel)
 		hdr.Children(func() {
-			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
-				ui.Icon(icons.wrench).Style(style.FontSize(13), style.TextColor(pal.TextMuted), style.NoShrink(true))
+			ui.Row().Style(style.Gap(7), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+				ui.Icon(icons.workTools).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
 				ui.Text(groupLabel).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
 				components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
 			})
@@ -729,15 +730,15 @@ func (a *App) compactClusterLabelAndIcon(items []*ToolCallItem) (string, *ui.SVG
 	var icon *ui.SVG
 	switch {
 	case hasWeb && !hasRead && !hasSearch && !hasCmd && !hasTool:
-		icon = icons.globe
+		icon = icons.workWeb
 	case hasCmd && !hasRead && !hasSearch && !hasTool && !hasWeb:
-		icon = icons.terminal
+		icon = icons.workTerminal
 	case hasSearch && !hasRead && !hasCmd && !hasTool && !hasWeb:
-		icon = icons.search
+		icon = icons.workSearch
 	case hasTool && !hasRead && !hasSearch && !hasCmd && !hasWeb:
-		icon = icons.wrench
+		icon = icons.workMcp
 	default:
-		icon = icons.file
+		icon = icons.workRead
 	}
 	return label, icon
 }
@@ -816,7 +817,7 @@ func (a *App) renderConsolidatedReasoningRow(pal components.Palette, pane *ChatP
 			style.Justify(style.Start),
 			style.Padding(4, 8),
 			style.Radius(7),
-			style.Gap(6),
+			style.Gap(7),
 			style.Align(style.Center),
 			style.Cursor(style.CursorPointer),
 			components.HoverTransition,
@@ -828,7 +829,7 @@ func (a *App) renderConsolidatedReasoningRow(pal components.Palette, pane *ChatP
 			}),
 		).Label(title)
 		row.Children(func() {
-			ui.Icon(icons.brain).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.NoShrink(true))
+			ui.Icon(icons.workThinking).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
 			ui.Text(title).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 			ui.Show(func() bool { return preview.Get() != "" && !expanded.Get() }, func() {
 				ui.Text(func() string { return "· " + preview.Get() }).
@@ -897,7 +898,7 @@ func (a *App) renderCompactToolCluster(pal components.Palette, pane *ChatPane, t
 		).Label(label)
 		row.Children(func() {
 			ui.Dynamic(func() {
-				ui.Icon(icon.Get()).Style(style.FontSize(12.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+				ui.Icon(icon.Get()).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
 			})
 			ui.Text(label).Style(style.FontSize(12), style.TextColor(pal.TextSecondary), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
@@ -961,7 +962,7 @@ func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *
 			style.Justify(style.Start),
 			style.Padding(4, 8),
 			style.Radius(7),
-			style.Gap(6),
+			style.Gap(7),
 			style.Align(style.Center),
 			style.Cursor(style.CursorPointer),
 			components.HoverTransition,
@@ -973,7 +974,7 @@ func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *
 			}),
 		).Label(label)
 		row.Children(func() {
-			ui.Icon(icons.brain).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.NoShrink(true))
+			ui.Icon(icons.workThinking).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
 			ui.Text(label).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 			ui.Show(func() bool { return preview.Get() != "" && !expanded.Get() }, func() {
 				ui.Text(func() string { return "· " + preview.Get() }).
@@ -1035,7 +1036,7 @@ func (a *App) renderHookGroupItems(pal components.Palette, pane *ChatPane, t *Th
 					style.Cursor(style.CursorPointer), style.Hover(style.Background(pal.SurfaceHover)), components.HoverTransition).
 				Label(info.name + " " + info.count).Description(info.failureText).Expanded(open).Busy(info.running)
 			row.Children(func() {
-				ui.Icon(toolIconFor("status", "")).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.NoShrink(true))
+				ui.Icon(toolIconFor("status", "")).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
 				ui.Row().Style(style.Align(style.Center), style.Gap(6), style.Grow(1), style.MinWidth(0)).Children(func() {
 					ui.Text(info.name).Style(style.FontSize(12), style.TextColor(pal.TextSecondary), style.SingleLine(true), style.MinWidth(0))
 					ui.Text(info.count).Style(style.FontSize(11), style.FontFeatures(components.TabularNums), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
@@ -1274,7 +1275,7 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 
 	renderMainContent := func() {
 		ui.Row().Style(style.Gap(7), style.Align(style.Center), style.Grow(1), style.MinWidth(0)).Children(func() {
-			ui.Icon(ic).Style(style.FontSize(12), style.TextColor(icColor), style.NoShrink(true))
+			ui.Icon(ic).Style(style.FontSize(13.5), style.TextColor(icColor), style.NoShrink(true))
 			if item.Running {
 				fs := float32(12)
 				if disp.TargetMono && disp.Verb == "" {

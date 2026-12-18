@@ -12,6 +12,8 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/ui/chat"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestWorkStatusChevronHoverOnly(t *testing.T) {
@@ -297,22 +299,25 @@ func TestWorkStatusLiveThinkingTickerAndCompletedDuration(t *testing.T) {
 		live1s     string
 		live2s     string
 		live65s    string
+		live127s   string
 		done13m52s string
 		done41s    string
 	}{
 		{
 			locale:     "zh-Hans",
-			live1s:     "正在思考1s...",
-			live2s:     "正在思考2s...",
-			live65s:    "正在思考1m 5s...",
+			live1s:     "正在思考1秒",
+			live2s:     "正在思考2秒",
+			live65s:    "正在思考1分钟5秒",
+			live127s:   "正在思考2分钟7秒",
 			done13m52s: "已完成13分钟52秒",
 			done41s:    "已完成41秒",
 		},
 		{
 			locale:     "en",
-			live1s:     "Thinking 1s...",
-			live2s:     "Thinking 2s...",
-			live65s:    "Thinking 1m 5s...",
+			live1s:     "Thinking 1s",
+			live2s:     "Thinking 2s",
+			live65s:    "Thinking 1m 5s",
+			live127s:   "Thinking 2m 7s",
 			done13m52s: "Completed in 13m 52s",
 			done41s:    "Completed in 41s",
 		},
@@ -380,6 +385,13 @@ func TestWorkStatusLiveThinkingTickerAndCompletedDuration(t *testing.T) {
 				t.Fatalf("expected live label %q after 65s, texts=%v", tc.live65s, tester.Texts())
 			}
 
+			// Advance clock to 2m 7s (127s) and verify localized live label without ellipsis.
+			now = start.Add(127 * time.Second)
+			tester.Advance(time.Second)
+			if _, ok := tester.Find(tc.live127s); !ok {
+				t.Fatalf("expected live label %q after 127s, texts=%v", tc.live127s, tester.Texts())
+			}
+
 			// Finish turn after 13m 52s total duration.
 			reply.WorkDuration = "13m 52s"
 			reply.finishedAt = start.Add(13*time.Minute + 52*time.Second)
@@ -399,5 +411,43 @@ func TestWorkStatusLiveThinkingTickerAndCompletedDuration(t *testing.T) {
 				t.Fatalf("expected completed label %q, texts=%v", tc.done41s, tester.Texts())
 			}
 		})
+	}
+}
+
+func TestWorkLogUsesUnifiedRoundedSquareIconFamily(t *testing.T) {
+	allWorkIcons := map[string]*ui.SVG{
+		"workTools":    icons.workTools,
+		"workThinking": icons.workThinking,
+		"workRead":     icons.workRead,
+		"workMcp":      icons.workMcp,
+		"workTerminal": icons.workTerminal,
+		"workSearch":   icons.workSearch,
+		"workEdit":     icons.workEdit,
+		"workFind":     icons.workFind,
+		"workWeb":      icons.workWeb,
+		"workDelete":   icons.workDelete,
+		"workPlan":     icons.workPlan,
+		"workSubagent": icons.workSubagent,
+		"workStatus":   icons.workStatus,
+	}
+	for name, ic := range allWorkIcons {
+		if ic == nil {
+			t.Fatalf("expected non-nil work icon %s", name)
+		}
+	}
+	if toolIconFor("mcp", agent.ToolActionMCP) != icons.workMcp {
+		t.Fatalf("expected mcp tool to map to icons.workMcp")
+	}
+	if toolIconFor("file", agent.ToolActionRead) != icons.workRead {
+		t.Fatalf("expected read tool to map to icons.workRead")
+	}
+	if toolIconFor("command", agent.ToolActionCommand) != icons.workTerminal {
+		t.Fatalf("expected command tool to map to icons.workTerminal")
+	}
+	if toolIconFor("status", "") != icons.workStatus {
+		t.Fatalf("expected status tool to map to icons.workStatus")
+	}
+	if toolIconFor("unknown", "") != icons.workTools {
+		t.Fatalf("expected fallback tool to map to icons.workTools")
 	}
 }

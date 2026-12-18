@@ -4,7 +4,7 @@
     "en": "Step Usage",
     "zh-Hans": "每步用量"
   },
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": {
     "en": "Top-right status bar capsule and floating call-detail popover recording per-step model speed (t/s), TTFT, context/thinking/output tokens, cache hit rate, and estimated USD cost.",
     "zh-Hans": "顶部状态栏右上角独立胶囊与悬浮调用明细看板：按步记录每次模型调用的输出速度（t/s）、首字耗时（TTFT）、上下文/思考/正文 Token、缓存命中率与估算费用，支持主/子代理与异常筛选。"

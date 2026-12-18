@@ -98,6 +98,7 @@ type PlanStep struct {
 type StepUsage struct {
 	StepID         string
 	Model          string
+	Effort         string
 	InputTokens    int
 	OutputTokens   int
 	CachedTokens   int

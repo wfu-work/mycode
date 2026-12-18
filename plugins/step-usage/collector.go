@@ -26,6 +26,7 @@ type StepRecord = sessionlog.StepRecord
 type ModelStepSummary struct {
 	Model        string  `json:"model"`
 	ShortModel   string  `json:"short_model"`
+	DisplayModel string  `json:"display_model,omitempty"`
 	StepCount    int     `json:"step_count"`
 	AvgTPS       float64 `json:"avg_tps"`
 	AvgTTFTMs    int64   `json:"avg_ttft_ms"`
@@ -66,6 +67,8 @@ type StepReport struct {
 	Title          string             `json:"title"`
 	Provider       string             `json:"provider"`
 	Model          string             `json:"model"`
+	DisplayModel   string             `json:"display_model,omitempty"`
+	Effort         string             `json:"effort,omitempty"`
 	Status         string             `json:"status"`
 	RunningThreads int                `json:"running_threads"`
 	RunningSubs    int                `json:"running_subs"`
@@ -112,6 +115,7 @@ func (c *StepCollector) Collect(ctx context.Context, snap *sidecar.SessionSnapsh
 	rep.Title = firstNonEmpty(snap.Title, "当前会话")
 	rep.Provider = strings.ToLower(strings.TrimSpace(snap.Provider))
 	rep.Model = firstNonEmpty(snap.ModelID, snap.ModelLabel)
+	rep.DisplayModel, rep.Effort = resolveSessionModelAndEffort(snap, rep.Provider)
 	rep.Status = strings.ToLower(firstNonEmpty(snap.Status, "ready"))
 	rep.RunningThreads = snap.RunningThreads
 	for _, sub := range snap.Subagents {
@@ -157,9 +161,121 @@ func (c *StepCollector) Collect(ctx context.Context, snap *sidecar.SessionSnapsh
 		}
 	}
 
+	enrichStepModelsAndEfforts(rep.Steps, snap, rep.Provider, &rep.DisplayModel, &rep.Effort)
 	rep.Summary, rep.LatestTPS, rep.LatestTTFTMs = summarizeStepRecords(rep.Steps)
 	rep.SourceQuality = quality
 	return rep
+}
+
+func cleanHostModelLabel(label, provider string) string {
+	base, _ := splitModelAndEffort(label, "")
+	t := strings.TrimSpace(base)
+	if t == "" {
+		return ""
+	}
+	low := strings.ToLower(t)
+	if low == "default" || low == "default (cli)" || low == strings.ToLower(strings.TrimSpace(provider)) {
+		return ""
+	}
+	disp := formatDisplayModel(t)
+	if disp == "—" {
+		return ""
+	}
+	return disp
+}
+
+func resolveSessionModelAndEffort(snap *sidecar.SessionSnapshot, provider string) (displayModel string, effort string) {
+	if snap == nil {
+		return "", ""
+	}
+	_, eff := splitModelAndEffort(snap.ModelID, snap.Effort)
+	if eff == "" {
+		_, eff = splitModelAndEffort(snap.ModelLabel, "")
+	}
+	idClean := strings.TrimSpace(snap.ModelID)
+	lblClean := cleanHostModelLabel(snap.ModelLabel, provider)
+	if idClean != "" && !strings.EqualFold(idClean, provider) {
+		if hasKnownDisplayName(idClean) {
+			return formatDisplayModel(idClean), eff
+		}
+		if lblClean != "" {
+			return lblClean, eff
+		}
+		if d := formatDisplayModel(idClean); d != "—" {
+			return d, eff
+		}
+	}
+	if lblClean != "" {
+		return lblClean, eff
+	}
+	return "", eff
+}
+
+func enrichStepModelsAndEfforts(steps []StepRecord, snap *sidecar.SessionSnapshot, provider string, sessionDisp, sessionEffort *string) {
+	if len(steps) == 0 {
+		return
+	}
+	sessionModel := ""
+	if snap != nil {
+		sessionModel = firstNonEmpty(snap.ModelID, snap.ModelLabel)
+	}
+	sessDisp := ""
+	if sessionDisp != nil {
+		sessDisp = *sessionDisp
+	}
+	sessEff := ""
+	if sessionEffort != nil {
+		sessEff = *sessionEffort
+	}
+
+	for i := range steps {
+		st := &steps[i]
+		rawBase, rawEff := splitModelAndEffort(st.Model, st.Effort)
+		if st.DisplayModel != "" {
+			st.DisplayModel = formatDisplayModel(st.DisplayModel)
+		} else if st.Model != "" && !strings.EqualFold(strings.TrimSpace(st.Model), provider) {
+			if hasKnownDisplayName(st.Model) {
+				st.DisplayModel = formatDisplayModel(st.Model)
+			} else if sessDisp != "" && sameModelFamily(st.Model, sessionModel) {
+				st.DisplayModel = sessDisp
+			} else {
+				st.DisplayModel = formatDisplayModel(firstNonEmpty(rawBase, st.Model))
+			}
+		} else if sessDisp != "" {
+			st.DisplayModel = sessDisp
+		} else {
+			st.DisplayModel = formatDisplayModel(firstNonEmpty(rawBase, st.Model))
+		}
+
+		eff := rawEff
+		// Only inherit session-level reasoning effort onto main-agent steps that
+		// match the session's active model family (never onto subagent or auxiliary models).
+		if eff == "" && sessEff != "" && st.AgentRole != "subagent" {
+			if st.Model == "" || strings.EqualFold(strings.TrimSpace(st.Model), provider) ||
+				sessionModel == "" || sameModelFamily(st.Model, sessionModel) {
+				eff = sessEff
+			}
+		}
+		st.Effort = eff
+	}
+
+	// If the host snapshot lacked a concrete model (e.g. legacy thread), backfill
+	// the popover header display model and effort from the newest main step.
+	if sessionDisp != nil && (*sessionDisp == "" || *sessionDisp == "—") {
+		for i := len(steps) - 1; i >= 0; i-- {
+			st := steps[i]
+			if st.AgentRole == "subagent" {
+				continue
+			}
+			if st.DisplayModel != "" && st.DisplayModel != "—" && !strings.EqualFold(st.DisplayModel, provider) {
+				*sessionDisp = st.DisplayModel
+				if sessionEffort != nil && *sessionEffort == "" && st.Effort != "" {
+					*sessionEffort = st.Effort
+				}
+				break
+			}
+		}
+	}
 }
 
 func hasHostSubSteps(snap *sidecar.SessionSnapshot) bool {
@@ -355,6 +471,13 @@ func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
 		if role == "subagent" {
 			lbl = "子"
 		}
+		_, stepEff := splitModelAndEffort(model, st.Effort)
+		if stepEff == "" && role != "subagent" {
+			sessRef := firstNonEmpty(snap.ModelID, snap.ModelLabel)
+			if st.Model == "" || sessRef == "" || sameModelFamily(model, sessRef) {
+				_, stepEff = splitModelAndEffort(snap.ModelID, snap.Effort)
+			}
+		}
 		out = append(out, StepRecord{
 			StepNumber:     len(out) + 1,
 			StepID:         st.StepID,
@@ -362,6 +485,8 @@ func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
 			AgentLabel:     lbl,
 			Model:          model,
 			ShortModel:     formatShortModel(model),
+			DisplayModel:   formatDisplayModel(model),
+			Effort:         stepEff,
 			TokensPerSec:   tps,
 			BufferedBurst:  bufferedBurst,
 			TTFTMs:         st.TTFTMs,
@@ -397,18 +522,22 @@ func mergeLogStepsWithHost(logSteps, hostSteps []StepRecord, rawHostSteps []side
 		if hostTPS > sessionlog.MaxPlausibleStreamingTPS {
 			hostTPS = 0
 		}
-		if rs.StepID != "" && (rs.TTFTMs > 0 || hostTPS > 0 || rs.DurationMs > 0) {
+		if rs.StepID != "" && (rs.TTFTMs > 0 || hostTPS > 0 || rs.DurationMs > 0 || rs.Effort != "") {
 			byID[rs.StepID] = StepRecord{
 				StepID:       rs.StepID,
+				Model:        rs.Model,
+				Effort:       rs.Effort,
 				TTFTMs:       rs.TTFTMs,
 				TokensPerSec: hostTPS,
 				DurationMs:   rs.DurationMs,
 			}
 		}
 		if rs.IsSubStep || rs.StepID != "" {
-			if rs.TTFTMs > 0 || hostTPS > 0 || rs.DurationMs > 0 {
+			if rs.TTFTMs > 0 || hostTPS > 0 || rs.DurationMs > 0 || rs.Effort != "" {
 				subHostSteps = append(subHostSteps, StepRecord{
 					StepID:       rs.StepID,
+					Model:        rs.Model,
+					Effort:       rs.Effort,
 					TTFTMs:       rs.TTFTMs,
 					TokensPerSec: hostTPS,
 					DurationMs:   rs.DurationMs,
@@ -461,6 +590,12 @@ func applyHostTiming(dst *StepRecord, hs StepRecord, exactMatch bool) {
 	if dst.DurationMs <= 0 && hs.DurationMs > 0 {
 		dst.DurationMs = hs.DurationMs
 	}
+	if dst.Effort == "" {
+		_, hsEff := splitModelAndEffort(hs.Model, hs.Effort)
+		if hsEff != "" && (exactMatch || dst.Model == "" || hs.Model == "" || sameModelFamily(dst.Model, hs.Model)) {
+			dst.Effort = hsEff
+		}
+	}
 }
 
 // stepWeightedTPSContribution returns (outputTokens, streamingSeconds) for
@@ -485,7 +620,7 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 	sum.StepCount = len(steps)
 
 	type modelAcc struct {
-		short     string
+		display   string
 		count     int
 		tpsOutSum float64
 		tpsSecSum float64
@@ -551,11 +686,17 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 			latestTTFT = st.TTFTMs
 		}
 
-		mKey := firstNonEmpty(st.Model, "unknown")
+		// Merge steps that used different reasoning effort tiers of the same base model
+		// into one canonical model row in the summary table.
+		rawModel := firstNonEmpty(st.Model, st.DisplayModel, "unknown")
+		mKey := firstNonEmpty(canonicalModelKey(rawModel), strings.ToLower(strings.TrimSpace(rawModel)), "unknown")
+		disp := firstNonEmpty(st.DisplayModel, formatDisplayModel(rawModel))
 		acc := byModel[mKey]
 		if acc == nil {
-			acc = &modelAcc{short: firstNonEmpty(st.ShortModel, formatShortModel(mKey))}
+			acc = &modelAcc{display: disp}
 			byModel[mKey] = acc
+		} else if (acc.display == "" || acc.display == "—") && disp != "" && disp != "—" {
+			acc.display = disp
 		}
 		acc.count++
 		acc.inTok += st.InputTokens
@@ -585,9 +726,11 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 
 	models := make([]ModelStepSummary, 0, len(byModel))
 	for mName, acc := range byModel {
+		disp := firstNonEmpty(acc.display, formatDisplayModel(mName))
 		ms := ModelStepSummary{
 			Model:        mName,
-			ShortModel:   acc.short,
+			ShortModel:   disp,
+			DisplayModel: disp,
 			StepCount:    acc.count,
 			TotalInput:   acc.inTok,
 			TotalCached:  acc.cachedTok,

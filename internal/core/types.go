@@ -89,6 +89,7 @@ type MessageUsage struct {
 type UsageStep struct {
 	StepID         string  `json:"step_id,omitempty"`
 	Model          string  `json:"model,omitempty"`
+	Effort         string  `json:"effort,omitempty"`
 	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
 	DurationMs     int64   `json:"duration_ms,omitempty"`
 	TTFTMs         int64   `json:"ttft_ms,omitempty"`

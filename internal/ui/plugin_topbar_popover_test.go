@@ -888,3 +888,159 @@ func TestTopBarSlotMetricKeyDeduplication(t *testing.T) {
 		t.Fatalf("expected speed & ttft preserved in legacy dedup mode, texts=%v", tester.Texts())
 	}
 }
+
+func TestTopBarPluginPopoverOutsideClickStaleHoverAndThreadSwitchDismissal(t *testing.T) {
+	ctx := context.Background()
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	defer app.Close()
+	app.ShowDiff = false
+	app.RightPanel.Visible = false
+
+	th1 := app.activeThread()
+	if th1 == nil {
+		t.Fatalf("expected initial active thread")
+	}
+	th2 := &Thread{
+		ID:       "th-second-switch",
+		RepoID:   th1.RepoID,
+		Title:    "Second Workspace Thread",
+		Provider: ProviderAntigravity,
+		Status:   StatusReady,
+	}
+	app.Threads = append(app.Threads, th2)
+
+	mgr, err := pluginhost.NewManager(ctx, pluginhost.ManagerConfig{
+		DataDir: t.TempDir(),
+		Role:    plugin.RoleDesktop,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer func() { _ = mgr.Close(ctx) }()
+
+	capLabel := "12.0%"
+	mf := plugin.Manifest{
+		ID:          "plug-ctx-dismiss",
+		Name:        sdui.LocalizedText{"en": "Ctx Dismiss", "zh-Hans": "上下文窗口"},
+		Version:     "1.0.0",
+		Runtime:     plugin.RuntimeInProcess,
+		Permissions: []plugin.Permission{plugin.PermUISlot},
+		Slots:       []sdui.SlotDeclaration{{SlotID: sdui.SlotTopBarRightActions, Priority: 20}},
+	}
+	if err := mgr.RegisterInProcessPlugin(ctx, plugin.InstalledPlugin{
+		ID:                 mf.ID,
+		Enabled:            true,
+		Verified:           true,
+		Source:             "official",
+		Manifest:           mf,
+		GrantedPermissions: mf.Permissions,
+	}, &pluginhost.InProcessHandler{
+		RenderView: func(_ context.Context, req pluginhost.ViewRequest) (*sdui.UIResponse, error) {
+			if req.Kind == "slot" {
+				return &sdui.UIResponse{
+					Root: &sdui.UINode{
+						ID:       "ctx-cap",
+						Kind:     sdui.NodeButton,
+						ActionID: "open_ctx",
+						Props:    map[string]any{"label": capLabel, "variant": "capsule"},
+					},
+				}, nil
+			}
+			return &sdui.UIResponse{
+				Root: &sdui.UINode{
+					ID:    "ctx-pop-body",
+					Kind:  sdui.NodeText,
+					Props: map[string]any{"text": "CTX_DETAIL_" + capLabel},
+				},
+			}, nil
+		},
+		HandleEvent: func(_ context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+			if ev.ActionID == "open_ctx" {
+				return &sdui.UIResponse{
+					OpenPopover: &sdui.PopoverTarget{
+						ViewID: "popover:ctx",
+						Title:  "当前窗口 (" + th1.Title + ")",
+						Width:  380,
+					},
+				}, nil
+			}
+			return &sdui.UIResponse{}, nil
+		},
+	}); err != nil {
+		t.Fatalf("RegisterInProcessPlugin: %v", err)
+	}
+	if err := mgr.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	app.AttachPluginManager(mgr)
+	app.Sync()
+	tester.Frame()
+
+	capRect, ok := tester.Find("12.0%")
+	if !ok {
+		t.Fatalf("missing 12.0%% capsule")
+	}
+	chatOutside := ui.Point{X: 420, Y: 420}
+	topBarOutside := ui.Point{X: 320, Y: 20}
+
+	// 1. Hover-preview stays open when the capsule text refreshes in place under the pointer.
+	tester.MoveTo(capRect.Center())
+	tester.Frame()
+	if !app.pluginUI.popover.Open || app.isPluginPopoverPinned() {
+		t.Fatalf("expected unpinned hover preview open, got open=%v pinned=%v", app.pluginUI.popover.Open, app.isPluginPopoverPinned())
+	}
+	capLabel = "12.1%"
+	app.scheduleTopBarPluginRefresh()
+	tester.Frame()
+	tester.Frame()
+	if !app.pluginUI.popover.Open || !tester.HasText("CTX_DETAIL_12.1%") {
+		t.Fatalf("expected hover preview to stay open and update in place after capsule refresh, open=%v", app.pluginUI.popover.Open)
+	}
+
+	// 2. Clicking outside in chat dismisses even an unpinned hover-preview with stuck hover flags.
+	app.pluginUI.popoverHoverTriggerID = mf.ID
+	app.pluginUI.popoverHoverCard = true
+	tester.ClickAt(chatOutside)
+	tester.Frame()
+	if app.pluginUI.popover.Open || app.pluginUI.popoverHoverTriggerID != "" || app.pluginUI.popoverHoverCard {
+		t.Fatalf("expected outside click to dismiss unpinned hover preview and clear hover flags, open=%v trigger=%q card=%v",
+			app.pluginUI.popover.Open, app.pluginUI.popoverHoverTriggerID, app.pluginUI.popoverHoverCard)
+	}
+
+	// 3. Pinned popover stays open on inside click, and dismisses when clicking inside the 42px top bar outside the capsule strip.
+	if err := tester.Click("12.1%"); err != nil {
+		t.Fatalf("click 12.1%% to pin: %v", err)
+	}
+	tester.Frame()
+	if !app.pluginUI.popover.Open || !app.isPluginPopoverPinned() {
+		t.Fatalf("expected pinned popover open")
+	}
+	popBody, ok := tester.Find("CTX_DETAIL_12.1%")
+	if !ok {
+		t.Fatalf("missing popover body text")
+	}
+	tester.ClickAt(popBody.Center())
+	tester.Frame()
+	if !app.pluginUI.popover.Open {
+		t.Fatalf("expected click inside popover card to keep it open")
+	}
+	tester.ClickAt(topBarOutside)
+	tester.Frame()
+	if app.pluginUI.popover.Open {
+		t.Fatalf("expected click in 42px top bar outside capsule strip to dismiss pinned popover")
+	}
+
+	// 4. Switching active thread immediately dismisses an open top-bar plugin popover so stale titles never linger.
+	if err := tester.Click("12.1%"); err != nil {
+		t.Fatalf("re-pin 12.1%%: %v", err)
+	}
+	tester.Frame()
+	if !app.pluginUI.popover.Open {
+		t.Fatalf("expected popover re-opened before thread switch")
+	}
+	app.selectThread(th2.ID)
+	tester.Frame()
+	if app.pluginUI.popover.Open {
+		t.Fatalf("expected switching thread to close open top-bar plugin popover")
+	}
+}

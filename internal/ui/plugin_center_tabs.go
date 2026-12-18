@@ -9,6 +9,7 @@ import (
 	"mycode/internal/components"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/pluginhost"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -41,8 +42,12 @@ func renderPluginCardDescription(pal components.Palette, key, desc string) {
 	})
 }
 
-func (a *App) renderPluginCenterInstalledTab(pal components.Palette, st *pluginCenterState, installed []plugin.InstalledPlugin, catalogCount int, safeMode bool, viewMode int, q string) {
+func (a *App) renderPluginCenterInstalledTab(pal components.Palette, st *pluginCenterState, installed []plugin.InstalledPlugin, catalog []plugin.CatalogEntry, safeMode bool, viewMode int, q string) {
 	tp := mesoPluginTilePalette()
+	catalogCount := len(catalog)
+	updates := computePluginUpdates(installed, catalog)
+	updateList := a.sortedPluginUpdates(updates)
+	onlyUpdates := st.installedFilterSig.Get() == 1 && len(updateList) > 0
 
 	ui.Column().Key("plug-tab-installed").Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 		if safeMode && a.Plugins != nil {
@@ -73,8 +78,98 @@ func (a *App) renderPluginCenterInstalledTab(pal components.Palette, st *pluginC
 			})
 		}
 
+		// Available Plugin Updates Banner (one-click upgrade or permission review)
+		if len(updateList) > 0 && a.Plugins != nil {
+			safeCount := 0
+			anyHighRisk := false
+			for _, u := range updateList {
+				if !u.HasNewHighRiskPerm && u.Catalog.Verified && u.Catalog.LocalPath != "" {
+					safeCount++
+				}
+				if u.HasNewHighRiskPerm {
+					anyHighRisk = true
+				}
+			}
+			var headline string
+			if len(updateList) == 1 {
+				u := updateList[0]
+				uName := u.Installed.Manifest.Name.Resolve(a.lang(), u.Installed.ID)
+				headline = a.tf("plugins.updateBannerSingle", map[string]any{
+					"name": uName,
+					"from": u.Installed.CurrentVersion,
+					"to":   u.Catalog.Manifest.Version,
+				})
+			} else {
+				headline = a.tf("plugins.updateBannerMulti", map[string]any{"count": len(updateList)})
+			}
+			ui.Row().Key("plugins-updates-banner").Style(
+				s.Width(s.Fill),
+				s.Padding(10, 14),
+				s.Radius(12),
+				s.Background(tp.blueBg),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Gap(10),
+				s.Wrap(true),
+			).Children(func() {
+				ui.Row().Style(s.Gap(9), s.Align(s.Center), s.Grow(1), s.MinWidth(220)).Children(func() {
+					ui.Icon(icons.arrowUp).Style(s.FontSize(15), s.TextColor(tp.blueFg), s.NoShrink(true))
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1.5)).Children(func() {
+						ui.Text(headline).Style(s.FontSize(12.5), s.FontWeight(components.WeightSemibold), s.TextColor(pal.Text))
+						if anyHighRisk {
+							ui.Text(a.t("plugins.updateBannerPermHint")).Style(s.FontSize(11), s.TextColor(pal.TextSecondary))
+						}
+					})
+				})
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					filterLbl := a.tf("plugins.updateFilterOnly", map[string]any{"count": len(updateList)})
+					if onlyUpdates {
+						filterLbl = a.t("plugins.updateFilterAll")
+					}
+					components.SecondaryButton(pal, filterLbl, nil).
+						Key("plugins-updates-filter-toggle").
+						OnClick(func() {
+							if onlyUpdates {
+								st.installedFilterSig.Set(0)
+							} else {
+								st.installedFilterSig.Set(1)
+							}
+						})
+
+					if len(updateList) == 1 {
+						single := updateList[0]
+						ctaLbl := a.tf("plugins.updateBtn", map[string]any{"version": single.Catalog.Manifest.Version})
+						components.PrimaryButton(pal, ctaLbl, icons.arrowUp).
+							Key("plugins-updates-cta-single").
+							OnClick(func() {
+								a.startPluginUpdate(single)
+							})
+					} else if safeCount > 0 {
+						batchLbl := a.tf("plugins.updateBatchSafe", map[string]any{"count": safeCount})
+						components.PrimaryButton(pal, batchLbl, icons.arrowUp).
+							Key("plugins-updates-cta-batch").
+							Disabled(st.batchUpgrading.Get()).
+							OnClick(func() {
+								a.upgradeAllAvailablePlugins(updateList)
+							})
+					} else {
+						components.PrimaryButton(pal, a.t("plugins.updateReviewNow"), icons.arrowUp).
+							Key("plugins-updates-cta-review").
+							OnClick(func() {
+								a.openPluginPermissionModal(updateList[0].Catalog)
+							})
+					}
+				})
+			})
+		}
+
 		filtered := make([]plugin.InstalledPlugin, 0, len(installed))
 		for _, pl := range installed {
+			if onlyUpdates {
+				if _, hasUpd := updates[pl.ID]; !hasUpd {
+					continue
+				}
+			}
 			if q != "" {
 				name := pl.Manifest.Name.Resolve(a.lang(), pl.ID)
 				desc := pl.Manifest.Description.Resolve(a.lang(), "")
@@ -133,10 +228,15 @@ func (a *App) renderPluginCenterInstalledTab(pal components.Palette, st *pluginC
 			).Children(func() {
 				for i, item := range filtered {
 					pl := item
+					var upd *pluginAvailableUpdate
+					if u, ok := updates[pl.ID]; ok {
+						cp := u
+						upd = &cp
+					}
 					if i > 0 {
 						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.BorderSubtle), s.NoShrink(true))
 					}
-					a.renderInstalledPluginListRow(pal, st, pl)
+					a.renderInstalledPluginListRowWithUpdate(pal, st, pl, upd)
 				}
 			})
 			return
@@ -150,8 +250,13 @@ func (a *App) renderPluginCenterInstalledTab(pal components.Palette, st *pluginC
 			ui.Row().Key(fmt.Sprintf("plug-inst-row-%d", rowIdx)).Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
 				for _, it := range pair {
 					pl := it
+					var upd *pluginAvailableUpdate
+					if u, ok := updates[pl.ID]; ok {
+						cp := u
+						upd = &cp
+					}
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-						a.renderInstalledPluginCard(pal, st, pl)
+						a.renderInstalledPluginCardWithUpdate(pal, st, pl, upd)
 					})
 				}
 				if len(pair) == 1 {
@@ -163,12 +268,17 @@ func (a *App) renderPluginCenterInstalledTab(pal components.Palette, st *pluginC
 }
 
 func (a *App) renderInstalledPluginListRow(pal components.Palette, st *pluginCenterState, pl plugin.InstalledPlugin) {
+	a.renderInstalledPluginListRowWithUpdate(pal, st, pl, nil)
+}
+
+func (a *App) renderInstalledPluginListRowWithUpdate(pal components.Palette, st *pluginCenterState, pl plugin.InstalledPlugin, upd *pluginAvailableUpdate) {
 	name := pl.Manifest.Name.Resolve(a.lang(), pl.ID)
 	desc := pl.Manifest.Description.Resolve(a.lang(), "")
 	icon, iconBg, iconFg := pluginVisualStyle(pl.ID, pl.Manifest.Runtime)
 	stateBg, stateFg := pluginStateColors(pal, pl.State)
 	enSig := ui.NewSignal(pl.Enabled)
 	logCount := a.pluginLogCount(pl.ID)
+	tp := mesoPluginTilePalette()
 
 	ui.Column().Key("plugin-list-row-"+pl.ID).Style(s.Width(s.Fill), s.Padding(11, 0), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
@@ -178,6 +288,9 @@ func (a *App) renderInstalledPluginListRow(pal components.Palette, st *pluginCen
 					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 						ui.Text(name).Style(s.FontSize(13.5), s.FontWeight(components.WeightSemibold), s.TextColor(pal.Text), s.SingleLine(true))
 						components.Badge(pal.SurfaceHover, pal.TextMuted, "v"+pl.CurrentVersion)
+						if upd != nil {
+							components.Badge(tp.blueBg, tp.blueFg, a.tf("plugins.updateBadge", map[string]any{"version": upd.Catalog.Manifest.Version}))
+						}
 						components.Badge(pal.SurfaceHover, pal.TextSecondary, pluginRuntimeLabel(pl.Manifest.Runtime))
 						components.Badge(stateBg, stateFg, string(pl.State))
 						if pl.Verified {
@@ -193,6 +306,14 @@ func (a *App) renderInstalledPluginListRow(pal components.Palette, st *pluginCen
 			})
 
 			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				if upd != nil && a.Plugins != nil {
+					target := *upd
+					components.PrimaryButton(pal, a.t("plugins.updateShort"), icons.arrowUp).
+						Key("plugin-list-update-btn-" + pl.ID).
+						OnClick(func() {
+							a.startPluginUpdate(target)
+						})
+				}
 				if pluginHasConfig(pl) {
 					components.GhostButton(pal, a.t("plugins.configure"), icons.sliders, pal.TextSecondary, false).
 						Key("plugin-list-cfg-btn-" + pl.ID).
@@ -232,12 +353,17 @@ func (a *App) renderInstalledPluginListRow(pal components.Palette, st *pluginCen
 }
 
 func (a *App) renderInstalledPluginCard(pal components.Palette, st *pluginCenterState, pl plugin.InstalledPlugin) {
+	a.renderInstalledPluginCardWithUpdate(pal, st, pl, nil)
+}
+
+func (a *App) renderInstalledPluginCardWithUpdate(pal components.Palette, st *pluginCenterState, pl plugin.InstalledPlugin, upd *pluginAvailableUpdate) {
 	name := pl.Manifest.Name.Resolve(a.lang(), pl.ID)
 	desc := pl.Manifest.Description.Resolve(a.lang(), "")
 	enSig := ui.NewSignal(pl.Enabled)
 	icon, iconBg, iconFg := pluginVisualStyle(pl.ID, pl.Manifest.Runtime)
 	_, catKey := classifyPluginCategory(pl.Manifest)
 	stateBg, stateFg := pluginStateColors(pal, pl.State)
+	tp := mesoPluginTilePalette()
 
 	ui.Column().Key("plugin-card-"+pl.ID).Style(
 		s.Width(s.Fill),
@@ -288,6 +414,9 @@ func (a *App) renderInstalledPluginCard(pal components.Palette, st *pluginCenter
 			} else {
 				components.Badge(pal.WarningBg, pal.Warning, a.t("plugins.unsigned"))
 			}
+			if upd != nil {
+				components.Badge(tp.blueBg, tp.blueFg, a.tf("plugins.updateBadge", map[string]any{"version": upd.Catalog.Manifest.Version}))
+			}
 		})
 
 		// Row 3: Description (fixed 3-line height) & LastError
@@ -322,6 +451,14 @@ func (a *App) renderInstalledPluginCard(pal components.Palette, st *pluginCenter
 			}
 
 			ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				if upd != nil && a.Plugins != nil {
+					target := *upd
+					components.PrimaryButton(pal, a.tf("plugins.updateBtn", map[string]any{"version": target.Catalog.Manifest.Version}), icons.arrowUp).
+						Key("plugin-update-btn-" + pl.ID).
+						OnClick(func() {
+							a.startPluginUpdate(target)
+						})
+				}
 				for _, pg := range pl.Manifest.Pages {
 					page := pg
 					if pl.Enabled {
@@ -503,7 +640,7 @@ func (a *App) renderCatalogPluginListRow(pal components.Palette, cat plugin.Cata
 	icon, iconBg, iconFg := pluginVisualStyle(cat.Manifest.ID, cat.Manifest.Runtime)
 	_, catKey := classifyPluginCategory(cat.Manifest)
 	installed := isInstalled || cat.Installed
-	upToDate := installed && (cat.InstalledVer == "" || cat.InstalledVer == cat.Manifest.Version)
+	upToDate := installed && (cat.InstalledVer == "" || pluginhost.CompareSemver(cat.Manifest.Version, cat.InstalledVer) <= 0)
 	btnLabel := a.t("plugins.install")
 	if installed && !upToDate {
 		btnLabel = a.t("plugins.upgrade")
@@ -563,7 +700,7 @@ func (a *App) renderCatalogPluginCard(pal components.Palette, cat plugin.Catalog
 	icon, iconBg, iconFg := pluginVisualStyle(cat.Manifest.ID, cat.Manifest.Runtime)
 	_, catKey := classifyPluginCategory(cat.Manifest)
 	installed := isInstalled || cat.Installed
-	upToDate := installed && (cat.InstalledVer == "" || cat.InstalledVer == cat.Manifest.Version)
+	upToDate := installed && (cat.InstalledVer == "" || pluginhost.CompareSemver(cat.Manifest.Version, cat.InstalledVer) <= 0)
 	btnLabel := a.t("plugins.install")
 	if installed && !upToDate {
 		btnLabel = a.t("plugins.upgrade")

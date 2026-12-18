@@ -291,29 +291,29 @@ func (a *App) localizedApprovalHeadline(ap *ApprovalCard) string {
 func toolIconFor(kind string, action agent.ToolAction) *ui.SVG {
 	switch {
 	case kind == "status" || action == agent.ToolActionAsk:
-		return icons.info
+		return icons.workStatus
 	case kind == "subagent" || action == agent.ToolActionSubagent:
-		return icons.sparkles
+		return icons.workSubagent
 	case kind == "command" || action == agent.ToolActionCommand:
-		return icons.terminal
+		return icons.workTerminal
 	case kind == "web" || action == agent.ToolActionWebSearch || action == agent.ToolActionWebFetch:
-		return icons.globe
+		return icons.workWeb
 	case kind == "plan" || action == agent.ToolActionPlan:
-		return icons.listChecks
+		return icons.workPlan
 	case kind == "delete" || action == agent.ToolActionDelete:
-		return icons.trash
+		return icons.workDelete
 	case kind == "edit" || action == agent.ToolActionEdit || action == agent.ToolActionWrite:
-		return icons.edit
+		return icons.workEdit
 	case kind == "find" || action == agent.ToolActionFind:
-		return icons.folder
+		return icons.workFind
 	case kind == "search" || action == agent.ToolActionSearch:
-		return icons.search
+		return icons.workSearch
 	case kind == "mcp" || action == agent.ToolActionMCP:
-		return icons.wrench
+		return icons.workMcp
 	case kind == "file" || action == agent.ToolActionRead:
-		return icons.file
+		return icons.workRead
 	default:
-		return icons.wrench
+		return icons.workTools
 	}
 }
 

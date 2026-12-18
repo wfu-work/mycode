@@ -110,6 +110,7 @@ type SessionUsageStep struct {
 	AgentRole      string  `json:"agent_role,omitempty"` // "main" | "subagent"
 	IsSubStep      bool    `json:"is_sub_step,omitempty"`
 	Model          string  `json:"model,omitempty"`
+	Effort         string  `json:"effort,omitempty"`
 	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
 	DurationMs     int64   `json:"duration_ms,omitempty"`
 	TTFTMs         int64   `json:"ttft_ms,omitempty"`
@@ -153,6 +154,7 @@ type SessionSnapshot struct {
 	SessionID      string                   `json:"session_id,omitempty"`
 	ModelID        string                   `json:"model_id,omitempty"`
 	ModelLabel     string                   `json:"model_label,omitempty"`
+	Effort         string                   `json:"effort,omitempty"`
 	WorktreePath   string                   `json:"worktree_path,omitempty"`
 	Status         string                   `json:"status,omitempty"` // "ready" | "running" | "waiting"
 	ContextUsed    int                      `json:"context_used,omitempty"`

@@ -162,6 +162,11 @@ func (a *App) View() {
 	a.uiCtx = c
 	a.testMu.Unlock()
 	a.windowActive = c.WindowActive()
+	ui.Effect(func() {
+		if !a.windowActive.Get() && a.pluginUI.popover.Open && !a.isPluginPopoverPinned() {
+			a.ClosePluginPopover()
+		}
+	})
 	if loc := strings.TrimSpace(c.Locale()); loc != "" {
 		a.lastLocale = i18n.Normalize(loc)
 	}

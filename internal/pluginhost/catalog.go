@@ -399,7 +399,7 @@ func (m *Manager) UpgradeOfficialBundledPlugins(ctx context.Context) (int, error
 		if !inst.Verified && inst.Source != "official" {
 			continue
 		}
-		if compareSemver(entry.Manifest.Version, inst.CurrentVersion) <= 0 {
+		if CompareSemver(entry.Manifest.Version, inst.CurrentVersion) <= 0 {
 			continue
 		}
 		grantedSet := make(map[plugin.Permission]bool, len(inst.GrantedPermissions))
@@ -442,7 +442,9 @@ func (m *Manager) UpgradeOfficialBundledPlugins(ctx context.Context) (int, error
 	return upgraded, nil
 }
 
-func compareSemver(a, b string) int {
+// CompareSemver compares two semantic version strings (major.minor.patch),
+// returning 1 if a > b, -1 if a < b, or 0 if equal.
+func CompareSemver(a, b string) int {
 	pa := parseSemverParts(a)
 	pb := parseSemverParts(b)
 	for i := 0; i < 3; i++ {

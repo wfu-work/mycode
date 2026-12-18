@@ -119,6 +119,20 @@ type iconSet struct {
 	plug          *ui.SVG
 	paintbrush    *ui.SVG
 	workflow      *ui.SVG
+	// Unified rounded-square work-log / activity rail icon family.
+	workTools    *ui.SVG
+	workThinking *ui.SVG
+	workRead     *ui.SVG
+	workMcp      *ui.SVG
+	workTerminal *ui.SVG
+	workSearch   *ui.SVG
+	workEdit     *ui.SVG
+	workFind     *ui.SVG
+	workWeb      *ui.SVG
+	workDelete   *ui.SVG
+	workPlan     *ui.SVG
+	workSubagent *ui.SVG
+	workStatus   *ui.SVG
 }
 
 var icons = loadIcons()
@@ -145,6 +159,13 @@ func svgIcon24(shapes string) *ui.SVG {
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">` +
 			shapes + `</svg>`,
 	)
+}
+
+// workSquareIcon wraps a centered interior glyph inside the unified 17.6x17.6
+// rounded-square frame (rx=4.2) so every work-log activity row shares identical
+// outer silhouette, stroke weight, and optical size.
+func workSquareIcon(inner string) *ui.SVG {
+	return svgIcon24(`<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.2"/>` + inner)
 }
 
 func loadIcons() iconSet {
@@ -259,6 +280,21 @@ func loadIcons() iconSet {
 		plug:          svgIcon24(`<path d="M9.0 3.6v4.0M15.0 3.6v4.0"/><path d="M6.0 7.6h12.0v3.6a6.0 6.0 0 0 1-12.0 0V7.6z"/><path d="M12.0 17.2v3.6"/>`),
 		paintbrush:    svgIcon24(`<path d="M18.4 2.8a2.12 2.12 0 1 1 3.0 3.0L12.6 14.6a2.4 2.4 0 0 1-1.1.6l-2.6.7.7-2.6a2.4 2.4 0 0 1 .6-1.1L18.4 2.8z"/><path d="M9.6 14.4c-1.8-.3-3.5.7-4.0 2.5-.3 1.1-.8 2.1-2.0 2.7 1.7.8 3.9.9 5.5-.1 1.3-.8 2.0-2.3 1.7-3.9"/>`),
 		workflow:      svgIcon24(`<rect x="3.2" y="3.2" width="7.2" height="7.2" rx="1.8"/><path d="M6.8 10.4v4.6a2.2 2.2 0 0 0 2.2 2.2h4.6"/><rect x="13.6" y="13.6" width="7.2" height="7.2" rx="1.8"/>`),
+
+		// Unified rounded-square work-log icon family (shared 1:1 with Android & iOS).
+		workTools:    workSquareIcon(`<path d="M7.2 9.4h9.6M13.6 7.8v3.2M7.2 14.6h9.6M10.4 13.0v3.2"/>`),
+		workThinking: workSquareIcon(`<path d="M12.0 7.2C12.5 10.4 13.6 11.5 16.8 12.0C13.6 12.5 12.5 13.6 12.0 16.8C11.5 13.6 10.4 12.5 7.2 12.0C10.4 11.5 11.5 10.4 12.0 7.2Z"/>`),
+		workRead:     workSquareIcon(`<path d="M7.6 8.8h8.8M7.6 12.0h8.8M7.6 15.2h5.4"/>`),
+		workMcp:      workSquareIcon(`<path d="M9.8 7.2v2.8M14.2 7.2v2.8"/><path d="M8.4 10.0h7.2v1.4a3.6 3.6 0 0 1-7.2 0V10.0z"/><path d="M12.0 15.0v2.0"/>`),
+		workTerminal: workSquareIcon(`<path d="M7.8 9.2L10.8 12.0L7.8 14.8M12.6 14.8h3.8"/>`),
+		workSearch:   workSquareIcon(`<circle cx="11.0" cy="11.0" r="3.1"/><path d="M13.4 13.4l3.0 3.0"/>`),
+		workEdit:     workSquareIcon(`<path d="M14.2 7.6l2.2 2.2-6.2 6.2H8.0v-2.2z"/>`),
+		workFind:     workSquareIcon(`<path d="M7.4 9.2h3.2l1.2 1.4h4.8v5.0H7.4z"/>`),
+		workWeb:      workSquareIcon(`<circle cx="12.0" cy="12.0" r="4.4"/><path d="M7.6 12.0h8.8M12.0 7.6v8.8"/>`),
+		workDelete:   workSquareIcon(`<path d="M8.8 8.8l6.4 6.4M15.2 8.8l-6.4 6.4"/>`),
+		workPlan:     workSquareIcon(`<path d="M8.2 12.2l2.6 2.6 5.2-5.4"/>`),
+		workSubagent: workSquareIcon(`<path d="M8.6 7.8v8.4M8.6 12.0h7.0M13.0 9.4l2.6 2.6-2.6 2.6"/>`),
+		workStatus:   workSquareIcon(`<circle cx="12.0" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><path d="M12.0 11.4v4.6"/>`),
 	}
 	registerIconHoverMotions(set)
 	return set
@@ -323,6 +359,13 @@ func registerIconHoverMotions(ic iconSet) {
 	components.RegisterIconHoverMotion(ic.stopSquare, components.IconHoverScale(1.08))
 	components.RegisterIconHoverMotion(ic.calendarClock, components.IconHoverScale(1.08))
 	components.RegisterIconHoverMotion(ic.activity, components.IconHoverScale(1.09))
+	for _, wic := range []*ui.SVG{
+		ic.workTools, ic.workThinking, ic.workRead, ic.workMcp, ic.workTerminal,
+		ic.workSearch, ic.workEdit, ic.workFind, ic.workWeb, ic.workDelete,
+		ic.workPlan, ic.workSubagent, ic.workStatus,
+	} {
+		components.RegisterIconHoverMotion(wic, components.IconHoverScale(1.08))
+	}
 	components.RegisterIconHoverMotion(ic.kanban, components.IconHoverScale(1.08))
 	components.RegisterIconHoverMotion(ic.users, components.IconHoverScale(1.08))
 	components.RegisterIconHoverMotion(ic.layers, components.IconHoverScale(1.08))

@@ -53,8 +53,12 @@ type pluginUIState struct {
 	popoverSuppressHoverID string
 	popover                pluginPopoverState
 	popoverOpenSig         *ui.Signal[bool]
+	popoverTopBarOpenSig   *ui.Signal[bool]
+	popoverSidebarOpenSig  *ui.Signal[bool]
 	popoverMetaSig         *ui.Signal[pluginPopoverState]
 	popoverPinnedPluginSig *ui.Signal[string]
+	topBarStripEl          ui.Element
+	topBarStripBoundsSig   *ui.Signal[ui.Rect]
 	popoverInFlight        bool
 	popoverQueued          bool
 	activeInspectorKey     string // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
@@ -559,6 +563,41 @@ func (a *App) ensurePluginPopoverOpenSig() *ui.Signal[bool] {
 	return a.pluginUI.popoverOpenSig
 }
 
+func (a *App) ensurePluginPopoverTopBarOpenSig() *ui.Signal[bool] {
+	if a.pluginUI.popoverTopBarOpenSig == nil {
+		a.pluginUI.popoverTopBarOpenSig = ui.NewSignal(a.pluginUI.popover.Open && a.pluginUI.popover.Anchor != "sidebar")
+	}
+	return a.pluginUI.popoverTopBarOpenSig
+}
+
+func (a *App) ensurePluginPopoverSidebarOpenSig() *ui.Signal[bool] {
+	if a.pluginUI.popoverSidebarOpenSig == nil {
+		a.pluginUI.popoverSidebarOpenSig = ui.NewSignal(a.pluginUI.popover.Open && a.pluginUI.popover.Anchor == "sidebar")
+	}
+	return a.pluginUI.popoverSidebarOpenSig
+}
+
+func (a *App) ensureTopBarStripBoundsSig() *ui.Signal[ui.Rect] {
+	if a.pluginUI.topBarStripBoundsSig == nil {
+		a.pluginUI.topBarStripBoundsSig = ui.NewSignal(ui.Rect{})
+	}
+	return a.pluginUI.topBarStripBoundsSig
+}
+
+func (a *App) syncTopBarStripBounds() {
+	if a == nil || !a.pluginUI.topBarStripEl.Valid() {
+		return
+	}
+	r := a.pluginUI.topBarStripEl.Bounds()
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	sig := a.ensureTopBarStripBoundsSig()
+	if sig.Peek() != r {
+		sig.Set(r)
+	}
+}
+
 func (a *App) ensurePluginPopoverMetaSig() *ui.Signal[pluginPopoverState] {
 	if a.pluginUI.popoverMetaSig == nil {
 		a.pluginUI.popoverMetaSig = ui.NewSignal(a.pluginUI.popover)
@@ -589,9 +628,16 @@ func (a *App) ClosePluginPopover() {
 	a.stopPluginPopoverHoverTimer()
 	a.stopPluginPopoverTicker()
 	a.pluginUI.popoverQueued = false
+	a.pluginUI.popoverHoverTriggerID = ""
 	a.pluginUI.popoverHoverCard = false
 	if a.pluginUI.popoverPinnedPluginSig != nil && a.pluginUI.popoverPinnedPluginSig.Peek() != "" {
 		a.pluginUI.popoverPinnedPluginSig.Set("")
+	}
+	if a.pluginUI.popoverTopBarOpenSig != nil && a.pluginUI.popoverTopBarOpenSig.Peek() {
+		a.pluginUI.popoverTopBarOpenSig.Set(false)
+	}
+	if a.pluginUI.popoverSidebarOpenSig != nil && a.pluginUI.popoverSidebarOpenSig.Peek() {
+		a.pluginUI.popoverSidebarOpenSig.Set(false)
 	}
 	if !a.pluginUI.popover.Open {
 		return
@@ -685,6 +731,7 @@ func (a *App) schedulePluginPopoverHoverClose() {
 
 func (a *App) handleTopBarCapsuleHover(vs *uisdui.ViewState, pluginID, viewID, actionID, contextID string, hovered bool) {
 	if hovered {
+		a.syncTopBarStripBounds()
 		a.stopPluginPopoverHoverTimer()
 		a.pluginUI.popoverHoverTriggerID = pluginID
 		if a.pluginUI.popoverSuppressHoverID == pluginID {
@@ -711,6 +758,7 @@ func (a *App) handleTopBarCapsuleHover(vs *uisdui.ViewState, pluginID, viewID, a
 }
 
 func (a *App) handleTopBarCapsuleClick(vs *uisdui.ViewState, pluginID, viewID, actionID, contextID string, vals map[string]any) {
+	a.syncTopBarStripBounds()
 	a.stopPluginPopoverHoverTimer()
 	a.pluginUI.popoverSuppressHoverID = ""
 	// Clicking an already-pinned capsule dismisses its popover and suppresses
@@ -815,7 +863,10 @@ func (a *App) openPluginPopoverWithAnchor(pluginID, viewID, title string, width 
 		a.ensurePluginPopoverPinnedSig().Set("")
 	}
 	a.ensurePluginPopoverMetaSig().Set(a.pluginUI.popover)
+	a.syncTopBarStripBounds()
 	a.ensurePluginPopoverOpenSig().Set(true)
+	a.ensurePluginPopoverTopBarOpenSig().Set(anchor != "sidebar")
+	a.ensurePluginPopoverSidebarOpenSig().Set(anchor == "sidebar")
 	a.refreshOpenPopover()
 	if anchor != "sidebar" {
 		a.startPluginPopoverTicker()
@@ -892,35 +943,100 @@ func (a *App) refreshOpenPopover() {
 	}()
 }
 
-// renderPluginPopover mounts the floating top-right plugin popover card overlay.
+// renderPluginPopover mounts the floating top-right and sidebar plugin popover
+// cards using MyGo's native PopoverBase layer (layerOutside | layerEscape) so
+// clicking anywhere outside the card and its trigger strip — in both pinned and
+// hover-preview modes, including the 42px top titlebar — dismisses immediately.
 func (a *App) renderPluginPopover(pal components.Palette) {
-	openSig := a.ensurePluginPopoverOpenSig()
-	metaSig := a.ensurePluginPopoverMetaSig()
-	pinnedSig := a.ensurePluginPopoverPinnedSig()
-	ui.Show(openSig, func() {
-		// Only mount the click-away backdrop when pinned, and start it below the
-		// top bar so the top-bar plugin capsules stay directly clickable/hoverable.
-		ui.Show(func() bool { return pinnedSig.Get() != "" }, func() {
-			ui.ButtonBase().Key("plugin-popover-backdrop").Label("Dismiss menu").Style(
-				s.Position(s.Absolute),
-				s.Left(0),
-				s.Right(0),
-				s.Top(42),
-				s.Bottom(0),
-				s.ZIndex(59),
-			).OnClick(func() {
-				a.ClosePluginPopover()
-			}).OnPointer(func(ev ui.PointerEvent) {
-				if ev.Kind == ui.PointerPress && ev.Button == 1 {
-					a.ClosePluginPopover()
-				}
-			})
-		})
+	topBarOpenSig := a.ensurePluginPopoverTopBarOpenSig()
+	sidebarOpenSig := a.ensurePluginPopoverSidebarOpenSig()
 
+	ui.Watch(topBarOpenSig.Get, func(open, _ bool) {
+		if !open && a.pluginUI.popover.Open && a.pluginUI.popover.Anchor != "sidebar" {
+			a.ClosePluginPopover()
+		}
+	})
+	ui.Watch(sidebarOpenSig.Get, func(open, _ bool) {
+		if !open && a.pluginUI.popover.Open && a.pluginUI.popover.Anchor == "sidebar" {
+			a.ClosePluginPopover()
+		}
+	})
+
+	// Stable root-level PassThrough anchor mirroring the live top-bar plugin strip
+	// bounds so pressing any capsule inside the strip never triggers pressOutside,
+	// while pressing anywhere else (chat, sidebar, 42px topbar, right panel) does.
+	topBarAnchor := ui.Box().Key("plugin-popover-topbar-anchor").PassThrough(true).Style(
+		s.Position(s.Absolute),
+		s.Dynamic(func() s.Attr {
+			if r := a.ensureTopBarStripBoundsSig().Get(); r.W > 0 && r.H > 0 {
+				return s.Of(s.Left(r.X), s.Top(r.Y), s.Width(r.W), s.Height(r.H))
+			}
+			rightOffset := float32(12)
+			if wb := a.currentWinBounds(); wb.W > 120 && a.isRightPanelVisible() && !a.RightPanel.Expanded && a.chatAreaBounds.W > 0 {
+				chatRight := a.chatAreaBounds.X + a.chatAreaBounds.W
+				if gap := wb.W - chatRight + 12; gap > 12 {
+					rightOffset = gap
+				}
+			}
+			return s.Of(s.Right(rightOffset), s.Top(6), s.Width(220), s.Height(26))
+		}),
+	)
+
+	ui.PopoverBase(topBarAnchor, topBarOpenSig, func(panel ui.Element) {
+		a.renderPluginPopoverCard(pal, panel)
+	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 4, EdgeMargin: 12})
+
+	sidebarAnchor := ui.Box().Key("plugin-popover-sidebar-anchor").PassThrough(true).Style(
+		s.Position(s.Absolute),
+		s.Dynamic(func() s.Attr {
+			sw := a.sig.sidebarWidth.Get()
+			if sw < 172 {
+				sw = 220
+			}
+			topOffset := float32(140)
+			if wb := a.currentWinBounds(); wb.H > 540 {
+				topOffset = min(float32(220), wb.H*0.28)
+			}
+			return s.Of(s.Left(0), s.Top(topOffset), s.Width(sw), s.Height(28))
+		}),
+	)
+
+	ui.PopoverBase(sidebarAnchor, sidebarOpenSig, func(panel ui.Element) {
+		a.renderPluginPopoverCard(pal, panel)
+	}, ui.Placement{Side: ui.SideRight, Align: s.Start, Offset: 8, EdgeMargin: 12})
+}
+
+func (a *App) renderPluginPopoverCard(pal components.Palette, panel ui.Element) {
+	metaSig := a.ensurePluginPopoverMetaSig()
+	panel.Key("plugin-popover-panel").Style(
+		components.MenuSurface(pal),
+		components.PopoverDownTransition,
+		s.Radius(12),
+		s.Padding(0),
+		s.Overflow(s.Clip),
+		s.Dynamic(func() s.Attr {
+			pop := metaSig.Get()
+			maxH := float32(620)
+			popW := float32(pop.Width)
+			if popW <= 0 {
+				popW = 380
+			}
+			if wb := a.currentWinBounds(); wb.W > 120 {
+				if wb.H > 180 {
+					maxH = min(float32(640), wb.H-64)
+				}
+				if popW > wb.W-24 {
+					popW = max(280, wb.W-24)
+				}
+			}
+			return s.Of(s.Width(popW), s.MaxHeight(maxH))
+		}),
+	).OnHover(func(in bool) {
+		a.handlePluginPopoverCardHover(in)
+	}).Children(func() {
 		ui.Dynamic(func() {
 			pop := metaSig.Get()
 			_ = a.sig.locale.Get()
-			_ = a.sig.rightPanelVisible.Get()
 			if !pop.Open || a.Plugins == nil {
 				return
 			}
@@ -934,51 +1050,11 @@ func (a *App) renderPluginPopover(pal components.Palette) {
 			if wb := a.currentWinBounds(); wb.H > 180 {
 				maxH = min(float32(640), wb.H-64)
 			}
-			popW := float32(pop.Width)
-			rightOffset := float32(12)
-			if wb := a.currentWinBounds(); wb.W > 120 {
-				if popW > wb.W-24 {
-					popW = max(280, wb.W-24)
-				}
-				if a.isRightPanelVisible() && !a.RightPanel.Expanded && a.chatAreaBounds.W > 0 {
-					chatRight := a.chatAreaBounds.X + a.chatAreaBounds.W
-					if gap := wb.W - chatRight + 12; gap > 12 && wb.W-gap >= popW+12 {
-						rightOffset = gap
-					}
-				}
-			}
 
-			posAttrs := []s.Attr{
-				components.MenuSurface(pal),
-				components.PopoverDownTransition,
-				s.Position(s.Absolute),
-				s.Width(popW),
+			ui.Column().Key("plugin-popover-"+pop.PluginID+"-"+pop.ViewID).Style(
+				s.Width(s.Fill),
 				s.MaxHeight(maxH),
-				s.ZIndex(60),
-				s.Radius(12),
-				s.Padding(0),
-				s.Overflow(s.Clip),
-			}
-			if pop.Anchor == "sidebar" {
-				leftOffset := a.sig.sidebarWidth.Get() + 8
-				if leftOffset < 180 {
-					leftOffset = 228
-				}
-				if wb := a.currentWinBounds(); wb.W > 120 && leftOffset+popW > wb.W-12 {
-					leftOffset = max(12, wb.W-popW-12)
-				}
-				topOffset := float32(140)
-				if wb := a.currentWinBounds(); wb.H > 540 {
-					topOffset = min(float32(220), wb.H*0.28)
-				}
-				posAttrs = append(posAttrs, s.Left(leftOffset), s.Top(topOffset))
-			} else {
-				posAttrs = append(posAttrs, s.Top(38), s.Right(rightOffset))
-			}
-
-			ui.Column().Key("plugin-popover-" + pop.PluginID + "-" + pop.ViewID).Style(posAttrs...).OnHover(func(in bool) {
-				a.handlePluginPopoverCardHover(in)
-			}).Children(func() {
+			).Children(func() {
 				if pop.Title != "" {
 					ui.Row().Style(
 						s.Width(s.Fill),
@@ -1365,16 +1441,38 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 			return root
 		}
 
-		ui.Row().Key("topbar-plugin-strip-"+scopePrefix).Style(
+		stripEl := ui.Row().Key("topbar-plugin-strip-"+scopePrefix).Style(
 			s.Height(26),
 			s.Align(s.Center),
 			s.Gap(2),
 			s.NoShrink(true),
-		).Children(func() {
+		)
+		a.pluginUI.topBarStripEl = stripEl
+		ui.Effect(func() {
+			_ = stripEl.Size().Get()
+			_ = a.sig.rightPanelVisible.Get()
+			_ = a.sig.sidebarHidden.Get()
+			_ = a.sig.sidebarWidth.Get()
+			_ = a.sig.tabsRev.Get()
+			a.syncTopBarStripBounds()
+		})
+		stripEl.Children(func() {
 			for i := range entries {
 				idx := i
 				entry := entries[idx]
 				ui.Dynamic(func() {
+					pid := entry.contrib.PluginID
+					// MyGo skips OnHover(false) when a hovered node is torn down during
+					// a reactive metric update; clear popoverHoverTriggerID on cleanup so
+					// background capsule refreshes never strand an unpinned hover preview.
+					ui.OnCleanup(func() {
+						if a.pluginUI.popoverHoverTriggerID == pid {
+							a.pluginUI.popoverHoverTriggerID = ""
+							if a.pluginUI.popover.Open && !a.isPluginPopoverPinned() {
+								a.schedulePluginPopoverHoverClose()
+							}
+						}
+					})
 					claimed := map[string]bool{}
 					hasVisiblePrev := false
 					for j := 0; j < idx; j++ {

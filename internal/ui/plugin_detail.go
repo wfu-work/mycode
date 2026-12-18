@@ -226,6 +226,16 @@ func (a *App) renderPluginDetailPage(pal components.Palette, st *pluginCenterSta
 	icon, iconBg, iconFg := pluginVisualStyle(mf.ID, mf.Runtime)
 	_, catKey := classifyPluginCategory(mf)
 	bundle := a.pluginBundle()
+	var availUpdate *pluginAvailableUpdate
+	if installed != nil {
+		if updates := computePluginUpdates(installedList, catalogList); updates != nil {
+			if u, ok := updates[installed.ID]; ok {
+				cp := u
+				availUpdate = &cp
+			}
+		}
+	}
+	tp := mesoPluginTilePalette()
 
 	ui.Column().Key("plug-detail-page-"+mf.ID).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Background), components.PageEnterTransition).Children(func() {
 		// 1. Draggable Breadcrumb Back Header (replaces top chat tab strip cleanly)
@@ -271,6 +281,9 @@ func (a *App) renderPluginDetailPage(pal components.Palette, st *pluginCenterSta
 											components.Badge(pal.SuccessBg, pal.Success, a.t("plugins.verified"))
 										} else {
 											components.Badge(pal.WarningBg, pal.Warning, a.t("plugins.unsigned"))
+										}
+										if availUpdate != nil {
+											components.Badge(tp.blueBg, tp.blueFg, a.tf("plugins.updateBadge", map[string]any{"version": availUpdate.Catalog.Manifest.Version}))
 										}
 									})
 									metaParts := []string{"v" + version, mf.ID}
@@ -337,6 +350,43 @@ func (a *App) renderPluginDetailPage(pal components.Palette, st *pluginCenterSta
 
 						if desc := mf.Description.Resolve(a.lang(), ""); desc != "" {
 							ui.Text(desc).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(pal.TextSecondary))
+						}
+						if availUpdate != nil && a.Plugins != nil {
+							target := *availUpdate
+							ui.Row().Key("plug-detail-update-banner-"+mf.ID).Style(
+								s.Width(s.Fill),
+								s.Padding(10, 12),
+								s.Radius(10),
+								s.Background(tp.blueBg),
+								s.Align(s.Center),
+								s.Justify(s.SpaceBetween),
+								s.Gap(12),
+								s.Wrap(true),
+							).Children(func() {
+								ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(200)).Children(func() {
+									ui.Icon(icons.arrowUp).Style(s.FontSize(14), s.TextColor(tp.blueFg), s.NoShrink(true))
+									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+										ui.Text(a.tf("plugins.detailUpdateBanner", map[string]any{
+											"version": target.Catalog.Manifest.Version,
+											"current": target.Installed.CurrentVersion,
+										})).Style(s.FontSize(12.5), s.FontWeight(components.WeightSemibold), s.TextColor(pal.Text))
+										if len(target.NewPermissions) > 0 {
+											permStrs := make([]string, len(target.NewPermissions))
+											for i, p := range target.NewPermissions {
+												permStrs[i] = string(p)
+											}
+											ui.Text(a.tf("plugins.detailUpdateNewPerms", map[string]any{
+												"perms": strings.Join(permStrs, ", "),
+											})).Style(s.FontSize(11), s.TextColor(pal.TextSecondary))
+										}
+									})
+								})
+								components.PrimaryButton(pal, a.tf("plugins.updateBtn", map[string]any{"version": target.Catalog.Manifest.Version}), icons.arrowUp).
+									Key("plug-detail-update-cta-" + mf.ID).
+									OnClick(func() {
+										a.startPluginUpdate(target)
+									})
+							})
 						}
 						if installed != nil && installed.Metrics.LastError != "" {
 							ui.Box().Style(s.Width(s.Fill), s.Padding(8, 12), s.Radius(9), s.Background(pal.DangerBg)).Children(func() {

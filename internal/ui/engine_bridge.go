@@ -1036,6 +1036,7 @@ func applyMessageUsage(msg *Message, th *Thread, stats *agent.UsageStats, now ti
 		ct = &core.Thread{
 			ModelID:       th.ModelID,
 			Model:         th.ModelLabel,
+			Effort:        th.Effort,
 			ContextWindow: th.ContextWindow,
 			ContextUsed:   th.ContextUsed,
 			StartedAt:     th.StartedAt,

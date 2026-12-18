@@ -19,9 +19,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type pluginAvailableUpdate struct {
+	Installed          plugin.InstalledPlugin
+	Catalog            plugin.CatalogEntry
+	NewPermissions     []plugin.Permission
+	HasNewHighRiskPerm bool
+}
+
 type pluginCenterState struct {
 	viewTabSig         *ui.Signal[int]     // 0 = Installed, 1 = Catalog, 2 = Slots & Security
 	viewModeSig        *ui.Signal[int]     // 0 = Card grid, 1 = List rows
+	installedFilterSig *ui.Signal[int]     // 0 = All installed, 1 = Updatable only
 	categorySig        *ui.Signal[int]     // 0 = All, 1 = Agents, 2 = Workspace, 3 = Security, 4 = UI
 	searchSig          *ui.Signal[string]  // Live search filter for Installed & Catalog
 	detailModeSig      *ui.Signal[string]  // "" = list/grid, "installed:<id>", "catalog:<id>", "dev-guide"
@@ -36,11 +44,13 @@ type pluginCenterState struct {
 	configBools  map[string]map[string]*ui.Signal[bool]
 
 	// Immutable security review & confirmation modals (ProtectedSurfaceIDs).
-	permModalOpen  *ui.Signal[bool]
-	permEntry      *plugin.CatalogEntry
-	permGranted    map[plugin.Permission]bool
-	permIsUpgrade  bool
-	permStagedPath string
+	permModalOpen   *ui.Signal[bool]
+	permEntry       *plugin.CatalogEntry
+	permGranted     map[plugin.Permission]bool
+	permPrevGranted map[plugin.Permission]bool
+	permIsUpgrade   bool
+	permStagedPath  string
+	batchUpgrading  *ui.Signal[bool]
 
 	// Unified Install Plugin modal (Online GitHub/URL + Local .mcpkg).
 	installModalOpen     *ui.Signal[bool]
@@ -69,19 +79,22 @@ type pluginCenterState struct {
 func (a *App) ensurePluginCenterState() *pluginCenterState {
 	if a.pluginUI.center == nil {
 		a.pluginUI.center = &pluginCenterState{
-			viewTabSig:       ui.NewSignal(0),
-			viewModeSig:      ui.NewSignal(0),
-			categorySig:      ui.NewSignal(0),
-			searchSig:        ui.NewSignal(""),
-			detailModeSig:    ui.NewSignal(""),
-			detailTabSig:     ui.NewSignal(0),
-			devGuideTabSig:   ui.NewSignal(0),
-			devGuideTplSig:   ui.NewSignal(0),
-			refreshAngleSig:  ui.NewSignal(float32(0)),
-			configDrafts:     make(map[string]map[string]*ui.Signal[string]),
-			configBools:      make(map[string]map[string]*ui.Signal[bool]),
+			viewTabSig:         ui.NewSignal(0),
+			viewModeSig:        ui.NewSignal(0),
+			installedFilterSig: ui.NewSignal(0),
+			categorySig:        ui.NewSignal(0),
+			searchSig:          ui.NewSignal(""),
+			detailModeSig:      ui.NewSignal(""),
+			detailTabSig:       ui.NewSignal(0),
+			devGuideTabSig:     ui.NewSignal(0),
+			devGuideTplSig:     ui.NewSignal(0),
+			refreshAngleSig:    ui.NewSignal(float32(0)),
+			configDrafts:       make(map[string]map[string]*ui.Signal[string]),
+			configBools:        make(map[string]map[string]*ui.Signal[bool]),
 			permModalOpen:      ui.NewSignal(false),
 			permGranted:        make(map[plugin.Permission]bool),
+			permPrevGranted:    make(map[plugin.Permission]bool),
+			batchUpgrading:     ui.NewSignal(false),
 			installModalOpen:   ui.NewSignal(false),
 			installTabSig:      ui.NewSignal(0),
 			installURLSig:      ui.NewSignal(""),
@@ -146,6 +159,214 @@ func (a *App) installedPluginCount() int {
 	return len(a.cachedInstalledPlugins())
 }
 
+// computePluginUpdates matches each installed plugin against the highest available
+// catalog version and computes newly requested permissions (including high-risk escalations).
+func computePluginUpdates(installed []plugin.InstalledPlugin, catalog []plugin.CatalogEntry) map[string]pluginAvailableUpdate {
+	if len(installed) == 0 || len(catalog) == 0 {
+		return nil
+	}
+	bestCat := make(map[string]plugin.CatalogEntry, len(catalog))
+	for _, cat := range catalog {
+		id := strings.TrimSpace(cat.Manifest.ID)
+		if id == "" {
+			continue
+		}
+		if prev, ok := bestCat[id]; !ok || pluginhost.CompareSemver(cat.Manifest.Version, prev.Manifest.Version) > 0 {
+			bestCat[id] = cat
+		}
+	}
+	var out map[string]pluginAvailableUpdate
+	for _, inst := range installed {
+		cat, ok := bestCat[inst.ID]
+		if !ok {
+			continue
+		}
+		if pluginhost.CompareSemver(cat.Manifest.Version, inst.CurrentVersion) <= 0 {
+			continue
+		}
+		grantedSet := make(map[plugin.Permission]bool, len(inst.GrantedPermissions))
+		for _, p := range inst.GrantedPermissions {
+			grantedSet[p] = true
+		}
+		var newPerms []plugin.Permission
+		hasNewHighRisk := false
+		for _, p := range cat.Manifest.Permissions {
+			if grantedSet[p] {
+				continue
+			}
+			newPerms = append(newPerms, p)
+			if plugin.IsHighRiskPermission(p) {
+				hasNewHighRisk = true
+			}
+		}
+		cat.Installed = true
+		cat.InstalledVer = inst.CurrentVersion
+		if out == nil {
+			out = make(map[string]pluginAvailableUpdate)
+		}
+		out[inst.ID] = pluginAvailableUpdate{
+			Installed:          inst,
+			Catalog:            cat,
+			NewPermissions:     newPerms,
+			HasNewHighRiskPerm: hasNewHighRisk,
+		}
+	}
+	return out
+}
+
+func (a *App) pluginAvailableUpdates() map[string]pluginAvailableUpdate {
+	return computePluginUpdates(a.cachedInstalledPlugins(), a.cachedCatalogPlugins())
+}
+
+func (a *App) pluginUpdateCount() int {
+	return len(a.pluginAvailableUpdates())
+}
+
+func (a *App) sortedPluginUpdates(updates map[string]pluginAvailableUpdate) []pluginAvailableUpdate {
+	if len(updates) == 0 {
+		return nil
+	}
+	list := make([]pluginAvailableUpdate, 0, len(updates))
+	for _, u := range updates {
+		list = append(list, u)
+	}
+	slices.SortFunc(list, func(x, y pluginAvailableUpdate) int {
+		if x.HasNewHighRiskPerm != y.HasNewHighRiskPerm {
+			if !x.HasNewHighRiskPerm {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.Installed.ID, y.Installed.ID)
+	})
+	return list
+}
+
+// startPluginUpdate upgrades a single installed plugin:
+// - Verified updates with no newly added high-risk permissions upgrade directly in 1 click.
+// - Updates introducing new high-risk permissions or unsigned archives open the permission review modal.
+func (a *App) startPluginUpdate(upd pluginAvailableUpdate) {
+	if a.Plugins == nil {
+		return
+	}
+	if upd.HasNewHighRiskPerm || !upd.Catalog.Verified || upd.Catalog.LocalPath == "" {
+		a.openPluginPermissionModal(upd.Catalog)
+		return
+	}
+	run := func() (*plugin.InstalledPlugin, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		f, err := os.Open(upd.Catalog.LocalPath)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return a.Plugins.Upgrade(ctx, upd.Installed.ID, f, pluginhost.InstallOptions{
+			Source:             upd.Catalog.Source,
+			SourceURL:          upd.Catalog.SourceURL,
+			GrantedPermissions: upd.Catalog.Manifest.Permissions,
+			HasGrantedOverride: true,
+			Enable:             upd.Installed.Enabled,
+			RequireSignature:   true,
+		})
+	}
+	onDone := func(inst *plugin.InstalledPlugin, err error) {
+		if err != nil {
+			a.toast(err.Error())
+			a.RefreshPluginUI()
+			return
+		}
+		name := inst.Manifest.Name.Resolve(a.lang(), inst.ID)
+		a.toast(a.tf("plugins.upgradedToast", map[string]any{"name": name, "version": inst.CurrentVersion}))
+		a.RefreshPluginUI()
+	}
+	if a.Win != nil {
+		go func() {
+			inst, err := run()
+			a.runOnUI(func() { onDone(inst, err) })
+		}()
+		return
+	}
+	inst, err := run()
+	onDone(inst, err)
+}
+
+// upgradeAllAvailablePlugins upgrades all verified safe updates in batch, then prompts
+// permission review for the first remaining update that introduces new high-risk permissions.
+func (a *App) upgradeAllAvailablePlugins(updates []pluginAvailableUpdate) {
+	if a.Plugins == nil || len(updates) == 0 {
+		return
+	}
+	st := a.ensurePluginCenterState()
+	if st.batchUpgrading.Peek() {
+		return
+	}
+	var safeList, reviewList []pluginAvailableUpdate
+	for _, u := range updates {
+		if !u.HasNewHighRiskPerm && u.Catalog.Verified && u.Catalog.LocalPath != "" {
+			safeList = append(safeList, u)
+		} else {
+			reviewList = append(reviewList, u)
+		}
+	}
+	if len(safeList) == 0 {
+		if len(reviewList) > 0 {
+			a.openPluginPermissionModal(reviewList[0].Catalog)
+		}
+		return
+	}
+	st.batchUpgrading.Set(true)
+	run := func() (int, int) {
+		okCount, failCount := 0, 0
+		for _, upd := range safeList {
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			f, err := os.Open(upd.Catalog.LocalPath)
+			if err != nil {
+				cancel()
+				failCount++
+				continue
+			}
+			_, upgErr := a.Plugins.Upgrade(ctx, upd.Installed.ID, f, pluginhost.InstallOptions{
+				Source:             upd.Catalog.Source,
+				SourceURL:          upd.Catalog.SourceURL,
+				GrantedPermissions: upd.Catalog.Manifest.Permissions,
+				HasGrantedOverride: true,
+				Enable:             upd.Installed.Enabled,
+				RequireSignature:   true,
+			})
+			_ = f.Close()
+			cancel()
+			if upgErr != nil {
+				failCount++
+			} else {
+				okCount++
+			}
+		}
+		return okCount, failCount
+	}
+	onDone := func(okCount, failCount int) {
+		st.batchUpgrading.Set(false)
+		a.RefreshPluginUI()
+		if okCount > 0 {
+			a.toast(a.tf("plugins.batchUpgradedToast", map[string]any{"count": okCount}))
+		} else if failCount > 0 {
+			a.toast(a.t("plugins.batchUpgradeFailed"))
+		}
+		if len(reviewList) > 0 {
+			a.openPluginPermissionModal(reviewList[0].Catalog)
+		}
+	}
+	if a.Win != nil {
+		go func() {
+			okCount, failCount := run()
+			a.runOnUI(func() { onDone(okCount, failCount) })
+		}()
+		return
+	}
+	okCount, failCount := run()
+	onDone(okCount, failCount)
+}
+
 func pluginSettingsTabKey(pluginID, tabID string) string {
 	return "plugin:" + pluginID + ":" + tabID
 }
@@ -193,10 +414,23 @@ func (a *App) openPluginPermissionModal(entry plugin.CatalogEntry) {
 		st.permStagedPath = ""
 	}
 	cp := entry
+	st.permPrevGranted = make(map[plugin.Permission]bool)
+	for _, inst := range a.cachedInstalledPlugins() {
+		if inst.ID == cp.Manifest.ID {
+			cp.Installed = true
+			if cp.InstalledVer == "" {
+				cp.InstalledVer = inst.CurrentVersion
+			}
+			for _, p := range inst.GrantedPermissions {
+				st.permPrevGranted[p] = true
+			}
+			break
+		}
+	}
 	st.permEntry = &cp
-	st.permIsUpgrade = entry.Installed
-	st.permGranted = make(map[plugin.Permission]bool, len(entry.Manifest.Permissions))
-	for _, perm := range entry.Manifest.Permissions {
+	st.permIsUpgrade = cp.Installed
+	st.permGranted = make(map[plugin.Permission]bool, len(cp.Manifest.Permissions))
+	for _, perm := range cp.Manifest.Permissions {
 		st.permGranted[perm] = true
 	}
 	st.permModalOpen.Set(true)
@@ -286,8 +520,15 @@ func (a *App) confirmInstallReviewedPlugin() {
 			return
 		}
 		name := inst.Manifest.Name.Resolve(a.lang(), inst.ID)
-		a.toast(a.tf("plugins.installedToast", map[string]any{"name": name, "version": inst.CurrentVersion}))
+		if isUpgrade {
+			a.toast(a.tf("plugins.upgradedToast", map[string]any{"name": name, "version": inst.CurrentVersion}))
+		} else {
+			a.toast(a.tf("plugins.installedToast", map[string]any{"name": name, "version": inst.CurrentVersion}))
+		}
 		a.RefreshPluginUI()
+		if st.installedFilterSig.Peek() == 1 && a.pluginUpdateCount() == 0 {
+			st.installedFilterSig.Set(0)
+		}
 	}
 
 	if a.Win != nil {
@@ -843,7 +1084,7 @@ func (a *App) renderPluginCenterDirectory(pal components.Palette, st *pluginCent
 								case 2:
 									a.renderPluginCenterSecurityTab(pal, safeMode)
 								default:
-									a.renderPluginCenterInstalledTab(pal, st, installed, len(catalog), safeMode, viewMode, q)
+									a.renderPluginCenterInstalledTab(pal, st, installed, catalog, safeMode, viewMode, q)
 								}
 							})
 						})

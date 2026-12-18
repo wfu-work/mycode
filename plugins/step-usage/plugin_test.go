@@ -131,7 +131,7 @@ func TestComplianceTopBarCapsulePopoverAndFilters(t *testing.T) {
 	rawPop, _ := json.Marshal(popResp.Root)
 	for _, want := range []string{
 		"按步查看 (4)", "总汇总", "su-steps-table",
-		"neon-4-xhigh", "47.9 t/s", "6.1s", "153.7k / 133 / 217", "97.1%", "$0.041",
+		"Gemini 4 Neon · 极高", "47.9 t/s", "6.1s", "153.7k / 133 / 217", "97.1%", "$0.041",
 		"17.4s", "80.7%", "61.6%", "0%", "tooltip",
 	} {
 		if !strings.Contains(string(rawPop), want) {
@@ -567,5 +567,118 @@ func TestBufferedBurstFilteringWeightedAvgAndPlanAUI(t *testing.T) {
 		if !strings.Contains(sumJSON, want) {
 			t.Fatalf("expected summary tab to contain %q, got %s", want, sumJSON)
 		}
+	}
+}
+
+func TestModelDisplayNameEffortAndSummaryGrouping(t *testing.T) {
+	// 1. Mixed effort tiers of the same base model merge into ONE canonical row in summary,
+	// while each step row displays "真实模型名 · 推理等级" with proportional font and rich tooltip.
+	home := t.TempDir()
+	col := newStepCollector(home)
+	rep := col.Collect(context.Background(), &sidecar.SessionSnapshot{
+		ThreadID:   "th-effort-merge",
+		Title:      "Effort Merge Test",
+		Provider:   "antigravity",
+		ModelID:    "gemini-4-neon-xhigh",
+		ModelLabel: "Gemini 4 Neon",
+		Effort:     "xhigh",
+		Status:     "ready",
+		Steps: []sidecar.SessionUsageStep{
+			{
+				Index: 1, StepID: "s1", Role: "assistant", AgentRole: "main", IsSubStep: true,
+				Model: "gemini-4-neon-high", Effort: "high",
+				InputTokens: 2000, CachedTokens: 18000, OutputTokens: 200, ContextUsed: 20000,
+				TTFTMs: 3000, DurationMs: 6000, TokensPerSec: 120.0, CostUSD: 0.020,
+			},
+			{
+				Index: 2, StepID: "s2", Role: "assistant", AgentRole: "main", IsSubStep: true,
+				Model: "gemini-4-neon", // bare response model without effort suffix -> inherits session xhigh
+				InputTokens: 1000, CachedTokens: 24000, OutputTokens: 300, ContextUsed: 25000,
+				TTFTMs: 4000, DurationMs: 7000, TokensPerSec: 150.0, CostUSD: 0.025,
+			},
+			{
+				Index: 3, StepID: "s3", Role: "assistant", AgentRole: "subagent", IsSubStep: true,
+				Model: "claude-haiku-4-5-20251001", // different model subagent must NOT inherit session xhigh
+				InputTokens: 500, CachedTokens: 4500, OutputTokens: 100, ContextUsed: 5000,
+				TTFTMs: 1200, DurationMs: 2500, TokensPerSec: 90.0, CostUSD: 0.002,
+			},
+		},
+	})
+
+	if rep.DisplayModel != "Gemini 4 Neon" || rep.Effort != "xhigh" {
+		t.Fatalf("unexpected header model/effort: display=%q effort=%q", rep.DisplayModel, rep.Effort)
+	}
+	if len(rep.Steps) != 3 {
+		t.Fatalf("expected 3 steps, got %d", len(rep.Steps))
+	}
+	if rep.Steps[0].DisplayModel != "Gemini 4 Neon" || rep.Steps[0].Effort != "high" {
+		t.Fatalf("step 0 should keep explicit high effort: %+v", rep.Steps[0])
+	}
+	if rep.Steps[1].DisplayModel != "Gemini 4 Neon" || rep.Steps[1].Effort != "xhigh" {
+		t.Fatalf("step 1 bare gemini-4-neon should inherit session xhigh effort: %+v", rep.Steps[1])
+	}
+	if rep.Steps[2].DisplayModel != "Claude Haiku 4.5" || rep.Steps[2].Effort != "" {
+		t.Fatalf("step 2 subagent haiku must NOT inherit session xhigh effort: %+v", rep.Steps[2])
+	}
+
+	// Summary merges s1 (high) + s2 (xhigh) into ONE "Gemini 4 Neon" row, plus 1 "Claude Haiku 4.5" row.
+	if len(rep.Summary.ByModel) != 2 {
+		t.Fatalf("expected 2 merged model rows in summary, got %d: %+v", len(rep.Summary.ByModel), rep.Summary.ByModel)
+	}
+	if rep.Summary.ByModel[0].DisplayModel != "Gemini 4 Neon" || rep.Summary.ByModel[0].StepCount != 2 {
+		t.Fatalf("expected merged Gemini 4 Neon row with StepCount=2, got %+v", rep.Summary.ByModel[0])
+	}
+	if rep.Summary.ByModel[1].DisplayModel != "Claude Haiku 4.5" || rep.Summary.ByModel[1].StepCount != 1 {
+		t.Fatalf("expected Claude Haiku 4.5 row with StepCount=1, got %+v", rep.Summary.ByModel[1])
+	}
+
+	// Verify rendered Plan A popover steps UI & merged summary UI.
+	prefs := newStepViewPrefs()
+	stepsRaw, _ := json.Marshal(renderPanelRoot(rep, prefs, "th-effort-merge", false))
+	stepsJSON := string(stepsRaw)
+	for _, want := range []string{
+		"Gemini 4 Neon · 极高",
+		"Gemini 4 Neon · 高",
+		`"text":"Claude Haiku 4.5"`,
+		"Gemini 4 Neon（推理等级：极高）",
+		"原始模型: gemini-4-neon",
+	} {
+		if !strings.Contains(stepsJSON, want) {
+			t.Fatalf("expected steps UI to contain %q, got %s", want, stepsJSON)
+		}
+	}
+	if strings.Contains(stepsJSON, "neon-4") {
+		t.Fatalf("steps UI must no longer display legacy neon-4 shorthand: %s", stepsJSON)
+	}
+	if strings.Contains(stepsJSON, "Claude Haiku 4.5 · 极高") {
+		t.Fatalf("subagent Claude Haiku 4.5 must not display inherited 极高 effort: %s", stepsJSON)
+	}
+
+	sumRaw, _ := json.Marshal(renderSummaryTab(rep))
+	sumJSON := string(sumRaw)
+	if !strings.Contains(sumJSON, `"text":"Gemini 4 Neon"`) || strings.Contains(sumJSON, "Gemini 4 Neon ·") {
+		t.Fatalf("expected merged clean base model name in summary table, got %s", sumJSON)
+	}
+
+	// 2. Codex JSONL turn_context reasoning_effort parsing.
+	codexDir := filepath.Join(home, ".codex", "sessions", "2026", "12", "18")
+	if err := os.MkdirAll(codexDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexJSONL := strings.Join([]string{
+		`{"timestamp":"2026-12-18T00:00:00Z","type":"turn_context","payload":{"model":"gpt-5.3-codex","effort":"xhigh"}}`,
+		`{"timestamp":"2026-12-18T00:00:05Z","payload":{"info":{"last_token_usage":{"input_tokens":20000,"cached_input_tokens":16000,"output_tokens":240,"reasoning_output_tokens":120}}}}`,
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(codexDir, "rollout-cx-eff.jsonl"), []byte(codexJSONL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cxRep := col.Collect(context.Background(), &sidecar.SessionSnapshot{
+		ThreadID:  "th-cx-eff",
+		Provider:  "codex",
+		SessionID: "cx-eff",
+		ModelID:   "gpt-5.3-codex",
+	})
+	if len(cxRep.Steps) != 1 || cxRep.Steps[0].DisplayModel != "GPT-5.3 Codex" || cxRep.Steps[0].Effort != "xhigh" {
+		t.Fatalf("expected Codex step to resolve GPT-5.3 Codex + xhigh, got %+v", cxRep.Steps)
 	}
 }

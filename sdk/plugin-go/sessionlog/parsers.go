@@ -63,6 +63,8 @@ type StepRecord struct {
 	AgentLabel     string  `json:"agent_label,omitempty"`
 	Model          string  `json:"model"`
 	ShortModel     string  `json:"short_model"`
+	DisplayModel   string  `json:"display_model,omitempty"`
+	Effort         string  `json:"effort,omitempty"`
 	TokensPerSec   float64 `json:"tokens_per_sec"`
 	BufferedBurst  bool    `json:"buffered_burst,omitempty"`
 	TTFTMs         int64   `json:"ttft_ms"`
@@ -455,16 +457,19 @@ func ParseClaudeJSONLSteps(path, fallbackModel, agentRole, agentLabel string, on
 			continue
 		}
 		var rec struct {
-			Type      string  `json:"type"`
-			Subtype   string  `json:"subtype"`
-			Timestamp string  `json:"timestamp"`
-			RequestID string  `json:"requestId"`
-			CostUSD   float64 `json:"costUSD"`
-			IsCompact bool    `json:"isCompactSummary"`
-			Message   *struct {
+			Type            string  `json:"type"`
+			Subtype         string  `json:"subtype"`
+			Timestamp       string  `json:"timestamp"`
+			RequestID       string  `json:"requestId"`
+			CostUSD         float64 `json:"costUSD"`
+			IsCompact       bool    `json:"isCompactSummary"`
+			Effort          string  `json:"effort"`
+			ReasoningEffort string  `json:"reasoning_effort"`
+			Message         *struct {
 				ID      string          `json:"id"`
 				Role    string          `json:"role"`
 				Model   string          `json:"model"`
+				Effort  string          `json:"effort"`
 				Content json.RawMessage `json:"content"`
 				Usage   *struct {
 					InputTokens              int `json:"input_tokens"`
@@ -510,12 +515,18 @@ func ParseClaudeJSONLSteps(path, fallbackModel, agentRole, agentLabel string, on
 					}
 				}
 				stepID := pricing.FirstNonEmpty(rec.Message.ID, rec.RequestID)
+				_, effort := pricing.SplitModelAndEffort(model, pricing.FirstNonEmpty(rec.Message.Effort, rec.Effort, rec.ReasoningEffort))
+				if effort == "" && agentRole != "subagent" && pricing.SameModelFamily(model, fallbackModel) {
+					_, effort = pricing.SplitModelAndEffort(fallbackModel, "")
+				}
 				step := StepRecord{
 					StepID:         stepID,
 					AgentRole:      agentRole,
 					AgentLabel:     agentLabel,
 					Model:          model,
 					ShortModel:     pricing.FormatShortModel(model),
+					DisplayModel:   pricing.FormatDisplayModel(model),
+					Effort:         effort,
 					TokensPerSec:   tps,
 					BufferedBurst:  bufferedBurst,
 					DurationMs:     durMs,
@@ -605,6 +616,7 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 	defer f.Close()
 
 	currentModel := pricing.FirstNonEmpty(fallbackModel, "gpt-5-codex")
+	_, currentEffort := pricing.SplitModelAndEffort(currentModel, "")
 	var prevTS time.Time
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 32*1024), DefaultMaxJSONLLineBytes)
@@ -615,15 +627,19 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 			continue
 		}
 		var rec struct {
-			Timestamp string `json:"timestamp"`
-			Type      string `json:"type"`
-			Payload   struct {
-				Type    string          `json:"type"`
-				Role    string          `json:"role"`
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-				Output  string          `json:"output"`
-				Info    *struct {
+			Timestamp       string `json:"timestamp"`
+			Type            string `json:"type"`
+			Effort          string `json:"effort"`
+			ReasoningEffort string `json:"reasoning_effort"`
+			Payload         struct {
+				Type            string          `json:"type"`
+				Role            string          `json:"role"`
+				Model           string          `json:"model"`
+				Effort          string          `json:"effort"`
+				ReasoningEffort string          `json:"reasoning_effort"`
+				Content         json.RawMessage `json:"content"`
+				Output          string          `json:"output"`
+				Info            *struct {
 					ModelContextWindow int `json:"model_context_window"`
 					LastTokenUsage     *struct {
 						InputTokens           int `json:"input_tokens"`
@@ -641,6 +657,12 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 		ts, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
 		if rec.Payload.Model != "" {
 			currentModel = rec.Payload.Model
+			if _, eff := pricing.SplitModelAndEffort(currentModel, ""); eff != "" {
+				currentEffort = eff
+			}
+		}
+		if eff := pricing.NormalizeEffort(pricing.FirstNonEmpty(rec.Payload.Effort, rec.Payload.ReasoningEffort, rec.Effort, rec.ReasoningEffort)); eff != "" {
+			currentEffort = eff
 		}
 		if onLine != nil {
 			onLine(CodexLine{
@@ -674,12 +696,15 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 					}
 				}
 				cost := pricing.EstimateCostUSD(currentModel, int64(uncached), int64(outTotal), int64(u.CachedInputTokens), int64(u.CacheWriteInputTokens))
+				_, stepEffort := pricing.SplitModelAndEffort(currentModel, currentEffort)
 				steps = append(steps, StepRecord{
 					StepNumber:     len(steps) + 1,
 					AgentRole:      "main",
 					AgentLabel:     "主",
 					Model:          currentModel,
 					ShortModel:     pricing.FormatShortModel(currentModel),
+					DisplayModel:   pricing.FormatDisplayModel(currentModel),
+					Effort:         stepEffort,
 					TokensPerSec:   tps,
 					BufferedBurst:  bufferedBurst,
 					DurationMs:     durMs,
@@ -764,12 +789,18 @@ func ParseAntigravityTranscriptSteps(path, fallbackModel string, onObj func(obj 
 		if stepNum <= 0 {
 			stepNum = len(steps) + 1
 		}
+		_, stepEffort := pricing.SplitModelAndEffort(model, StrField(obj, "effort", "reasoningEffort", "reasoning_effort", "thinkingLevel", "thinking_level"))
+		if stepEffort == "" && pricing.SameModelFamily(model, fallbackModel) {
+			_, stepEffort = pricing.SplitModelAndEffort(fallbackModel, "")
+		}
 		steps = append(steps, StepRecord{
 			StepNumber:     stepNum,
 			AgentRole:      "main",
 			AgentLabel:     "主",
 			Model:          model,
 			ShortModel:     pricing.FormatShortModel(model),
+			DisplayModel:   pricing.FormatDisplayModel(model),
+			Effort:         stepEffort,
 			TokensPerSec:   tps,
 			BufferedBurst:  bufferedBurst,
 			TTFTMs:         ttftMs,

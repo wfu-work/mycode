@@ -87,6 +87,7 @@ func RecordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 	us := UsageStep{
 		StepID:         strings.TrimSpace(step.StepID),
 		Model:          strings.TrimSpace(step.Model),
+		Effort:         strings.TrimSpace(step.Effort),
 		StartedAtUnix:  now.Unix(),
 		DurationMs:     step.DurationMs,
 		TTFTMs:         step.TTFTMs,
@@ -103,6 +104,11 @@ func RecordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 	}
 	if us.Model == "" && th != nil {
 		us.Model = firstNonEmptyStr(th.ModelID, th.Model)
+	}
+	if us.Effort == "" && th != nil && strings.TrimSpace(th.Effort) != "" {
+		if us.Model == "" || strings.EqualFold(us.Model, strings.TrimSpace(th.ModelID)) || strings.EqualFold(us.Model, strings.TrimSpace(th.Model)) {
+			us.Effort = strings.TrimSpace(th.Effort)
+		}
 	}
 	if us.ContextWindow == 0 && th != nil {
 		us.ContextWindow = th.ContextWindow
@@ -158,6 +164,9 @@ func RecordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 				}
 				if us.CostUSD <= 0 {
 					us.CostUSD = prev.CostUSD
+				}
+				if us.Effort == "" {
+					us.Effort = prev.Effort
 				}
 				msg.UsageSteps[i] = us
 				return
@@ -256,6 +265,7 @@ func buildSessionSnapshot(th *Thread, running int) *plugin.SessionSnapshot {
 	snap.SessionID = th.SessionID
 	snap.ModelID = th.ModelID
 	snap.ModelLabel = th.Model
+	snap.Effort = strings.TrimSpace(th.Effort)
 	snap.WorktreePath = th.WorktreePath
 	switch th.Status {
 	case "running":
@@ -277,6 +287,7 @@ func buildSessionSnapshot(th *Thread, running int) *plugin.SessionSnapshot {
 			MessageID: m.ID,
 			Role:      "assistant",
 			Model:     firstNonEmptyStr(th.ModelID, th.Model),
+			Effort:    strings.TrimSpace(th.Effort),
 			TextBytes: len(m.Text),
 		}
 		if isUser {
@@ -342,6 +353,7 @@ func buildSessionSnapshot(th *Thread, running int) *plugin.SessionSnapshot {
 					AgentRole:      "main",
 					IsSubStep:      true,
 					Model:          firstNonEmptyStr(us.Model, th.ModelID, th.Model),
+					Effort:         strings.TrimSpace(us.Effort),
 					StartedAtUnix:  us.StartedAtUnix,
 					DurationMs:     us.DurationMs,
 					TTFTMs:         us.TTFTMs,

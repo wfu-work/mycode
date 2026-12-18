@@ -16,7 +16,16 @@ func formatPercent(pct float64) string          { return pricing.FormatPercent(p
 func formatDurationSec(ms int64) string         { return pricing.FormatDurationSec(ms) }
 func formatTPS(tps float64) string              { return pricing.FormatTPS(tps) }
 func formatShortTPS(tps float64) string         { return pricing.FormatShortTPS(tps) }
-func formatShortModel(model string) string      { return pricing.FormatShortModel(model) }
+func formatShortModel(model string) string         { return pricing.FormatShortModel(model) }
+func formatDisplayModel(model string) string       { return pricing.FormatDisplayModel(model) }
+func formatEffortLabel(effort string) string       { return pricing.FormatEffortLabel(effort) }
+func formatModelWithEffort(m, eff string) string   { return pricing.FormatModelWithEffort(m, eff) }
+func splitModelAndEffort(m, eff string) (string, string) {
+	return pricing.SplitModelAndEffort(m, eff)
+}
+func canonicalModelKey(model string) string { return pricing.CanonicalModelKey(model) }
+func sameModelFamily(a, b string) bool      { return pricing.SameModelFamily(a, b) }
+func hasKnownDisplayName(model string) bool { return pricing.HasKnownDisplayName(model) }
 func truncateRunes(s string, maxLen int) string { return pricing.TruncateRunes(s, maxLen) }
 func calcPct(num, den int) float64              { return pricing.CalcPercent(num, den) }
 func firstNonEmpty(vals ...string) string       { return pricing.FirstNonEmpty(vals...) }

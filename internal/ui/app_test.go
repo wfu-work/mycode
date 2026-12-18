@@ -2896,15 +2896,15 @@ func TestLiveWorkLogCanCollapseAndReExpandDuringExecution(t *testing.T) {
 		t.Fatalf("expected tool rail re-expanded after clicking right side of header")
 	}
 
-	// 3. Collapse and re-expand outer Level-0 "正在思考1s..." header while still running.
-	clickDuringOutput(t, tester, "正在思考1s...", func() {
+	// 3. Collapse and re-expand outer Level-0 "正在思考1秒" header while still running.
+	clickDuringOutput(t, tester, "正在思考1秒", func() {
 		app.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventToolUpdate, ToolID: "tc-live-3", ToolDetail: "Sample output"}, nil, false)
 	})
 	if tester.HasText(updatedSummary) {
-		t.Fatalf("expected outer live work-log collapsed after clicking 正在思考1s...")
+		t.Fatalf("expected outer live work-log collapsed after clicking 正在思考1秒")
 	}
-	if err := tester.Click("正在思考1s..."); err != nil {
-		t.Fatalf("click 正在思考1s... to re-expand outer live work-log: %v", err)
+	if err := tester.Click("正在思考1秒"); err != nil {
+		t.Fatalf("click 正在思考1秒 to re-expand outer live work-log: %v", err)
 	}
 	if !tester.HasText(updatedSummary) {
 		t.Fatalf("expected outer live work-log re-expanded after second click")

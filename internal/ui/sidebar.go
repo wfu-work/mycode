@@ -652,6 +652,7 @@ func (a *App) renderSidebar(pal components.Palette) {
 				a.sig.locale.Get()
 				active := a.isPluginCenterActive()
 				installedCount := a.installedPluginCount()
+				updateCount := a.pluginUpdateCount()
 				lblCol := pal.Text.Alpha(0.88)
 				lblWeight := components.WeightRegular
 				icCol := pal.IconMuted
@@ -680,6 +681,9 @@ func (a *App) renderSidebar(pal components.Palette) {
 					a.OpenPluginCenter()
 					a.Sync()
 				})
+				if updateCount > 0 {
+					pluginCenterBtn.Tooltip(a.tf("plugins.sidebarUpdatesTip", map[string]any{"count": updateCount}))
+				}
 				pluginCenterBtn.Children(func() {
 					if active {
 						renderSidebarNavActivePill(pal)
@@ -690,21 +694,33 @@ func (a *App) renderSidebar(pal components.Palette) {
 						})
 						ui.Text(pluginCenterLabel).Style(s.FontSize(12.5), s.FontWeight(lblWeight), s.TextColor(lblCol), s.SingleLine(true))
 					})
-					if installedCount > 0 {
-						ui.Box().Style(
-							s.ZIndex(1),
-							s.Padding(1, 6),
-							s.Radius(components.RadiusPill),
-							s.Background(pal.SurfaceHover),
-							s.NoShrink(true),
-						).Children(func() {
-							ui.Text(fmt.Sprintf("%d", installedCount)).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
-								s.FontSize(10.5),
-								s.FontWeight(components.WeightMedium),
-								s.FontFeatures(components.TabularNums),
-								s.TextColor(pal.TextMuted),
-								s.SingleLine(true),
-							)
+					if updateCount > 0 || installedCount > 0 {
+						ui.Row().Style(s.ZIndex(1), s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+							if updateCount > 0 {
+								ui.Box().Key("sidebar-plugin-update-dot").Style(
+									s.Width(6),
+									s.Height(6),
+									s.Radius(components.RadiusPill),
+									s.Background(pal.Link),
+									s.NoShrink(true),
+								)
+							}
+							if installedCount > 0 {
+								ui.Box().Style(
+									s.Padding(1, 6),
+									s.Radius(components.RadiusPill),
+									s.Background(pal.SurfaceHover),
+									s.NoShrink(true),
+								).Children(func() {
+									ui.Text(fmt.Sprintf("%d", installedCount)).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
+										s.FontSize(10.5),
+										s.FontWeight(components.WeightMedium),
+										s.FontFeatures(components.TabularNums),
+										s.TextColor(pal.TextMuted),
+										s.SingleLine(true),
+									)
+								})
+							}
 						})
 					}
 				})

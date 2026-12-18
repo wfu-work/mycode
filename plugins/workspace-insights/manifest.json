@@ -4,16 +4,32 @@
     "en": "Workspace Insights",
     "zh-Hans": "工作区洞察"
   },
-  "version": "1.0.1",
+  "version": "2.1.0",
   "description": {
-    "en": "Read-only workspace inventory and stack detector inspecting registered Git repositories and folders via MyCode's workspace.read host API.",
-    "zh-Hans": "通过 MyCode 受控只读工作区接口分析已注册 Git 仓库、默认分支与技术栈构成，提供独立看板页、右侧检查面板与底栏状态摘要。"
+    "en": "Multi-repo health & workspace hygiene center: live Git dirty/ahead/behind/stash/worktree diagnostics, regenerable build-cache disk audit with two-step safe cleanup, 16+ stack & engineering hygiene checks (README/CI/AI rules), batch git fetch, Agent review handoff, clickable footer health pill, and /insights command.",
+    "zh-Hans": "多仓库健康总控与工作区体检中心：并发诊断全部项目的 Git 未提交改动、待推送/落后提交、Stash 与 Worktree 状态，审计并安全清理可再生构建缓存（node_modules/build/target 等），检测 16+ 技术栈与工程规范（README/CI/AI 规则），支持批量 Fetch、一键让 Agent 审查改动及 /insights 快捷指令。"
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
   "entrypoint": "mycode-workspace-insights",
   "lazy_activation": true,
-  "permissions": ["ui.slot", "workspace.read"],
+  "permissions": [
+    "ui.slot",
+    "workspace.read",
+    "workspace.write",
+    "kv.storage",
+    "composer.ext"
+  ],
+  "composer_commands": [
+    {
+      "name": "insights",
+      "description": {
+        "en": "Open Workspace Insights or generate an Agent health review (/insights [review | fetch | <repo>])",
+        "zh-Hans": "打开工作区洞察看板，或生成工作区健康审查提示词（/insights [review | fetch | <项目名>]）"
+      },
+      "input_hint": "review | fetch | <项目名>"
+    }
+  ],
   "pages": [
     {
       "id": "insights",
@@ -22,6 +38,7 @@
         "en": "Workspace Insights",
         "zh-Hans": "工作区洞察"
       },
+      "icon": "brain",
       "priority": 25
     }
   ],
@@ -35,12 +52,27 @@
       "priority": 25
     }
   ],
+  "settings_tabs": [
+    {
+      "id": "insights",
+      "title": {
+        "en": "Workspace Insights",
+        "zh-Hans": "工作区洞察",
+        "zh-Hant": "工作區洞察",
+        "ja": "ワークスペース分析",
+        "ko": "워크스페이스 인사이트"
+      },
+      "icon": "brain",
+      "keywords": "workspace repo git health cache clean disk branch stack insights hygiene 工作区 洞察 仓库 健康 缓存 清理 分支 技术栈 体检",
+      "priority": 52
+    }
+  ],
   "slots": [
     {
       "slot_id": "sidebar.footer.widgets",
       "title": {
-        "en": "Workspace Repo Count",
-        "zh-Hans": "工作区仓库计数"
+        "en": "Workspace Health Summary",
+        "zh-Hans": "工作区健康状态"
       },
       "priority": 25
     }

@@ -448,6 +448,9 @@ func (a *App) openThreadInPane(p *ChatPane, threadID string) {
 	if a.InlineTitleEdit.Active && a.InlineTitleEdit.ThreadID != threadID {
 		a.commitInlineRenameTopBar()
 	}
+	if a.ActiveThreadID != threadID && a.pluginUI.popover.Open && a.pluginUI.popover.Anchor != "sidebar" {
+		a.ClosePluginPopover()
+	}
 	a.ShowPluginCenter = false
 	a.closeWorkflowPage()
 	a.FocusedPane = a.paneIndex(p)
