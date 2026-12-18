@@ -1,5 +1,5 @@
 {
-  "stepUsage.timingLegend": "≈ indique le débit par étape ou le délai avant la première activité. Seules les mesures entrent dans les moyennes.",
+  "stepUsage.timingLegend": "À défaut de mesure, le débit de l’étape ou le délai avant la première activité s’affiche. Seules les mesures entrent dans les moyennes.",
   "quota.shortcut": "Utilisation des agents",
   "quota.title": "Utilisation du compte",
   "quota.subtitle": "L’utilisation des agents suivis est actualisée toutes les {minutes} min.",
@@ -632,6 +632,9 @@
   "speed.auto": "Auto",
   "speed.cold": "À froid",
   "model.thinkingEffort": "Niveau de réflexion",
+  "model.codex.effort.max": "Max",
+  "model.codex.effort.ultra": "Ultra",
+  "model.codex.effort.persistent": "Persistent",
   "model.effort.low": "Faible",
   "model.effort.medium": "Moyen",
   "model.effort.high": "Élevé",

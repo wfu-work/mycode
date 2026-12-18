@@ -66,10 +66,22 @@ func TestCodexTimingMergeAndDisplay(t *testing.T) {
 	if sum.ValidTPSStepCount != 1 || sum.ValidTTFTStepCount != 1 || sum.EstimatedTPSCount != 1 || sum.EstimatedTTFTCount != 1 || sum.AvgTTFTMs != 4395 || sum.AvgTPS < 55.89 || sum.AvgTPS > 55.91 || len(sum.ByModel) != 1 || sum.ByModel[0].AvgTTFTMs != 4395 || sum.ByModel[0].AvgTPS != sum.AvgTPS {
 		t.Fatalf("estimates diluted measured averages: %+v", sum)
 	}
-	for _, node := range []any{renderTopBarSlot(r), renderSummaryTab(r), renderPanelRoot(r, newStepViewPrefs(), "th", false), renderPanelRoot(r, newStepViewPrefs(), "th", true), renderPageRoot(r, newStepViewPrefs(), "th")} {
+	for _, node := range []any{renderTopBarSlot(r), renderSummaryTab(r), buildStepTooltip(last)} {
 		b, err := json.Marshal(node)
 		if err != nil || !strings.Contains(string(b), "≈8.0 t/s") || !strings.Contains(string(b), "≈3.0s") || strings.Contains(string(b), "≈55.9") {
 			t.Errorf("unexpected estimate markers: %s (%v)", b, err)
+		}
+	}
+	for _, node := range []any{renderPanelRoot(r, newStepViewPrefs(), "th", false), renderPanelRoot(r, newStepViewPrefs(), "th", true), renderPageRoot(r, newStepViewPrefs(), "th")} {
+		b, err := json.Marshal(node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Match cell text exactly, independently of the estimates in the hover details.
+		for _, want := range []string{`"text":"8.0 t/s"`, `"text":"3.0s"`, `"text":"55.9 t/s"`, `"text":"4.4s"`} {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("missing plain timing cell %s", want)
+			}
 		}
 	}
 	// Do not mutate cached JSONL data or borrow timing from a turn aggregate.

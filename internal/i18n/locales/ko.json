@@ -1,5 +1,5 @@
 {
-  "stepUsage.timingLegend": "≈는 단계 전체 속도 또는 첫 활동까지 걸린 시간입니다. 평균에는 실측값만 반영합니다.",
+  "stepUsage.timingLegend": "실측값이 없으면 단계 전체의 평균 속도나 첫 활동까지 걸린 시간을 표시합니다. 평균에는 실측값만 반영합니다.",
   "quota.shortcut": "에이전트 사용량",
   "quota.title": "계정 사용량",
   "quota.subtitle": "추적 중인 에이전트는 {minutes}분마다 갱신됩니다.",
@@ -632,6 +632,9 @@
   "speed.auto": "자동",
   "speed.cold": "콜드",
   "model.thinkingEffort": "사고 강도",
+  "model.codex.effort.max": "Max",
+  "model.codex.effort.ultra": "Ultra",
+  "model.codex.effort.persistent": "Persistent",
   "model.effort.low": "낮음",
   "model.effort.medium": "보통",
   "model.effort.high": "높음",

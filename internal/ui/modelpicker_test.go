@@ -13,6 +13,47 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestCodexAdvancedEffortLabels(t *testing.T) {
+	for _, locale := range []string{"zh-Hans", "en"} {
+		t.Run(locale, func(t *testing.T) {
+			app, tester := newHeadlessApp(locale == "zh-Hans", locale)
+			defer app.Close()
+			thread := app.activeThread()
+			thread.Provider, thread.ModelID, thread.Effort = ProviderCodex, "", ""
+			model := agent.ModelChoice{ID: "sample", Label: "Sample", IconKind: "codex", DefaultEffort: "xhigh"}
+			for _, level := range []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"} {
+				model.Efforts = append(model.Efforts, agent.EffortOption{Level: level, Label: level})
+			}
+			app.ProviderModels[ProviderCodex] = []agent.ModelChoice{model}
+			app.Sync()
+			tester.Frame()
+			for _, label := range []string{"Codex ▾", "Sample"} {
+				if err := tester.Click(label); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tester.Advance(300 * time.Millisecond)
+			for _, label := range []string{app.t("model.effort.xhigh"), "Max", "Ultra", "Persistent"} {
+				if !tester.HasExactText(label) {
+					t.Errorf("missing Codex effort %q", label)
+				}
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "codex-effort-"+locale+".png"), tester.Image())
+			}
+			if err := tester.Click("Persistent"); err != nil {
+				t.Fatal(err)
+			}
+			if thread.Effort != "persistent" || !tester.HasExactText("Codex · Sample · Persistent ▾") {
+				t.Fatalf("unexpected effort %q or composer label %q", thread.Effort, thread.ModelLabel)
+			}
+			if got := app.localizedEffortLabel(ProviderClaude, "max", "Max"); got != app.t("model.effort.max") {
+				t.Errorf("Claude effort label changed to %q", got)
+			}
+		})
+	}
+}
+
 func TestBlankModelPickerColumns(t *testing.T) {
 	app, tester := newHeadlessApp(true, "zh-Hans")
 	defer app.Close()

@@ -183,8 +183,16 @@ func providerDisplayName(p Provider) string {
 	return string(p)
 }
 
-func (a *App) localizedEffortLabel(level, fallback string) string {
-	switch strings.ToLower(strings.TrimSpace(level)) {
+func (a *App) localizedEffortLabel(p Provider, level, fallback string) string {
+	key := strings.ToLower(strings.TrimSpace(level))
+	if p == ProviderCodex {
+		// Keep the advanced Codex mode names consistent with ChatGPT across locales.
+		switch key {
+		case "max", "ultra", "persistent":
+			return a.t("model.codex.effort." + key)
+		}
+	}
+	switch key {
 	case "low":
 		return a.t("model.effort.low")
 	case "medium":
@@ -212,13 +220,13 @@ func (a *App) modelDisplayLabel(p Provider, modelID, effort string) (baseLabel, 
 	for _, m := range a.modelsForProvider(p) {
 		if matched, activeLvl := m.MatchesModel(modelID, effort); matched {
 			if activeLvl != "" {
-				return m.Label, a.localizedEffortLabel(activeLvl, activeLvl)
+				return m.Label, a.localizedEffortLabel(p, activeLvl, activeLvl)
 			}
 			return m.Label, ""
 		}
 	}
 	if effort != "" {
-		return modelID, a.localizedEffortLabel(effort, effort)
+		return modelID, a.localizedEffortLabel(p, effort, effort)
 	}
 	return modelID, ""
 }
@@ -1297,7 +1305,7 @@ func (a *App) renderModelChoiceList(
 						lvl = matchedEffort
 					}
 					if lvl != "" {
-						inlineEffort = a.localizedEffortLabel(lvl, lvl)
+						inlineEffort = a.localizedEffortLabel(viewingProv, lvl, lvl)
 					}
 				}
 
@@ -1423,7 +1431,7 @@ func (a *App) renderThinkingEffortSubmenu(
 
 		for _, eff := range ch.Efforts {
 			opt := eff
-			optLabel := a.localizedEffortLabel(opt.Level, opt.Label)
+			optLabel := a.localizedEffortLabel(viewingProv, opt.Level, opt.Label)
 			checked := isActiveGroup && strings.EqualFold(matchedEffort, opt.Level)
 
 			row := ui.ButtonBase().Key(keyPrefix+ch.ID+"-"+opt.Level).

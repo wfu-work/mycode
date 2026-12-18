@@ -1,5 +1,5 @@
 {
-  "stepUsage.timingLegend": "≈ 表示整步均速或首次活动耗时。汇总均值仅计入实测数据。",
+  "stepUsage.timingLegend": "缺少实测数据时，显示整步均速或首次活动耗时。汇总均值仅计入实测数据。",
   "quota.shortcut": "智能体额度",
   "quota.title": "账户额度",
   "quota.subtitle": "已开启跟踪的智能体每 {minutes} 分钟刷新一次。",
@@ -632,6 +632,9 @@
   "speed.auto": "自动",
   "speed.cold": "冷启动",
   "model.thinkingEffort": "思考深度",
+  "model.codex.effort.max": "Max",
+  "model.codex.effort.ultra": "Ultra",
+  "model.codex.effort.persistent": "Persistent",
   "model.effort.low": "低",
   "model.effort.medium": "中",
   "model.effort.high": "高",

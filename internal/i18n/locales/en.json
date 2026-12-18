@@ -1,5 +1,5 @@
 {
-  "stepUsage.timingLegend": "≈ marks whole-step speed or time to first activity. Averages use measured values only.",
+  "stepUsage.timingLegend": "Missing measurements use whole-step speed or time to first activity. Averages include only measured values.",
   "quota.shortcut": "Agent usage",
   "quota.title": "Account usage",
   "quota.subtitle": "Refreshes every {minutes} minutes for tracked agents.",
@@ -668,6 +668,9 @@
   "speed.auto": "Auto",
   "speed.cold": "Cold",
   "model.thinkingEffort": "Thinking effort",
+  "model.codex.effort.max": "Max",
+  "model.codex.effort.ultra": "Ultra",
+  "model.codex.effort.persistent": "Persistent",
   "model.effort.low": "Low",
   "model.effort.medium": "Medium",
   "model.effort.high": "High",

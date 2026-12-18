@@ -503,13 +503,14 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 		)
 
 		rowTip := buildStepTooltip(st)
+		ttftCell := map[string]any{"text": formatDurationSec(st.TTFTMs), "mono": true, "tone": string(ttftTone), "tooltip": rowTip}
 
 		if compact {
 			shortCombo := fmt.Sprintf("%s/%s", formatCompactTokens(st.ContextUsed), formatCompactTokens(st.OutputTokens+st.ThinkingTokens))
 			rows = append(rows, []any{
 				map[string]any{"text": stepLbl, "mono": true, "muted": true, "tooltip": rowTip},
 				stepTPSCell(st, rowTip),
-				map[string]any{"text": markEstimate(formatDurationSec(st.TTFTMs), st.EstimatedTTFT), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
+				ttftCell,
 				map[string]any{"text": shortCombo, "mono": true, "tooltip": rowTip},
 				map[string]any{"text": formatPercent(st.CachePct), "mono": true, "tone": string(cacheTone), "tooltip": rowTip},
 			})
@@ -521,7 +522,7 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 			map[string]any{"text": stepLbl, "mono": true, "muted": true, "tooltip": rowTip},
 			map[string]any{"text": modelText, "mono": false, "tooltip": rowTip},
 			stepTPSCell(st, rowTip),
-			map[string]any{"text": markEstimate(formatDurationSec(st.TTFTMs), st.EstimatedTTFT), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
+			ttftCell,
 			map[string]any{"text": ctxCombo, "mono": true, "tooltip": rowTip},
 			map[string]any{"text": formatPercent(st.CachePct), "mono": true, "tone": string(cacheTone), "tooltip": rowTip},
 			map[string]any{"text": formatUSD(st.CostUSD), "mono": true, "weight": "medium", "tooltip": rowTip},
@@ -576,7 +577,7 @@ func stepTPSCell(st StepRecord, rowTip string) map[string]any {
 	if st.TokensPerSec <= 0 {
 		return map[string]any{"text": "—", "mono": true, "muted": true, "tooltip": rowTip}
 	}
-	return map[string]any{"text": markEstimate(formatTPS(st.TokensPerSec), st.EstimatedTPS), "mono": true, "weight": "medium", "tooltip": rowTip}
+	return map[string]any{"text": formatTPS(st.TokensPerSec), "mono": true, "weight": "medium", "tooltip": rowTip}
 }
 
 func buildStepTooltip(st StepRecord) string {

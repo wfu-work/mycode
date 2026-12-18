@@ -1,5 +1,5 @@
 {
-  "stepUsage.timingLegend": "≈ indica la velocidad del paso o el tiempo hasta la primera actividad. Los promedios solo usan mediciones.",
+  "stepUsage.timingLegend": "Si faltan mediciones, se muestra la velocidad del paso o el tiempo hasta la primera actividad. Los promedios solo usan mediciones.",
   "quota.shortcut": "Uso de agentes",
   "quota.title": "Uso de la cuenta",
   "quota.subtitle": "El uso de los agentes en seguimiento se actualiza cada {minutes} min.",
@@ -632,6 +632,9 @@
   "speed.auto": "Automática",
   "speed.cold": "En frío",
   "model.thinkingEffort": "Nivel de razonamiento",
+  "model.codex.effort.max": "Max",
+  "model.codex.effort.ultra": "Ultra",
+  "model.codex.effort.persistent": "Persistent",
   "model.effort.low": "Bajo",
   "model.effort.medium": "Medio",
   "model.effort.high": "Alto",

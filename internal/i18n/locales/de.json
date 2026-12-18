@@ -1,5 +1,5 @@
 {
-  "stepUsage.timingLegend": "≈ zeigt das Schritttempo oder die Zeit bis zur ersten Aktivität. Mittelwerte nutzen nur Messwerte.",
+  "stepUsage.timingLegend": "Fehlen Messwerte, erscheinen das Schritttempo oder die Zeit bis zur ersten Aktivität. Mittelwerte nutzen nur Messwerte.",
   "quota.shortcut": "Agent-Nutzung",
   "quota.title": "Kontonutzung",
   "quota.subtitle": "Verfolgte Agenten werden alle {minutes} Min. aktualisiert.",
@@ -632,6 +632,9 @@
   "speed.auto": "Automatisch",
   "speed.cold": "Kalt",
   "model.thinkingEffort": "Denktiefe",
+  "model.codex.effort.max": "Max",
+  "model.codex.effort.ultra": "Ultra",
+  "model.codex.effort.persistent": "Persistent",
   "model.effort.low": "Niedrig",
   "model.effort.medium": "Mittel",
   "model.effort.high": "Hoch",

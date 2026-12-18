@@ -1,5 +1,5 @@
 {
-  "stepUsage.timingLegend": "≈ はステップ全体の速度または最初の動作までの時間です。平均には実測値のみを使います。",
+  "stepUsage.timingLegend": "実測値がない場合はステップ全体の平均速度または最初の動作までの時間を表示します。平均には実測値のみを使います。",
   "quota.shortcut": "エージェントの使用量",
   "quota.title": "アカウントの使用量",
   "quota.subtitle": "追跡中の使用量は {minutes} 分ごとに更新されます。",
@@ -632,6 +632,9 @@
   "speed.auto": "自動",
   "speed.cold": "コールド",
   "model.thinkingEffort": "思考レベル",
+  "model.codex.effort.max": "Max",
+  "model.codex.effort.ultra": "Ultra",
+  "model.codex.effort.persistent": "Persistent",
   "model.effort.low": "低",
   "model.effort.medium": "中",
   "model.effort.high": "高",
