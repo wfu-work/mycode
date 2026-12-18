@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mycode/internal/config"
 	"mycode/internal/git"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -130,9 +130,9 @@ func TestSettingsExternalEditorDropdownSyncsWithHeaderAndPersistence(t *testing.
 	}
 
 	// 3. Preferences persistence round-trips ExternalEditorID cleanly.
-	loaded, err := config.Load(app.PrefsPath)
+	loaded, err := storage.Load(app.PrefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	if loaded.ExternalEditorID != "goland" {
 		t.Fatalf("expected persisted ExternalEditorID=goland, got %q", loaded.ExternalEditorID)

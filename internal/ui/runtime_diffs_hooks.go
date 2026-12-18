@@ -192,7 +192,7 @@ func (a *App) refreshThreadDiffsWithBaselineAsync(th *Thread, attachToMsg *Messa
 			a.overlaps.nextIdle = time.Time{}
 			if snapshot != nil && attachToMsg.InlineDiff == nil {
 				attachToMsg.InlineDiff = snapshot
-				a.savePreferences()
+				a.saveReply(th, attachToMsg)
 			}
 			if (changed || snapshot != nil) && a.canSyncSignals() {
 				bumpSig(th.filesRev)
@@ -300,7 +300,7 @@ func (a *App) setThreadSession(th *Thread, sessionID string) {
 			th.ContextUsed = 0
 		}
 		if !th.IsDemo {
-			a.savePreferences()
+			a.saveReply(th, th.runningMessage)
 		}
 	}
 }

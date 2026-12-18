@@ -3,6 +3,7 @@ package mycodeui
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/contract/task"
 	"mycode/internal/core"
+	"mycode/internal/storage"
 )
 
 // Keep the original callback even after cancellation so a misbehaving runner
@@ -212,5 +214,57 @@ func testTaskQueue(t *testing.T, host string, cancel bool) {
 		if ev.Kind == "thread.finished" {
 			t.Fatalf("duplicate completion: %+v", ev)
 		}
+	}
+}
+
+func TestSubmissionBothHosts(t *testing.T) {
+	for _, host := range []string{"desktop", "headless"} {
+		t.Run(host, func(t *testing.T) {
+			runner := make(scriptedTaskRunner, 3)
+			w := taskTestWorkspace(t, host, runner)
+			var path string
+			if d, ok := w.(*desktopRemoteAdapter); ok {
+				path = filepath.Join(t.TempDir(), "prefs.json")
+				d.app.PrefsPath = path
+			}
+			var submissions core.Submissions
+			ctx := t.Context()
+			input := core.CreateThreadInput{RequestID: "create", Provider: taskTestProvider, WorkspaceMode: "quick", Prompt: "one"}
+			th, err := submissions.Create(ctx, w, "device", input)
+			if err != nil || th.Submission == nil || th.Submission.RunID == "" || th.Submission.State != "accepted" {
+				t.Fatalf("create=%+v err=%v", th.Submission, err)
+			}
+			turn := runner.next(t, "one")
+			if path != "" {
+				saved, err := storage.Load(path)
+				if err != nil || len(saved.Threads) != 1 || len(saved.Threads[0].Messages) == 0 || saved.Threads[0].Messages[0].ID != th.Submission.RunID {
+					t.Fatalf("acknowledged before saving turn %s, err=%v", th.Submission.RunID, err)
+				}
+				// A replacement registry must recover the receipt from the same workspace.
+				submissions = core.Submissions{}
+			}
+			again, err := submissions.Create(ctx, w, "device", input)
+			if err != nil || again.ID != th.ID || again.Submission == nil || !again.Submission.Replayed || again.Submission.RunID != th.Submission.RunID {
+				t.Fatalf("replay=%+v err=%v", again.Submission, err)
+			}
+			next := core.SendMessageInput{RequestID: "queue", Text: "two"}
+			msg, err := submissions.Send(ctx, w, "device", th.ID, next)
+			if err != nil || msg.ID == "" {
+				t.Fatalf("send: %+v err=%v", msg, err)
+			}
+			replay, err := submissions.Send(ctx, w, "device", th.ID, next)
+			if err != nil || replay.ID != msg.ID || replay.Submission == nil || !replay.Submission.Replayed {
+				t.Fatalf("replay=%+v err=%v", replay.Submission, err)
+			}
+			detail, err := w.ThreadByID(th.ID)
+			if err != nil || len(detail.QueuedMessages) != 1 || detail.QueuedMessages[0].ID != msg.ID {
+				t.Fatalf("queue=%+v err=%v", detail.QueuedMessages, err)
+			}
+			turn.emit(agent.Event{Kind: agent.EventDone})
+			turn.close()
+			second := runner.next(t, "two")
+			second.emit(agent.Event{Kind: agent.EventDone})
+			second.close()
+		})
 	}
 }

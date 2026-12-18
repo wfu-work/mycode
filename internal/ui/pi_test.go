@@ -194,7 +194,7 @@ func TestPiRecoveredActivitySamePosition(t *testing.T) {
 func TestRetroactiveThinkingAndHistoricalTrailingReasoningCollapseUnderWorkLog(t *testing.T) {
 	// 1. Live ACP/Antigravity retroactive fallback thinking emitted AFTER streamed reply prose.
 	t.Run("acp-retroactive-fallback-thinking", func(t *testing.T) {
-		app, tester := newHeadlessApp(false, "zh-Hans")
+		app, tester := newDetailedHeadlessApp(false, "zh-Hans")
 		defer app.Close()
 		th := app.activeThread()
 		th.Provider = ProviderAntigravity
@@ -235,7 +235,7 @@ func TestRetroactiveThinkingAndHistoricalTrailingReasoningCollapseUnderWorkLog(t
 
 	// 2. Historical persisted turn whose trailing reasoning was previously saved with textOffset == len(m.Text).
 	t.Run("historical-stranded-trailing-reasoning", func(t *testing.T) {
-		app, tester := newHeadlessApp(false, "zh-Hans")
+		app, tester := newDetailedHeadlessApp(false, "zh-Hans")
 		defer app.Close()
 		th := app.activeThread()
 		th.Provider = ProviderAntigravity

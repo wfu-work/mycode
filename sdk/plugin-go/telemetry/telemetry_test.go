@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -18,36 +17,8 @@ func TestCollectorMergesMyCodeThreadsAndCLILogsWithDedup(t *testing.T) {
 	dataDir := t.TempDir()
 	now := time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
 
-	// 1. Write a MyCode preferences.json + split thread file covering:
-	//    - claude session "sess-shared" (should dedup against CLI log!)
-	//    - non-CLI deepseek session "th-deepseek" (only exists in MyCode!)
-	threadsDir := filepath.Join(dataDir, "threads")
-	if err := os.MkdirAll(threadsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	prefsJSON := `{
-		"threads": [
-			{"id":"th-claude","provider":"claude","model_id":"claude-sonnet-4-5","session_id":"sess-shared","last_active_unix":1797330000},
-			{"id":"th-deepseek","provider":"deepseek","model_id":"deepseek-r1","last_active_unix":1796000000}
-		]
-	}`
-	if err := os.WriteFile(filepath.Join(dataDir, "preferences.json"), []byte(prefsJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	recentTS := now.Add(-1 * time.Hour).Format(time.RFC3339)
-	oldTS := now.Add(-10 * 24 * time.Hour).Format(time.RFC3339)
-
-	thClaudeMsgs := `[{"is_user":false,"finished_at":"` + recentTS + `","usage":{"input_tokens":1000,"output_tokens":400,"cached_tokens":3000,"thinking_tokens":200,"cost_usd":0.05}}]`
-	if err := os.WriteFile(filepath.Join(threadsDir, "th-claude.json"), []byte(thClaudeMsgs), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	thDeepSeekMsgs := `[{"is_user":false,"finished_at":"` + oldTS + `","usage_steps":[{"model":"deepseek-r1","started_at_unix":` + formatInt64(now.Add(-10*24*time.Hour).Unix()) + `,"input_tokens":2000,"output_tokens":500,"thinking_tokens":300}]}]`
-	if err := os.WriteFile(filepath.Join(threadsDir, "th-deepseek.json"), []byte(thDeepSeekMsgs), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2. Write local Claude CLI logs:
+	recentTS := now.Add(-time.Hour).Format(time.RFC3339)
+	// Write local Claude CLI logs.
 	//    - one with sessionId "sess-shared" (MUST be skipped as duplicate of MyCode thread)
 	//    - one with sessionId "sess-terminal-only" (MUST be included!)
 	claudeDir := filepath.Join(home, ".claude", "projects", "proj-a")
@@ -65,6 +36,12 @@ func TestCollectorMergesMyCodeThreadsAndCLILogsWithDedup(t *testing.T) {
 		DataDir: dataDir,
 		Now:     func() time.Time { return now },
 	})
+	col.loadThreads = func(string) ([]diskThreadPartial, error) {
+		return []diskThreadPartial{
+			{ID: "th-claude", Provider: "claude", ModelID: "claude-sonnet-4-5", SessionID: "sess-shared", Messages: []diskMessagePartial{{FinishedAt: now.Add(-time.Hour), Usage: &diskUsagePartial{InputTokens: 1000, OutputTokens: 400, CachedTokens: 3000, ThinkingTokens: 200, CostUSD: 0.05}}}},
+			{ID: "th-deepseek", Provider: "deepseek", ModelID: "deepseek-r1", Messages: []diskMessagePartial{{UsageSteps: []diskUsageStep{{Model: "deepseek-r1", StartedAtUnix: now.Add(-10 * 24 * time.Hour).Unix(), InputTokens: 2000, OutputTokens: 500, ThinkingTokens: 300}}}}},
+		}, nil
+	}
 	res := col.Collect()
 
 	if len(res.Buckets) != 3 {
@@ -208,8 +185,4 @@ func TestReporterIdempotentIncrementalPushAnd404Backoff(t *testing.T) {
 	if st := rep.Status(); st.State != StatePluginDisabled {
 		t.Fatalf("expected StatePluginDisabled on 404, got %s", st.State)
 	}
-}
-
-func formatInt64(v int64) string {
-	return strconv.FormatInt(v, 10)
 }

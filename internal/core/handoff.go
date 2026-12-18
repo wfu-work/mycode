@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -14,7 +15,6 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/git"
 	"mycode/internal/i18n"
-	"mycode/internal/storage"
 )
 
 const (
@@ -116,7 +116,7 @@ func handoffUserBounds(th *Thread) (first, last int) {
 	return
 }
 
-func handoffGoal(th *Thread) string {
+func HandoffGoal(th *Thread) string {
 	first, last := handoffUserBounds(th)
 	if first < 0 {
 		if th.HandoffGoal != "" {
@@ -166,7 +166,65 @@ func handoffTool(it ToolCall) string {
 	return fmt.Sprintf("[tool%s] %s\n", state, label)
 }
 
-func handoffHistory(th *Thread, limit int, extended bool) (string, string) {
+// Tool positions are byte offsets. Only separate progress at a paragraph
+// boundary with a subsequent answer. Old histories can lack offsets entirely.
+func handoffReply(m *Message) (answer, progress string) {
+	text := m.Text
+	if m.Role == "user" || m.Outcome != "" || m.Tools == nil || strings.Contains(text, "```") || strings.Contains(text, "~~~") {
+		return strings.TrimSpace(text), ""
+	}
+	var kept, updates strings.Builder
+	start := 0
+	for _, it := range m.Tools {
+		if it.Kind == "status" || it.Kind == "reasoning" || it.HookName != "" {
+			continue
+		}
+		end := it.TextOffset
+		if end <= start || end >= len(text) || !strings.HasPrefix(text[end:], "\n\n") || strings.TrimSpace(text[end:]) == "" {
+			continue
+		}
+		// A decision and a progress update may precede the same tool.
+		// Only move short announcements immediately adjacent to the activity.
+		paragraph := start
+		if p := strings.LastIndex(text[start:end], "\n\n"); p >= 0 {
+			paragraph += p + 2
+		}
+		line := strings.TrimSpace(text[paragraph:end])
+		if !handoffAnnouncement(line) {
+			continue
+		}
+		kept.WriteString(text[start:paragraph])
+		updates.WriteString(line + "\n")
+		start = end + 2
+	}
+	if start == 0 {
+		return strings.TrimSpace(text), ""
+	}
+	kept.WriteString(text[start:])
+	return strings.TrimSpace(kept.String()), strings.TrimSpace(updates.String())
+}
+
+func handoffAnnouncement(line string) bool {
+	// Keep compound statements, code and results even if they start like an update.
+	line = strings.ToLower(strings.TrimRight(line, ".。…"))
+	if utf8.RuneCountInString(line) > 100 || strings.ContainsAny(line, "\n`.,:;!?，。；：！？了") {
+		return false
+	}
+	for _, result := range []string{"fail", "error", "pass", "found", "revealed", "showed", "失败", "错误", "发现", "通过"} {
+		if strings.Contains(line, result) {
+			return false
+		}
+	}
+	for _, prefix := range []string{"checking ", "running ", "i'll check ", "i’ll check ", "i'll run ", "i’ll run ",
+		"我先检查", "我先看", "接下来运行", "我先运行", "我会先检查", "我先檢查", "接下來執行"} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func HandoffHistory(th *Thread, limit int, extended bool) (string, string) {
 	first, last := handoffUserBounds(th)
 	latest := -1
 	for i := range th.Messages {
@@ -208,7 +266,7 @@ func handoffHistory(th *Thread, limit int, extended bool) (string, string) {
 			shortened = true
 			return
 		}
-		text := strings.TrimSpace(m.Text)
+		text, progress := handoffReply(m)
 		if text == "" {
 			return
 		}
@@ -232,6 +290,7 @@ func handoffHistory(th *Thread, limit int, extended bool) (string, string) {
 			}
 			supplement(i, role, missing)
 		}
+		supplement(i, "assistant progress", progress)
 	}
 	if last >= 0 {
 		message(last)
@@ -295,17 +354,17 @@ func handoffEvidence(messages []Message, entries []string, budget int) (used int
 		if m.IsStreaming || len(m.Tools) == 0 {
 			continue
 		}
-		previous := ""
+		previous, offset := "", -1
 		for _, it := range m.Tools {
 			line := handoffTool(it)
-			if line == "" || line == previous {
+			if line == "" || line == previous && it.TextOffset == offset {
 				continue
 			}
 			if budget-used < 80 {
 				return used, true
 			}
 			add(i, line)
-			previous = line
+			previous, offset = line, it.TextOffset
 		}
 	}
 	return used, truncated
@@ -518,15 +577,40 @@ func buildPatchOps(oldLines, newLines []string) []patchOp {
 	return ops
 }
 
-type preparedHandoff struct {
-	preview     HandoffPreview
-	prompt      string
-	snapshot    string
-	displayNote string
-	autoNote    bool
-	goal        string
-	targetAgent *AgentInfo
-	targetOpt   HandoffAgentOption
+// HandoffPlan is immutable after preparation. Both hosts dispatch the exact
+// context that was validated, without re-reading the working tree.
+type HandoffPlan struct {
+	Preview                             HandoffPreview
+	Context, DisplayNote, Goal, ModelID string
+	AutoNote                            bool
+	sourcePath                          string
+	sourceMessages                      int
+}
+
+func (in HandoffInput) PreviewInput() HandoffPreviewInput {
+	return HandoffPreviewInput{Kind: in.Kind, TargetProvider: in.TargetProvider, Goal: in.Goal, Instructions: in.Instructions, ExtendedHistory: in.ExtendedHistory, IncludeAdded: in.IncludeAdded}
+}
+
+var ErrPreviewChanged = errors.New("handoff preview changed, review the updated preview")
+
+func (p HandoffPlan) Validate(in HandoffInput) error {
+	v := p.Preview
+	if v.Busy {
+		return ErrHandoffBusy
+	}
+	if in.PreviewID != "" && v.PreviewID != in.PreviewID {
+		return ErrPreviewChanged
+	}
+	if v.TargetProvider == "" {
+		return ErrHandoffUnavailable
+	}
+	if v.Kind == HandoffKindReview && !v.HasChanges {
+		return ErrHandoffEmpty
+	}
+	if v.Kind != HandoffKindContinue && strings.TrimSpace(p.Goal) == "" {
+		return fmt.Errorf("%w: task goal is required", ErrHandoffInvalid)
+	}
+	return nil
 }
 
 func (e *Engine) isWorkspaceBusyForHandoffLocked(src *Thread) bool {
@@ -552,10 +636,10 @@ func (e *Engine) isWorkspaceBusyForHandoffLocked(src *Thread) bool {
 	return false
 }
 
-func (e *Engine) buildHandoffPlan(ctx context.Context, threadID string, in HandoffPreviewInput) (preparedHandoff, error) {
+func (e *Engine) buildHandoffPlan(ctx context.Context, threadID string, in HandoffPreviewInput) (HandoffPlan, error) {
 	kind, err := NormalizeHandoffKind(in.Kind)
 	if err != nil {
-		return preparedHandoff{}, err
+		return HandoffPlan{}, err
 	}
 
 	// Capture thread snapshot and resolve any deferred history off-lock.
@@ -567,7 +651,7 @@ func (e *Engine) buildHandoffPlan(ctx context.Context, threadID string, in Hando
 	src := e.findThreadLocked(threadID)
 	if src == nil {
 		e.mu.RUnlock()
-		return preparedHandoff{}, ErrThreadNotFound
+		return HandoffPlan{}, ErrThreadNotFound
 	}
 	srcCopy = cloneThread(src, true)
 	srcCopy.History = src.History
@@ -585,12 +669,51 @@ func (e *Engine) buildHandoffPlan(ctx context.Context, threadID string, in Hando
 	e.mu.RUnlock()
 
 	if err := srcCopy.ResolveHistory(ctx, prefsPath); err != nil {
-		return preparedHandoff{}, err
+		return HandoffPlan{}, err
 	}
 
 	catalog := e.agentCatalog(ctx)
 	reg := e.agentsLockedRegistry()
 
+	var patch string
+	var partialPatch bool
+	var hasChanges bool
+	if kind == HandoffKindReview {
+		changes, err := diffSrc.Changes(ctx)
+		if err == nil {
+			dir := expandHomeDir(diffSrc.Path)
+			patch, partialPatch = BuildHandoffPatch(dir, changes, in.IncludeAdded, false)
+			hasChanges = strings.Contains(patch, "@@ ")
+		}
+	} else {
+		hasChanges = len(srcCopy.Diffs) > 0 || srcCopy.Added+srcCopy.Deleted > 0
+	}
+
+	return PlanHandoff(srcCopy, locale, catalog, reg, in, patch, partialPatch, hasChanges, busy)
+}
+
+func HandoffContext(src *Thread, locale, sourceName string, kind HandoffKind, goal, patch string, extended bool) (string, string) {
+	var taskPrompt, background, snapshot string
+	switch kind {
+	case HandoffKindReview:
+		taskPrompt = i18n.T(locale, "handoff.reviewPrompt")
+		background = i18n.T(locale, "handoff.goal") + "\n" + goal + "\n\nDiff\n" + patch
+	case HandoffKindVerify:
+		taskPrompt = i18n.T(locale, "handoff.verifyPrompt")
+		background = handoffFiles(src) + "\n" + i18n.T(locale, "handoff.goal") + "\n" + goal
+	default:
+		taskPrompt = i18n.T(locale, "handoff.continuePrompt")
+		background, snapshot = HandoffHistory(src, HandoffBudget, extended)
+	}
+	return fmt.Sprintf("%s\n\n[MyCode · %s] %s\n%s\n[/MyCode]\n\n", taskPrompt, sourceName, i18n.T(locale, "handoff.reference"), background), snapshot
+}
+
+// PlanHandoff is pure over a captured source, registry and resolved Git patch.
+func PlanHandoff(srcCopy Thread, locale string, catalog []AgentInfo, reg *agent.ProviderRegistry, in HandoffPreviewInput, patch string, partialPatch, hasChanges, busy bool) (HandoffPlan, error) {
+	kind, err := NormalizeHandoffKind(in.Kind)
+	if err != nil {
+		return HandoffPlan{}, err
+	}
 	sourceName := srcCopy.Provider
 	for _, ag := range catalog {
 		if strings.EqualFold(ag.ID, srcCopy.Provider) {
@@ -659,40 +782,13 @@ func (e *Engine) buildHandoffPlan(ctx context.Context, threadID string, in Hando
 		selectedAgent = catalogByID[strings.ToLower(selectedOpt.Provider)]
 	}
 
-	defaultGoal := handoffGoal(&srcCopy)
+	defaultGoal := HandoffGoal(&srcCopy)
 	goal := strings.TrimSpace(in.Goal)
 	if kind == HandoffKindContinue || goal == "" {
 		goal = defaultGoal
 	}
 
-	var patch string
-	var partialPatch bool
-	var hasChanges bool
-	if kind == HandoffKindReview {
-		changes, err := diffSrc.Changes(ctx)
-		if err == nil {
-			dir := expandHomeDir(diffSrc.Path)
-			patch, partialPatch = BuildHandoffPatch(dir, changes, in.IncludeAdded, false)
-			hasChanges = strings.Contains(patch, "@@ ")
-		}
-	} else {
-		hasChanges = len(srcCopy.Diffs) > 0 || srcCopy.Added+srcCopy.Deleted > 0
-	}
-
-	var taskPrompt, background, snapshot string
-	switch kind {
-	case HandoffKindReview:
-		taskPrompt = i18n.T(locale, "handoff.reviewPrompt")
-		background = i18n.T(locale, "handoff.goal") + "\n" + goal + "\n\nDiff\n" + patch
-	case HandoffKindVerify:
-		taskPrompt = i18n.T(locale, "handoff.verifyPrompt")
-		background = handoffFiles(&srcCopy) + "\n" + i18n.T(locale, "handoff.goal") + "\n" + goal
-	default:
-		taskPrompt = i18n.T(locale, "handoff.continuePrompt")
-		background, snapshot = handoffHistory(&srcCopy, HandoffBudget, in.ExtendedHistory)
-	}
-	contextBlock := fmt.Sprintf("%s\n\n[MyCode · %s] %s\n%s\n[/MyCode]\n\n", taskPrompt, sourceName, i18n.T(locale, "handoff.reference"), background)
-
+	contextBlock, snapshot := HandoffContext(&srcCopy, locale, sourceName, kind, goal, patch, in.ExtendedHistory)
 	note := strings.TrimSpace(in.Instructions)
 	autoNote := false
 	fullPrompt := contextBlock + note
@@ -728,15 +824,23 @@ func (e *Engine) buildHandoffPlan(ctx context.Context, threadID string, in Hando
 		BusyReason:      busyReason,
 	}
 
-	return preparedHandoff{
-		preview:     preview,
-		prompt:      fullPrompt,
-		snapshot:    snapshot,
-		displayNote: note,
-		autoNote:    autoNote,
-		goal:        goal,
-		targetAgent: selectedAgent,
-		targetOpt:   selectedOpt,
+	modelID := ""
+	if selectedAgent != nil {
+		modelID = selectedAgent.DefaultModel
+	}
+	// Hash the resolved target and effective prompt, so explicit defaults and
+	// auto-selected defaults are equivalent. Ignore unrelated catalog changes.
+	preview.PreviewID, err = digest([]any{
+		srcCopy.ID, srcCopy.Provider, srcCopy.WorktreePath, srcCopy.Branch,
+		kind, goal, selectedOpt.Provider, modelID, selectedOpt.PermissionMode,
+		fullPrompt, snapshot, partialPatch,
+	})
+	if err != nil {
+		return HandoffPlan{}, err
+	}
+	return HandoffPlan{
+		Preview: preview, Context: contextBlock, DisplayNote: note, AutoNote: autoNote,
+		Goal: goal, ModelID: modelID, sourcePath: srcCopy.WorktreePath, sourceMessages: len(srcCopy.Messages),
 	}, nil
 }
 
@@ -753,39 +857,19 @@ func (e *Engine) PreviewHandoff(ctx context.Context, threadID string, in Handoff
 	if err != nil {
 		return HandoffPreview{}, err
 	}
-	return plan.preview, nil
+	return plan.Preview, nil
 }
 
 // CreateHandoff validates workspace state, creates a sibling thread bound to the target
 // agent in the same workspace, and dispatches the handoff prompt & optional history snapshot.
 func (e *Engine) CreateHandoff(ctx context.Context, threadID string, in HandoffInput) (Thread, error) {
-	plan, err := e.buildHandoffPlan(ctx, threadID, HandoffPreviewInput{
-		Kind:            in.Kind,
-		TargetProvider:  in.TargetProvider,
-		Goal:            in.Goal,
-		Instructions:    in.Instructions,
-		ExtendedHistory: in.ExtendedHistory,
-		IncludeAdded:    in.IncludeAdded,
-	})
+	plan, err := e.buildHandoffPlan(ctx, threadID, in.PreviewInput())
 	if err != nil {
 		return Thread{}, err
 	}
-	if plan.preview.Busy {
-		return Thread{}, ErrHandoffBusy
+	if err = plan.Validate(in); err != nil {
+		return Thread{}, err
 	}
-	if len(plan.preview.Agents) == 0 {
-		return Thread{}, ErrHandoffUnavailable
-	}
-	if plan.targetOpt.Provider == "" {
-		return Thread{}, fmt.Errorf("%w: target agent is not available", ErrHandoffUnavailable)
-	}
-	if plan.preview.Kind == HandoffKindReview && !plan.preview.HasChanges {
-		return Thread{}, ErrHandoffEmpty
-	}
-	if plan.preview.Kind != HandoffKindContinue && strings.TrimSpace(in.Goal) == "" && strings.TrimSpace(plan.goal) == "" {
-		return Thread{}, fmt.Errorf("%w: task goal is required", ErrHandoffInvalid)
-	}
-
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
@@ -802,15 +886,19 @@ func (e *Engine) CreateHandoff(ctx context.Context, threadID string, in HandoffI
 	}
 	locale := cmp.Or(strings.TrimSpace(e.prefs.Locale), "en")
 	title := src.DisplayTitle()
-	switch plan.preview.Kind {
+	switch plan.Preview.Kind {
 	case HandoffKindReview:
 		title = i18n.T(locale, "handoff.review") + " · " + title
 	case HandoffKindVerify:
 		title = i18n.T(locale, "handoff.verify") + " · " + title
 	}
 	now := time.Now().UTC()
+	targetID, _ := ReservedIDs(ctx)
+	if targetID == "" {
+		targetID = "th-" + randomHex(4)
+	}
 	target := &Thread{
-		ID:            "th-" + randomHex(4),
+		ID:            targetID,
 		RepoID:        src.RepoID,
 		RepoName:      src.RepoName,
 		Title:         title,
@@ -822,15 +910,15 @@ func (e *Engine) CreateHandoff(ctx context.Context, threadID string, in HandoffI
 		Status:        "ready",
 		UpdatedAt:     now,
 		HandoffSource: src.ID,
-		HandoffGoal:   HandoffClip(plan.goal, 8000),
+		HandoffGoal:   HandoffClip(plan.Goal, 8000),
 	}
 	agents := e.agentsLocked()
 	e.mu.Unlock()
 
 	agents.ConfigureThread(target, CreateThreadInput{
-		Provider: plan.targetOpt.Provider,
-	}, plan.targetOpt.PermissionMode)
-	target.PermissionMode = plan.targetOpt.PermissionMode
+		Provider: plan.Preview.TargetProvider, ModelID: &plan.ModelID,
+	}, plan.Preview.PermissionMode)
+	target.PermissionMode = plan.Preview.PermissionMode
 
 	e.mu.Lock()
 	if e.closed {
@@ -846,8 +934,17 @@ func (e *Engine) CreateHandoff(ctx context.Context, threadID string, in HandoffI
 		e.mu.Unlock()
 		return Thread{}, ErrHandoffBusy
 	}
+	count := len(srcNow.Messages)
+	if srcNow.History != nil {
+		count += srcNow.History.Count
+	}
+	if srcNow.Provider != plan.Preview.SourceProvider || srcNow.WorktreePath != plan.sourcePath ||
+		srcNow.Branch != plan.Preview.Branch || count != plan.sourceMessages {
+		e.mu.Unlock()
+		return Thread{}, ErrPreviewChanged
+	}
 	e.threads = append([]*Thread{target}, e.threads...)
-	if err := e.persistLocked(); !storage.Committed(err) {
+	if err := e.persistLocked(); err != nil {
 		e.threads = e.threads[1:]
 		e.mu.Unlock()
 		return Thread{}, fmt.Errorf("persist handoff thread: %w", err)
@@ -858,13 +955,13 @@ func (e *Engine) CreateHandoff(ctx context.Context, threadID string, in HandoffI
 	e.Events().ThreadCreated(created.ID, &created)
 
 	if _, err := e.SendMessage(ctx, target.ID, SendMessageInput{
-		Text:            plan.displayNote,
-		HandoffPrompt:   plan.prompt,
-		HandoffSnapshot: plan.snapshot,
-		HandoffFrom:     plan.preview.SourceProvider,
-		HandoffTo:       plan.targetOpt.Provider,
-		AutoHandoff:     plan.autoNote,
-		PermissionMode:  string(plan.targetOpt.PermissionMode),
+		Text:            plan.DisplayNote,
+		HandoffPrompt:   plan.Preview.PreviewText,
+		HandoffSnapshot: plan.Preview.PreviewSnapshot,
+		HandoffFrom:     plan.Preview.SourceProvider,
+		HandoffTo:       plan.Preview.TargetProvider,
+		AutoHandoff:     plan.AutoNote,
+		PermissionMode:  string(plan.Preview.PermissionMode),
 	}); err != nil {
 		return created, err
 	}

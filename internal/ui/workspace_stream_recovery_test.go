@@ -73,7 +73,7 @@ func TestWorkspaceStreamBothHosts(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("snapshot timeout")
 			}
-			if first.EventSeq == 0 || len(first.Threads) != 1 || first.Threads[0].ID != h.id {
+			if first.StreamID == "" || first.StreamID != h.bus.StreamID() || first.EventSeq == 0 || len(first.Threads) != 1 || first.Threads[0].ID != h.id {
 				t.Fatalf("initial state: %+v", first.Threads)
 			}
 			h.server.CloseClientConnections()

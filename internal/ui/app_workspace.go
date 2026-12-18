@@ -242,7 +242,7 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 	}
 	a.events().ThreadCreated(th.ID, nil)
 	if a.Runner == nil {
-		a.savePreferences()
+		a.saveThreads(th)
 		return
 	}
 
@@ -367,7 +367,7 @@ func (a *App) rememberRepoBranch(r Repo, branch string) {
 	}
 	a.LastBaseBranches[key] = branch
 	if !r.IsDemo {
-		a.savePreferences()
+		a.SaveSettings()
 	}
 }
 
@@ -414,7 +414,7 @@ func (a *App) rememberModelSelection(prov Provider, modelID, effort string, pers
 	a.DefaultModels[prov] = modelID
 	a.DefaultEfforts[prov] = effort
 	if persist && changed {
-		a.savePreferences()
+		a.SaveSettings()
 	}
 }
 
@@ -429,7 +429,7 @@ func (a *App) rememberModeSelection(prov Provider, mode agent.PermissionMode, pe
 	changed := a.DefaultModes[prov] != norm
 	a.DefaultModes[prov] = norm
 	if persist && changed {
-		a.savePreferences()
+		a.SaveSettings()
 	}
 }
 
@@ -441,7 +441,7 @@ func (a *App) togglePinThread(id string) {
 	}
 	t.Pinned = !t.Pinned
 	if !t.IsDemo {
-		a.savePreferences()
+		a.SaveSettings()
 		a.events().ThreadUpdated(t.ID)
 	}
 	a.markSidebar()
@@ -473,7 +473,7 @@ func (a *App) deleteSessionOnly(id string) {
 	}
 	a.ActiveFileIdx = 0
 	if !t.IsDemo {
-		a.savePreferences()
+		a.SaveSettings()
 		a.events().Thread("workspace.updated", id)
 	}
 	_ = title
@@ -535,7 +535,7 @@ func (a *App) forgetWorktree(id string) {
 	}
 	a.ActiveFileIdx = 0
 	if !isDemo {
-		a.savePreferences()
+		a.SaveSettings()
 		a.events().Thread("workspace.updated", id)
 	}
 }
@@ -595,7 +595,7 @@ func (a *App) removeRepo(repoID string) {
 	}
 	a.ActiveFileIdx = 0
 	if !isDemo {
-		a.savePreferences()
+		a.SaveSettings()
 	}
 	_ = repoName
 }

@@ -49,7 +49,7 @@ func (a *App) togglePluginSectionCollapsed(secID string) {
 	}
 	a.PluginSectionCollapsed[secID] = !a.PluginSectionCollapsed[secID]
 	a.markSidebar()
-	a.savePreferences()
+	a.SaveSettings()
 }
 
 func (a *App) invalidateSidebarSectionViews() {

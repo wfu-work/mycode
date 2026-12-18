@@ -321,7 +321,7 @@ func (a *App) setMobileSyncEnabledAt(on bool, listenAddr, devicesPath string) er
 		a.setRemoteError("")
 		a.StopRemoteServer()
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markOverlays()
 	return err
@@ -543,7 +543,7 @@ func (a *App) ConfigureCustomSyncURL(raw string) error {
 			a.MobileSyncNetwork = ""
 		}
 		a.setRemotePairing(a.RemotePairingCode())
-		a.savePreferences()
+		a.SaveSettings()
 		a.markSettings()
 		a.markOverlays()
 		return nil
@@ -568,7 +568,7 @@ func (a *App) ConfigureCustomSyncURL(raw string) error {
 	a.remote.mu.Unlock()
 	a.MobileSyncNetwork = mobileSyncNetworkCustom
 	a.setRemotePairing(a.RemotePairingCode())
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markOverlays()
 	return nil
@@ -589,7 +589,7 @@ func (a *App) RemoteCustomError() string {
 }
 
 // ConfigureRelay updates the desktop app's self-hosted relay configuration,
-// persists non-secret fields to preferences.json and the secret to a 0600 file,
+// persists non-secret fields to workspace settings and the secret to a 0600 file,
 // and starts or stops the outbound reverse tunnel immediately.
 func (a *App) ConfigureRelay(rawURL, secret string, enabled bool) error {
 	a.RelayURL = strings.TrimSpace(rawURL)
@@ -635,7 +635,7 @@ func (a *App) ConfigureRelay(rawURL, secret string, enabled bool) error {
 		}
 	}
 
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markOverlays()
 	return retErr
@@ -1060,7 +1060,7 @@ func (a *App) SetMobileSyncNetwork(network string) {
 	}
 	a.MobileSyncNetwork = network
 	a.setRemotePairing(a.RemotePairingCode())
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markOverlays()
 }

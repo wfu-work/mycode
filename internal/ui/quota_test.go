@@ -11,6 +11,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -183,7 +184,7 @@ func TestAgentQuotaSwitchesDefaultOffAndPersist(t *testing.T) {
 	if !app.quota.tracked[ProviderCodex] || app.quota.tracked[ProviderClaude] {
 		t.Fatalf("the switch changed the wrong agent: %v", app.quota.tracked)
 	}
-	saved, err := config.Load(path)
+	saved, err := storage.Load(path)
 	if err != nil || len(saved.QuotaAgents) != 1 || saved.QuotaAgents[0] != "codex" {
 		t.Fatalf("stored quota tracking = %v, %v", saved.QuotaAgents, err)
 	}
@@ -200,7 +201,7 @@ func TestAgentQuotaSwitchesDefaultOffAndPersist(t *testing.T) {
 	if app.quota.tracked[ProviderCodex] {
 		t.Fatal("Codex quota tracking was not turned off")
 	}
-	saved, err = config.Load(path)
+	saved, err = storage.Load(path)
 	if err != nil || len(saved.QuotaAgents) != 0 {
 		t.Fatalf("disabled tracking persisted as %v, %v", saved.QuotaAgents, err)
 	}

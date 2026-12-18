@@ -14,6 +14,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/git"
+	"mycode/internal/storage"
 )
 
 type handoffCaptureRunner struct {
@@ -54,7 +55,7 @@ func newHandoffTestEngine(t *testing.T, runner agent.Runner) *Engine {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
-	if err := config.SaveIndex(prefsPath, config.Preferences{
+	if err := storage.SaveSettings(prefsPath, config.Preferences{
 		Locale:        "en",
 		EnabledAgents: []string{"claude", "codex"},
 	}); err != nil {
@@ -251,7 +252,24 @@ func TestEngineHandoffReviewReadOnlyAndEmptyValidation(t *testing.T) {
 		t.Fatalf("unexpected review preview: %+v", preview)
 	}
 
+	if preview.PreviewID == "" {
+		t.Fatal("missing preview id")
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "main.go"), []byte("package main\n// changed after preview\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.CreateHandoff(t.Context(), src.ID, HandoffInput{Kind: HandoffKindReview, TargetProvider: "codex", PreviewID: preview.PreviewID}); !errors.Is(err, ErrPreviewChanged) {
+		t.Fatalf("changed patch: %v", err)
+	}
+	if len(eng.Snapshot().Threads) != 1 {
+		t.Fatal("stale preview created a thread")
+	}
+	preview, err = eng.PreviewHandoff(t.Context(), src.ID, HandoffPreviewInput{Kind: HandoffKindReview, TargetProvider: "codex", Goal: "Fix greeting"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	created, err := eng.CreateHandoff(context.Background(), src.ID, HandoffInput{
+		PreviewID:      preview.PreviewID,
 		Kind:           HandoffKindReview,
 		TargetProvider: "codex",
 		Goal:           "Fix greeting",

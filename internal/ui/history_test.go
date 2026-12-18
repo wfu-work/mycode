@@ -120,27 +120,25 @@ func TestDeferredHistoryDesktop(t *testing.T) {
 			}
 			checkHistoryPages(t, &desktopRemoteAdapter{app: a})
 			a.SavePreferences()
-			for _, read := range []func(string) (config.Preferences, error){storage.Load, config.LoadLegacy} {
-				saved, err := read(path)
-				if err != nil {
-					t.Fatal(err)
+			saved, err := storage.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, thread := range saved.Threads {
+				if thread.ID != "older" {
+					continue
 				}
-				found := false
-				for _, thread := range saved.Threads {
-					if thread.ID != "older" {
-						continue
-					}
-					found = true
-					if len(thread.Messages) != 100 || thread.Messages[99].Text != last.Text {
-						t.Fatal("lost live tail or earlier history")
-					}
-					if !edit && (len(thread.Messages[1].Tools) != 1 || len(thread.Messages[1].Tools[0].Detail) != 7500) {
-						t.Fatal("opening a tab rewrote imported tool details")
-					}
+				found = true
+				if len(thread.Messages) != 100 || thread.Messages[99].Text != last.Text {
+					t.Fatal("lost live tail or earlier history")
 				}
-				if !found {
-					t.Fatal("lost session")
+				if !edit && (len(thread.Messages[1].Tools) != 1 || len(thread.Messages[1].Tools[0].Detail) != 7500) {
+					t.Fatal("opening a tab rewrote imported tool details")
 				}
+			}
+			if !found {
+				t.Fatal("lost session")
 			}
 		})
 	}

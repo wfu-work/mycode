@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"mycode/internal/components"
-	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -757,9 +757,9 @@ func TestRepoRemotePersistsForColdStartReferences(t *testing.T) {
 	app1.ActiveThreadID = "th-1"
 	app1.savePreferences()
 
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	app2 := NewApp()
 	app2.DisableLiveTerminal()

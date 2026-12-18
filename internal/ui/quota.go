@@ -109,7 +109,7 @@ func (a *App) toggleQuotaTopBarWindow(period string) {
 	}
 	a.quota.topBarWindows = next
 	a.quota.topBarWindowsSet = true
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markTabs()
 }
@@ -124,7 +124,7 @@ func (a *App) setQuotaTopBarMetric(metric string) {
 		return
 	}
 	a.quota.topBarMetric = norm
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markTabs()
 }
@@ -147,7 +147,7 @@ func (a *App) setAgentQuotaTracking(provider Provider, enabled bool) {
 		delete(a.quota.tracked, provider)
 		a.clearAgentQuota(provider)
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.refreshAgentQuotas(false)
 	a.markSettings()
 	a.markChat()

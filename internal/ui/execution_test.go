@@ -58,7 +58,7 @@ func TestExecutionDesktopRecovery(t *testing.T) {
 	}
 	restored := core.HydrateSavedThread(st, "", "", nil)
 	var repaired bool
-	got := a.hydrateUIThreadFromCore(restored, st, "", map[string]bool{}, &repaired)
+	got := a.hydrateUIThreadFromCore(restored, st, map[string]bool{}, &repaired)
 	if got == nil || len(got.Queue) != 2 || !got.Queue[0].paused || got.Queue[0].PermissionMode != "" || got.Queue[1].ID != "qm-444" || queueSendError(got, got.Queue[1]) != core.ErrQueueContextLost {
 		t.Fatalf("recovered: %+v", got)
 	}

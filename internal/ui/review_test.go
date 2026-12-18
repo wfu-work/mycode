@@ -7,7 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"mycode/internal/storage"
+
 	"github.com/egoist/mygo/ui/editor"
+
 	"mycode/internal/config"
 )
 
@@ -115,7 +118,7 @@ func TestReviewPanelBatchesAcrossFiles(t *testing.T) {
 			app.PrefsPath = filepath.Join(t.TempDir(), "preferences.json")
 			app.savePreferences()
 			app.persistWG.Wait()
-			saved, err := config.Load(app.PrefsPath)
+			saved, err := storage.Load(app.PrefsPath)
 			if err != nil || len(saved.Threads) != 1 || len(saved.Threads[0].ReviewNotes) != 2 || !saved.Threads[0].ReviewNotes[0].Resolved {
 				t.Fatalf("comments did not persist: %+v, %v", saved.Threads, err)
 			}

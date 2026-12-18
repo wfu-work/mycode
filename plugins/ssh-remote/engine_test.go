@@ -17,7 +17,6 @@ func newTestEngine(t *testing.T) (*sshEngine, *memKV) {
 	kv := &memKV{}
 	eng := newSSHEngine()
 	eng.AttachKV(kv)
-	eng.legacyPrefsPath = filepath.Join(tmp, "no-legacy-prefs.json")
 	eng.sshConfigPath = filepath.Join(tmp, "no-ssh-config")
 	eng.discoverEnvFn = func(_ context.Context) LocalSSHEnv {
 		return LocalSSHEnv{
@@ -53,7 +52,6 @@ func TestEngineLoadPersistedRefreshAndAuditCap(t *testing.T) {
 		},
 		PreferredTerminal: "ghostty",
 		LocalServeBin:     "/opt/mycode-serve",
-		LegacyMigrated:    true,
 	}
 	raw, _ := json.Marshal(seed)
 	_, _ = kv.KVPut(ctx, kvCollection, kvStateKey, raw, nil, 0)
@@ -61,7 +59,6 @@ func TestEngineLoadPersistedRefreshAndAuditCap(t *testing.T) {
 	envCalls := 0
 	eng := newSSHEngine()
 	eng.AttachKV(kv)
-	eng.legacyPrefsPath = filepath.Join(t.TempDir(), "missing.json")
 	eng.discoverEnvFn = func(_ context.Context) LocalSSHEnv {
 		envCalls++
 		return LocalSSHEnv{SSHBinaryFound: true, AgentAvailable: true, AgentKeyCount: envCalls}
@@ -135,7 +132,6 @@ func TestEngineLoadPersistedRefreshAndAuditCap(t *testing.T) {
 	_, _ = badKV.KVPut(ctx, kvCollection, kvStateKey, []byte("{bad-json"), nil, 0)
 	eng2 := newSSHEngine()
 	eng2.AttachKV(badKV)
-	eng2.legacyPrefsPath = filepath.Join(t.TempDir(), "missing.json")
 	eng2.discoverEnvFn = func(_ context.Context) LocalSSHEnv { return LocalSSHEnv{} }
 	eng2.LoadPersisted(ctx)
 	eng2.AttachKV(nil)

@@ -19,6 +19,7 @@ import (
 	"mycode/internal/components"
 	"mycode/internal/config"
 	"mycode/internal/i18n"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/style"
@@ -26,7 +27,16 @@ import (
 )
 
 func newHeadlessApp(dark bool, locale string) (*App, *ui.Tester) {
+	return newHeadlessAppWithMode(dark, locale, "")
+}
+
+func newDetailedHeadlessApp(dark bool, locale string) (*App, *ui.Tester) {
+	return newHeadlessAppWithMode(dark, locale, config.ThinkingDisplayDetailed)
+}
+
+func newHeadlessAppWithMode(dark bool, locale, mode string) (*App, *ui.Tester) {
 	app := NewApp()
+	app.ThinkingDisplayMode = mode
 	app.DisableLiveTerminal()
 	if dark {
 		app.ThemeMode = 2
@@ -291,7 +301,7 @@ func TestSplitChatSideBySide(t *testing.T) {
 }
 
 func TestInlineBlocksAndTerminalTray(t *testing.T) {
-	app, tester := newHeadlessApp(false, "en")
+	app, tester := newDetailedHeadlessApp(false, "en")
 	th := app.activeThread()
 	if th == nil || len(th.Messages) < 2 {
 		t.Fatalf("expected seeded messages")
@@ -320,9 +330,11 @@ func TestInlineBlocksAndTerminalTray(t *testing.T) {
 	app.activeTab().ForceScrollBottom = true
 	app.Sync()
 	tester.Frame()
-	if err := tester.Click("internal/api/"); err != nil {
-		t.Fatalf("click routes.go changed-files row: %v", err)
+	row, exists := tester.AccessByRole(ui.RoleButton, "routes.go")
+	if !exists {
+		t.Fatal("expected routes.go file row")
 	}
+	tester.ClickAt(ui.Point{X: row.Bounds.X + row.Bounds.W/2, Y: row.Bounds.Y + row.Bounds.H/2})
 	if assistant.InlineDiff.Active != 1 || !app.ShowDiff || app.ActiveFileIdx != 1 {
 		t.Fatalf("expected changed-files row 1 selected and Diff panel open, got active=%d show=%v idx=%d", assistant.InlineDiff.Active, app.ShowDiff, app.ActiveFileIdx)
 	}
@@ -499,7 +511,7 @@ func TestTabContextMenuPinColorCopyRenameCloseOthers(t *testing.T) {
 
 func TestFirstLaunchOnboardingFlow(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "mycode", "preferences.json")
-	prefs, err := config.Load(prefsPath)
+	prefs, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load default prefs: %v", err)
 	}
@@ -577,7 +589,7 @@ func TestFirstLaunchOnboardingFlow(t *testing.T) {
 		t.Fatalf("expected 2 enabled models, got %d", got)
 	}
 
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("reload saved prefs: %v", err)
 	}
@@ -633,7 +645,7 @@ func TestSettingsPageNavigationAndPersistence(t *testing.T) {
 	}
 
 	// Verify persisted preferences on disk.
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load persisted settings: %v", err)
 	}
@@ -1897,7 +1909,7 @@ func TestSettingsAutoSaveAndHookConfigCopy(t *testing.T) {
 	if err := tester.Click("返回"); err != nil {
 		t.Fatalf("click 返回: %v", err)
 	}
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load saved prefs: %v", err)
 	}
@@ -2799,7 +2811,7 @@ func TestEmptyThreadCanvasDisplaysAndFillsComposer(t *testing.T) {
 }
 
 func TestLiveWorkLogCanCollapseAndReExpandDuringExecution(t *testing.T) {
-	app, tester := newHeadlessApp(false, "zh-Hans")
+	app, tester := newDetailedHeadlessApp(false, "zh-Hans")
 	th := app.activeThread()
 	msg := &Message{
 		ID:           "m-live-collapse",
@@ -2833,7 +2845,7 @@ func TestLiveWorkLogCanCollapseAndReExpandDuringExecution(t *testing.T) {
 	if !tester.HasExactText(shortModelTag(th)) {
 		t.Error("the session row should restore its model tag when the waiting badge clears")
 	}
-	if tester.HasText("Reasoning body while running") {
+	if tester.HasExactText("Reasoning body while running") {
 		t.Fatalf("expected live reasoning body collapsed by default")
 	}
 	if !tester.HasText("正在运行 gh issue view 810") {
@@ -2844,13 +2856,13 @@ func TestLiveWorkLogCanCollapseAndReExpandDuringExecution(t *testing.T) {
 	if err := tester.Click("推理"); err != nil {
 		t.Fatalf("click 推理 to expand during execution: %v", err)
 	}
-	if !tester.HasText("Reasoning body while running") {
+	if !tester.HasExactText("Reasoning body while running") {
 		t.Fatalf("expected reasoning body expanded after clicking 推理 during execution")
 	}
 	if err := tester.Click("推理"); err != nil {
 		t.Fatalf("click 推理 to re-collapse during execution: %v", err)
 	}
-	if tester.HasText("Reasoning body while running") {
+	if tester.HasExactText("Reasoning body while running") {
 		t.Fatalf("expected reasoning body re-collapsed after second click")
 	}
 
@@ -3362,9 +3374,9 @@ func TestRemembersLastSelectedModelAcrossBlankTabAndRestart(t *testing.T) {
 	}
 
 	// 3. Reload preferences into a fresh App (simulating restart) and verify persistence.
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	app2 := NewApp()
 	app2.DisableLiveTerminal()
@@ -3376,7 +3388,7 @@ func TestRemembersLastSelectedModelAcrossBlankTabAndRestart(t *testing.T) {
 }
 
 func TestLiveReasoningDefaultsCollapsedAndExpandsOnClick(t *testing.T) {
-	app, tester := newHeadlessApp(true, "zh-Hans")
+	app, tester := newDetailedHeadlessApp(true, "zh-Hans")
 	th := app.activeThread()
 	th.Messages = nil
 	msg := &Message{ID: "msg-rs-def", ThinkingLive: true}
@@ -3389,13 +3401,13 @@ func TestLiveReasoningDefaultsCollapsedAndExpandsOnClick(t *testing.T) {
 	if msg.Reasoning.Open || msg.Tools.Items[0].Open {
 		t.Fatalf("expected reasoning block and interleaved reasoning item collapsed by default")
 	}
-	if tester.HasText("Detailed internal thought prose.") {
+	if tester.HasExactText("Detailed internal thought prose.") {
 		t.Fatalf("expected reasoning prose hidden while collapsed by default")
 	}
 	if err := tester.Click("推理"); err != nil {
 		t.Fatalf("click 推理 row to expand: %v", err)
 	}
-	if !msg.Tools.Items[0].Open || !tester.HasText("Detailed internal thought prose.") {
+	if !msg.Tools.Items[0].Open || !tester.HasExactText("Detailed internal thought prose.") {
 		t.Fatalf("expected reasoning prose visible after clicking 推理")
 	}
 }
@@ -3632,9 +3644,9 @@ func TestChangedFilesCardSurvivesAgentCommitAndRestart(t *testing.T) {
 	}
 
 	// Simulate app restart and confirm the Changed Files card is restored from preferences.json.
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	app2, tester2 := newHeadlessApp(true, "zh-Hans")
 	app2.ApplyPreferences(prefsPath, loaded)
@@ -4141,7 +4153,7 @@ func TestMessageSteerInterruptsTurnAndStopPreservesQueue(t *testing.T) {
 	tester.Frame()
 }
 
-func TestSplitStorageMigratesLegacyPrefsAndCleansDeletedThreads(t *testing.T) {
+func TestSQLiteSettingsAndDeletedThreads(t *testing.T) {
 	baseDir := t.TempDir()
 	prefsPath := filepath.Join(baseDir, "mycode", "preferences.json")
 	repoDir := filepath.Join(baseDir, "demo")
@@ -4152,68 +4164,38 @@ func TestSplitStorageMigratesLegacyPrefsAndCleansDeletedThreads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Write a legacy monolithic preferences.json with inline messages and no threads/ directory.
-	legacyJSON := fmt.Sprintf(`{
-  "onboarded": true,
-  "enabled_agents": ["claude"],
-  "repos": [{"id":"repo-1","name":"demo/repo","path":%q,"base_branch":"main"}],
-  "threads": [
-    {"id":"th-10","repo_id":"repo-1","title":"One","branch":"feat/one","worktree_path":%q,"provider":"claude","messages":[{"id":"m-1","is_user":true,"text":"FIRST_THREAD_BODY"}]},
-    {"id":"th-20","repo_id":"repo-1","title":"Two","branch":"feat/two","worktree_path":%q,"provider":"claude","messages":[{"id":"m-2","is_user":true,"text":"SECOND_THREAD_BODY"}]}
-  ]
-}`, repoDir, wt1, wt2)
-	if err := os.WriteFile(prefsPath, []byte(legacyJSON), 0o644); err != nil {
+	prefs := config.DefaultPreferences()
+	prefs.Onboarded = true
+	prefs.Repos = []config.SavedRepo{{ID: "repo-1", Name: "demo/repo", Path: repoDir, BaseBranch: "main"}}
+	for i, wt := range []string{wt1, wt2} {
+		prefs.Threads = append(prefs.Threads, config.SavedThread{
+			ID: fmt.Sprintf("th-%d", (i+1)*10), RepoID: "repo-1", Title: "sample", Branch: fmt.Sprintf("feat/%d", i), WorktreePath: wt, Provider: "claude",
+			Messages: []config.SavedMessage{{ID: fmt.Sprintf("msg-%d", i), IsUser: true, Text: fmt.Sprintf("body-%d", i)}},
+		})
+	}
+	if err := storage.SaveSettings(prefsPath, prefs); err != nil {
 		t.Fatal(err)
 	}
-
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load legacy: %v", err)
+		t.Fatal(err)
 	}
 	app := NewApp()
 	app.DisableLiveTerminal()
 	t.Cleanup(app.Close)
 	app.ApplyPreferences(prefsPath, loaded)
 
-	// ApplyPreferences must automatically split legacy inline messages out into threads/<id>.json.
-	if !config.HasThreadMessagesFile(prefsPath, "th-10") || !config.HasThreadMessagesFile(prefsPath, "th-20") {
-		t.Fatalf("expected legacy inline messages migrated to per-thread files")
-	}
-	indexBytes, err := os.ReadFile(prefsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(indexBytes), "FIRST_THREAD_BODY") || strings.Contains(string(indexBytes), "SECOND_THREAD_BODY") {
-		t.Fatalf("expected migrated preferences.json to strip inline messages")
-	}
-
-	// Changing a global setting must not rewrite untouched thread message files.
-	th10Path := config.ThreadFilePath(prefsPath, "th-10")
-	past := time.Now().Add(-2 * time.Minute)
-	if err := os.Chtimes(th10Path, past, past); err != nil {
-		t.Fatal(err)
-	}
-	beforeInfo, err := os.Stat(th10Path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	app.ThemeMode = 1
-	app.savePreferences()
-	afterInfo, err := os.Stat(th10Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
-		t.Fatalf("expected untouched threads/th-10.json not rewritten on unrelated preference save")
-	}
-
-	// Deleting th-20 removes threads/th-20.json automatically while keeping threads/th-10.json intact.
+	app.SaveSettings()
 	app.deleteSessionOnly("th-20")
-	if config.HasThreadMessagesFile(prefsPath, "th-20") {
-		t.Fatalf("expected deleted session file threads/th-20.json to be removed")
+	saved, err := storage.Load(prefsPath)
+	if err != nil || len(saved.Threads) != 1 || saved.Threads[0].ID != "th-10" || saved.Threads[0].Messages[0].Text != "body-0" {
+		t.Fatalf("unrelated transcript lost after deletion: %v", err)
 	}
-	if !config.HasThreadMessagesFile(prefsPath, "th-10") {
-		t.Fatalf("expected remaining session file threads/th-10.json preserved")
+	for _, name := range []string{prefsPath, filepath.Join(filepath.Dir(prefsPath), "threads")} {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			t.Fatalf("unexpected JSON output %s: %v", name, err)
+		}
 	}
 }
 
@@ -4576,7 +4558,7 @@ func TestZCodeLiveUserInputAndSteerUI(t *testing.T) {
 }
 
 func TestToolRailItemRendersOpenCodeArgsAndOutput(t *testing.T) {
-	app, tester := newHeadlessApp(true, "zh-Hans")
+	app, tester := newDetailedHeadlessApp(true, "zh-Hans")
 	th := app.activeThread()
 	th.Provider = ProviderOpenCode
 	th.Messages = []*Message{
@@ -4825,7 +4807,7 @@ func TestSettingsPerAgentDefaultModel(t *testing.T) {
 	}
 
 	// 6. Verify persistence on disk and reload into a fresh App instance.
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load preferences: %v", err)
 	}
@@ -4864,7 +4846,7 @@ func TestSettingsPerAgentDefaultModel(t *testing.T) {
 	if app.defaultModelIDFor(ProviderCodex) != "" || app.defaultEffortFor(ProviderCodex) != "" {
 		t.Fatalf("expected Codex reset to empty default, got %q/%q", app.defaultModelIDFor(ProviderCodex), app.defaultEffortFor(ProviderCodex))
 	}
-	saved2, err := config.Load(prefsPath)
+	saved2, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("reload preferences after reset: %v", err)
 	}
@@ -5047,7 +5029,7 @@ func TestTypographySettingsFontSizeAndPickers(t *testing.T) {
 	// 6. Set font size to 15 and verify persistence round-trip and DiffView font propagation.
 	app.SetFontSize(15)
 	app.persistWG.Wait()
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load preferences: %v", err)
 	}
@@ -5204,9 +5186,9 @@ func TestPermissionModeMemoryPersistsAcrossNewTabsWorktreesAndRestart(t *testing
 
 	// 6. Reloading preferences into a fresh App (simulating app restart) preserves
 	//    per-provider permission mode memory for both new tabs and new worktrees.
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	if loaded.DefaultModes["claude"] != string(agent.ModeClaudeBypass) ||
 		loaded.DefaultModes["antigravity"] != string(agent.ModeAgyAcceptEdits) {

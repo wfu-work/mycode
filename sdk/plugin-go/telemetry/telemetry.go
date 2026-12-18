@@ -11,12 +11,14 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -48,7 +50,6 @@ const (
 	defaultHourlyWindowDays = 7
 	defaultMaxRetentionDays = 365
 	defaultMaxBatchBuckets  = 1500
-	maxThreadFileBytes      = 64 << 20
 )
 
 // Bucket is one idempotent rollup cell uniquely keyed per host by
@@ -124,13 +125,6 @@ type CollectorOptions struct {
 	Now                   func() time.Time
 }
 
-type cachedThreadUsage struct {
-	ModTime   time.Time
-	Size      int64
-	SessionID string
-	Records   []rawUsageRecord
-}
-
 type rawUsageRecord struct {
 	Timestamp      time.Time
 	Agent          string
@@ -160,7 +154,7 @@ type Collector struct {
 	nowFn                 func() time.Time
 
 	cliCache    map[string]sessionlog.CachedUsageFile
-	threadCache map[string]cachedThreadUsage
+	loadThreads func(string) ([]diskThreadPartial, error)
 }
 
 // NewCollector builds a Collector with sensible defaults matching MyCode's
@@ -208,7 +202,7 @@ func NewCollector(opts CollectorOptions) *Collector {
 		maxCLIFiles:           maxFiles,
 		nowFn:                 nowFn,
 		cliCache:              make(map[string]sessionlog.CachedUsageFile),
-		threadCache:           make(map[string]cachedThreadUsage),
+		loadThreads:           readWorkspaceUsage,
 	}
 }
 
@@ -286,12 +280,7 @@ func (c *Collector) Collect() CollectResult {
 	return res
 }
 
-// --- Lightweight reader for MyCode preferences.json + threads/<id>.json ---
-
-type diskPrefsPartial struct {
-	Threads []diskThreadPartial `json:"threads"`
-}
-
+// Read only workspace metadata and compact usage summaries, never message bodies.
 type diskThreadPartial struct {
 	ID             string               `json:"id"`
 	Provider       string               `json:"provider"`
@@ -299,12 +288,12 @@ type diskThreadPartial struct {
 	ModelLabel     string               `json:"model_label"`
 	SessionID      string               `json:"session_id"`
 	LastActiveUnix int64                `json:"last_active_unix"`
-	Messages       []diskMessagePartial `json:"messages"`
+	Messages       []diskMessagePartial `json:"-"`
 }
 
 type diskMessagePartial struct {
 	IsUser     bool              `json:"is_user"`
-	SentAt     time.Time         `json:"sent_at"`
+	StartedAt  time.Time         `json:"started_at"`
 	FinishedAt time.Time         `json:"finished_at"`
 	Usage      *diskUsagePartial `json:"usage"`
 	UsageSteps []diskUsageStep   `json:"usage_steps"`
@@ -330,60 +319,83 @@ type diskUsageStep struct {
 	CostUSD        float64 `json:"cost_usd"`
 }
 
+// The desktop plugin and headless host both register the pure-Go sqlite3
+// driver. Keep the SDK independent of its implementation and Go version.
+func readWorkspaceUsage(dir string) ([]diskThreadPartial, error) {
+	path, err := filepath.Abs(filepath.Join(dir, "preferences.json.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite3", "file:"+url.PathEscape(path)+"?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query("SELECT metadata FROM sessions ORDER BY ordinal")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var threads []diskThreadPartial
+	index := make(map[string]int)
+	for rows.Next() {
+		var raw sql.RawBytes
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var th diskThreadPartial
+		if err := json.Unmarshal(raw, &th); err != nil {
+			return nil, err
+		}
+		index[th.ID] = len(threads)
+		threads = append(threads, th)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	usage, err := tx.Query("SELECT session_id,usage FROM session_messages WHERE usage IS NOT NULL ORDER BY session_id,ordinal")
+	if err != nil {
+		return nil, err
+	}
+	defer usage.Close()
+	for usage.Next() {
+		var id string
+		var raw sql.RawBytes
+		if err := usage.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		i, ok := index[id]
+		if !ok {
+			continue
+		}
+		var msg diskMessagePartial
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return nil, err
+		}
+		threads[i].Messages = append(threads[i].Messages, msg)
+	}
+	return threads, usage.Err()
+}
+
 func (c *Collector) scanMyCodeThreadsLocked(now time.Time) ([]rawUsageRecord, map[string]bool, int) {
-	prefsPath := filepath.Join(c.dataDir, "preferences.json")
-	rawPrefs, err := os.ReadFile(prefsPath)
+	threads, err := c.loadThreads(c.dataDir)
 	if err != nil {
 		return nil, nil, 0
 	}
-	var prefs diskPrefsPartial
-	if json.Unmarshal(rawPrefs, &prefs) != nil {
-		return nil, nil, 0
-	}
-
-	threadsDir := filepath.Join(c.dataDir, "threads")
-	nextCache := make(map[string]cachedThreadUsage, len(prefs.Threads))
-	sessionIDs := make(map[string]bool, len(prefs.Threads))
+	sessionIDs := make(map[string]bool, len(threads))
 	var out []rawUsageRecord
-
-	for _, th := range prefs.Threads {
+	for _, th := range threads {
 		if sid := strings.TrimSpace(th.SessionID); sid != "" {
 			sessionIDs[sid] = true
 		}
-		// Prefer split thread file `threads/<id>.json` when present (modern format).
-		if len(th.Messages) == 0 && isSafeID(th.ID) {
-			tPath := filepath.Join(threadsDir, th.ID+".json")
-			info, statErr := os.Stat(tPath)
-			if statErr == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= maxThreadFileBytes {
-				if cached, ok := c.threadCache[tPath]; ok && cached.Size == info.Size() && cached.ModTime.Equal(info.ModTime()) {
-					nextCache[tPath] = cached
-					out = append(out, cached.Records...)
-					continue
-				}
-				if rawMsgs, readErr := os.ReadFile(tPath); readErr == nil {
-					var msgs []diskMessagePartial
-					if json.Unmarshal(rawMsgs, &msgs) == nil {
-						th.Messages = msgs
-						recs := extractThreadRecords(th, now)
-						nextCache[tPath] = cachedThreadUsage{
-							ModTime:   info.ModTime(),
-							Size:      info.Size(),
-							SessionID: strings.TrimSpace(th.SessionID),
-							Records:   recs,
-						}
-						out = append(out, recs...)
-						continue
-					}
-				}
-			}
-		}
-		if len(th.Messages) > 0 {
-			out = append(out, extractThreadRecords(th, now)...)
-		}
+		out = append(out, extractThreadRecords(th, now)...)
 	}
-
-	c.threadCache = nextCache
-	return out, sessionIDs, len(prefs.Threads)
+	return out, sessionIDs, len(threads)
 }
 
 func extractThreadRecords(th diskThreadPartial, now time.Time) []rawUsageRecord {
@@ -399,7 +411,7 @@ func extractThreadRecords(th diskThreadPartial, now time.Time) []rawUsageRecord 
 		}
 		msgTS := msg.FinishedAt
 		if msgTS.IsZero() {
-			msgTS = msg.SentAt
+			msgTS = msg.StartedAt
 		}
 		if msgTS.IsZero() {
 			msgTS = threadTS
@@ -614,11 +626,6 @@ func resolveDefaultMyCodeDataDir() string {
 		sub = "mycode-dev"
 	}
 	return filepath.Join(cfgDir, sub)
-}
-
-func isSafeID(id string) bool {
-	id = strings.TrimSpace(id)
-	return id != "" && len(id) <= 256 && !strings.ContainsAny(id, `/\`) && !strings.Contains(id, "..")
 }
 
 func round6(v float64) float64 {

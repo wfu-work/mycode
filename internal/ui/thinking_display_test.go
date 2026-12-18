@@ -84,3 +84,29 @@ func TestThinkingDisplayModeNormalization(t *testing.T) {
 		t.Fatalf("minimal = %q, want minimal", got)
 	}
 }
+
+func TestLiveWorkLogDisclosureByMode(t *testing.T) {
+	for _, mode := range []string{config.ThinkingDisplayConcise, config.ThinkingDisplayDetailed, config.ThinkingDisplayMinimal} {
+		t.Run(mode, func(t *testing.T) {
+			a, tester := newHeadlessAppWithMode(false, "zh-Hans", mode)
+			defer a.Close()
+			th := a.activeThread()
+			msg := &Message{ID: "mode-test", ThinkingLive: true}
+			th.Status = StatusRunning
+			th.Messages = []*Message{msg}
+			a.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventToolStart, ToolID: "test-command", ToolKind: "command", ToolLabel: "run_command git status"}, nil, false)
+			tester.Frame()
+			for i := 0; i < 3; i++ {
+				want := (mode != config.ThinkingDisplayMinimal) == (i%2 == 0)
+				if got := tester.HasText("正在调用 1 个工具"); got != want {
+					t.Fatalf("after %d toggles: tool rail visible=%v want %v", i, got, want)
+				}
+				if i < 2 {
+					if err := tester.Click("正在思考1秒"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+}

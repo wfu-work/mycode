@@ -35,6 +35,11 @@ func TestWorkspaceEventCursorWireRecovery(t *testing.T) {
 		desktop                                    bool
 	}{
 		{"mobile restart", "?since=50", "", "id: 2\nevent: resync_required\ndata: {\"latest_seq\":2}", "event: approval.requested", false},
+		{"older stream", "?since=50&stream_id=old", "", "event: resync_required", "event: approval.requested", false},
+		{"equal sequence", "?since=2&stream_id=old", "", "event: resync_required", "event: approval.requested", false},
+		{"overlap", "?since=1&stream_id=old", "", "event: resync_required", "event: approval.requested", false},
+		{"matching stream", "?since=1&stream_id=" + backend.Bus().StreamID(), "", "event: approval.requested", "event: resync_required", false},
+		{"desktop overlap", "?since=1&stream_id=old", "", "event: snapshot", "event: delta", true},
 		{"mobile zero", "?since=0", "", "id: 1\nevent: thread.finished", "event: resync_required", false},
 		{"mobile header", "", "1", "id: 2\nevent: approval.requested", "event: thread.finished", false},
 		{"desktop restart", "", "50", "event: snapshot", "event: delta", true},
@@ -47,6 +52,9 @@ func TestWorkspaceEventCursorWireRecovery(t *testing.T) {
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/events"+tc.query, nil)
 			req.Header.Set("Last-Event-ID", tc.lastEventID)
 			s.streamWorkspaceEvents(w, req, tc.desktop)
+			if id := w.Header().Get("X-MyCode-Stream-ID"); id == "" || id != backend.Bus().StreamID() {
+				t.Fatalf("stream ID %q", id)
+			}
 			if body := w.Body.String(); !strings.Contains(body, tc.expected) || strings.Contains(body, tc.absent) {
 				t.Fatalf("wrong SSE replay: %s", body)
 			}

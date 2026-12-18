@@ -56,6 +56,10 @@ def compatible(old, new, path):
 
 def check_examples(examples, spec, events, slots, *, baseline=False):
     models = MODELS.copy()
+    if not baseline or "handoff" in examples:
+        models.update(upload="SendAttachmentMessage", handoff_request="HandoffPreviewInput",
+                      handoff_preview="HandoffPreview", handoff="HandoffInput",
+                      submission="Submission", changed="Error")
     if not baseline or "workflow_list" in examples:
         models.update(workflow_spec="WorkflowSpec", workflow_list="WorkflowList")
         finished = examples["workflow_finished"]

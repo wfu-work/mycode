@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -605,86 +604,6 @@ func detectLocalTerminals() []string {
 		}
 	}
 	return out
-}
-
-// DefaultLegacyPrefsPath resolves MyCode's legacy preferences.json matching internal/config/home.go.
-func DefaultLegacyPrefsPath() string {
-	if custom := strings.TrimSpace(os.Getenv("MYCODE_HOME")); custom != "" {
-		return filepath.Join(expandLocalHome(custom), "preferences.json")
-	}
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return ""
-	}
-	sub := "mycode"
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("MYCODE_DEV"))) {
-	case "1", "true", "yes", "on":
-		sub = "mycode-dev"
-	}
-	return filepath.Join(dir, sub, "preferences.json")
-}
-
-// LoadLegacySSHServers reads legacy `ssh_servers` from MyCode preferences.json for one-time migration.
-func LoadLegacySSHServers(prefsPath string) ([]HostEntry, error) {
-	if strings.TrimSpace(prefsPath) == "" {
-		return nil, nil
-	}
-	raw, err := os.ReadFile(prefsPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var payload struct {
-		SSHServers []struct {
-			ID           string `json:"id"`
-			Name         string `json:"name"`
-			Host         string `json:"host"`
-			User         string `json:"user"`
-			Port         int    `json:"port"`
-			Auth         string `json:"auth"`
-			IdentityFile string `json:"identity_file"`
-			RemoteDir    string `json:"remote_dir"`
-			RemotePort   int    `json:"remote_port"`
-		} `json:"ssh_servers"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, err
-	}
-	out := make([]HostEntry, 0, len(payload.SSHServers))
-	for _, legacy := range payload.SSHServers {
-		servePort := legacy.RemotePort
-		if servePort <= 0 {
-			servePort = defaultServePort
-		}
-		entry := HostEntry{
-			ID:              legacy.ID,
-			Name:            legacy.Name,
-			Host:            legacy.Host,
-			User:            legacy.User,
-			Port:            legacy.Port,
-			Auth:            legacy.Auth,
-			IdentityFile:    legacy.IdentityFile,
-			RemoteServeDir:  legacy.RemoteDir,
-			RemoteServePort: servePort,
-			Source:          "migrated",
-			Tunnels: []PortForwardRule{
-				{
-					ID:         "pf-serve",
-					Label:      "MyCode Serve",
-					LocalPort:  0,
-					RemoteHost: defaultRemoteTarget,
-					RemotePort: servePort,
-				},
-			},
-		}.Normalized()
-		if err := entry.Validate(); err != nil {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return out, nil
 }
 
 func validateProxyJump(raw string) error {

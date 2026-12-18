@@ -382,7 +382,7 @@ func (a *App) renderSettingsAbout(pal components.Palette, q string) bool {
 						components.Switch(pal, "set-auto-update", autoSig, "Toggle "+autoUpdTitle, func(on bool) {
 							a.DisableAutoUpdate = !on
 							a.sig.disableAutoUpdate.Set(a.DisableAutoUpdate)
-							a.savePreferences()
+							a.SaveSettings()
 						})
 					})
 					first = false

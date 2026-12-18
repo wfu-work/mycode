@@ -131,7 +131,7 @@ func RelayWebSocketURL(relayBaseURL string) (string, error) {
 }
 
 // DefaultRelaySecretPath returns the 0600 local file storing the host's relay
-// tunnel secret separately from preferences.json.
+// tunnel secret separately from workspace settings.
 func DefaultRelaySecretPath() (string, error) {
 	prefsPath, err := config.DefaultPath()
 	if err != nil {

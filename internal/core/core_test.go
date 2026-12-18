@@ -16,6 +16,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/git"
+	"mycode/internal/storage"
 )
 
 type fakeRunner struct {
@@ -48,7 +49,7 @@ func TestHeadlessSessionTitle(t *testing.T) {
 	if th.Title != "Sample parser" || len(events) != 1 || (<-events).Kind != "thread.updated" {
 		t.Fatalf("title = %q, published %d events", th.Title, e.bus.Seq())
 	}
-	prefs, err := config.Load(e.prefsPath)
+	prefs, err := storage.Load(e.prefsPath)
 	if err != nil || len(prefs.Threads) != 1 || prefs.Threads[0].Title != "Sample parser" {
 		t.Fatalf("persisted threads = %+v, err = %v", prefs.Threads, err)
 	}
@@ -63,10 +64,10 @@ func TestHeadlessSessionTitleFromLegacyTab(t *testing.T) {
 			Second: &config.SavedPane{Tabs: []config.SavedTab{{ThreadID: "mock-thread", Title: "Chosen task"}}},
 		},
 	}
-	if err := config.SaveIndex(path, prefs); err != nil {
+	if err := storage.SaveSettings(path, prefs); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := config.Load(path)
+	loaded, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +81,7 @@ func TestHeadlessSessionTitleFromLegacyTab(t *testing.T) {
 	if err != nil || snap.Title != "Chosen task" || e.bus.Seq() != 0 {
 		t.Fatalf("title = %q, events = %d, err = %v", snap.Title, e.bus.Seq(), err)
 	}
-	reloaded, err := config.Load(path)
+	reloaded, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +161,7 @@ func TestHeadlessTimelineSurvivesPiSnapshotsAndRestore(t *testing.T) {
 		}
 	}
 	assertTimeline(e)
-	saved := config.Preferences{Threads: []config.SavedThread{{ID: th.ID, Workspace: "quick", Provider: "pi"}}}
-	if err := config.SaveIndex(e.prefsPath, saved); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := config.Load(e.prefsPath)
+	loaded, err := storage.Load(e.prefsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +175,7 @@ func TestHeadlessPreservesSpeed(t *testing.T) {
 	e := &Engine{prefsPath: path}
 	e.hydrateFromPreferences(config.Preferences{Threads: []config.SavedThread{{ID: "mock", Workspace: "quick", Provider: "codex", ServiceTier: "priority"}}})
 	e.persistLocked()
-	saved, err := config.Load(path)
+	saved, err := storage.Load(path)
 	if err != nil || len(saved.Threads) != 1 || saved.Threads[0].ServiceTier != "priority" {
 		t.Fatalf("speed lost: %v %+v", err, saved.Threads)
 	}
@@ -190,29 +187,27 @@ func TestHeadlessPreservesSavedChangedFiles(t *testing.T) {
 	want := config.SavedChangedFile{
 		Path: "src/sample.txt", Name: "sample.txt", ChangeKind: "M", Added: 3, Deleted: 1,
 	}
-	if err := config.SaveThreadMessages(prefsPath, threadID, []config.SavedMessage{{
+	messages := []config.SavedMessage{{
 		ID: "mock-answer", Text: "Updated the sample.", ChangedFiles: []config.SavedChangedFile{want},
 		Questions: json.RawMessage(`[{"id":"mock-history","submitted":true}]`),
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	saved := config.Preferences{Threads: []config.SavedThread{{ID: threadID, Workspace: "quick"}}}
-	if err := config.SaveIndex(prefsPath, saved); err != nil {
+	}}
+	saved := config.Preferences{Threads: []config.SavedThread{{ID: threadID, Workspace: "quick", Messages: messages}}}
+	if err := storage.SaveSettings(prefsPath, saved); err != nil {
 		t.Fatal(err)
 	}
 	restore := func() *Engine {
 		t.Helper()
-		loaded, err := config.Load(prefsPath)
+		loaded, err := storage.Load(prefsPath)
 		if err != nil {
 			t.Fatal(err)
 		}
-		engine := &Engine{prefsPath: prefsPath}
+		engine := &Engine{prefsPath: prefsPath, prefs: loaded}
 		engine.hydrateFromPreferences(loaded)
 		return engine
 	}
 	engine := restore()
 	engine.persistThreadMessagesLocked(engine.findThreadLocked(threadID))
-	history, err := config.LoadThreadMessages(prefsPath, threadID)
+	history, err := storage.LoadPrefix(t.Context(), prefsPath, threadID, 1)
 	if err != nil || len(history) != 1 || !strings.Contains(string(history[0].Questions), "mock-history") {
 		t.Errorf("lost desktop question history: %v, %v", history, err)
 	}
@@ -656,7 +651,7 @@ func TestDeleteThreadRetainsWorktreeOnRefusal(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
 	prefs := config.DefaultPreferences()
 	prefs.WorktreeRoot = t.TempDir()
-	if err := config.Save(prefsPath, prefs); err != nil {
+	if err := storage.SaveSettings(prefsPath, prefs); err != nil {
 		t.Fatal(err)
 	}
 	e, err := NewEngine(Options{PrefsPath: prefsPath})

@@ -11,6 +11,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -133,7 +134,7 @@ func TestSidebarRestoresCollapseStateAcrossRestarts(t *testing.T) {
 				t.Helper()
 				app.Close()
 				var err error
-				prefs, err = config.Load(path)
+				prefs, err = storage.Load(path)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -842,9 +843,9 @@ func TestFloatingCanvasLayoutDetachedTopBarBottomGutterAndToggle(t *testing.T) {
 		t.Fatalf("expected Settings classic full-height sheet at (%d,757), got %v (want bg=%v)", setCheckX, got, bgRGBA)
 	}
 
-	loaded, err := config.Load(app.PrefsPath)
+	loaded, err := storage.Load(app.PrefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	if loaded.FloatingCanvas == nil || *loaded.FloatingCanvas {
 		t.Fatalf("expected persisted floating_canvas=false, got %v", loaded.FloatingCanvas)
@@ -1128,7 +1129,7 @@ func TestSidebarProjectSortAndHeaderActions(t *testing.T) {
 				t.Fatalf("pick recent sort before restart: %v", err)
 			}
 			app.Close()
-			saved, err := config.Load(path)
+			saved, err := storage.Load(path)
 			if err != nil {
 				t.Fatalf("reload prefs: %v", err)
 			}
@@ -1463,7 +1464,7 @@ func TestSidebarProjectFilterSearchAndFlatDisplay(t *testing.T) {
 			}
 
 			app.Close()
-			saved, err := config.Load(path)
+			saved, err := storage.Load(path)
 			if err != nil {
 				t.Fatalf("reload prefs: %v", err)
 			}
@@ -1630,7 +1631,7 @@ func TestRepoOptionsMenuEditRefreshRemove(t *testing.T) {
 			if app.repoMenu.id != "" || app.repoByID("repo-a") != nil {
 				t.Fatalf("expected repo-a removed and menu closed after confirm")
 			}
-			saved, err := config.Load(prefsPath)
+			saved, err := storage.Load(prefsPath)
 			if err != nil {
 				t.Fatalf("reload prefs: %v", err)
 			}
@@ -1963,7 +1964,7 @@ func TestSidebarSessionMenuEditTitle(t *testing.T) {
 
 	// Verify persistence across reload.
 	app.Close()
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("reload prefs: %v", err)
 	}

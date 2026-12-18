@@ -306,7 +306,7 @@ type threadProjectOptions struct {
 	forPersist       bool
 }
 
-func cloneIntPtrUI(v *int) *int {
+func cloneScalar[T any](v *T) *T {
 	if v == nil {
 		return nil
 	}
@@ -335,24 +335,25 @@ func projectUIToolToCore(item *ToolCallItem, forRemote bool) core.ToolCall {
 		}
 	}
 	return core.ToolCall{
-		ID:           item.ID,
-		ParentID:     item.ParentID,
-		Kind:         item.Kind,
-		Action:       action,
-		Target:       target,
-		Summary:      summary,
-		Command:      item.command,
-		WorkerText:   item.workerText,
-		Label:        lbl,
-		HookName:     hName,
-		DurationText: item.Meta,
-		IsRunning:    item.Running,
-		Failed:       item.Failed,
-		Output:       item.Detail,
-		Images:       slices.Clone(item.Images),
-		ExitCode:     cloneIntPtrUI(item.ExitCode),
-		Approval:     item.Approval,
-		TextOffset:   item.textOffset,
+		ID:             item.ID,
+		ParentID:       item.ParentID,
+		Kind:           item.Kind,
+		Action:         action,
+		Target:         target,
+		Summary:        summary,
+		Command:        item.command,
+		WorkerText:     item.workerText,
+		Label:          lbl,
+		HookName:       hName,
+		DurationText:   item.Meta,
+		IsRunning:      item.Running,
+		Failed:         item.Failed,
+		Output:         item.Detail,
+		ImportedOutput: item.importedOutput,
+		Images:         slices.Clone(item.Images),
+		ExitCode:       cloneScalar(item.ExitCode),
+		Approval:       item.Approval,
+		TextOffset:     item.textOffset,
 	}
 }
 
@@ -672,7 +673,19 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 		StartedAt:         th.StartedAt,
 	}
 	if opts.forPersist {
-		ct.LastActiveUnix = threadLastActiveUnix(th)
+		// Legacy sessions may have no activity timestamps on the thread.
+		// Derive the fallback on hydration or a transcript edit, never on a settings save.
+		ct.LastActiveUnix = th.savedActivityUnix
+		if !th.LastActiveAt.IsZero() || !th.StartedAt.IsZero() {
+			ct.LastActiveUnix = threadLastActiveUnix(th)
+		} else if opts.includeMessages {
+			if opts.page != nil && ct.LastActiveUnix == 0 {
+				// A previously undated prefix cannot contribute a timestamp.
+				ct.LastActiveUnix = threadLastActiveUnix(&Thread{Messages: th.Messages[opts.page.Start:opts.page.End]})
+			} else {
+				ct.LastActiveUnix = threadLastActiveUnix(th)
+			}
+		}
 	}
 
 	if opts.forRemote {
@@ -713,15 +726,8 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 		ct.UpdatedAt = updatedAt
 		ct.Diffs = projectUIDiffsToCore(th.Files, opts.includeDiffLines)
 	}
-	if opts.forPersist && len(th.Queue) > 0 {
-		var drafts []config.SavedQueuedPrompt
-		for _, msg := range th.Queue {
-			drafts = append(drafts, config.SavedQueuedPrompt{
-				ID: msg.ID, Text: msg.Text, QuotedFiles: msg.QuotedRefs,
-				NeedsContext: msg.needsContext || len(msg.Attachments) > 0 || len(msg.MentionChips) > 0,
-			})
-		}
-		core.RestoreQueue(&ct, drafts)
+	if opts.forPersist && opts.includeMessages && len(th.Queue) > 0 {
+		projectUIQueue(&ct, th.Queue)
 	} else if opts.forRemote || (opts.includeMessages && len(th.Queue) > 0) {
 		ct.CanManageQueue = true
 		ct.QueuedMessages = make([]core.Message, 0, len(th.Queue))
@@ -746,145 +752,182 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 	return ct
 }
 
-func (a *App) restoreMessages(messages []core.Message, prov Provider, seenMsgIDs map[string]bool, repairedIDs *bool) []*Message {
-	var restoredMsgs []*Message
-	for _, cm := range messages {
-		msgID := cm.ID
-		if msgID == "" || seenMsgIDs[msgID] {
-			msgID = a.nextID("msg")
-			*repairedIDs = true
-		}
-		seenMsgIDs[msgID] = true
-		msg := &Message{
-			ID:               msgID,
-			execution:        cm.Execution,
-			startedAt:        cm.StartedAt,
-			HandoffFrom:      Provider(cm.HandoffFrom),
-			HandoffTo:        Provider(cm.HandoffTo),
-			autoHandoff:      cm.AutoHandoff,
-			outcome:          agent.TurnOutcome(cm.Outcome),
-			IsUser:           cm.Role == "user",
-			Text:             cm.Text,
-			SentAt:           cm.SentAt,
-			finishedAt:       cm.FinishedAt,
-			WorkDuration:     cm.WorkDuration,
-			backgroundRun:    cm.BackgroundRun,
-			recovery:         cloneSavedTurnRecovery(cm.Recovery),
-			Usage:            cm.Usage,
-			UsageSteps:       slices.Clone(cm.UsageSteps),
-			CreatedPR:        cm.CreatedPR,
-			CI:               slices.Clone(cm.CI),
-			timelineRecorded: cm.TimelineRecorded,
-		}
-		msg.restoreQuestions(cm.SavedQuestions)
-		if len(cm.ChangedFiles) > 0 {
-			paths := make([]string, 0, len(cm.ChangedFiles))
-			files := make([]*DiffFile, 0, len(cm.ChangedFiles))
-			for _, cf := range cm.ChangedFiles {
-				paths = append(paths, cf.Path)
-				files = append(files, &DiffFile{
-					Name:       cf.Name,
-					Path:       cf.Path,
-					ChangeKind: cf.ChangeKind,
-					Added:      cf.Added,
-					Deleted:    cf.Deleted,
-				})
-			}
-			msg.InlineDiff = &InlineDiffBlock{Paths: paths, Files: files}
-		}
-		for _, step := range cm.PlanSteps {
-			msg.PlanSteps = append(msg.PlanSteps, PlanStep{Title: step.Title, Status: step.Status})
-		}
-		for _, saved := range cm.Approvals {
-			var state ApprovalState
-			switch saved.Decision {
-			case "approved":
-				state = ApprovalApproved
-			case "denied":
-				state = ApprovalDenied
-			case "cancelled":
-				state = ApprovalCancelled
-			default:
-				continue
-			}
-			msg.Approvals = append(msg.Approvals, &ApprovalCard{
-				ID: a.nextID("ap"), ToolID: saved.ToolID, Headline: saved.Headline, State: state,
-			})
-		}
-		if len(cm.ReasoningSteps) > 0 {
-			dur := cm.ReasoningDuration
-			if dur == "" {
-				dur = "1s"
-			}
-			msg.Reasoning = &ReasoningBlock{
-				ID:       a.nextID("rs"),
-				Duration: dur,
-				Steps:    slices.Clone(cm.ReasoningSteps),
-			}
-		}
-		if len(cm.Tools) > 0 {
-			items := make([]*ToolCallItem, 0, len(cm.Tools))
-			for _, ti := range cm.Tools {
-				tiID := ti.ID
-				if tiID == "" {
-					tiID = a.nextID("tc")
-					*repairedIDs = true
-				}
-				items = append(items, &ToolCallItem{
-					ID:         tiID,
-					ParentID:   ti.ParentID,
-					Kind:       ti.Kind,
-					Action:     ti.Action,
-					Target:     ti.Target,
-					Summary:    ti.Summary,
-					command:    ti.Command,
-					Failed:     ti.Failed,
-					Approval:   ti.Approval,
-					Label:      ti.Label,
-					HookName:   ti.HookName,
-					Meta:       ti.DurationText,
-					Detail:     ti.Output,
-					Images:     slices.Clone(ti.Images),
-					ExitCode:   cloneIntPtrUI(ti.ExitCode),
-					textOffset: ti.TextOffset,
-				})
-			}
-			tg := &ToolCallGroup{
-				ID:    a.nextID("tg"),
-				Open:  false,
-				Items: items,
-			}
-			updateToolGroupLabel(tg)
-			msg.Tools = tg
-		}
-		// Migrate persisted Codex messages that still contain raw ::browser-complete
-		// directives in their saved text into work-log status rows.
-		if !msg.IsUser && prov == ProviderCodex && strings.Contains(msg.Text, "::") {
-			if clean, dirs := agent.ExtractCodexDirectives(msg.Text); len(dirs) > 0 {
-				msg.Text = clean
-				for _, d := range dirs {
-					if d.Title == "" {
-						continue
-					}
-					if msg.Tools == nil {
-						msg.Tools = &ToolCallGroup{ID: a.nextID("tg"), Open: false}
-					}
-					msg.Tools.Items = append(msg.Tools.Items, &ToolCallItem{
-						ID:    a.nextID("st"),
-						Kind:  "status",
-						Label: d.Title,
-					})
-				}
-				updateToolGroupLabel(msg.Tools)
-			}
-		}
-		restoredMsgs = append(restoredMsgs, msg)
+func projectUIQueue(ct *core.Thread, queue []QueuedMessage) {
+	var drafts []config.SavedQueuedPrompt
+	for _, msg := range queue {
+		drafts = append(drafts, config.SavedQueuedPrompt{
+			ID: msg.ID, Text: msg.Text, QuotedFiles: msg.QuotedRefs,
+			NeedsContext: msg.needsContext || len(msg.Attachments) > 0 || len(msg.MentionChips) > 0,
+		})
 	}
-
-	return restoredMsgs
+	core.RestoreQueue(ct, drafts)
 }
 
-func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, path string, seenThreadIDs map[string]bool, repairedIDs *bool) *Thread {
+func (a *App) restoreMessages(messages []core.Message, prov Provider, seenMsgIDs map[string]bool, repairedIDs *bool) []*Message {
+	if len(messages) == 0 {
+		return nil
+	}
+	out := make([]*Message, len(messages))
+	for i := range messages {
+		out[i] = restoreMessage(&messages[i])
+		a.finishRestoringMessage(out[i], prov, seenMsgIDs, repairedIDs)
+	}
+	return out
+}
+
+// This part is independent of the app and can run as each row arrives.
+func restoreMessage(cm *core.Message) *Message {
+	msg := &Message{
+		ID:               cm.ID,
+		execution:        cm.Execution,
+		startedAt:        cm.StartedAt,
+		HandoffFrom:      Provider(cm.HandoffFrom),
+		HandoffTo:        Provider(cm.HandoffTo),
+		autoHandoff:      cm.AutoHandoff,
+		outcome:          agent.TurnOutcome(cm.Outcome),
+		IsUser:           cm.Role == "user",
+		Text:             cm.Text,
+		SentAt:           cm.SentAt,
+		finishedAt:       cm.FinishedAt,
+		WorkDuration:     cm.WorkDuration,
+		backgroundRun:    cloneScalar(cm.BackgroundRun),
+		recovery:         cloneSavedTurnRecovery(cm.Recovery),
+		Usage:            cloneScalar(cm.Usage),
+		UsageSteps:       slices.Clone(cm.UsageSteps),
+		CreatedPR:        cloneScalar(cm.CreatedPR),
+		CI:               slices.Clone(cm.CI),
+		timelineRecorded: cm.TimelineRecorded,
+	}
+	if msg.backgroundRun != nil {
+		msg.backgroundRun.Request = slices.Clone(msg.backgroundRun.Request)
+	}
+	msg.restoreQuestions(cm.SavedQuestions)
+	if len(cm.ChangedFiles) > 0 {
+		paths := make([]string, 0, len(cm.ChangedFiles))
+		files := make([]*DiffFile, 0, len(cm.ChangedFiles))
+		for _, cf := range cm.ChangedFiles {
+			paths = append(paths, cf.Path)
+			files = append(files, &DiffFile{
+				Name:       cf.Name,
+				Path:       cf.Path,
+				ChangeKind: cf.ChangeKind,
+				Added:      cf.Added,
+				Deleted:    cf.Deleted,
+			})
+		}
+		msg.InlineDiff = &InlineDiffBlock{Paths: paths, Files: files}
+	}
+	for _, step := range cm.PlanSteps {
+		msg.PlanSteps = append(msg.PlanSteps, PlanStep{Title: step.Title, Status: step.Status})
+	}
+	for _, saved := range cm.Approvals {
+		var state ApprovalState
+		switch saved.Decision {
+		case "approved":
+			state = ApprovalApproved
+		case "denied":
+			state = ApprovalDenied
+		case "cancelled":
+			state = ApprovalCancelled
+		default:
+			continue
+		}
+		msg.Approvals = append(msg.Approvals, &ApprovalCard{
+			ToolID: saved.ToolID, Headline: saved.Headline, State: state,
+		})
+	}
+	if len(cm.ReasoningSteps) > 0 {
+		dur := cm.ReasoningDuration
+		if dur == "" {
+			dur = "1s"
+		}
+		msg.Reasoning = &ReasoningBlock{
+			Duration: dur,
+			Steps:    slices.Clone(cm.ReasoningSteps),
+		}
+	}
+	if len(cm.Tools) > 0 {
+		items := make([]*ToolCallItem, 0, len(cm.Tools))
+		for _, ti := range cm.Tools {
+			items = append(items, &ToolCallItem{
+				ID:             ti.ID,
+				ParentID:       ti.ParentID,
+				Kind:           ti.Kind,
+				Action:         ti.Action,
+				Target:         ti.Target,
+				Summary:        ti.Summary,
+				command:        ti.Command,
+				Failed:         ti.Failed,
+				Approval:       ti.Approval,
+				Label:          ti.Label,
+				HookName:       ti.HookName,
+				Meta:           ti.DurationText,
+				Detail:         ti.Output,
+				importedOutput: ti.ImportedOutput,
+				Images:         slices.Clone(ti.Images),
+				ExitCode:       cloneScalar(ti.ExitCode),
+				textOffset:     ti.TextOffset,
+			})
+		}
+		tg := &ToolCallGroup{
+			Open:  false,
+			Items: items,
+		}
+		updateToolGroupLabel(tg)
+		msg.Tools = tg
+	}
+	return msg
+}
+
+// Allocate IDs on the UI thread, against the current live tail. Presentation
+// IDs are transient. A migrated directive changes the saved projection too.
+func (a *App) finishRestoringMessage(msg *Message, prov Provider, seenMsgIDs map[string]bool, repairedIDs *bool) (changed bool) {
+	if msg.ID == "" || seenMsgIDs[msg.ID] {
+		msg.ID = a.nextID("msg")
+		*repairedIDs = true
+	}
+	seenMsgIDs[msg.ID] = true
+	for _, ap := range msg.Approvals {
+		ap.ID = a.nextID("ap")
+	}
+	if msg.Reasoning != nil {
+		msg.Reasoning.ID = a.nextID("rs")
+	}
+	if msg.Tools != nil {
+		for _, item := range msg.Tools.Items {
+			if item.ID == "" {
+				item.ID = a.nextID("tc")
+				*repairedIDs = true
+			}
+		}
+		msg.Tools.ID = a.nextID("tg")
+	}
+	// Migrate persisted Codex messages that still contain raw ::browser-complete
+	// directives in their saved text into work-log status rows.
+	if !msg.IsUser && prov == ProviderCodex && strings.Contains(msg.Text, "::") {
+		if clean, dirs := agent.ExtractCodexDirectives(msg.Text); len(dirs) > 0 {
+			changed = true
+			msg.Text = clean
+			for _, d := range dirs {
+				if d.Title == "" {
+					continue
+				}
+				if msg.Tools == nil {
+					msg.Tools = &ToolCallGroup{ID: a.nextID("tg"), Open: false}
+				}
+				msg.Tools.Items = append(msg.Tools.Items, &ToolCallItem{
+					ID:    a.nextID("st"),
+					Kind:  "status",
+					Label: d.Title,
+				})
+			}
+			updateToolGroupLabel(msg.Tools)
+		}
+	}
+	return changed
+}
+
+func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, seenThreadIDs map[string]bool, repairedIDs *bool) *Thread {
 	if ct == nil {
 		return nil
 	}
@@ -907,7 +950,7 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 	if lbl == "" {
 		lbl = a.modelLabelFor(prov)
 	}
-	restoredMsgs := a.restoreMessages(ct.Messages, prov, map[string]bool{}, repairedIDs)
+	restoredMsgs := a.restoreMessages(ct.Messages, prov, make(map[string]bool, len(ct.Messages)), repairedIDs)
 
 	thID := ct.ID
 	if thID == "" || seenThreadIDs[thID] {
@@ -934,7 +977,7 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 		ServiceTier:       ct.ServiceTier,
 		ModelLabel:        lbl,
 		SessionID:         ct.SessionID,
-		goal:              (*agent.Goal)(ct.Goal),
+		goal:              cloneScalar((*agent.Goal)(ct.Goal)),
 		Unread:            ct.Unread,
 		Mode:              ct.PermissionMode,
 		Status:            StatusReady,
@@ -953,13 +996,8 @@ func (a *App) hydrateUIThreadFromCore(ct *core.Thread, st config.SavedThread, pa
 	}
 	if ct.LastActiveUnix > 0 {
 		th.LastActiveAt = time.Unix(ct.LastActiveUnix, 0)
-	}
-	if len(restoredMsgs) > 0 {
-		if st.History == nil && !config.HasThreadMessagesFile(path, thID) {
-			// Legacy monolithic preferences.json still held inline messages;
-			// trigger a one-time split migration into threads/<id>.json.
-			*repairedIDs = true
-		}
+	} else {
+		th.savedActivityUnix = threadLastActiveUnix(th)
 	}
 	for _, q := range core.QueueCheckpoint(ct) {
 		a.bumpSeqFromID(q.ID)

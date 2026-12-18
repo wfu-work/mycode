@@ -13,6 +13,7 @@ import (
 
 func TestDesktopRemoteAdapterHandoffContinueAndReview(t *testing.T) {
 	a := NewApp()
+	a.DisableLiveTerminal()
 	a.PrefsPath = ""
 	a.CLIStatus = map[agent.Provider]agent.CLIStatus{
 		agent.ProviderClaude: {Installed: true},
@@ -34,10 +35,10 @@ func TestDesktopRemoteAdapterHandoffContinueAndReview(t *testing.T) {
 	})
 
 	src := &Thread{
-		ID:       "th-src",
-		Title:    "Payment flow",
-		Provider: ProviderClaude,
-		Status:   StatusReady,
+		ID:        "th-src",
+		Title:     "Payment flow",
+		Provider:  ProviderClaude,
+		Status:    StatusReady,
 		Workspace: WorkspaceQuick,
 		Messages: []*Message{
 			{ID: "u1", IsUser: true, Text: "Implement payment retry"},
@@ -58,7 +59,14 @@ func TestDesktopRemoteAdapterHandoffContinueAndReview(t *testing.T) {
 		t.Fatalf("unexpected desktop preview: %+v", preview)
 	}
 
+	if preview.PreviewID == "" {
+		t.Fatal("missing preview id")
+	}
+	if _, err := adapter.CreateHandoff(t.Context(), src.ID, core.HandoffInput{Kind: core.HandoffKindContinue, TargetProvider: "codex", Instructions: "edited", PreviewID: preview.PreviewID}); !errors.Is(err, core.ErrPreviewChanged) {
+		t.Fatalf("edited prompt: %v", err)
+	}
 	created, err := adapter.CreateHandoff(context.Background(), src.ID, core.HandoffInput{
+		PreviewID:      preview.PreviewID,
 		Kind:           core.HandoffKindContinue,
 		TargetProvider: "codex",
 		Instructions:   "Write integration tests",

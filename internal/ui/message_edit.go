@@ -67,6 +67,7 @@ func (a *App) sendMessageEdit(tab *ChatTab, t *Thread, msg QueuedMessage) {
 		return
 	}
 	index := slices.Index(t.Messages, target)
+	t.savePrefix = min(t.savePrefix, index)
 	t.Messages = t.Messages[:index]
 	// Resuming the original session would silently give the agent both requests.
 	msg.handoff = a.editHistory(t, target, msg.Text)

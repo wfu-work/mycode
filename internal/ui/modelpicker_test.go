@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
-	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -459,7 +459,7 @@ func TestSessionSpeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.persistWG.Wait()
-	prefs, err := config.Load(app.PrefsPath)
+	prefs, err := storage.Load(app.PrefsPath)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -77,7 +77,7 @@ func ConvertQuotaWindows(src []agent.QuotaWindow) []AccountQuotaWindow {
 }
 
 // AccountQuotas reads cached or freshly probed account usage telemetry for all
-// tracked providers configured in preferences.json (used by headless `mycode serve`).
+// tracked providers configured in workspace settings (used by headless `mycode serve`).
 func (e *Engine) AccountQuotas(ctx context.Context, refresh bool) AccountQuotasSnapshot {
 	if ctx == nil {
 		ctx = context.Background()

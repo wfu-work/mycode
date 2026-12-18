@@ -564,6 +564,7 @@ func (a *App) resolveApproval(t *Thread, m *Message, ap *ApprovalCard, decision 
 }
 
 func (a *App) applyApprovalDecision(t *Thread, m *Message, ap *ApprovalCard, decision agent.ApprovalDecision) {
+	t.dirtyMessage(m)
 	outcome := "denied"
 	ap.State = ApprovalDenied
 	if decision != agent.ApprovalDeny {

@@ -36,9 +36,15 @@ func (s *Server) streamWorkspaceEvents(w http.ResponseWriter, r *http.Request, d
 		writeJSONError(w, http.StatusNotImplemented, "event stream unavailable")
 		return
 	}
+	previous := r.URL.Query().Get("stream_id")
+	restarted := previous != "" && previous != bus.StreamID()
+	if restarted {
+		since = nil
+	}
 	cursor := bus.Watch(since)
 	defer cursor.Close()
 
+	w.Header().Set("X-MyCode-Stream-ID", bus.StreamID())
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -101,13 +107,19 @@ func (s *Server) streamWorkspaceEvents(w http.ResponseWriter, r *http.Request, d
 		switch {
 		case fresh || desktop && resync:
 			snap := s.engine.Snapshot()
+			snap.StreamID = bus.StreamID()
+			snap.SubmissionIDs = true
 			if !write(snap.EventSeq, "snapshot", snap) {
 				return
 			}
 			snapshotSeq = snap.EventSeq
 			fresh = false
-		case resync:
-			if !write(latest, "resync_required", map[string]uint64{"latest_seq": latest}) {
+		case restarted || resync:
+			reset := map[string]any{"latest_seq": latest}
+			if previous != "" {
+				reset["stream_id"] = bus.StreamID()
+			}
+			if !write(latest, "resync_required", reset) {
 				return
 			}
 		default:
@@ -125,6 +137,7 @@ func (s *Server) streamWorkspaceEvents(w http.ResponseWriter, r *http.Request, d
 				}
 			}
 		}
+		restarted = false
 		clear(events)
 		if !flush() {
 			return

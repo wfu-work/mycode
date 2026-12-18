@@ -9,7 +9,6 @@ import (
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/task"
 	"mycode/internal/git"
-	"mycode/internal/storage"
 )
 
 type WorkflowTreeRequest = git.WorkflowTreeRequest
@@ -99,7 +98,7 @@ func (e *Engine) WorkflowWorktree(ctx context.Context, runID, nodeID string, in 
 		th.Workspace, th.WorktreePath, th.RepoID, th.RepoName = "quick", "", "", ""
 		th.Branch, th.BaseBranch, th.SessionID = "quick", "", ""
 		th.Diffs, th.diffSnapshot, th.Added, th.Deleted = nil, nil, 0, 0
-		if pErr := e.persistLocked(); !storage.Committed(pErr) {
+		if pErr := e.persistLocked(); pErr != nil {
 			err = pErr
 		}
 	}

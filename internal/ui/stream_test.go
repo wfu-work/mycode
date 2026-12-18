@@ -13,6 +13,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -616,7 +617,7 @@ func TestChatInterleavesProseAndActivity(t *testing.T) {
 		{"zh-Hans", "已读取 1 个文件", "已运行 1 条命令", true},
 	} {
 		t.Run(tc.locale, func(t *testing.T) {
-			a, tester := newHeadlessApp(tc.dark, tc.locale)
+			a, tester := newDetailedHeadlessApp(tc.dark, tc.locale)
 			th := a.activeThread()
 			th.Provider = ProviderCodex
 			th.Status = StatusRunning
@@ -919,7 +920,7 @@ func TestLatestActivityOpensUntilManuallyCollapsed(t *testing.T) {
 		{locale: "zh-Hans", read: "已读取 1 个文件", command: "已运行 1 条命令", commands: "已运行 2 条命令"},
 	} {
 		t.Run(tc.locale, func(t *testing.T) {
-			a, tester := newHeadlessApp(tc.dark, tc.locale)
+			a, tester := newDetailedHeadlessApp(tc.dark, tc.locale)
 			th := a.activeThread()
 			msg := &Message{ID: "synthetic-turn", ThinkingLive: true}
 			th.Messages = []*Message{msg}
@@ -981,7 +982,7 @@ func TestLatestActivityOpensUntilManuallyCollapsed(t *testing.T) {
 }
 
 func TestLatestReasoningGroupOpensByDefault(t *testing.T) {
-	a, tester := newHeadlessApp(false, "en")
+	a, tester := newDetailedHeadlessApp(false, "en")
 	th := a.activeThread()
 	msg := &Message{ID: "mock-latest-reasoning", ThinkingLive: true}
 	th.Messages = []*Message{msg}
@@ -994,12 +995,12 @@ func TestLatestReasoningGroupOpensByDefault(t *testing.T) {
 		a.applyAgentEvent(th, msg, ev, nil, false)
 	}
 	tester.Advance(time.Second)
-	if tester.HasText("An earlier sample summary.") || !tester.HasText("The latest sample summary.") {
+	if tester.HasExactText("An earlier sample summary.") || !tester.HasExactText("The latest sample summary.") {
 		t.Fatal("only the latest standalone reasoning group should open while streaming")
 	}
 	a.applyAgentEvent(th, msg, agent.Event{Kind: agent.EventDone}, nil, false)
 	tester.Advance(260 * time.Millisecond)
-	if tester.HasText("An earlier sample summary.") || tester.HasText("The latest sample summary.") {
+	if tester.HasExactText("An earlier sample summary.") || tester.HasExactText("The latest sample summary.") {
 		t.Fatal("expected all reasoning groups to collapse when the process finishes")
 	}
 }
@@ -1143,7 +1144,7 @@ func TestStreamHistoryRoundTrip(t *testing.T) {
 		}},
 	}}
 	a.savePreferences()
-	prefs, err := config.Load(path)
+	prefs, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1323,7 +1324,7 @@ func TestSemanticToolCallsRenderingAndPersistence(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "prefs.json")
 
-	a, tester := newHeadlessApp(false, "zh-Hans")
+	a, tester := newDetailedHeadlessApp(false, "zh-Hans")
 	a.PrefsPath = path
 	for i := range a.Repos {
 		a.Repos[i].IsDemo = false
@@ -1490,9 +1491,9 @@ func TestSemanticToolCallsRenderingAndPersistence(t *testing.T) {
 
 	// Verify persistence round-trip retains structured Action/Target/Summary/command.
 	a.savePreferences()
-	prefs, err := config.Load(path)
+	prefs, err := storage.Load(path)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	restored := NewApp()
 	restored.DisableLiveTerminal()
@@ -1518,7 +1519,7 @@ func TestSemanticToolCallsRenderingAndPersistence(t *testing.T) {
 
 func TestLegacyTruncatedToolHistoryRendersCleanly(t *testing.T) {
 	dir := t.TempDir()
-	a, tester := newHeadlessApp(true, "zh-Hans")
+	a, tester := newDetailedHeadlessApp(true, "zh-Hans")
 	th := a.activeThread()
 	th.WorktreePath = dir
 	msg := &Message{
@@ -1580,7 +1581,7 @@ func TestLegacyTruncatedToolHistoryRendersCleanly(t *testing.T) {
 }
 
 func TestClickingToolFileRowOpensRightDiffPanel(t *testing.T) {
-	a, tester := newHeadlessApp(true, "zh-Hans")
+	a, tester := newDetailedHeadlessApp(true, "zh-Hans")
 	th := a.activeThread()
 	if th == nil || len(th.Messages) < 2 {
 		t.Fatalf("expected seeded thread with messages")
@@ -1727,7 +1728,7 @@ func TestToolFileImageClickOpensLightboxAndNonImageOpensEditorOrOS(t *testing.T)
 		t.Fatal(err)
 	}
 
-	a, tester := newHeadlessApp(true, "zh-Hans")
+	a, tester := newDetailedHeadlessApp(true, "zh-Hans")
 	var openedEditorPath string
 	var openedEditorLine int
 	a.openEditorFileFunc = func(_ int, p string, line, _ int) {
@@ -1883,7 +1884,7 @@ func TestClickingReadRowInCleanGitWorktreeShowsBranchDiffOrPreview(t *testing.T)
 	runGit("add", "-A")
 	runGit("commit", "-m", "update images.go")
 
-	a, tester := newHeadlessApp(true, "zh-Hans")
+	a, tester := newDetailedHeadlessApp(true, "zh-Hans")
 	th := a.activeThread()
 	th.IsDemo = false
 	th.WorktreePath = repo
@@ -2215,7 +2216,7 @@ func TestHideHookOutputSettingSwitchPersists(t *testing.T) {
 	if !a.HideHookOutput {
 		t.Fatal("expected HideHookOutput=true after toggling the switch off")
 	}
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil || !saved.HideHookOutput {
 		t.Fatalf("expected HideHookOutput persisted, got %+v err=%v", saved, err)
 	}
@@ -2226,7 +2227,7 @@ func TestHideHookOutputSettingSwitchPersists(t *testing.T) {
 	if a.HideHookOutput {
 		t.Fatal("expected HideHookOutput=false after toggling the switch back on")
 	}
-	saved, err = config.Load(prefsPath)
+	saved, err = storage.Load(prefsPath)
 	if err != nil || saved.HideHookOutput {
 		t.Fatalf("expected HideHookOutput cleared after re-enabling, got %+v err=%v", saved, err)
 	}

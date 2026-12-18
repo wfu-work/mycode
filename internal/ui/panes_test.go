@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -174,7 +175,7 @@ func TestChatPanesRestoreOnClose(t *testing.T) {
 	want, _ := tester.Find("Tab Second session")
 	app.Close()
 
-	loaded, err := config.Load(path)
+	loaded, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

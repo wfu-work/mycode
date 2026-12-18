@@ -2,10 +2,11 @@ package mycodeui
 
 import (
 	"context"
-	"path/filepath"
+
 	"strings"
 
 	"mycode/internal/agent"
+	"mycode/internal/core"
 	"mycode/internal/git"
 
 	"github.com/egoist/mygo/ui"
@@ -171,25 +172,7 @@ func (a *App) prepareReview(f *handoffForm, submit bool) {
 				changes = append(changes, d)
 			}
 		}
-		var selected []git.FileChange
-		var root string
-		if !demo {
-			root, _ = filepath.EvalSymlinks(dir)
-		}
-		for _, d := range changes {
-			if d.ChangeKind == "A" && !added {
-				continue
-			}
-			if !demo && d.ChangeKind != "D" {
-				path := filepath.Join(dir, d.Path)
-				real, e := filepath.EvalSymlinks(path)
-				if e != nil || root == "" || !filepath.IsLocal(d.Path) || real != filepath.Join(root, d.Path) {
-					continue
-				}
-			}
-			selected = append(selected, d)
-		}
-		patch := handoffPatch(selected)
+		patch, _ := core.BuildHandoffPatch(dir, changes, added, demo)
 		a.runOnUI(func() {
 			if a.handoff != f || f.version != version {
 				return

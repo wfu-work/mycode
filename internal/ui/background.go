@@ -58,7 +58,7 @@ func (a *App) setBackgroundRuns(on bool) {
 	// Each runtime can retain an idle ACP process with this session ID. A
 	// subsequent turn after a switch must load the latest provider history.
 	a.background.sessionCacheGeneration = rand.Text()
-	a.savePreferences()
+	a.SaveSettings()
 }
 
 // ResumeBackgroundRuns attaches to the original processes after the window opens.
@@ -134,7 +134,7 @@ func (a *App) launchBackgroundRun(th *Thread, msg *Message, req agent.RunRequest
 	run := a.attachBackgroundRun(th, msg)
 	saved := make(chan error, 1)
 	// The service must not start until a fresh desktop can find the run ID.
-	a.savePreferencesAfter(func(err error) { saved <- err })
+	a.saveThreadAfter(th, func(err error) { saved <- err })
 	go func() {
 		if terminalDone != nil {
 			select {
@@ -307,10 +307,16 @@ func (a *App) finishBackgroundRunWithRecovery(th *Thread, msg *Message, run *bac
 	}
 	for _, reply := range backgroundReplies(th, msg) {
 		reply.clearAgentRequests()
+		if len(reply.Approvals) > 0 {
+			// Steering can leave a cancelled approval between the first
+			// reply and the current one, outside the live tail.
+			th.dirtyMessage(reply)
+		}
 	}
 	a.applyAgentEventWithBaseline(th, target, event, baseline)
+	th.dirtyMessage(msg)
 	// Retain the journal until the completed reply and cleared run ID are on disk.
-	a.savePreferencesAfter(func(err error) {
+	a.saveThreadAfter(th, func(err error) {
 		if err == nil {
 			go a.background.client.Acknowledge(run.id)
 		}
@@ -452,7 +458,9 @@ func (a *App) applyBackgroundSteer(th *Thread, run *backgroundRun, steer remote.
 		user = th.Messages[at]
 		reply.execution = th.Messages[at+1].execution
 		th.Messages[at+1] = reply
+		th.dirtyRow(at + 1)
 	} else {
+		th.savePrefix = min(th.savePrefix, index)
 		th.Messages = slices.Insert(th.Messages, at, user, reply)
 	}
 	if reply.execution.ID == "" {
@@ -462,7 +470,7 @@ func (a *App) applyBackgroundSteer(th *Thread, run *backgroundRun, steer remote.
 	reply.startedAt = user.SentAt
 	th.runningMessage = reply
 	th.refreshRequestStatus()
-	a.savePreferences()
+	a.saveReply(th, previous)
 	a.events().MessageCreated(th.ID, nil)
 }
 

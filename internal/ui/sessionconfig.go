@@ -51,7 +51,7 @@ func (a *App) renderContextWindowChoices(pal components.Palette, th *Thread) {
 				components.GhostButton(pal, choice.Label, nil, pal.Text, choice.Value == selected).
 					Key("context-window-" + choice.Value).OnClick(func() {
 					th.ContextWindowID = choice.Value
-					a.savePreferences()
+					a.SaveSettings()
 					a.closeModelPicker()
 					a.markChat()
 				})

@@ -11,6 +11,7 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/pluginhost"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -53,9 +54,9 @@ func TestAppearanceMotionSettingPersistsAndAnimationFlows(t *testing.T) {
 	if app.MotionMode != config.MotionModeReduced {
 		t.Fatalf("expected MotionMode=%d (Reduced), got %d", config.MotionModeReduced, app.MotionMode)
 	}
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	if loaded.MotionMode != config.MotionModeReduced {
 		t.Fatalf("expected persisted MotionMode=%d, got %d", config.MotionModeReduced, loaded.MotionMode)

@@ -11,6 +11,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -97,7 +98,7 @@ func TestSessionTitleFollowsThreadAcrossRenameAndRestore(t *testing.T) {
 	app.closeTab(app.focusedPane(), 0)
 	app.Close()
 
-	loaded, err := config.Load(path)
+	loaded, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,10 +146,10 @@ func TestSessionTitleRestoresExistingTabName(t *testing.T) {
 	app.DisableLiveTerminal()
 	defer app.Close()
 	path := filepath.Join(t.TempDir(), "preferences.json")
-	if err := config.SaveIndex(path, prefs); err != nil {
+	if err := storage.SaveSettings(path, prefs); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := config.Load(path)
+	loaded, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

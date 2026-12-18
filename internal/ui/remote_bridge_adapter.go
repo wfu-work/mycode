@@ -277,9 +277,11 @@ func (d *desktopRemoteAdapter) buildSnapshotLocked(includeMessages bool) core.Sn
 		threads = append(threads, ct)
 		approvals = append(approvals, projectUIPendingApprovalsToCore(th, ct.RepoName)...)
 	}
+	bus := a.ensureRemoteBus()
 	return core.Snapshot{
 		Host: hostInfo, Repos: repos, Agents: agents,
-		Threads: threads, Approvals: approvals, EventSeq: a.ensureRemoteBus().Seq(),
+		Threads: threads, Approvals: approvals,
+		EventSeq: bus.Seq(), StreamID: bus.StreamID(),
 	}
 }
 
@@ -405,7 +407,7 @@ func (d *desktopRemoteAdapter) RegisterRepo(ctx context.Context, path string) (c
 	var out core.Repo
 	if err := d.app.runOnUISync(ctx, true, func() {
 		r := d.app.registerRealRepo(info)
-		d.app.savePreferences()
+		d.app.SaveSettings()
 		out = toCoreRepo(r)
 	}); err != nil {
 		return core.Repo{}, err
@@ -466,8 +468,12 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 		if in.WorkflowNode && (ctx.Err() != nil || a.closing.Load() || a.PrefsPath != profile) {
 			return
 		}
+		targetID, runID := core.ReservedIDs(ctx)
+		if targetID == "" {
+			targetID = a.nextID("th")
+		}
 		th := &Thread{
-			ID: a.nextID("th"), RepoID: draft.RepoID, Title: draft.Title, Branch: draft.Branch, BaseBranch: draft.BaseBranch,
+			ID: targetID, RepoID: draft.RepoID, Title: draft.Title, Branch: draft.Branch, BaseBranch: draft.BaseBranch,
 			WorktreePath: draft.WorktreePath, Workspace: WorkspaceMode(draft.Workspace), Provider: prov,
 			ModelLabel: d.resolveModelLabel(prov, draft.ModelID, draft.Model), ModelID: draft.ModelID,
 			Effort: draft.Effort, Mode: draft.PermissionMode, Status: StatusReady, StartedAt: time.Now(),
@@ -483,11 +489,11 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 		}
 		a.markSidebar()
 		a.markTabs()
-		a.savePreferences()
+		a.saveThreads(th)
 		a.events().ThreadCreated(th.ID, nil)
 		if prompt != "" || len(initialMentions) > 0 || len(in.QuotedFiles) > 0 {
 			a.dispatchQueuedMessage(nil, th, QueuedMessage{
-				Text:         prompt,
+				ID: runID, Text: prompt,
 				QuotedRefs:   slices.Clone(in.QuotedFiles),
 				MentionChips: initialMentions,
 			})
@@ -555,7 +561,7 @@ func (d *desktopRemoteAdapter) UpdateThread(ctx context.Context, id string, in c
 			needsPublish = true
 		}
 		if needsPublish {
-			d.app.savePreferences()
+			d.app.SaveSettings()
 		}
 		updated = d.convertThreadLocked(th, nil, wantMessages)
 		return nil
@@ -674,10 +680,14 @@ func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string,
 		if !claimed {
 			return core.ErrThreadNotFound
 		}
+		_, runID := core.ReservedIDs(ctx)
+		if runID == "" {
+			runID = d.app.nextID("msg-u")
+		}
 		msg := QueuedMessage{
 			workflow:     in.Workflow,
 			retryOf:      in.RetryOf,
-			ID:           d.app.nextID("msg-u"),
+			ID:           runID,
 			Text:         text,
 			QuotedRefs:   slices.Clone(in.QuotedFiles),
 			MentionChips: mentionChips,
@@ -843,7 +853,7 @@ func (d *desktopRemoteAdapter) ResolveApproval(id, decision string) (core.Approv
 						found = true
 						d.app.markChat()
 						d.app.markSidebar()
-						d.app.savePreferences()
+						d.app.saveReply(th, m)
 						resolved = core.Approval{
 							ID: id, ThreadID: th.ID, RepoName: d.threadRepoName(th), Branch: th.Branch,
 							WorktreeRelativePath: th.WorktreePath, Provider: string(th.Provider), ToolName: "PreToolUse",
@@ -933,7 +943,7 @@ func (d *desktopRemoteAdapter) CreatePR(ctx context.Context, threadID, title, bo
 			d.app.watchCI(th, meta.reply, pr, "", "")
 			d.app.markChat()
 			d.app.markSidebar()
-			d.app.savePreferences()
+			d.app.saveReply(th, meta.reply)
 		}
 	})
 	d.app.events().ThreadUpdated(threadID)
@@ -942,4 +952,35 @@ func (d *desktopRemoteAdapter) CreatePR(ctx context.Context, threadID, title, bo
 
 func collapseRemoteSnippet(raw string) string {
 	return truncateRunes(strings.Join(strings.Fields(raw), " "), 72)
+}
+
+func (d *desktopRemoteAdapter) SubmissionPath(ctx context.Context) (string, error) {
+	var path string
+	err := d.app.runOnUISync(ctx, false, func() { path = d.app.PrefsPath })
+	return path, err
+}
+
+// Acknowledge a keyed submission only after a non-replaceable save. Never
+// wait for disk on the UI thread, including when a client disconnects.
+func (d *desktopRemoteAdapter) ConfirmSubmission(ctx context.Context, path string) error {
+	if path == "" {
+		return nil
+	}
+	saved := make(chan error, 1)
+	if err := d.app.runOnUISync(context.WithoutCancel(ctx), false, func() {
+		if d.app.PrefsPath != path {
+			saved <- core.ErrSubmissionPending
+			return
+		}
+		id, _ := core.ReservedIDs(ctx)
+		th := d.app.threadByID(id)
+		if th == nil {
+			saved <- core.ErrSubmissionPending
+			return
+		}
+		d.app.saveThreadAfter(th, func(err error) { saved <- err })
+	}); err != nil {
+		return err
+	}
+	return <-saved
 }

@@ -245,7 +245,7 @@ func (a *App) applyWorkflowTree(run workflow.Snapshot, n workflow.NodeState, in 
 				th.Workspace, th.WorktreePath, th.RepoID = WorkspaceQuick, "", ""
 				th.Branch, th.BaseBranch, th.SessionID = "quick", "", ""
 				th.Files = nil
-				a.savePreferences()
+				a.SaveSettings()
 				eng.WorkflowTreeRemoved(r, session.ID, session.Provider, tree)
 				a.Sync()
 			}

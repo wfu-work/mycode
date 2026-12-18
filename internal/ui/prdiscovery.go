@@ -152,7 +152,7 @@ func (a *App) inspectPRBranch(th *Thread, link *prWorktree) {
 			link.branch, link.head = branch, head
 			found, changed := a.setCheckoutBranch(key, branch)
 			if changed {
-				a.savePreferences()
+				a.SaveSettings()
 				a.Sync()
 			}
 			if !found || branch == "" {

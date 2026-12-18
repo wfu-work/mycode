@@ -16,6 +16,7 @@ import (
 	"mycode/internal/contract/sdui"
 	"mycode/internal/git"
 	"mycode/internal/pluginhost"
+	"mycode/internal/storage"
 )
 
 func newHookPluginManager(t *testing.T, stages []plugin.HookStage, eval func(context.Context, plugin.HookRequest) (*plugin.HookDecision, error)) *pluginhost.Manager {
@@ -464,7 +465,7 @@ func TestEngineLosslessPreferencesPersistenceRoundTrip(t *testing.T) {
 			ContextWindowID: "1m",
 		}},
 	}
-	if err := config.SaveIndex(prefsPath, initial); err != nil {
+	if err := storage.SaveSettings(prefsPath, initial); err != nil {
 		t.Fatalf("SaveIndex: %v", err)
 	}
 
@@ -484,9 +485,9 @@ func TestEngineLosslessPreferencesPersistenceRoundTrip(t *testing.T) {
 		t.Fatalf("UpdateThread: %v", err)
 	}
 
-	reloaded, err := config.Load(prefsPath)
+	reloaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	if len(reloaded.Repos) != 1 || reloaded.Repos[0].RemoteHost != "github.com" || reloaded.Repos[0].RemoteSlug != "acme/mycode" || reloaded.Repos[0].AvatarPath != "/tmp/avatar.png" {
 		t.Fatalf("repo metadata lost on round-trip: %+v", reloaded.Repos)
@@ -637,8 +638,8 @@ func TestEngineLosslessMessageTelemetryRoundTrip(t *testing.T) {
 			},
 		}},
 	}
-	if err := config.Save(prefsPath, initial); err != nil {
-		t.Fatalf("config.Save: %v", err)
+	if err := storage.SaveSettings(prefsPath, initial); err != nil {
+		t.Fatalf("storage.SaveSettings: %v", err)
 	}
 
 	eng, err := NewEngine(Options{
@@ -662,9 +663,9 @@ func TestEngineLosslessMessageTelemetryRoundTrip(t *testing.T) {
 	eng.persistLocked()
 	eng.mu.Unlock()
 
-	reloaded, err := config.Load(prefsPath)
+	reloaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	if len(reloaded.Threads) != 1 || len(reloaded.Threads[0].Messages) != 2 {
 		t.Fatalf("expected 1 thread with 2 messages, got %+v", reloaded.Threads)

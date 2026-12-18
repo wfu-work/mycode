@@ -10,6 +10,7 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/git"
 	"mycode/internal/process"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -249,7 +250,7 @@ func TestGeneralSettingsFullFlow(t *testing.T) {
 			}
 
 			// 6. StartupBehavior == 1 skips restoring previous ChatLayout on next launch.
-			loaded, err := config.Load(prefsPath)
+			loaded, err := storage.Load(prefsPath)
 			if err != nil {
 				t.Fatalf("load persisted prefs: %v", err)
 			}

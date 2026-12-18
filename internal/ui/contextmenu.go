@@ -622,7 +622,7 @@ func (a *App) renderLangPickerPopover(pal components.Palette) {
 					}
 					sysRow := ui.ButtonBase().Key("lang-opt-system").Label(sysLabel).Style(sysAttrs...).OnClick(func() {
 						a.SetLocale("")
-						a.savePreferences()
+						a.SaveSettings()
 						a.LangPicker.Open = false
 						a.Sync()
 					})
@@ -662,7 +662,7 @@ func (a *App) renderLangPickerPopover(pal components.Palette) {
 						}
 						row := ui.ButtonBase().Key("lang-opt-" + item.Tag).Label(item.NativeName).Style(rowAttrs...).OnClick(func() {
 							a.SetLocale(item.Tag)
-							a.savePreferences()
+							a.SaveSettings()
 							a.LangPicker.Open = false
 							a.Sync()
 						})

@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
-	"mycode/internal/config"
+	"mycode/internal/storage"
 	"mycode/internal/updater"
 
 	"github.com/egoist/mygo/ui"
@@ -137,7 +137,7 @@ func TestInAppUpdateCheckDownloadStageAndRestartFlow(t *testing.T) {
 	if !app.DisableAutoUpdate {
 		t.Fatalf("expected DisableAutoUpdate=true after toggle")
 	}
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil || !saved.DisableAutoUpdate {
 		t.Fatalf("expected DisableAutoUpdate persisted, got %+v err=%v", saved, err)
 	}

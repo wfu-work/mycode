@@ -51,7 +51,7 @@ func (a *App) renderSettingsAppearance(pal components.Palette, q string) bool {
 					g.SwitchRowSignal("set-floating-canvas", floatingTitle, floatingDesc, a.sig.floatingCanvas, func(next bool) {
 						a.FloatingCanvas = next
 						a.sig.floatingCanvas.Set(next)
-						a.savePreferences()
+						a.SaveSettings()
 						a.markScreen()
 						a.markTabs()
 						a.markRightPanel()
@@ -67,7 +67,7 @@ func (a *App) renderSettingsAppearance(pal components.Palette, q string) bool {
 						next := idx == 1
 						a.CompactDensity = next
 						a.sig.compactDensity.Set(next)
-						a.savePreferences()
+						a.SaveSettings()
 					}, a.t("settings.appearance.comfortable"), a.t("settings.appearance.compact"))
 				}
 
@@ -75,7 +75,7 @@ func (a *App) renderSettingsAppearance(pal components.Palette, q string) bool {
 					g.SegmentedRow(diffTitle, diffDesc, a.DiffLayout, func(idx int) {
 						a.DiffLayout = idx
 						a.sig.diffLayout.Set(idx)
-						a.savePreferences()
+						a.SaveSettings()
 					}, a.t("diff.unified"), a.t("diff.split"))
 				}
 
@@ -84,7 +84,7 @@ func (a *App) renderSettingsAppearance(pal components.Palette, q string) bool {
 						next := config.NormalizeMotionMode(idx)
 						a.MotionMode = next
 						a.sig.motionMode.Set(next)
-						a.savePreferences()
+						a.SaveSettings()
 					}, a.t("settings.appearance.motionSystem"), a.t("settings.appearance.motionFull"), a.t("settings.appearance.motionReduced"))
 				}
 			})

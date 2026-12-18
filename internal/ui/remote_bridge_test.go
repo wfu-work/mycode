@@ -19,6 +19,7 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/core"
 	"mycode/internal/remote"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -455,7 +456,7 @@ func TestMobileSyncTogglePersistenceAndQRModal(t *testing.T) {
 	}
 	app.persistWG.Wait()
 
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load saved prefs: %v", err)
 	}
@@ -524,7 +525,7 @@ func TestMobileSyncAdvertisesTailscaleURLAndLANSwitch(t *testing.T) {
 		t.Fatalf("switching network must keep the code and swap the URI host, got %q", app.RemotePairingURI())
 	}
 	app.persistWG.Wait()
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load saved prefs: %v", err)
 	}
@@ -856,7 +857,7 @@ func TestDesktopThreadUnreadSync(t *testing.T) {
 		t.Fatalf("mark unread = %+v, %v", updated, err)
 	}
 	app.persistWG.Wait()
-	prefs, err := config.Load(app.PrefsPath)
+	prefs, err := storage.Load(app.PrefsPath)
 	if err != nil || len(prefs.Threads) != 1 || !prefs.Threads[0].Unread {
 		t.Fatalf("persist unread = %+v, %v", prefs.Threads, err)
 	}
@@ -931,14 +932,18 @@ func TestMobileSyncSelfHostedRelayEndToEndAndUI(t *testing.T) {
 		t.Fatalf("expected pairing URL to advertise relay %q, got %q", relayPubURL, app.RemotePairingURL())
 	}
 
-	// Secret must live in 0600 relay-secret file and never leak into preferences.json.
+	// Secret must live in 0600 relay-secret file and never leak into workspace settings.
 	app.persistWG.Wait()
-	prefsBytes, err := os.ReadFile(prefsPath)
+	persisted, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("read preferences.json: %v", err)
+		t.Fatal(err)
+	}
+	prefsBytes, err := json.Marshal(persisted)
+	if err != nil {
+		t.Fatalf("read workspace settings: %v", err)
 	}
 	if strings.Contains(string(prefsBytes), relaySecret) {
-		t.Fatalf("relay secret leaked into preferences.json")
+		t.Fatalf("relay secret leaked into workspace settings")
 	}
 	savedSec, err := remote.LoadRelaySecret(filepath.Join(tmp, "relay-secret"))
 	if err != nil || savedSec != relaySecret {
@@ -1070,7 +1075,7 @@ func TestMobileSyncCustomURLForwardingAndUI(t *testing.T) {
 	}
 
 	app.persistWG.Wait()
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load saved prefs: %v", err)
 	}
@@ -1354,7 +1359,7 @@ func TestKeepInMenuBarPrefAndTrayStats(t *testing.T) {
 		t.Fatalf("expected OnKeepInMenuBarChange(false)")
 	}
 
-	reloaded, err := config.Load(prefsPath)
+	reloaded, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("reload prefs: %v", err)
 	}

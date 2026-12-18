@@ -776,7 +776,7 @@ func (a *App) applyShortcutOverride(id, canonical string) {
 	a.shortcutRecordingID = ""
 	a.shortcutRecordError = ""
 	a.shortcutConflict = nil
-	a.savePreferences()
+	a.SaveSettings()
 	a.markShortcuts()
 	a.markSettings()
 	if a.OnShortcutsChanged != nil {
@@ -797,7 +797,7 @@ func (a *App) UnbindShortcut(id string) {
 	a.shortcutRecordingID = ""
 	a.shortcutRecordError = ""
 	a.shortcutConflict = nil
-	a.savePreferences()
+	a.SaveSettings()
 	a.markShortcuts()
 	a.markSettings()
 	if a.OnShortcutsChanged != nil {
@@ -817,7 +817,7 @@ func (a *App) ResetShortcut(id string) {
 	a.shortcutRecordingID = ""
 	a.shortcutRecordError = ""
 	a.shortcutConflict = nil
-	a.savePreferences()
+	a.SaveSettings()
 	a.markShortcuts()
 	a.markSettings()
 	if a.OnShortcutsChanged != nil {
@@ -831,7 +831,7 @@ func (a *App) ResetAllShortcuts() {
 	a.shortcutRecordingID = ""
 	a.shortcutRecordError = ""
 	a.shortcutConflict = nil
-	a.savePreferences()
+	a.SaveSettings()
 	a.markShortcuts()
 	a.markSettings()
 	if a.OnShortcutsChanged != nil {

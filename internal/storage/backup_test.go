@@ -9,8 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"mycode/internal/config"
 )
 
 func backupRead(t *testing.T, path string) []byte {
@@ -40,53 +38,48 @@ func assertMissing(t *testing.T, path string) {
 }
 
 func TestBackupRestoreOfflineLayouts(t *testing.T) {
-	for _, layout := range []string{"json", "sqlite-v1", "sqlite-v2"} {
+	for _, layout := range []string{"sqlite-v1", "sqlite-v2", "sqlite-v3"} {
 		t.Run(layout, func(t *testing.T) {
 			path, p := profile(t)
-			switch layout {
-			case "json":
-				if err := config.Save(path, p); err != nil {
+			if err := SaveSettings(path, p); err != nil {
+				t.Fatal(err)
+			}
+			if layout == "sqlite-v1" {
+				db, err := open(path)
+				if err != nil {
 					t.Fatal(err)
 				}
-			case "sqlite-v1", "sqlite-v2":
-				if err := SaveSettings(path, p); err != nil {
+				raw, _ := json.Marshal(p.Threads[0].Messages)
+				if _, err = db.Exec("UPDATE sessions SET messages=? WHERE id='one'", raw); err != nil {
 					t.Fatal(err)
 				}
-				if layout == "sqlite-v1" {
-					db, err := open(path)
-					if err != nil {
-						t.Fatal(err)
-					}
-					raw, _ := json.Marshal(p.Threads[0].Messages)
-					if _, err = db.Exec("UPDATE sessions SET messages=? WHERE id='one'", raw); err != nil {
-						t.Fatal(err)
-					}
-					if _, err = db.Exec("DROP TABLE session_messages; PRAGMA user_version=1"); err != nil {
-						t.Fatal(err)
-					}
-					if err = db.Close(); err != nil {
-						t.Fatal(err)
-					}
-				}
-				// SQLite remains authoritative even if its JSON mirrors were removed.
-				if err := os.Remove(path); err != nil {
+				if _, err = db.Exec("DROP TABLE session_messages; PRAGMA user_version=1"); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.RemoveAll(config.ThreadsDir(path)); err != nil {
+				if err = db.Close(); err != nil {
 					t.Fatal(err)
 				}
 			}
-			main := path
-			if layout != "json" {
-				main = databasePath(path)
+			if layout == "sqlite-v2" {
+				db, err := open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec("CREATE TABLE mirror_pending (id TEXT PRIMARY KEY); PRAGMA user_version=2"); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
+			main := databasePath(path)
 			before := backupRead(t, main)
 			checkpoint := ".workflows.json.d/" + strings.Repeat("a", 64) + ".json"
 			extras := []string{".workflows.json", checkpoint, ".workflow-draft.json", ".workflow-templates.json"}
 			for _, suffix := range extras {
 				backupWrite(t, path+suffix, []byte(suffix))
 			}
-			omit := []string{"remote-devices.json", "cli-devices.json", "cache/other", "threads/temp.tmp", "preferences.json.sqlite-shm", checkpointDir + "/bad.json"}
+			omit := []string{profileName, "threads/one.json", "remote-devices.json", "cli-devices.json", "cache/other", "threads/temp.tmp", "preferences.json.sqlite-shm", checkpointDir + "/bad.json"}
 			for _, file := range omit {
 				backupWrite(t, filepath.Join(filepath.Dir(path), file), []byte("private"))
 			}
@@ -119,9 +112,6 @@ func TestBackupRestoreOfflineLayouts(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(p.Threads, restored.Threads) {
 				t.Fatalf("restore failed: %v, %+v", err, restored.Threads)
 			}
-			if layout == "json" {
-				assertMissing(t, databasePath(path))
-			}
 			if !bytes.Equal(before, backupRead(t, main)) {
 				t.Fatal("backup changed the original database")
 			}
@@ -152,7 +142,7 @@ func TestBackupCopiesRecoveryLogsWithoutOpeningSQLite(t *testing.T) {
 
 func TestBackupLockAndNewDirectoryRequired(t *testing.T) {
 	path, p := profile(t)
-	if err := config.Save(path, p); err != nil {
+	if err := SaveSettings(path, p); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
@@ -171,7 +161,7 @@ func TestBackupLockAndNewDirectoryRequired(t *testing.T) {
 	if err := Backup(path, bak); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"", bak, root, path, filepath.Join(root, "absent", "nested")} {
+	for _, dir := range []string{"", bak, root, databasePath(path), filepath.Join(root, "absent", "nested")} {
 		if err := Backup(path, dir); err == nil {
 			t.Errorf("accepted backup output %q", dir)
 		}
@@ -193,7 +183,7 @@ func TestBackupLockAndNewDirectoryRequired(t *testing.T) {
 
 func TestRestoreRejectsChangedPayloadAndUnsafePaths(t *testing.T) {
 	path, p := profile(t)
-	if err := config.Save(path, p); err != nil {
+	if err := SaveSettings(path, p); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range []string{"content", "missing", "extra", "root-extra", "traversal", "absolute", "backslash", "version", "duplicate", "invalid-manifest", "symlink", "symlink-dir", "symlink-manifest"} {
@@ -205,7 +195,7 @@ func TestRestoreRejectsChangedPayloadAndUnsafePaths(t *testing.T) {
 			}
 			meta := filepath.Join(bak, "manifest.json")
 			payload := filepath.Join(bak, "workspace")
-			file := config.ThreadFilePath(filepath.Join(payload, profileName), "one")
+			file := databasePath(filepath.Join(payload, profileName))
 			switch change {
 			case "content":
 				backupWrite(t, file, []byte("changed"))
@@ -220,7 +210,7 @@ func TestRestoreRejectsChangedPayloadAndUnsafePaths(t *testing.T) {
 			case "invalid-manifest":
 				backupWrite(t, meta, append(backupRead(t, meta), []byte("{}")...))
 			case "symlink", "symlink-dir", "symlink-manifest":
-				target := config.ThreadFilePath(path, "one")
+				target := databasePath(path)
 				if change == "symlink-dir" {
 					file = filepath.Dir(file)
 					target = filepath.Dir(target)
@@ -251,7 +241,7 @@ func TestRestoreRejectsChangedPayloadAndUnsafePaths(t *testing.T) {
 				case "version":
 					m.Version++
 				case "duplicate":
-					m.Files[1] = m.Files[0]
+					m.Files = append(m.Files, m.Files[0])
 				}
 				raw, _ := json.Marshal(m)
 				backupWrite(t, meta, raw)
@@ -269,17 +259,17 @@ func TestRestoreRejectsChangedPayloadAndUnsafePaths(t *testing.T) {
 }
 
 func TestBackupRejectsLinks(t *testing.T) {
-	for _, item := range []string{profileName, profileName + ".lock", "threads", "threads/one.json", checkpointDir} {
+	for _, item := range []string{profileName + ".sqlite", profileName + ".lock", profileName + ".sqlite-wal", checkpointDir} {
 		t.Run(item, func(t *testing.T) {
 			path, _ := profile(t)
 			root := t.TempDir()
-			backupWrite(t, path, []byte("{}"))
+			backupWrite(t, databasePath(path), []byte("opaque database"))
 			name := filepath.Join(filepath.Dir(path), item)
 			if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if item == profileName {
-				if err := os.Remove(path); err != nil {
+			if item == profileName+".sqlite" {
+				if err := os.Remove(databasePath(path)); err != nil {
 					t.Fatal(err)
 				}
 			}

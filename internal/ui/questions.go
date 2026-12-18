@@ -371,10 +371,11 @@ func (a *App) skipAsyncQuestion(t *Thread, card *QuestionCardState) {
 	clear(card.Answers)
 	a.events().QuestionResolved(t.ID)
 	// A completed reply no longer has a turn-finished event to save this choice.
-	a.savePreferences()
+	a.saveThreads(t)
 }
 
 func (a *App) sendQuestionReply(tab *ChatTab, t *Thread, qCard *QuestionCardState, reply string) {
+	t.savePrefix = 0 // questions can belong to an earlier steered reply
 	qCard.Submitted = true
 	qCard.Collapsed = true
 	a.events().QuestionResolved(t.ID)
@@ -458,6 +459,7 @@ func (a *App) resolveLiveQuestion(thread *Thread, card *QuestionCardState, answe
 }
 
 func (a *App) applyQuestionDecision(thread *Thread, card *QuestionCardState, answers []agent.QuestionAnswer, cancel bool) {
+	thread.savePrefix = 0
 	card.setAnswers(answers, cancel)
 	card.backgroundPending = false
 	card.Responder = nil

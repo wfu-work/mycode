@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
 	"mycode/internal/pluginhost"
+	"mycode/internal/storage"
 )
 
 func TestSidebarPluginBotSectionEndToEndAndVisualQA(t *testing.T) {
@@ -326,9 +326,9 @@ func TestSidebarPluginBotSectionEndToEndAndVisualQA(t *testing.T) {
 	if err := <-persisted; err != nil {
 		t.Fatalf("savePreferencesAfter: %v", err)
 	}
-	savedPrefs, err := config.Load(prefsPath)
+	savedPrefs, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	if !savedPrefs.Sidebar.PluginSectionCollapsed["bot"] {
 		t.Fatalf("expected PluginSectionCollapsed[bot]=true persisted, got %+v", savedPrefs.Sidebar.PluginSectionCollapsed)

@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"mycode/internal/agent"
-	"mycode/internal/config"
 	"mycode/internal/git"
 	"mycode/internal/i18n"
+	"mycode/internal/storage"
 )
 
 type captureRunner struct {
@@ -180,9 +180,9 @@ func TestEmptyWorkspaceSupportsQuickChatAndPersistsAcrossRestart(t *testing.T) {
 	}
 
 	// Reload preferences into a fresh App (still with 0 repos) and confirm quick chat restores.
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	reloaded, _ := newHeadlessApp(true, "en")
 	reloaded.ApplyPreferences(prefsPath, loaded)
@@ -460,9 +460,9 @@ func TestSidebarPinnedSessionPersistsAcrossRestart(t *testing.T) {
 	app.togglePinThread(th.ID)
 	app.Close()
 
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	reloaded, _ := newHeadlessApp(false, "en")
 	reloaded.ApplyPreferences(prefsPath, loaded)
@@ -674,9 +674,9 @@ func TestPlainNonGitFolderWorkflowAndPersistence(t *testing.T) {
 
 	// Persist and reload to ensure NonGit flag survives restart.
 	app.Close()
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	reloaded, _ := newHeadlessApp(false, "en")
 	reloaded.ApplyPreferences(prefsPath, loaded)

@@ -41,7 +41,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 				if app.Win != nil {
 					app.Win.Update(func() {
 						app.SetLocale("")
-						app.SavePreferences()
+						app.SaveSettings()
 						app.Sync()
 					})
 				} else {
@@ -59,7 +59,7 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 				if app.Win != nil {
 					app.Win.Update(func() {
 						app.SetLocale(tag)
-						app.SavePreferences()
+						app.SaveSettings()
 						app.Sync()
 					})
 				} else {

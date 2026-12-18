@@ -41,8 +41,11 @@ func upgradeSchema(db *sql.DB) error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version == 2 {
+	if version == schemaVersion {
 		return nil
+	}
+	if version == 2 {
+		return finishUpgrade(tx)
 	}
 	if version != 0 && version != 1 {
 		return fmt.Errorf("unsupported workspace database version %d", version)
@@ -90,7 +93,7 @@ func upgradeSchema(db *sql.DB) error {
 		for i, record := range records {
 			var m config.SavedMessage
 			if err = json.Unmarshal(record, &m); err == nil {
-				_, err = putMessage(stmt, id, i, &m, record)
+				err = putMessage(stmt, id, i, &m, record)
 			}
 			if err != nil {
 				stmt.Close()
@@ -101,7 +104,16 @@ func upgradeSchema(db *sql.DB) error {
 			return err
 		}
 	}
-	if _, err := tx.Exec("UPDATE sessions SET messages=NULL WHERE messages IS NOT NULL; PRAGMA user_version=2"); err != nil {
+	if _, err := tx.Exec("UPDATE sessions SET messages=NULL WHERE messages IS NOT NULL"); err != nil {
+		return err
+	}
+	return finishUpgrade(tx)
+}
+
+// The queue held only obsolete file export requests. All message changes
+// were already durable in the same transaction that enqueued them.
+func finishUpgrade(tx *sql.Tx) error {
+	if _, err := tx.Exec("DROP TABLE IF EXISTS mirror_pending; PRAGMA user_version=3"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -124,7 +136,7 @@ func sequence(id string) int {
 	return max(n, 0)
 }
 
-func putMessage(stmt *sql.Stmt, id string, idx int, m *config.SavedMessage, raw []byte) (bool, error) {
+func putMessage(stmt *sql.Stmt, id string, idx int, m *config.SavedMessage, raw []byte) error {
 	seq := sequence(m.ID)
 	for _, t := range m.Tools {
 		seq = max(seq, sequence(t.ID))
@@ -145,22 +157,17 @@ func putMessage(stmt *sql.Stmt, id string, idx int, m *config.SavedMessage, raw 
 		summary := config.SavedMessageUsage{ID: m.ID, StartedAt: m.StartedAt, FinishedAt: m.FinishedAt, Usage: m.Usage, UsageSteps: m.UsageSteps}
 		u, err := json.Marshal(summary)
 		if err != nil {
-			return false, err
+			return err
 		}
 		usage = u
 	}
-	result, err := stmt.Exec(id, idx, m.ID, raw, seq, attention, usage)
-	if err != nil {
-		return false, err
-	}
-	n, err := result.RowsAffected()
-	return n > 0, err
+	_, err := stmt.Exec(id, idx, m.ID, raw, seq, attention, usage)
+	return err
 }
 
 // Keep a bounded, detached comparison cache. Never cache pointers to live UI
 // or agent values. Missing entries safely fall back to the SQL equality guard.
 type frozenRow struct {
-	raw  []byte
 	msg  config.SavedMessage
 	size int
 }
@@ -172,20 +179,41 @@ type rowCache struct {
 
 const cacheLimit = 16 << 20
 
-func (w *Writer) writeMessages(tx *sql.Tx, id string, start int, msgs []config.SavedMessage) (bool, error) {
-	if start < 0 {
-		return false, errors.New("invalid message offset")
+func (w *Writer) cacheRows(id string, next rowCache) {
+	old := w.cache[id]
+	delete(w.cache, id)
+	w.cacheBytes -= old.size
+	if next.size == 0 || next.size > cacheLimit {
+		return
 	}
-	if start > 0 {
-		var n int
-		if err := tx.QueryRow("SELECT count(*) FROM session_messages WHERE session_id=? AND ordinal<?", id, start).Scan(&n); err != nil {
-			return false, err
+	if w.cache == nil {
+		w.cache = make(map[string]rowCache)
+	}
+	for key, v := range w.cache {
+		if w.cacheBytes+next.size <= cacheLimit {
+			break
 		}
-		if n != start {
-			return false, errors.New("incomplete deferred history")
-		}
+		delete(w.cache, key)
+		w.cacheBytes -= v.size
+	}
+	w.cache[id] = next
+	w.cacheBytes += next.size
+}
+
+func (w *Writer) writeMessages(tx *sql.Tx, id string, start int, msgs []config.SavedMessage) error {
+	if start < 0 {
+		return errors.New("invalid message offset")
 	}
 	old := w.cache[id]
+	if start > old.start+len(old.rows) {
+		var n int
+		if err := tx.QueryRow("SELECT count(*) FROM session_messages WHERE session_id=? AND ordinal<?", id, start).Scan(&n); err != nil {
+			return err
+		}
+		if n != start {
+			return errors.New("incomplete deferred history")
+		}
+	}
 	// A cache entry is only installed after a complete projection of this
 	// session. Skip even preparing mutating SQL for identical snapshots.
 	unchanged := 0
@@ -197,21 +225,14 @@ func (w *Writer) writeMessages(tx *sql.Tx, id string, start int, msgs []config.S
 			unchanged++
 		}
 		if unchanged == len(msgs) && unchanged == len(old.rows) && unchanged > 0 {
-			return false, nil
+			return nil
 		}
 	}
-	delete(w.cache, id)
-	w.cacheBytes -= old.size
 	next := rowCache{start: start, rows: make([]*frozenRow, len(msgs))}
-	result, err := tx.Exec("DELETE FROM session_messages WHERE session_id=? AND ordinal>=?", id, start+len(msgs))
+	_, err := tx.Exec("DELETE FROM session_messages WHERE session_id=? AND ordinal>=?", id, start+len(msgs))
 	if err != nil {
-		return false, err
+		return err
 	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	dirty := n > 0
 	var stmt *sql.Stmt
 	for i := range msgs {
 		idx := start + i
@@ -224,45 +245,31 @@ func (w *Writer) writeMessages(tx *sql.Tx, id string, start int, msgs []config.S
 		}
 		raw, err := json.Marshal(&msgs[i])
 		if err != nil {
-			return false, err
+			return err
 		}
 		if stmt == nil {
 			stmt, err = tx.Prepare(upsertMessage)
 			if err != nil {
-				return false, err
+				return err
 			}
 			defer stmt.Close()
 		}
-		updated, err := putMessage(stmt, id, idx, &msgs[i], raw)
+		err = putMessage(stmt, id, idx, &msgs[i], raw)
 		if err != nil {
-			return false, err
+			return err
 		}
-		dirty = dirty || updated
 		if next.size+2*len(raw)+1024 <= cacheLimit {
-			row := &frozenRow{raw: raw, size: 2*len(raw) + 1024}
+			row := &frozenRow{size: 2*len(raw) + 1024}
 			if err := json.Unmarshal(raw, &row.msg); err != nil {
-				return false, err
+				return err
 			}
 			next.rows[i] = row
 			next.size += row.size
 		}
 	}
 	next.size += len(next.rows) * 8
-	if len(msgs) > 0 && next.size <= cacheLimit {
-		if w.cache == nil {
-			w.cache = make(map[string]rowCache)
-		}
-		for key, v := range w.cache {
-			if w.cacheBytes+next.size <= cacheLimit {
-				break
-			}
-			delete(w.cache, key)
-			w.cacheBytes -= v.size
-		}
-		w.cache[id] = next
-		w.cacheBytes += next.size
-	}
-	return dirty, nil
+	w.cacheRows(id, next)
+	return nil
 }
 
 const startupTail = 8
@@ -272,11 +279,11 @@ const summaryQuery = `SELECT s.id,s.metadata,COALESCE(m.total,0),COALESCE(m.high
  FROM session_messages INDEXED BY message_index GROUP BY session_id
  ) m ON m.session_id=s.id ORDER BY s.ordinal`
 
-func readRange[T config.SavedMessage | config.SavedMessageUsage](ctx context.Context, tx *sql.Tx, id string, start, end int) ([]T, error) {
-	var zero T
-	_, usage := any(zero).(config.SavedMessageUsage)
+// scanRange validates contiguous messages even when a caller consumes them
+// incrementally. Usage summaries, by contrast, are intentionally sparse.
+func scanRange(ctx context.Context, tx *sql.Tx, id string, start, end int, usage bool, visit func(int, []byte) error) error {
 	if start >= end {
-		return nil, nil
+		return nil
 	}
 	q := "SELECT ordinal,payload FROM session_messages WHERE session_id=? AND ordinal>=? AND ordinal<? ORDER BY ordinal"
 	if usage {
@@ -284,34 +291,89 @@ func readRange[T config.SavedMessage | config.SavedMessageUsage](ctx context.Con
 	}
 	rows, err := tx.QueryContext(ctx, q, id, start, end)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	var out []T
-	if !usage {
-		out = make([]T, 0, min(end-start, 16384))
-	}
+	var idx int
+	var raw sql.RawBytes
+	next := start
 	for rows.Next() {
-		var idx int
-		var raw sql.RawBytes
 		if err := rows.Scan(&idx, &raw); err != nil {
-			return nil, err
+			return err
 		}
-		if !usage && idx != start+len(out) {
-			return nil, fmt.Errorf("missing message in session %s", id)
+		if !usage && idx != next {
+			return fmt.Errorf("missing message in session %s", id)
 		}
-		out = append(out, zero)
-		if err := json.Unmarshal(raw, &out[len(out)-1]); err != nil {
-			return nil, fmt.Errorf("transcript %s/%d: %w", id, idx, err)
+		if err := visit(idx, raw); err != nil {
+			return fmt.Errorf("transcript %s/%d: %w", id, idx, err)
 		}
+		next++
 	}
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !usage && next != end {
+		return fmt.Errorf("incomplete transcript %s", id)
+	}
+	return nil
+}
+
+func readRange[T config.SavedMessage | config.SavedMessageUsage](ctx context.Context, tx *sql.Tx, id string, start, end int) ([]T, error) {
+	var zero T
+	_, usage := any(zero).(config.SavedMessageUsage)
+	var out []T
+	if !usage && start < end {
+		// A cursor or a corrupt high ordinal is not a safe allocation size.
+		// Check large requests against the covering index in the same snapshot.
+		if end-start > 16384 {
+			var count int
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM session_messages WHERE session_id=? AND ordinal>=? AND ordinal<?", id, start, end).Scan(&count); err != nil {
+				return nil, err
+			}
+			if count != end-start {
+				return nil, fmt.Errorf("incomplete transcript %s", id)
+			}
+		}
+		out = make([]T, 0, end-start)
+	}
+	err := scanRange(ctx, tx, id, start, end, usage, func(_ int, raw []byte) error {
+		out = append(out, zero)
+		return json.Unmarshal(raw, &out[len(out)-1])
+	})
+	if err != nil {
 		return nil, err
 	}
-	if !usage && len(out) != end-start {
-		return nil, fmt.Errorf("incomplete transcript %s", id)
-	}
 	return out, nil
+}
+
+// VisitPrefix streams the immutable prefix from one read transaction. The row
+// pointer is reused. Publish the accumulated result only after a nil error.
+func VisitPrefix(ctx context.Context, path, id string, count int, visit func(int, *config.SavedMessage)) error {
+	if count == 0 {
+		return nil
+	}
+	if !validID(path, id) || count < 0 || visit == nil {
+		return errors.New("invalid history request")
+	}
+	db, release, err := acquireReadDB(path)
+	if err != nil {
+		return err
+	}
+	defer release()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var row config.SavedMessage
+	return scanRange(ctx, tx, id, 0, count, false, func(idx int, raw []byte) error {
+		row = config.SavedMessage{}
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return err
+		}
+		visit(idx, &row)
+		return ctx.Err()
+	})
 }
 
 // LoadPrefix reads the immutable portion preceding a live tail. A deleted
@@ -354,40 +416,4 @@ func ReadPage(ctx context.Context, path, id string, end, limit int, before strin
 	start := max(0, end-limit)
 	rows, err := readRange[config.SavedMessage](ctx, tx, id, start, end)
 	return rows, start, err
-}
-
-// Cached JSON bytes are immutable and represent the same revision as the
-// primary commit. A cache miss, restart or partial tail uses the database.
-func (w *Writer) mirrorRecords(tx *sql.Tx, id string) ([][]byte, error) {
-	if cache, ok := w.cache[id]; ok && cache.start == 0 {
-		records := make([][]byte, 0, len(cache.rows))
-		for _, row := range cache.rows {
-			if row == nil {
-				break
-			}
-			records = append(records, row.raw)
-		}
-		if len(records) == len(cache.rows) {
-			return records, nil
-		}
-	}
-	rows, err := tx.Query(`SELECT payload FROM session_messages WHERE session_id=? ORDER BY ordinal`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var records [][]byte
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		if len(raw) > 0 {
-			records = append(records, raw)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return records, nil
 }

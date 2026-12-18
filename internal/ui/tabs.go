@@ -740,7 +740,7 @@ func (a *App) applyCustomTitle(th *Thread, tab *ChatTab, title string) {
 	} else if tab != nil {
 		tab.CustomTitle = trimmed
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markTabs()
 }
 
@@ -911,7 +911,7 @@ func (a *App) setThreadUnread(th *Thread, unread bool) {
 	bumpSig(th.turnRev)
 	a.syncDockBadge()
 	if !th.IsDemo {
-		a.savePreferences()
+		a.SaveSettings()
 	}
 	a.events().ThreadUpdated(th.ID)
 }
@@ -930,7 +930,8 @@ func (a *App) markThreadUnreadAuto(th *Thread, persist, publish bool) {
 	bumpSig(th.turnRev)
 	a.syncDockBadge()
 	if persist && !th.IsDemo {
-		a.savePreferences()
+		// Background approvals and questions change the reply as well as the unread flag.
+		a.saveThreads(th)
 	}
 	if publish {
 		a.events().ThreadUpdated(th.ID)

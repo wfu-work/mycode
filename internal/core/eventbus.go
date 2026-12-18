@@ -12,6 +12,7 @@ const defaultRingCapacity = 5000
 // can replay missed events via `since=<seq>`, or receive a `resyncRequired`
 // signal if they lagged past the oldest retained event.
 type EventBus struct {
+	streamID string
 	lastHint map[string]time.Time
 	mu       sync.RWMutex
 	capacity int
@@ -30,12 +31,16 @@ func NewEventBus(capacity int) *EventBus {
 		capacity = defaultRingCapacity
 	}
 	return &EventBus{
+		streamID: randomHex(16),
 		capacity: capacity,
 		ring:     make([]Event, capacity),
 		subs:     map[uint64]chan Event{},
 		watchers: make(map[chan struct{}]struct{}),
 	}
 }
+
+// StreamID identifies a single lifetime of the sequence counter.
+func (b *EventBus) StreamID() string { return b.streamID }
 
 // Seq returns the latest published event sequence number.
 func (b *EventBus) Seq() uint64 {

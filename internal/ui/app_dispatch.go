@@ -142,7 +142,7 @@ func (a *App) enqueueMessage(t *Thread, msg QueuedMessage) {
 
 func (a *App) publishQueue(t *Thread) {
 	if !t.IsDemo {
-		a.savePreferences()
+		a.saveThreadAfter(t, nil)
 	}
 	a.events().QueueChanged(t.ID)
 }
@@ -316,13 +316,14 @@ func (a *App) trySteerActiveRun(tab *ChatTab, t *Thread, liveMsg *Message, promp
 		} else if idx := slices.Index(t.Messages, liveMsg); idx >= 0 {
 			// The CLI accepted the request before the turn ended. Record it next to the
 			// original reply without starting a second, unowned assistant response.
+			t.savePrefix = min(t.savePrefix, idx)
 			t.Messages = slices.Insert(t.Messages, idx+1, userMessage)
 		}
 		t.TerminalLogs = append(t.TerminalLogs, fmt.Sprintf("↯ steered active session: %q", agentPrompt))
 		if tab != nil {
 			tab.ForceScrollBottom = true
 		}
-		a.savePreferences()
+		a.saveReply(t, liveMsg)
 		a.events().MessageCreated(t.ID, nil)
 		if a.uiCtx != nil && prompt.asyncAnswer == nil {
 			a.uiCtx.Toast(a.t("toast.steeredMessage"))

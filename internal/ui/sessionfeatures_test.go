@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
-	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -80,7 +80,7 @@ func TestACPCLISessionSettingsPicker(t *testing.T) {
 			if err := tester.Click("1M"); err != nil {
 				t.Fatal(err)
 			}
-			prefs, err := config.Load(app.PrefsPath)
+			prefs, err := storage.Load(app.PrefsPath)
 			if err != nil || len(prefs.Threads) != 1 || prefs.Threads[0].ContextWindowID != "1000000" || th.ContextWindow != 200000 {
 				t.Fatalf("selected budget was not saved separately from actual usage: threads=%+v, actual=%d, err=%v", prefs.Threads, th.ContextWindow, err)
 			}

@@ -7,6 +7,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -231,7 +232,7 @@ func TestMessageNotificationsPageDockBadgeAndDelivery(t *testing.T) {
 			app.SetNotifyError(true)
 
 			// 7. Verify all new preferences persisted cleanly across reload.
-			loaded, err := config.Load(prefsPath)
+			loaded, err := storage.Load(prefsPath)
 			if err != nil {
 				t.Fatalf("load prefs: %v", err)
 			}

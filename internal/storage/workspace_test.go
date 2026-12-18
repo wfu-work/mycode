@@ -37,56 +37,87 @@ func TestClaimExclusiveAndReleased(t *testing.T) {
 	other.Close()
 }
 
-func TestMigrateAndDowngrade(t *testing.T) {
-	for _, form := range []string{"inline", "split"} {
-		t.Run(form, func(t *testing.T) {
-			path, p := profile(t)
-			if form == "split" {
-				if err := config.Save(path, p); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				raw, _ := json.Marshal(p)
-				if err := os.WriteFile(path, raw, 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			p, err := Load(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(databasePath(path)); !os.IsNotExist(err) {
-				t.Fatal("read migrated the profile")
-			}
-			p.Threads[0].Messages = nil
-			w := NewWriter(path, 0)
-			defer w.Close()
-			if err := w.Commit(p, nil); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(config.ThreadFilePath(path, "one")); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			got, err := Load(path)
-			if err != nil || got.WorkspaceRevision != 1 || len(got.Threads) != 2 || len(got.Threads[0].Messages) != 1 || got.Threads[0].Messages[0].Text != "original" {
-				t.Fatalf("load after migration: %+v, %v", got.Threads, err)
-			}
-			dir := filepath.Join(t.TempDir(), "downgrade")
-			if err := Export(path, dir); err != nil {
-				t.Fatal(err)
-			}
-			if err := Export(path, dir); !os.IsExist(err) {
-				t.Errorf("must refuse existing directory: %v", err)
-			}
-			exported, err := config.Load(filepath.Join(dir, "preferences.json"))
-			if err != nil || exported.WorkspaceRevision != 0 || len(exported.Threads[0].Messages) != 1 {
-				t.Fatalf("downgrade: %+v, %v", exported.Threads, err)
-			}
-		})
+func TestSQLiteOnlyWorkspace(t *testing.T) {
+	path, p := profile(t)
+	// Leave old files in place, even when their revision matches SQLite.
+	raw := []byte(`{"workspace_revision":1,"workspace_name":"ignored","threads":[{"id":"old"}]}`)
+	backupWrite(t, path, raw)
+	thread := filepath.Join(filepath.Dir(path), "threads", "one.json")
+	backupWrite(t, thread, []byte("malformed"))
+	if got, err := LoadStartup(path); err != nil || len(got.Threads) != 0 || got.WorkspaceName != config.DefaultPreferences().WorkspaceName {
+		t.Fatalf("read obsolete JSON: %v", err)
 	}
+	assertMissing(t, databasePath(path))
+	p.WorkspaceName = "database"
+	if err := SaveSettings(path, p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.WorkspaceName != p.WorkspaceName || len(got.Threads) != 2 || got.Threads[0].Messages[0].Text != "original" {
+		t.Fatalf("wrong SQLite contents: %v", err)
+	}
+	got.Threads = nil
+	if err := SaveSettings(path, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(backupRead(t, path)) != string(raw) || string(backupRead(t, thread)) != "malformed" {
+		t.Fatal("wrote or pruned old files")
+	}
+}
+
+func TestUpgradeSQLiteV2RetainsMessages(t *testing.T) {
+	path, p := profile(t)
+	if err := SaveSettings(path, p); err != nil {
+		t.Fatal(err)
+	}
+	db, err := open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE mirror_pending(id TEXT PRIMARY KEY); INSERT INTO mirror_pending VALUES('one'); PRAGMA user_version=2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.WorkspaceRevision != 1 || len(got.Threads) != 2 || got.Threads[0].Messages[0].Text != "original" {
+		t.Fatalf("upgrade lost data: %v", err)
+	}
+	db, err = open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version, obsolete int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("version %d: %v", version, err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE name='mirror_pending'").Scan(&obsolete); err != nil || obsolete != 0 {
+		t.Fatalf("obsolete queue: %v", err)
+	}
+	assertMissing(t, path)
+	assertMissing(t, filepath.Join(filepath.Dir(path), "threads"))
+}
+
+func TestSQLiteExport(t *testing.T) {
+	path, p := profile(t)
+	if err := SaveSettings(path, p); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "export")
+	if err := Export(path, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := Export(path, dir); err == nil {
+		t.Fatal("overwrote export")
+	}
+	got, err := Load(filepath.Join(dir, profileName))
+	if err != nil || len(got.Threads) != 2 || got.Threads[0].Messages[0].Text != "original" {
+		t.Fatalf("bad snapshot: %v", err)
+	}
+	assertMissing(t, filepath.Join(dir, profileName))
+	assertMissing(t, filepath.Join(dir, "threads"))
 }
 
 func TestCompetingSnapshots(t *testing.T) {
@@ -111,11 +142,9 @@ func TestCompetingSnapshots(t *testing.T) {
 	if !(a == nil && errors.Is(b, ErrStale) || b == nil && errors.Is(a, ErrStale)) {
 		t.Fatalf("expected one winner, got %v and %v", a, b)
 	}
-	for _, read := range []func(string) (config.Preferences, error){Load, config.Load} {
-		saved, err := read(path)
-		if err != nil || saved.WorkspaceRevision != 2 || len(saved.Threads) != 1 || len(saved.Threads[0].Messages) != 1 || saved.Threads[0].Messages[0].Text != saved.Threads[0].ID {
-			t.Fatalf("inconsistent workspace: %+v, %v", saved.Threads, err)
-		}
+	saved, err := Load(path)
+	if err != nil || saved.WorkspaceRevision != 2 || len(saved.Threads) != 1 || len(saved.Threads[0].Messages) != 1 || saved.Threads[0].Messages[0].Text != saved.Threads[0].ID {
+		t.Fatalf("inconsistent workspace: %+v, %v", saved.Threads, err)
 	}
 }
 
@@ -126,12 +155,9 @@ func TestRollbackRetryAndScopedDeletion(t *testing.T) {
 	if err := w.Commit(p, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.SaveThreadMessages(path, "unowned", p.Threads[0].Messages); err != nil {
-		t.Fatal(err)
-	}
 	p.Threads[0].Title = "new"
 	invalid := Transcripts{"one": {{ID: "bad", Questions: json.RawMessage("???")}}}
-	if err := w.Commit(p, invalid); Committed(err) {
+	if err := w.Commit(p, invalid); err == nil {
 		t.Fatal("invalid message committed")
 	}
 	got, err := Load(path)
@@ -141,8 +167,9 @@ func TestRollbackRetryAndScopedDeletion(t *testing.T) {
 	if err := w.Commit(p, Transcripts{"one": nil}); err != nil {
 		t.Fatal(err)
 	}
-	if config.HasThreadMessagesFile(path, "one") {
-		t.Fatal("cleared history still mirrored")
+	got, err = Load(path)
+	if err != nil || len(got.Threads[0].Messages) != 0 {
+		t.Fatalf("failed to clear: %v", err)
 	}
 	if err := w.Commit(p, nil); err != nil {
 		t.Fatal(err)
@@ -151,52 +178,22 @@ func TestRollbackRetryAndScopedDeletion(t *testing.T) {
 	if err := w.Commit(p, nil); err != nil {
 		t.Fatal(err)
 	}
-	if config.HasThreadMessagesFile(path, "one") || !config.HasThreadMessagesFile(path, "unowned") {
-		t.Fatal("removed incorrect transcripts")
-	}
-}
-
-func TestPendingMirrorSurvivesRestart(t *testing.T) {
-	path, p := profile(t)
-	if err := os.WriteFile(config.ThreadsDir(path), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	err := SaveSettings(path, p)
-	var pending *MirrorError
-	if !errors.As(err, &pending) || !Committed(err) {
-		t.Fatalf("missing partial-success signal: %v", err)
-	}
-	got, err := Load(path)
-	if err != nil || got.WorkspaceRevision != 1 || len(got.Threads[0].Messages) != 1 {
-		t.Fatalf("lost committed history: %v", err)
-	}
-	if err := os.Remove(config.ThreadsDir(path)); err != nil {
-		t.Fatal(err)
-	}
-	got.Threads[0].Messages = nil
-	if err := SaveSettings(path, got); err != nil {
-		t.Fatal(err)
-	}
-	legacy, err := config.LoadLegacy(path)
-	if err != nil || len(legacy.Threads) != 2 || len(legacy.Threads[0].Messages) != 1 {
-		t.Fatalf("pending projection not repaired: %v", err)
+	got, err = Load(path)
+	if err != nil || len(got.Threads) != 1 || got.Threads[0].ID != "two" {
+		t.Fatalf("wrong deletion: %v", err)
 	}
 }
 
 func TestRefuseCorruptOrNewerWorkspace(t *testing.T) {
 	path, p := profile(t)
-	if err := config.Save(path, p); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(config.ThreadFilePath(path, "one"), []byte("{"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	backupWrite(t, databasePath(path), []byte("invalid SQLite data"))
 	if _, err := Load(path); err == nil {
-		t.Fatal("ignored legacy corruption")
+		t.Fatal("ignored corruption")
 	}
 	if err := SaveSettings(path, p); err == nil {
-		t.Fatal("overwrote damaged history")
+		t.Fatal("overwrote damaged database")
 	}
+	path, _ = profile(t)
 	db, err := open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +207,7 @@ func TestRefuseCorruptOrNewerWorkspace(t *testing.T) {
 	}
 }
 
-func TestMissingRevisionNeverFallsBackToOlderMirror(t *testing.T) {
+func TestMissingRevisionRejectsPopulatedDatabase(t *testing.T) {
 	path, p := profile(t)
 	if err := SaveSettings(path, p); err != nil {
 		t.Fatal(err)

@@ -229,11 +229,12 @@ type ToolCallItem struct {
 	Open     bool
 	command  string
 
-	fullOutput string
-	textOffset int    // Byte offset in the turn's text where the activity first appeared.
-	afterBlock string // Text position anchor, including for activities without a provider block.
-	blockID    string // Provider content order, when supplied.
-	groupOpen  *bool  // Nil uses the group's default for the current turn state.
+	importedOutput string
+	fullOutput     string
+	textOffset     int    // Byte offset in the turn's text where the activity first appeared.
+	afterBlock     string // Text position anchor, including for activities without a provider block.
+	blockID        string // Provider content order, when supplied.
+	groupOpen      *bool  // Nil uses the group's default for the current turn state.
 
 	workerText    string
 	hookGroupOpen bool
@@ -432,6 +433,9 @@ type Thread struct {
 	historyLoading    bool
 	historyRetryAfter time.Time
 	restoredModTime   time.Time
+	dirtyRows         map[int]bool // absolute ordinals before the staged suffix
+	savePrefix        int          // leading resident messages covered by the last staged snapshot, excluding the queue owner
+	savedActivityUnix int64        // fallback for legacy sessions without explicit activity timestamps
 	HandoffSource     string
 	HandoffGoal       string
 	cacheGeneration   string

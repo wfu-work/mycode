@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 
@@ -29,35 +30,76 @@ def identify(binary, root):
     return {"program": version[0], "version": version[1], "sha256": digest.hexdigest()}
 
 
+def seed_database(home, name):
+    """Make a real v1 SQLite profile before running either application."""
+    db = sqlite3.connect(home / "preferences.json.sqlite")
+    try:
+        db.executescript("""
+            CREATE TABLE workspace (singleton INTEGER PRIMARY KEY, revision INTEGER NOT NULL, settings BLOB NOT NULL);
+            CREATE TABLE sessions (id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, metadata BLOB NOT NULL, messages BLOB);
+            CREATE TABLE mirror_pending (id TEXT PRIMARY KEY);
+            PRAGMA user_version=1;
+        """)
+        settings = {"workspace_name": name, "workspace_revision": 1}
+        thread = {"id": "fixture", "title": "session-" + name, "provider": "codex"}
+        messages = [{"id": "entry", "text": "回滚-" + name, "is_user": True}]
+        db.execute("INSERT INTO workspace VALUES(1,1,?)", (json.dumps(settings).encode(),))
+        db.execute("INSERT INTO sessions VALUES('fixture',0,?,?)",
+                   (json.dumps(thread).encode(), json.dumps(messages).encode()))
+        db.commit()
+    finally:
+        db.close()
+
+
+def verify_database(profile, name):
+    path = profile / "preferences.json.sqlite"
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise ValueError(f"SQLite integrity check failed in {name}")
+        prefs = json.loads(db.execute("SELECT settings FROM workspace").fetchone()[0])
+        threads = [json.loads(raw) for raw, in db.execute("SELECT metadata FROM sessions ORDER BY ordinal")]
+        messages = [json.loads(raw) for raw, in db.execute(
+            "SELECT payload FROM session_messages WHERE session_id='fixture' ORDER BY ordinal")]
+        if (prefs["workspace_name"] != name
+                or [(t["id"], t["title"], t["provider"]) for t in threads] != [("fixture", "session-" + name, "codex")]
+                or [(m["id"], m["text"]) for m in messages] != [("entry", "回滚-" + name)]):
+            raise ValueError(f"Workspace isolation or history mismatch in {name}")
+    finally:
+        db.close()
+
+
 def initialize(previous, candidate, slot):
     home = slot / "profile"
     home.mkdir(parents=True)
-    preferences = {
-        "workspace_name": slot.name,
-        "threads": [{"id": "fixture", "title": "session-" + slot.name, "provider": "codex",
-                     "messages": [{"id": "entry", "text": "回滚-" + slot.name, "role": "user"}]}],
-    }
-    (home / "preferences.json").write_text(json.dumps(preferences), encoding="utf-8")
+    seed_database(home, slot.name)
     if previous:
         run(previous, home, "workspace", "migrate")
-        verify(previous, home, slot / "before")
-    else:
-        # First release, with no previous executable available. Keep the
-        # legacy single-file fixture for an independent byte comparison.
-        (slot / "original.json").write_bytes((home / "preferences.json").read_bytes())
+        verify_database(home, slot.name)
+    source = home / "preferences.json.sqlite"
+    before = source.read_bytes()
     run(candidate, home, "workspace", "backup", "--out", slot / "backup")
+    if source.read_bytes() != before or (slot / "backup/workspace/preferences.json.sqlite").read_bytes() != before:
+        raise ValueError("Backup changed the database")
+    if slot.name == "pilot-01":
+        damaged = slot / "tampered"
+        run(candidate, home, "workspace", "backup", "--out", damaged)
+        with (damaged / "workspace/preferences.json.sqlite").open("ab") as dst:
+            dst.write(b"x")
+        try:
+            run(candidate, home, "workspace", "restore", "--from", damaged, "--out", slot / "broken")
+        except subprocess.CalledProcessError as exc:
+            if "SHA-256 mismatch" not in exc.stderr or (slot / "broken").exists():
+                raise
+        else:
+            raise ValueError("Accepted modified backup")
 
 
 def verify(binary, profile, target):
     run(binary, profile, "workspace", "export", "--out", target)
-    prefs = json.loads((target / "preferences.json").read_bytes())
-    history = json.loads((target / "threads/fixture.json").read_bytes())
-    name = target.parent.name
-    threads = [(t["id"], t["title"], t["provider"]) for t in prefs["threads"]]
-    messages = [(m["id"], m["text"]) for m in history["messages"]]
-    if (prefs["workspace_name"] != name or threads != [("fixture", "session-" + name, "codex")]
-            or history["thread_id"] != "fixture" or messages != [("entry", "回滚-" + name)]):
-        raise ValueError(f"Workspace isolation or history mismatch in {name}")
+    verify_database(target, target.parent.name)
+    if (target / "preferences.json").exists() or (target / "threads").exists():
+        raise ValueError("Unexpected JSON export")
 
 
 def restore(previous, candidate, touched):
@@ -65,10 +107,10 @@ def restore(previous, candidate, touched):
         restored = slot / "restored"
         run(candidate, slot / "profile", "workspace", "restore",
             "--from", slot / "backup", "--out", restored)
-        if previous:
-            verify(previous, restored, slot / "reverted")
-        elif (restored / "preferences.json").read_bytes() != (slot / "original.json").read_bytes():
-            raise ValueError(f"Legacy profile changed on rollback in {slot.name}")
+        if (restored / "preferences.json.sqlite").read_bytes() != (slot / "backup/workspace/preferences.json.sqlite").read_bytes():
+            raise ValueError(f"SQLite database changed on rollback in {slot.name}")
+        run(previous or candidate, restored, "workspace", "migrate")
+        verify_database(restored, slot.name)
 
 
 def rehearse(previous, candidate, root, inject):
@@ -114,14 +156,14 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     baseline = cli.add_mutually_exclusive_group(required=True)
     baseline.add_argument("--previous", type=Path)
-    baseline.add_argument("--legacy-json", action="store_true", help="Rehearse a first release using JSON only")
+    baseline.add_argument("--sqlite-v1", action="store_true", help="Rehearse a first release using SQLite v1")
     cli.add_argument("--candidate", type=Path, required=True)
     args = cli.parse_args()
     previous = args.previous.resolve(strict=True) if args.previous else None
     candidate = args.candidate.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="mycode-pilot-") as tmp:
         root = Path(tmp).resolve()
-        old = identify(previous, root) if previous else {"format": "legacy-json"}
+        old = identify(previous, root) if previous else {"format": "sqlite-v1"}
         new = identify(candidate, root)
         if previous and (old["sha256"] == new["sha256"] or old["version"] == new["version"]):
             cli.error("Use distinct baseline and candidate builds")

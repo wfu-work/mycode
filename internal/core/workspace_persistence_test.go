@@ -12,7 +12,7 @@ func TestStaleEngineRejectsChangesBeforeLaunchingAgent(t *testing.T) {
 	path := t.TempDir() + "/preferences.json"
 	p := config.DefaultPreferences()
 	p.Threads = []config.SavedThread{{ID: "one", Workspace: "quick", Provider: "codex", Title: "original", Unread: true, Messages: []config.SavedMessage{{ID: "m1", Text: "keep"}}}}
-	if err := config.Save(path, p); err != nil {
+	if err := storage.SaveSettings(path, p); err != nil {
 		t.Fatal(err)
 	}
 	runner := &capturingRunner{}
@@ -21,6 +21,7 @@ func TestStaleEngineRejectsChangesBeforeLaunchingAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer eng.Close()
+	p.WorkspaceRevision = 1
 	if err := storage.SaveSettings(path, p); err != nil {
 		t.Fatal(err)
 	}

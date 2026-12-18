@@ -15,6 +15,7 @@ import (
 	"mycode/internal/contract/plugin"
 	"mycode/internal/pluginhost"
 	"mycode/internal/pluginhost/signing"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -156,7 +157,7 @@ func TestPhase4LegacyPreferencesUpgradeAndOneClickRecovery(t *testing.T) {
 	if err := <-saveDone; err != nil {
 		t.Fatalf("savePreferencesAfter: %v", err)
 	}
-	reloaded, err := config.Load(prefsPath)
+	reloaded, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("reload prefs: %v", err)
 	}

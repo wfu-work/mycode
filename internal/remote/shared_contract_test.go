@@ -39,7 +39,10 @@ func TestWorkspaceContractV1(t *testing.T) {
 	}
 	for key, wire := range map[string]any{
 		"snapshot": &core.Snapshot{}, "create": &core.CreateThreadInput{},
-		"send": &core.SendMessageInput{}, "thread": &core.Thread{},
+		"upload": &core.SendMessageInput{}, "handoff_request": &core.HandoffPreviewInput{},
+		"handoff_preview": &core.HandoffPreview{}, "handoff": &core.HandoffInput{},
+		"submission": &core.Submission{},
+		"send":       &core.SendMessageInput{}, "thread": &core.Thread{},
 		"diff": &struct {
 			Files []core.DiffFile `json:"files"`
 		}{},
@@ -106,6 +109,53 @@ func TestOpenAPIRoutesV1(t *testing.T) {
 			}
 			if json.Unmarshal(rec.Body.Bytes(), &envelope) != nil || envelope.Error == "" {
 				t.Errorf("%s %s missing error message: %s", method, path, rec.Body)
+			}
+		}
+	}
+}
+
+// Check the other direction too. A deleted schema or submission route must
+// fail even if the remaining OpenAPI operations still match the HTTP router.
+func TestSubmissionContractCoverage(t *testing.T) {
+	var spec struct {
+		Paths      map[string]map[string]json.RawMessage
+		Components struct {
+			Schemas map[string]struct{ Properties map[string]json.RawMessage }
+		}
+	}
+	readV1Contract(t, "openapi.json", &spec)
+	for endpoint, model := range map[string]string{
+		"": "CreateThread", "/{id}/messages": "SendMessage",
+		"/{id}/messages/attachments": "SendAttachmentMessage",
+		"/{id}/handoff/preview":      "HandoffPreviewInput", "/{id}/handoff": "HandoffInput",
+	} {
+		op := spec.Paths["/api/v1/threads"+endpoint]["post"]
+		var body struct {
+			RequestBody struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					}
+				}
+			}
+		}
+		if json.Unmarshal(op, &body) != nil || body.RequestBody.Content["application/json"].Schema.Ref != "#/components/schemas/"+model {
+			t.Errorf("missing POST threads%s body %s", endpoint, model)
+		}
+		if model != "HandoffPreviewInput" && spec.Components.Schemas[model].Properties["request_id"] == nil {
+			t.Errorf("%s lacks request_id", model)
+		}
+	}
+	for name, wire := range map[string]any{
+		"HandoffPreviewInput": core.HandoffPreviewInput{}, "HandoffInput": core.HandoffInput{},
+		"HandoffPreview": core.HandoffPreview{}, "HandoffAgentOption": core.HandoffAgentOption{},
+		"Submission": core.Submission{}, "AttachmentUpload": core.AttachmentUpload{},
+	} {
+		typ := reflect.TypeOf(wire)
+		for f := range typ.NumField() {
+			key, _, _ := strings.Cut(typ.Field(f).Tag.Get("json"), ",")
+			if key != "-" && spec.Components.Schemas[name].Properties[key] == nil {
+				t.Errorf("v1 lacks %s.%s", name, key)
 			}
 		}
 	}

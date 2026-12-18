@@ -295,7 +295,7 @@ func (a *App) renderLegacyMigrationBanner(pal components.Palette) {
 					Key("plugins-migration-dismiss").
 					OnClick(func() {
 						a.PluginMigrationDismissed = true
-						a.savePreferences()
+						a.SaveSettings()
 						a.markSettings()
 					})
 			})

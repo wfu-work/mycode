@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"mycode/internal/config"
+	"mycode/internal/storage"
 )
 
 func TestRunWorkspaceCLIBackupRestore(t *testing.T) {
@@ -16,7 +17,7 @@ func TestRunWorkspaceCLIBackupRestore(t *testing.T) {
 	}
 	p := config.DefaultPreferences()
 	p.WorkspaceName = "offline"
-	if err := config.Save(path, p); err != nil {
+	if err := storage.SaveSettings(path, p); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
@@ -29,9 +30,6 @@ func TestRunWorkspaceCLIBackupRestore(t *testing.T) {
 	if err := RunWorkspaceCLI([]string{"backup", "--out", bak}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path + ".sqlite"); !os.IsNotExist(err) {
-		t.Fatal("backup migrated the source")
-	}
 	if err := RunWorkspaceCLI([]string{"migrate"}); err != nil {
 		t.Fatal(err)
 	}
@@ -42,9 +40,9 @@ func TestRunWorkspaceCLIBackupRestore(t *testing.T) {
 	if err := RunWorkspaceCLI(args); err == nil {
 		t.Fatal("overwrote restored workspace")
 	}
-	got, err := config.LoadLegacy(filepath.Join(out, "preferences.json"))
-	if err != nil || got.WorkspaceName != "offline" || got.WorkspaceRevision != 0 {
-		t.Fatalf("failed to restore legacy profile: %v", err)
+	got, err := storage.Load(filepath.Join(out, "preferences.json"))
+	if err != nil || got.WorkspaceName != "offline" || got.WorkspaceRevision != 1 {
+		t.Fatalf("failed to restore SQLite profile: %v", err)
 	}
 	if _, err := os.Stat(path + ".sqlite"); err != nil {
 		t.Fatal("restore changed the migrated source")

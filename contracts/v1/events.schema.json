@@ -15,7 +15,7 @@
     {
       "type": "object",
       "required": ["latest_seq"],
-      "properties": {"latest_seq": {"type": "integer", "minimum": 0}}
+      "properties": {"stream_id": {"type": "string"}, "latest_seq": {"type": "integer", "minimum": 0}}
     }
   ],
   "description": "Named events have id=seq, event=kind and a JSON envelope in data. resync_required uses id=latest_seq and carries latest_seq. Reset the cursor and fetch a fresh snapshot. Ignore unknown event kinds."

@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,7 +52,7 @@ func HydrateSavedRepo(sr config.SavedRepo) Repo {
 
 // ExportSavedThread converts a canonical core.Thread into its persisted
 // config.SavedThread index entry (without inline messages, which live in
-// threads/<id>.json). Shared by both headless Engine and Desktop App.
+// session_messages). Shared by both headless Engine and Desktop App.
 func ExportSavedThread(th *Thread, reg *agent.ProviderRegistry) config.SavedThread {
 	if th == nil {
 		return config.SavedThread{}
@@ -137,121 +136,131 @@ func ExportWorkspaceMessages(th *Thread) []config.SavedMessage {
 
 func exportMessagesFrom(th *Thread, start int) []config.SavedMessage {
 	saved := make([]config.SavedMessage, 0, len(th.Messages)-start)
-	for _, m := range th.Messages[start:] {
-		var plan []config.SavedPlanStep
-		for _, ps := range m.PlanSteps {
-			plan = append(plan, config.SavedPlanStep{Title: ps.Title, Status: ps.Status})
-		}
-		var tools []config.SavedToolItem
-		for _, tl := range m.Tools {
-			if tl.IsRunning {
-				// A transcript alone cannot resume an unfinished tool call.
-				tl.DurationText = "stopped"
-			}
-			tools = append(tools, config.SavedToolItem{
-				ID:         tl.ID,
-				ParentID:   tl.ParentID,
-				Kind:       tl.Kind,
-				Action:     string(tl.Action),
-				Target:     tl.Target,
-				Summary:    tl.Summary,
-				Command:    tl.Command,
-				Label:      tl.Label,
-				HookName:   tl.HookName,
-				Meta:       tl.DurationText,
-				Detail:     truncate(tl.Output, maxSavedToolDetailRunes),
-				Images:     slices.Clone(tl.Images),
-				ExitCode:   cloneIntPtr(tl.ExitCode),
-				Failed:     tl.Failed,
-				Approval:   tl.Approval,
-				TextOffset: tl.TextOffset,
-			})
-		}
-		var changedFiles []config.SavedChangedFile
-		for _, file := range m.ChangedFiles {
-			changedFiles = append(changedFiles, config.SavedChangedFile{
-				Name: file.Name, Path: file.Path, ChangeKind: file.ChangeKind,
-				Added: file.Added, Deleted: file.Deleted,
-			})
-		}
-		var usage *config.SavedUsage
-		if m.Usage != nil {
-			cp := config.SavedUsage(*m.Usage)
-			usage = &cp
-		}
-		var usageSteps []config.SavedUsageStep
-		if len(m.UsageSteps) > 0 {
-			usageSteps = make([]config.SavedUsageStep, len(m.UsageSteps))
-			for i, us := range m.UsageSteps {
-				usageSteps[i] = config.SavedUsageStep(us)
-			}
-		}
-		var approvals []config.SavedApproval
-		for _, ap := range m.Approvals {
-			switch ap.Decision {
-			case "approved", "denied", "cancelled":
-			default:
-				continue
-			}
-			approvals = append(approvals, config.SavedApproval{
-				ToolID:   ap.ToolID,
-				Headline: ap.Headline,
-				Decision: ap.Decision,
-			})
-		}
-		var createdPR *config.SavedPRBadge
-		if m.CreatedPR != nil {
-			cp := config.SavedPRBadge(*m.CreatedPR)
-			createdPR = &cp
-		}
-		var sentAt, finishedAt time.Time
-		if !m.SentAt.IsZero() {
-			sentAt = m.SentAt.UTC()
-		}
-		if !m.FinishedAt.IsZero() {
-			finishedAt = m.FinishedAt.UTC()
-		}
-		var reasoningDur string
-		var reasoningSteps []string
-		if len(m.ReasoningSteps) > 0 {
-			reasoningDur = m.ReasoningDuration
-			reasoningSteps = slices.Clone(m.ReasoningSteps)
-		}
-		saved = append(saved, config.SavedMessage{
-			Execution:         m.Execution,
-			StartedAt:         m.StartedAt.UTC(),
-			ID:                m.ID,
-			HandoffFrom:       m.HandoffFrom,
-			HandoffTo:         m.HandoffTo,
-			AutoHandoff:       m.AutoHandoff,
-			Outcome:           m.Outcome,
-			IsUser:            m.Role == "user",
-			Text:              m.Text,
-			SentAt:            sentAt,
-			FinishedAt:        finishedAt,
-			ChangedFiles:      changedFiles,
-			Questions:         slices.Clone(m.SavedQuestions),
-			ReasoningDuration: reasoningDur,
-			ReasoningSteps:    reasoningSteps,
-			Plan:              plan,
-			Tools:             tools,
-			Usage:             usage,
-			UsageSteps:        usageSteps,
-			Approvals:         approvals,
-			CreatedPR:         createdPR,
-			CI:                slices.Clone(m.CI),
-			WorkDuration:      m.WorkDuration,
-			BackgroundRun:     cloneSavedAgentRun(m.BackgroundRun),
-			Recovery:          cloneSavedTurnRecovery(m.Recovery),
-			TimelineRecorded:  m.TimelineRecorded,
-		})
+	for i := start; i < len(th.Messages); i++ {
+		saved = append(saved, ExportWorkspaceRow(&th.Messages[i]))
 	}
 	saved[len(saved)-1].Queue = QueueCheckpoint(th)
 	return saved
 }
 
+// ExportWorkspaceRow projects a single message without a queue. The queue
+// belongs exclusively to the final row of ExportWorkspaceMessages.
+func ExportWorkspaceRow(m *Message) config.SavedMessage {
+	var plan []config.SavedPlanStep
+	for _, ps := range m.PlanSteps {
+		plan = append(plan, config.SavedPlanStep{Title: ps.Title, Status: ps.Status})
+	}
+	var tools []config.SavedToolItem
+	for _, tl := range m.Tools {
+		if tl.IsRunning {
+			// A transcript alone cannot resume an unfinished tool call.
+			tl.DurationText = "stopped"
+		}
+		detail := tl.Output
+		if detail != tl.ImportedOutput {
+			detail = truncate(detail, maxSavedToolDetailRunes)
+		}
+		tools = append(tools, config.SavedToolItem{
+			ID:         tl.ID,
+			ParentID:   tl.ParentID,
+			Kind:       tl.Kind,
+			Action:     string(tl.Action),
+			Target:     tl.Target,
+			Summary:    tl.Summary,
+			Command:    tl.Command,
+			Label:      tl.Label,
+			HookName:   tl.HookName,
+			Meta:       tl.DurationText,
+			Detail:     detail,
+			Images:     slices.Clone(tl.Images),
+			ExitCode:   cloneIntPtr(tl.ExitCode),
+			Failed:     tl.Failed,
+			Approval:   tl.Approval,
+			TextOffset: tl.TextOffset,
+		})
+	}
+	var changedFiles []config.SavedChangedFile
+	for _, file := range m.ChangedFiles {
+		changedFiles = append(changedFiles, config.SavedChangedFile{
+			Name: file.Name, Path: file.Path, ChangeKind: file.ChangeKind,
+			Added: file.Added, Deleted: file.Deleted,
+		})
+	}
+	var usage *config.SavedUsage
+	if m.Usage != nil {
+		cp := config.SavedUsage(*m.Usage)
+		usage = &cp
+	}
+	var usageSteps []config.SavedUsageStep
+	if len(m.UsageSteps) > 0 {
+		usageSteps = make([]config.SavedUsageStep, len(m.UsageSteps))
+		for i, us := range m.UsageSteps {
+			usageSteps[i] = config.SavedUsageStep(us)
+		}
+	}
+	var approvals []config.SavedApproval
+	for _, ap := range m.Approvals {
+		switch ap.Decision {
+		case "approved", "denied", "cancelled":
+		default:
+			continue
+		}
+		approvals = append(approvals, config.SavedApproval{
+			ToolID:   ap.ToolID,
+			Headline: ap.Headline,
+			Decision: ap.Decision,
+		})
+	}
+	var createdPR *config.SavedPRBadge
+	if m.CreatedPR != nil {
+		cp := config.SavedPRBadge(*m.CreatedPR)
+		createdPR = &cp
+	}
+	var sentAt, finishedAt time.Time
+	if !m.SentAt.IsZero() {
+		sentAt = m.SentAt.UTC()
+	}
+	if !m.FinishedAt.IsZero() {
+		finishedAt = m.FinishedAt.UTC()
+	}
+	var reasoningDur string
+	var reasoningSteps []string
+	if len(m.ReasoningSteps) > 0 {
+		reasoningDur = m.ReasoningDuration
+		reasoningSteps = slices.Clone(m.ReasoningSteps)
+	}
+	return config.SavedMessage{
+		Execution:         m.Execution,
+		StartedAt:         m.StartedAt.UTC(),
+		ID:                m.ID,
+		HandoffFrom:       m.HandoffFrom,
+		HandoffTo:         m.HandoffTo,
+		AutoHandoff:       m.AutoHandoff,
+		Outcome:           m.Outcome,
+		IsUser:            m.Role == "user",
+		Text:              m.Text,
+		SentAt:            sentAt,
+		FinishedAt:        finishedAt,
+		ChangedFiles:      changedFiles,
+		Questions:         slices.Clone(m.SavedQuestions),
+		ReasoningDuration: reasoningDur,
+		ReasoningSteps:    reasoningSteps,
+		Plan:              plan,
+		Tools:             tools,
+		Usage:             usage,
+		UsageSteps:        usageSteps,
+		Approvals:         approvals,
+		CreatedPR:         createdPR,
+		CI:                slices.Clone(m.CI),
+		WorkDuration:      m.WorkDuration,
+		BackgroundRun:     cloneSavedAgentRun(m.BackgroundRun),
+		Recovery:          cloneSavedTurnRecovery(m.Recovery),
+		TimelineRecorded:  m.TimelineRecorded,
+	}
+}
+
 // SavedMessagesFingerprint returns a deterministic SHA-256 digest of msgs so
-// callers can skip rewriting unchanged threads/<id>.json files.
+// callers can detect changes to the saved transcript.
 func SavedMessagesFingerprint(msgs []config.SavedMessage) string {
 	if len(msgs) == 0 {
 		return ""
@@ -277,22 +286,23 @@ func HydrateSavedMessage(sm config.SavedMessage) Message {
 	var tools []ToolCall
 	for _, tl := range sm.Tools {
 		tools = append(tools, ToolCall{
-			ID:           tl.ID,
-			ParentID:     tl.ParentID,
-			Kind:         tl.Kind,
-			Label:        tl.Label,
-			HookName:     tl.HookName,
-			Target:       tl.Target,
-			Summary:      tl.Summary,
-			Command:      tl.Command,
-			DurationText: tl.Meta,
-			Failed:       tl.Failed,
-			Output:       tl.Detail,
-			Images:       slices.Clone(tl.Images),
-			ExitCode:     cloneIntPtr(tl.ExitCode),
-			Approval:     tl.Approval,
-			TextOffset:   tl.TextOffset,
-			Action:       agent.ToolAction(tl.Action),
+			ID:             tl.ID,
+			ParentID:       tl.ParentID,
+			Kind:           tl.Kind,
+			Label:          tl.Label,
+			HookName:       tl.HookName,
+			Target:         tl.Target,
+			Summary:        tl.Summary,
+			Command:        tl.Command,
+			DurationText:   tl.Meta,
+			Failed:         tl.Failed,
+			Output:         tl.Detail,
+			ImportedOutput: tl.Detail,
+			Images:         slices.Clone(tl.Images),
+			ExitCode:       cloneIntPtr(tl.ExitCode),
+			Approval:       tl.Approval,
+			TextOffset:     tl.TextOffset,
+			Action:         agent.ToolAction(tl.Action),
 		})
 	}
 	var changedFiles []DiffFile
@@ -361,7 +371,7 @@ func HydrateSavedMessage(sm config.SavedMessage) Message {
 }
 
 // HydrateSavedThread restores one canonical core.Thread from a persisted config.SavedThread.
-func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *agent.ProviderRegistry) *Thread {
+func HydrateSavedThread(st config.SavedThread, repoName, _ string, reg *agent.ProviderRegistry) *Thread {
 	if reg == nil {
 		reg = agent.DefaultRegistry()
 	}
@@ -372,7 +382,7 @@ func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *
 			repoName = filepath.Base(st.WorktreePath)
 		}
 	}
-	msgs := make([]Message, 0, len(st.Messages))
+	msgs := make([]Message, len(st.Messages))
 	var savedAdd, savedDel int
 	var prNumber, prURL string
 	var contextUsed, contextWindow int
@@ -396,8 +406,9 @@ func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *
 			}
 		}
 	}
-	for _, sm := range st.Messages {
-		msg := HydrateSavedMessage(sm)
+	for i := range st.Messages {
+		msgs[i] = HydrateSavedMessage(st.Messages[i])
+		msg := &msgs[i]
 		if len(msg.ChangedFiles) > 0 {
 			savedAdd, savedDel = 0, 0
 			for _, cf := range msg.ChangedFiles {
@@ -425,15 +436,12 @@ func HydrateSavedThread(st config.SavedThread, repoName, prefsPath string, reg *
 				contextWindow = us.ContextWindow
 			}
 		}
-		msgs = append(msgs, msg)
 	}
 
 	snippet := cleanSnippet(msgs)
 	updatedAt := time.Now().UTC()
-	if fp := config.ThreadFilePath(prefsPath, st.ID); fp != "" {
-		if info, statErr := os.Stat(fp); statErr == nil {
-			updatedAt = info.ModTime().UTC()
-		}
+	if st.LastActiveUnix > 0 {
+		updatedAt = time.Unix(st.LastActiveUnix, 0).UTC()
 	}
 	modelName := firstNonEmptyStr(st.ModelLabel, st.ModelID)
 	branchName := st.Branch
@@ -520,24 +528,37 @@ func HydratePreferences(p config.Preferences, prefsPath string, reg *agent.Provi
 	return repos, threads
 }
 
-// HydrateFromPreferences hydrates repos and threads from p using the Engine's
-// canonical lossless loader, stores them on e, and returns cloned slices for
-// embedded callers such as Desktop MyCode.
-func (e *Engine) HydrateFromPreferences(p config.Preferences) ([]Repo, []*Thread) {
+// RestorePreferences builds a fresh workspace and atomically publishes it
+// after projection. The synchronous callback borrows the unpublished data
+// read-only, without holding the engine lock or copying entire transcripts.
+// Callers must detach mutable fields retained beyond the callback.
+func (e *Engine) RestorePreferences(p config.Preferences, project func([]Repo, []*Thread)) {
+	e.mu.RLock()
+	path, reg := e.prefsPath, e.registryLocked()
+	e.mu.RUnlock()
+	repos, threads := HydratePreferences(p, path, reg)
+	project(repos, threads)
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	repos, threads := HydratePreferences(p, e.prefsPath, e.registryLocked())
 	e.workspace = WorkspaceService{repos: repos}
 	e.threads = threads
+	e.mu.Unlock()
+}
 
-	outRepos := e.workspace.Repos()
-	outThreads := make([]*Thread, len(threads))
-	for i, th := range threads {
-		cp := *th
-		cp.Messages = slices.Clone(th.Messages)
-		cp.ReviewNotes = slices.Clone(th.ReviewNotes)
-		outThreads[i] = &cp
-	}
+// HydrateFromPreferences also returns cloned slices to callers that need
+// their own copy of the restored workspace.
+func (e *Engine) HydrateFromPreferences(p config.Preferences) ([]Repo, []*Thread) {
+	var outRepos []Repo
+	var outThreads []*Thread
+	e.RestorePreferences(p, func(repos []Repo, threads []*Thread) {
+		outRepos = cloneRepos(repos)
+		outThreads = make([]*Thread, len(threads))
+		for i, th := range threads {
+			cp := *th
+			cp.Messages = slices.Clone(th.Messages)
+			cp.ReviewNotes = slices.Clone(th.ReviewNotes)
+			outThreads[i] = &cp
+		}
+	})
 	return outRepos, outThreads
 }
 

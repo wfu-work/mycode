@@ -147,7 +147,7 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 			if metaChanged {
 				a.markChat()
 				a.markSidebar()
-				a.savePreferences()
+				a.SaveSettings()
 			}
 			healed := false
 			for _, wt := range wts {
@@ -164,7 +164,7 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 				}
 			}
 			if healed {
-				a.savePreferences()
+				a.SaveSettings()
 			}
 			if err == nil {
 				a.discoverPRs(repo.ID)
@@ -664,7 +664,7 @@ func (a *App) confirmEditProject() {
 		repo.Name = trimmedName
 		if !repo.IsDemo {
 			a.ensureEngine().UpsertRepo(repoToGitInfo(*repo), repo.ID)
-			a.savePreferences()
+			a.SaveSettings()
 		}
 		a.closeCreateProjectModal()
 		a.markSidebar()
@@ -711,7 +711,7 @@ func (a *App) confirmEditProject() {
 	upsertInfo := info
 	upsertInfo.Name = repo.Name
 	eng.UpsertRepo(upsertInfo, repo.ID)
-	a.savePreferences()
+	a.SaveSettings()
 	updated := *repo
 	a.closeCreateProjectModal()
 	if a.Win != nil && !updated.NonGit {
@@ -771,7 +771,7 @@ func (a *App) handlePickedDirectory(info git.RepoInfo) {
 		return
 	}
 	repo := a.registerRealRepo(info)
-	a.savePreferences()
+	a.SaveSettings()
 	// Only scan existing linked worktrees asynchronously in live desktop windows;
 	// headless tests have no window loop and would race with subsequent tests' reactive runtime.
 	if a.Win != nil && !repo.NonGit {
@@ -842,7 +842,7 @@ func (a *App) confirmFolderImportAsWorkspace() {
 	}
 	a.FolderImport.Open = false
 	repo := a.registerRealRepo(info)
-	a.savePreferences()
+	a.SaveSettings()
 	tab := a.openBlankTab(a.focusedPane())
 	tab.NewRepoIdx = a.repoIndexByID(repo.ID)
 	tab.NewSessionMode = NewSessionMainRepo
@@ -877,7 +877,7 @@ func (a *App) confirmFolderImportSubRepos() {
 			first = r
 		}
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	tab := a.openOrReuseBlankTab(a.focusedPane())
 	tab.NewRepoIdx = a.repoIndexByID(first.ID)
 	tab.NewSessionMode = NewSessionMainRepo
@@ -906,7 +906,7 @@ func (a *App) AddLocalRepo(dir string) (*Repo, error) {
 		return nil, err
 	}
 	repo := a.registerRealRepo(info)
-	a.savePreferences()
+	a.SaveSettings()
 	return &repo, nil
 }
 

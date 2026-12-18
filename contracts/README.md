@@ -2,7 +2,7 @@
 
 本目录维护主机、控制台和移动端共享的工作区协议。协议版本独立于应用版本。
 
-- [OpenAPI 3.1](v1/openapi.json) 覆盖配对、快照、配额、线程、任务、工作流、设备推送设置、消息队列、审批、分页差异、插件能力、插槽和事件。范围限于这些操作及客户端共用字段。中继在路径前拼接 `/h/{relayHostID}`。
+- [OpenAPI 3.1](v1/openapi.json) 覆盖配对、快照、配额、线程、交接、附件、任务、工作流、设备推送设置、消息队列、审批、分页差异、插件能力、插槽和事件。范围限于这些操作及客户端共用字段。中继在路径前拼接 `/h/{relayHostID}`。
 - [SSE 数据](v1/events.schema.json) 对应 `/api/v1/events`。普通帧的 `id` 等于 `seq`，事件名等于 `kind`。重连时 `since` 优先于 `Last-Event-ID`。收到 `resync_required` 时以 `latest_seq` 重置游标并重新获取快照，允许游标回退。客户端应忽略未知事件。
 - [SDUI](v1/sdui.schema.json) 定义工作区插件插槽和递归节点。Go 测试用主机的节点登记表及树校验器验证示例。
 - [共享样例](v1/workspace-v1.json) 使用虚构凭证，各客户端按支持的功能读取对应片段。控制台为每份本地配置保留随机 `client_id`。同一配置重新配对会替换旧令牌，其他配置的配对保持有效。
@@ -27,8 +27,32 @@
 | `thread_pagination` | 使用 `tail` 和 `before`，单页上限见 `limits.max_thread_tail` |
 | `diff_pagination` | 使用 `file`、`offset` 和 `limit`，单页上限见 `limits.max_diff_page_lines` |
 | `event_replay` | 断线后携带游标，按 SSE 恢复流程处理 |
+| `stream_id` | 用快照里的事件流标识配合游标重连 |
+| `submission_ids` | 新建会话、发送文本或附件、确认交接时使用稳定的 `request_id` |
+| `handoff` | 允许预览并创建交接会话 |
+| `handoff_preview_id` | 确认时回传预览的 `preview_id` |
 
 错误可附带稳定的 `code`。缺失或未知时按 HTTP 状态处理，保留 `error` 展示给用户。遇到 `workspace_stale` 时重开工作区，`desktop_run_pending` 时先用桌面恢复，`queue_context_lost` 时提示用户重新添加附件或引用。客户端不应自动重发已提交的消息。
+
+## 提交、交接和断线恢复
+
+主机也会在工作区快照提供 `submission_ids` 和 `stream_id`。缺少这些字段时，客户端可继续按原格式发送。旧客户端无需补充字段。新建和交接仍返回 201 和会话对象，消息仍返回 202 和用户消息。已保存的提交即使在启动运行器时失败，也会返回原对象和 `submission`，避免调用方因丢失 ID 而重复提交。
+
+| `submission.state` | 客户端处理 |
+| --- | --- |
+| `created` | 已创建会话，未记录首轮运行 |
+| `accepted` | 已接收，可能仍在排队。最终执行结果从会话读取 |
+| `created_only` | 已建会话，首条消息未提交。在该会话中继续 |
+| `start_failed` | 运行已记录，启动失败。打开原会话查看失败详情 |
+| `unknown` | 从中断前的保存记录恢复，刷新会话核对状态 |
+
+每次操作生成一个随机 `request_id`，建议使用 UUID，最多 128 字节。主机以工作区、配对设备、操作和标识去重。文本和附件共用消息操作。响应丢失时按原样重发，同一标识返回原 `thread_id` 和可选 `run_id`，并标记 `replayed`。请求内容不同会返回 409 和 `request_conflict`。若主机无法确认上次提交是否保存，返回 409 和 `submission_pending`，客户端应刷新核对，避免自动重跑。显式重试已失败的运行应更换标识并传入 `retry_of`。
+
+持久化工作区将摘要、标识和结果保存在本机 SQLite 中，提交记录不含提示文本、附件或输出，也不进入旧版 JSON 导出。预留记录先于派发写入，保存会话或队列的事务同时标记对应记录。临时工作区只在当前服务进程中去重。移动端和控制台在当前连接客户端内保留未确认请求的标识，重新启动客户端后应先核对工作区。
+
+使用 `POST /api/v1/threads/{id}/handoff/preview` 预览，确认时在同一输入上加上返回的 `preview_id` 和本次 `request_id`，提交到 `POST /api/v1/threads/{id}/handoff`。提示、附带历史、目标模型、权限或已选差异变化时，409 和 `handoff_changed` 表示需要重新预览并确认。先识别业务码，再按 HTTP 状态兜底。
+
+事件游标由 `stream_id` 和 `event_seq` 共同确定。连接事件流时通过查询参数传回 `stream_id` 及 `since`，也可用 `Last-Event-ID` 传序号。新旧流标识不同，即使序号相同也要刷新。移动端和控制台收到 `resync_required` 后重拉工作区、活动会话和工作流，桌面订阅直接接收新快照。未提供流标识的旧客户端继续使用原有序号回放。
 
 ## 工作流同步
 

@@ -290,7 +290,7 @@ func (a *App) MarkAllThreadsRead() {
 	}
 	a.syncDockBadge()
 	if changed {
-		a.savePreferences()
+		a.SaveSettings()
 		a.markSidebar()
 		a.markTabs()
 	}
@@ -304,7 +304,7 @@ func (a *App) SetDockBadgeEnabled(on bool) {
 	}
 	a.DockBadgeEnabled = on
 	a.syncDockBadge()
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -315,7 +315,7 @@ func (a *App) SetDockBadgeScope(scope int) {
 	}
 	a.DockBadgeScope = norm
 	a.syncDockBadge()
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -324,7 +324,7 @@ func (a *App) SetDockBounce(on bool) {
 		return
 	}
 	a.DockBounce = on
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -336,7 +336,7 @@ func (a *App) SetNotifyComplete(on bool) {
 	if a.sig.notifyComplete != nil {
 		a.sig.notifyComplete.Set(on)
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -348,7 +348,7 @@ func (a *App) SetNotifyApproval(on bool) {
 	if a.sig.notifyApproval != nil {
 		a.sig.notifyApproval.Set(on)
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -357,7 +357,7 @@ func (a *App) SetNotifyError(on bool) {
 		return
 	}
 	a.NotifyError = on
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -366,7 +366,7 @@ func (a *App) SetNotifyOnlyBackground(on bool) {
 		return
 	}
 	a.NotifyOnlyBackground = on
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -375,7 +375,7 @@ func (a *App) SetNotifySound(on bool) {
 		return
 	}
 	a.NotifySound = on
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -385,7 +385,7 @@ func (a *App) SetNotifyLevel(level int) {
 		return
 	}
 	a.NotifyLevel = norm
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -394,7 +394,7 @@ func (a *App) SetNotifyHidePreview(on bool) {
 		return
 	}
 	a.NotifyHidePreview = on
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -409,7 +409,7 @@ func (a *App) SetNotifyQuietEnabled(on bool) {
 	if a.NotifyQuietEnd == "" {
 		a.NotifyQuietEnd = "08:00"
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -433,7 +433,7 @@ func (a *App) SetNotifyQuietWindow(startStr, endStr string) error {
 	if a.sig.notifyQuietEnd != nil {
 		a.sig.notifyQuietEnd.Set(normEnd)
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.toast(a.t("toast.quietHoursSaved"))
 	return nil

@@ -2,21 +2,14 @@ package config
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
 func TestPreferencesRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mycode", "preferences.json")
 
-	// Missing file returns first-launch defaults.
-	got, err := Load(path)
-	if err != nil {
-		t.Fatalf("load missing file: %v", err)
-	}
+	// First-launch defaults.
+	got := DefaultPreferences()
 	if got.Onboarded || got.Locale != "" || !slices.Equal(got.EnabledAgents, []string{"claude", "codex", "antigravity"}) {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
@@ -52,11 +45,12 @@ func TestPreferencesRoundTrip(t *testing.T) {
 			},
 		},
 	}
-	if err := Save(path, want); err != nil {
+	rawPrefs, err := json.Marshal(want)
+	if err != nil {
 		t.Fatalf("save prefs: %v", err)
 	}
 
-	loaded, err := Load(path)
+	loaded, err := DecodeIndex(rawPrefs)
 	if err != nil {
 		t.Fatalf("load saved prefs: %v", err)
 	}
@@ -74,81 +68,7 @@ func TestPreferencesRoundTrip(t *testing.T) {
 	}
 }
 
-func TestSplitThreadStorageLegacyLoadAndOrphanPruning(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mycode", "preferences.json")
-
-	// 1. Save writes thread messages into threads/<id>.json and keeps preferences.json tiny.
-	p := Preferences{
-		Onboarded: true,
-		Threads: []SavedThread{
-			{
-				ID:       "th-a",
-				Title:    "Alpha",
-				Messages: []SavedMessage{{ID: "m-1", Text: "UNIQUE_BODY_ALPHA"}},
-			},
-			{
-				ID:       "th-b",
-				Title:    "Beta",
-				Messages: []SavedMessage{{ID: "m-2", Text: "UNIQUE_BODY_BETA"}},
-			},
-		},
-	}
-	if err := Save(path, p); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	rawIndex, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read preferences.json: %v", err)
-	}
-	if strings.Contains(string(rawIndex), "UNIQUE_BODY_ALPHA") || strings.Contains(string(rawIndex), "UNIQUE_BODY_BETA") {
-		t.Fatalf("expected preferences.json index to omit inline message bodies, got:\n%s", string(rawIndex))
-	}
-	if !HasThreadMessagesFile(path, "th-a") || !HasThreadMessagesFile(path, "th-b") {
-		t.Fatalf("expected split thread files under %s", ThreadsDir(path))
-	}
-
-	// 2. Removing th-b prunes threads/th-b.json automatically.
-	p.Threads = p.Threads[:1]
-	if err := Save(path, p); err != nil {
-		t.Fatalf("Save after delete: %v", err)
-	}
-	if HasThreadMessagesFile(path, "th-b") {
-		t.Fatalf("expected orphan threads/th-b.json to be pruned")
-	}
-
-	// 3. Legacy monolithic preferences.json (inline messages, no threads/ dir) still loads cleanly.
-	legacyPath := filepath.Join(t.TempDir(), "legacy", "preferences.json")
-	legacyDoc := Preferences{
-		Onboarded: true,
-		Threads: []SavedThread{{
-			ID:       "th-legacy",
-			Title:    "Legacy",
-			Messages: []SavedMessage{{ID: "m-leg", Text: "LEGACY_INLINE_TEXT"}},
-		}},
-	}
-	rawLegacy, _ := json.MarshalIndent(legacyDoc, "", "  ")
-	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacyPath, rawLegacy, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	loadedLegacy, err := Load(legacyPath)
-	if err != nil {
-		t.Fatalf("Load legacy: %v", err)
-	}
-	if len(loadedLegacy.Threads) != 1 || len(loadedLegacy.Threads[0].Messages) != 1 || loadedLegacy.Threads[0].Messages[0].Text != "LEGACY_INLINE_TEXT" {
-		t.Fatalf("expected legacy inline messages loaded cleanly, got %+v", loadedLegacy.Threads)
-	}
-
-	// 4. Reject path traversal thread IDs.
-	if fp := ThreadFilePath(path, "../escape"); fp != "" {
-		t.Fatalf("expected path traversal thread ID rejected, got %q", fp)
-	}
-}
-
 func TestSavedThreadWorkspaceRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mycode", "preferences.json")
 	want := Preferences{
 		Onboarded: true,
 		Threads: []SavedThread{
@@ -157,10 +77,11 @@ func TestSavedThreadWorkspaceRoundTrip(t *testing.T) {
 			{ID: "th-quick", Title: "Quick", Workspace: "quick", Pinned: true},
 		},
 	}
-	if err := Save(path, want); err != nil {
+	rawPrefs, err := json.Marshal(want)
+	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	got, err := Load(path)
+	got, err := DecodeIndex(rawPrefs)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -189,11 +110,7 @@ func TestTypographyPreferencesValidationAndRoundTrip(t *testing.T) {
 		t.Fatalf("ClampFontSize(15) = %d, want 15", got)
 	}
 
-	path := filepath.Join(t.TempDir(), "mycode", "preferences.json")
-	def, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load missing: %v", err)
-	}
+	def := DefaultPreferences()
 	if def.FontSize != DefaultFontSize || def.UIFont != "" || def.MonoFont != "" {
 		t.Fatalf("unexpected typography defaults: size=%d ui=%q mono=%q", def.FontSize, def.UIFont, def.MonoFont)
 	}
@@ -204,10 +121,11 @@ func TestTypographyPreferencesValidationAndRoundTrip(t *testing.T) {
 		UIFont:    "  PingFang SC  ",
 		MonoFont:  "  JetBrains Mono  ",
 	}
-	if err := Save(path, want); err != nil {
+	rawPrefs, err := json.Marshal(want)
+	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	got, err := Load(path)
+	got, err := DecodeIndex(rawPrefs)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -217,10 +135,7 @@ func TestTypographyPreferencesValidationAndRoundTrip(t *testing.T) {
 
 	// Out-of-bounds persisted font_size is clamped safely on load.
 	raw := []byte(`{"onboarded":true,"font_size":99}`)
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	clamped, err := Load(path)
+	clamped, err := DecodeIndex(raw)
 	if err != nil {
 		t.Fatalf("Load out-of-bounds: %v", err)
 	}
@@ -230,7 +145,6 @@ func TestTypographyPreferencesValidationAndRoundTrip(t *testing.T) {
 }
 
 func TestSavedRepoRemoteRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mycode", "preferences.json")
 	want := Preferences{
 		Onboarded: true,
 		Repos: []SavedRepo{
@@ -244,10 +158,11 @@ func TestSavedRepoRemoteRoundTrip(t *testing.T) {
 			},
 		},
 	}
-	if err := Save(path, want); err != nil {
+	rawPrefs, err := json.Marshal(want)
+	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	got, err := Load(path)
+	got, err := DecodeIndex(rawPrefs)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -257,7 +172,6 @@ func TestSavedRepoRemoteRoundTrip(t *testing.T) {
 }
 
 func TestSavedRepoNonGitAndSubReposRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mycode", "preferences.json")
 	want := Preferences{
 		Onboarded: true,
 		Repos: []SavedRepo{
@@ -276,10 +190,11 @@ func TestSavedRepoNonGitAndSubReposRoundTrip(t *testing.T) {
 			},
 		},
 	}
-	if err := Save(path, want); err != nil {
+	rawPrefs, err := json.Marshal(want)
+	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	got, err := Load(path)
+	got, err := DecodeIndex(rawPrefs)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

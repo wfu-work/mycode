@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -43,7 +42,7 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 	addr := fs.String("addr", "0.0.0.0:8420", "Listen address (defaults to LAN 0.0.0.0:8420; use 127.0.0.1:8420 for loopback only)")
 	hostName := fs.String("host-name", DefaultHostname(), "Display name shown in MyCode Mobile")
 	publicHost := fs.String("public-host", "", "Explicit host or URL advertised to mobile clients (auto-detects LAN IP if empty)")
-	hookPort := fs.String("hook-port", "", "Loopback HookServer port (defaults to preferences.json)")
+	hookPort := fs.String("hook-port", "", "Loopback HookServer port (defaults to workspace settings)")
 	apnsKey := fs.String("apns-key", os.Getenv("MYCODE_APNS_KEY"), "Path to Apple APNs .p8 AuthKey")
 	apnsKeyID := fs.String("apns-key-id", os.Getenv("MYCODE_APNS_KEY_ID"), "Apple APNs 10-char Key ID")
 	apnsTeamID := fs.String("apns-team-id", os.Getenv("MYCODE_APNS_TEAM_ID"), "Apple Developer Team ID")
@@ -116,10 +115,7 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 		saveRelayHost := func(id string) error {
 			prefs.RelayHostID = id
 			if err := storage.SaveSettings(prefsPath, prefs); err != nil {
-				if !storage.Committed(err) {
-					return fmt.Errorf("save relay host: %w", err)
-				}
-				log.Print(err)
+				return fmt.Errorf("save relay host: %w", err)
 			}
 			return nil
 		}

@@ -95,7 +95,7 @@ func (a *App) renderSettingsGeneral(pal components.Palette, q string) bool {
 								if a.Win != nil && strings.TrimSpace(a.WorkspaceName) != "" {
 									a.Win.SetTitle(strings.TrimSpace(a.WorkspaceName))
 								}
-								a.savePreferences()
+								a.SaveSettings()
 								a.markSettings()
 							})
 						})

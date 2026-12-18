@@ -10,7 +10,6 @@ import (
 
 	"mycode/internal/contract/plugin"
 	"mycode/internal/git"
-	"mycode/internal/storage"
 )
 
 // WorkspaceService owns an ordered, copy-on-write repository catalog. A reader
@@ -108,12 +107,11 @@ func (w WorkspaceService) withoutRepo(id string) (WorkspaceService, bool) {
 	return WorkspaceService{repos: slices.Delete(slices.Clone(w.repos), i, i+1)}, true
 }
 
-// Publish catalog changes only after the primary transaction succeeds. A
-// pending compatibility mirror does not invalidate a durable revision.
+// Publish catalog changes only after the workspace transaction succeeds.
 func (e *Engine) installWorkspaceLocked(next WorkspaceService) error {
 	prev := e.workspace
 	e.workspace = next
-	if err := e.persistLocked(); !storage.Committed(err) {
+	if err := e.persistLocked(); err != nil {
 		e.workspace = prev
 		return fmt.Errorf("persist repository: %w", err)
 	}

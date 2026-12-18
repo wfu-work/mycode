@@ -78,7 +78,7 @@ func (a *App) saveReviewNote() {
 
 func (a *App) updateReviewNotes() {
 	a.review.revision++
-	a.savePreferences()
+	a.SaveSettings()
 	a.markDiff()
 }
 

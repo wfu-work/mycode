@@ -284,7 +284,7 @@ func (a *App) SetTerminalPosition(pos string) {
 		}
 	}
 
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markBottomTerminal()
 	a.markRightPanel()

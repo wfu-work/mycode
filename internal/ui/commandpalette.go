@@ -506,7 +506,7 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 					} else {
 						a.ThemeMode = 2
 					}
-					a.savePreferences()
+					a.SaveSettings()
 					a.Sync()
 				},
 			},

@@ -10,6 +10,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/core"
 	"mycode/internal/pluginhost"
 	"mycode/internal/remote"
 
@@ -327,34 +328,37 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 			for _, note := range st.ReviewNotes {
 				a.bumpSeqFromID(note.ID)
 			}
-			for _, sm := range st.Messages {
+			for i := range st.Messages {
+				sm := &st.Messages[i]
 				a.bumpSeqFromID(sm.ID)
-				for _, ti := range sm.Tools {
-					a.bumpSeqFromID(ti.ID)
+				for j := range sm.Tools {
+					a.bumpSeqFromID(sm.Tools[j].ID)
 				}
 			}
 		}
 
-		coreRepos, coreThreads := a.ensureEngine().HydrateFromPreferences(p)
-		a.Repos = make([]Repo, 0, len(coreRepos))
-		seenRepoIDs := map[string]bool{}
-		for _, cr := range coreRepos {
-			if a.appendRestoredRepo(fromCoreRepo(cr), seenRepoIDs) {
-				repairedIDs = true
-			}
-		}
-		a.Threads = nil
-		a.resetViewStates()
-		seenThreadIDs := map[string]bool{}
-		for i, ct := range coreThreads {
-			if th := a.hydrateUIThreadFromCore(ct, p.Threads[i], path, seenThreadIDs, &repairedIDs); th != nil {
-				a.Threads = append(a.Threads, th)
-				if freshWriter && th.ID == p.Threads[i].ID && (p.WorkspaceRevision > 0 || config.HasThreadMessagesFile(path, th.ID)) {
-					// Keep the stored transcript until its UI projection actually changes.
-					a.workspaceWriter.saved[th.ID] = threadMessagesFingerprint(th)
+		a.ensureEngine().RestorePreferences(p, func(coreRepos []core.Repo, coreThreads []*core.Thread) {
+			a.Repos = make([]Repo, 0, len(coreRepos))
+			seenRepoIDs := map[string]bool{}
+			for _, cr := range coreRepos {
+				if a.appendRestoredRepo(fromCoreRepo(cr), seenRepoIDs) {
+					repairedIDs = true
 				}
 			}
-		}
+			a.Threads = nil
+			a.resetViewStates()
+			seenThreadIDs := map[string]bool{}
+			for i, ct := range coreThreads {
+				if th := a.hydrateUIThreadFromCore(ct, p.Threads[i], seenThreadIDs, &repairedIDs); th != nil {
+					a.Threads = append(a.Threads, th)
+					if freshWriter && th.ID == p.Threads[i].ID && p.WorkspaceRevision > 0 {
+						// Keep the stored transcript until its UI projection actually changes.
+						a.workspaceWriter.rememberImport(th)
+						th.stagedMessages()
+					}
+				}
+			}
+		})
 		if a.StartupBehavior == 1 {
 			a.resetChatPanesFresh()
 		} else if p.ChatLayout == nil {
@@ -364,7 +368,9 @@ func (a *App) ApplyPreferences(path string, p config.Preferences) {
 			a.restorePaneLayout(p.ChatLayout)
 		}
 	}
-	if repairedIDs {
+	// A caller can seed a new workspace with in-memory sessions. Persist
+	// their messages before a settings-only edit can save just the index.
+	if repairedIDs || (freshWriter && path != "" && p.WorkspaceRevision == 0 && len(p.Threads) > 0) {
 		a.savePreferences()
 	}
 	a.syncEngineRepos()

@@ -450,7 +450,7 @@ func (a *App) renderUpdateModal(pal components.Palette) {
 						components.GhostButton(pal, a.t("update.skipVersion"), nil, pal.TextMuted, false).OnClick(func() {
 							if rel != nil {
 								a.SkippedVersion = rel.Version
-								a.savePreferences()
+								a.SaveSettings()
 							}
 							a.Update.ModalOpen = false
 							a.markOverlays()

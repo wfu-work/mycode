@@ -28,7 +28,7 @@ func TestMyCodeServeBinaryCLI(t *testing.T) {
 	prefsPath := filepath.Join(home, "preferences.json")
 	profile := config.DefaultPreferences()
 	profile.Threads = []config.SavedThread{{ID: "session", Messages: []config.SavedMessage{{ID: "test", Text: "retained"}}}}
-	if err := config.Save(prefsPath, profile); err != nil {
+	if err := storage.SaveSettings(prefsPath, profile); err != nil {
 		t.Fatal(err)
 	}
 	owner, err := storage.Claim(prefsPath)
@@ -47,13 +47,13 @@ func TestMyCodeServeBinaryCLI(t *testing.T) {
 	if err != nil || saved.WorkspaceRevision != 1 {
 		t.Fatalf("migration missing: %v", err)
 	}
-	backup := filepath.Join(t.TempDir(), "legacy")
+	backup := filepath.Join(t.TempDir(), "exported")
 	if out, err := exec.Command(binPath, "workspace", "export", "--out", backup).CombinedOutput(); err != nil {
 		t.Fatalf("export: %s, %v", out, err)
 	}
-	legacy, err := config.LoadLegacy(filepath.Join(backup, "preferences.json"))
-	if err != nil || legacy.WorkspaceRevision != 0 || len(legacy.Threads) != 1 || len(legacy.Threads[0].Messages) != 1 || legacy.Threads[0].Messages[0].Text != "retained" {
-		t.Fatalf("downgrade export: %v", err)
+	exported, err := storage.Load(filepath.Join(backup, "preferences.json"))
+	if err != nil || exported.WorkspaceRevision != 1 || len(exported.Threads) != 1 || len(exported.Threads[0].Messages) != 1 || exported.Threads[0].Messages[0].Text != "retained" {
+		t.Fatalf("SQLite export: %v", err)
 	}
 	verOut, err := exec.Command(binPath, "--version").CombinedOutput()
 	if err != nil {

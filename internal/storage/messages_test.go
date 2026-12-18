@@ -59,7 +59,7 @@ func TestUpgradeBlobsAtomically(t *testing.T) {
 				t.Fatalf("legacy migration: %v", err)
 			}
 			var v int
-			if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 2 {
+			if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != schemaVersion {
 				t.Fatalf("version %d, %v", v, err)
 			}
 		})
@@ -126,11 +126,9 @@ func TestMessageDeltaAndDeferredHistory(t *testing.T) {
 		t.Fatalf("lost prefix: %v", err)
 	}
 	want := append(old, th.Messages...)
-	for _, read := range []func(string) (config.Preferences, error){Load, config.LoadLegacy} {
-		got, err := read(path)
-		if err != nil || !reflect.DeepEqual(got.Threads[0].Messages, want) {
-			t.Fatalf("full history: %v", err)
-		}
+	got, err := Load(path)
+	if err != nil || !reflect.DeepEqual(got.Threads[0].Messages, want) {
+		t.Fatalf("full history: %v", err)
 	}
 	th.Messages = th.Messages[:len(th.Messages)-1]
 	if err := w.Commit(cold, nil); err != nil {
@@ -140,7 +138,7 @@ func TestMessageDeltaAndDeferredHistory(t *testing.T) {
 	bad := config.SavedMessage{ID: "bad", Questions: json.RawMessage("{")}
 	th.Messages[0].Text = "uncommitted"
 	th.Messages = append(th.Messages, bad)
-	if err := w.Commit(cold, nil); Committed(err) {
+	if err := w.Commit(cold, nil); err == nil {
 		t.Fatal("committed broken batch")
 	}
 	check("")
@@ -199,9 +197,6 @@ func TestWorkspaceCrashRecovery(t *testing.T) {
 		if _, err = tx.Exec("UPDATE session_messages SET payload=? WHERE session_id='one'", []byte(`{"id":"message","text":"new"}`)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = tx.Exec("INSERT INTO mirror_pending VALUES('one')"); err != nil {
-			t.Fatal(err)
-		}
 		if os.Getenv("MYCODE_CRASH_COMMITTED") == "yes" {
 			p := config.DefaultPreferences()
 			p.WorkspaceRevision = 2
@@ -248,15 +243,15 @@ func TestWorkspaceCrashRecovery(t *testing.T) {
 			if err := SaveSettings(path, restored); err != nil {
 				t.Fatal(err)
 			}
-			legacy, err := config.LoadLegacy(path)
-			if err != nil || legacy.Threads[0].Messages[0].Text != want {
-				t.Fatalf("mirror out of sync: %v", err)
+			reopened, err := Load(path)
+			if err != nil || reopened.Threads[0].Messages[0].Text != want {
+				t.Fatalf("history changed on reopen: %v", err)
 			}
 		})
 	}
 }
 
-func TestReadPageReusesOpenWriterReadPoolAndMirrorPreservesOrder(t *testing.T) {
+func TestReadPageReusesOpenWriterReadPoolAndPreservesOrder(t *testing.T) {
 	path, p := profile(t)
 	p.Threads[0].Messages = nil
 	for i := range 60 {
@@ -298,7 +293,7 @@ func TestReadPageReusesOpenWriterReadPoolAndMirrorPreservesOrder(t *testing.T) {
 		t.Fatal("shared reader remained registered after Writer.Close()")
 	}
 
-	// Re-mirror with a cold Writer (empty rowCache) to exercise SQLite ordered row scan in mirrorRecords.
+	// Reopen with a cold comparison cache to verify row order.
 	loaded, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -309,20 +304,20 @@ func TestReadPageReusesOpenWriterReadPoolAndMirrorPreservesOrder(t *testing.T) {
 	if err := coldWriter.Commit(loaded, nil); err != nil {
 		t.Fatal(err)
 	}
-	legacy, err := config.LoadLegacy(path)
+	reopened, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(legacy.Threads[0].Messages) != 60 {
-		t.Fatalf("expected 60 mirrored messages, got %d", len(legacy.Threads[0].Messages))
+	if len(reopened.Threads[0].Messages) != 60 {
+		t.Fatalf("expected 60 messages, got %d", len(reopened.Threads[0].Messages))
 	}
-	for i, m := range legacy.Threads[0].Messages {
+	for i, m := range reopened.Threads[0].Messages {
 		wantID := fmt.Sprintf("m-%03d", i)
 		if m.ID != wantID {
-			t.Fatalf("mirror message %d out of order: got %q want %q", i, m.ID, wantID)
+			t.Fatalf("message %d out of order: got %q want %q", i, m.ID, wantID)
 		}
 	}
-	if legacy.Threads[0].Messages[59].Text != "tail-updated" {
-		t.Fatalf("unexpected last mirrored text %q", legacy.Threads[0].Messages[59].Text)
+	if reopened.Threads[0].Messages[59].Text != "tail-updated" {
+		t.Fatalf("unexpected last text %q", reopened.Threads[0].Messages[59].Text)
 	}
 }

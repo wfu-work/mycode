@@ -150,7 +150,7 @@ func (a *App) renderAppearanceThemeCards(pal components.Palette) {
 						if a.ThemeMode != opt.mode || a.sig.themeMode.Peek() != opt.mode {
 							a.ThemeMode = opt.mode
 							a.sig.themeMode.Set(opt.mode)
-							a.savePreferences()
+							a.SaveSettings()
 							a.markSettings()
 						}
 					})

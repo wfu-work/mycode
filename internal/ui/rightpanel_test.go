@@ -15,6 +15,7 @@ import (
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
 	"mycode/internal/pluginhost"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -446,9 +447,9 @@ func TestTerminalPositionSettingAndBottomDockMigration(t *testing.T) {
 	}
 	// Verify persistence round-trip.
 	app.persistWG.Wait()
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("storage.Load: %v", err)
 	}
 	if loaded.TerminalPosition != config.TerminalPositionBottom {
 		t.Fatalf("persisted terminal_position=%q, want bottom", loaded.TerminalPosition)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -147,7 +148,7 @@ func TestShortcutsSettingsPageAndLiveRebinding(t *testing.T) {
 			}
 
 			// Verify persisted to preferences.json and reloadable into a fresh App.
-			loaded, err := config.Load(prefsPath)
+			loaded, err := storage.Load(prefsPath)
 			if err != nil {
 				t.Fatalf("load prefs: %v", err)
 			}

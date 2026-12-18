@@ -31,6 +31,14 @@ run_benchmark() {
 }
 
 run_benchmark ./internal/storage '^BenchmarkWorkspace(Startup|TailEdit)$' 5x
+run_benchmark ./internal/ui '^BenchmarkWorkspaceSaveDispatch$' 25x
+run_benchmark ./internal/ui '^BenchmarkWorkspaceSettingsCommit$' 15x
+run_benchmark ./internal/ui '^BenchmarkWorkspaceTailDispatch$' 15x
+run_benchmark ./internal/ui '^BenchmarkWorkspaceTailCommit$' 5x
+run_benchmark ./internal/ui '^BenchmarkWorkspaceDeepEdit$' 3x
+run_benchmark ./internal/ui '^BenchmarkWorkspaceLoad$' 1x
+run_benchmark ./internal/ui '^BenchmarkWorkspaceVerifyCheckpoint$' 5x
+run_benchmark ./internal/ui '^BenchmarkWorkspaceDeepClose$' 1x
 run_benchmark ./internal/core '^BenchmarkWorktreeDiff$' 3x
 run_benchmark ./internal/remote '^BenchmarkWorkspaceSSEReplay$' 3x
 run_benchmark ./internal/core '^BenchmarkThreadPage$' 30x

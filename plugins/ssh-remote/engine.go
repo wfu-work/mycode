@@ -38,7 +38,6 @@ type persistedState struct {
 	Hosts             []HostEntry `json:"hosts"`
 	PreferredTerminal string      `json:"preferred_terminal,omitempty"`
 	LocalServeBin     string      `json:"local_serve_bin,omitempty"`
-	LegacyMigrated    bool        `json:"legacy_migrated,omitempty"`
 }
 
 // EngineSnapshot is an immutable snapshot used by UI rendering & RPC status queries.
@@ -61,7 +60,6 @@ type sshEngine struct {
 	mu                sync.RWMutex
 	kv                kvClient
 	loaded            bool
-	legacyMigrated    bool
 	hosts             []HostEntry
 	probes            map[string]ProbeResult
 	serveLogs         map[string]string
@@ -80,11 +78,10 @@ type sshEngine struct {
 	tunnels *TunnelManager
 
 	// Injectable hooks for deterministic unit tests.
-	runner          CommandRunner
-	terminalLaunch  TerminalLauncher
-	sshConfigPath   string
-	legacyPrefsPath string
-	discoverEnvFn   func(context.Context) LocalSSHEnv
+	runner         CommandRunner
+	terminalLaunch TerminalLauncher
+	sshConfigPath  string
+	discoverEnvFn  func(context.Context) LocalSSHEnv
 }
 
 func newSSHEngine() *sshEngine {
@@ -95,7 +92,6 @@ func newSSHEngine() *sshEngine {
 		tunnels:           NewTunnelManager(),
 		runner:            defaultCommandRunner,
 		terminalLaunch:    OpenLocalTerminal,
-		legacyPrefsPath:   DefaultLegacyPrefsPath(),
 		discoverEnvFn:     DiscoverLocalSSHEnv,
 	}
 }
@@ -135,7 +131,6 @@ func (e *sshEngine) LoadPersisted(ctx context.Context) {
 		return
 	}
 	kv := e.kv
-	legacyPath := e.legacyPrefsPath
 	e.mu.RUnlock()
 
 	var st persistedState
@@ -167,37 +162,13 @@ func (e *sshEngine) LoadPersisted(ctx context.Context) {
 			e.preferredTerminal = strings.TrimSpace(st.PreferredTerminal)
 		}
 		e.localServeBin = strings.TrimSpace(st.LocalServeBin)
-		e.legacyMigrated = st.LegacyMigrated
 	}
-	needMigrate := !e.legacyMigrated
 	e.loaded = true
 	if e.selectedHostID == "" && len(e.hosts) > 0 {
 		e.selectedHostID = e.hosts[0].ID
 	}
 	e.mu.Unlock()
 
-	if needMigrate {
-		migrated := 0
-		if legacyHosts, err := LoadLegacySSHServers(legacyPath); err == nil && len(legacyHosts) > 0 {
-			e.mu.Lock()
-			migrated = e.mergeHostsLocked(legacyHosts)
-			e.legacyMigrated = true
-			if migrated > 0 {
-				e.recordAuditLocked("local", "migrate", fmt.Sprintf("migrated %d legacy SSH host(s) from preferences.json", migrated), "ok")
-			}
-			if e.selectedHostID == "" && len(e.hosts) > 0 {
-				e.selectedHostID = e.hosts[0].ID
-			}
-			e.mu.Unlock()
-		} else {
-			e.mu.Lock()
-			e.legacyMigrated = true
-			e.mu.Unlock()
-		}
-		if migrated > 0 || hasKV {
-			_ = e.savePersisted(ctx)
-		}
-	}
 }
 
 func (e *sshEngine) savePersisted(ctx context.Context) error {
@@ -207,7 +178,6 @@ func (e *sshEngine) savePersisted(ctx context.Context) error {
 		Hosts:             append([]HostEntry(nil), e.hosts...),
 		PreferredTerminal: e.preferredTerminal,
 		LocalServeBin:     e.localServeBin,
-		LegacyMigrated:    e.legacyMigrated,
 	}
 	e.mu.RUnlock()
 	if kv == nil {

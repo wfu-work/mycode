@@ -258,22 +258,23 @@ func TestProbeDeployAndMultiPortTunnels(t *testing.T) {
 	}
 }
 
-func TestLegacyMigrationSidecarRPCMentionsAndSDUI(t *testing.T) {
+func TestSavedHostsSidecarRPCMentionsAndSDUI(t *testing.T) {
 	tmp := t.TempDir()
-	prefsPath := filepath.Join(tmp, "preferences.json")
-	legacyJSON := `{"ssh_servers":[{"id":"ssh-legacy-1","name":"legacy-box","host":"10.0.1.9","user":"dev","port":2222,"remote_port":9420}]}`
-	if err := os.WriteFile(prefsPath, []byte(legacyJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	sshCfgPath := filepath.Join(tmp, "ssh_config")
 	if err := os.WriteFile(sshCfgPath, []byte("Host ml-node\n  HostName 100.64.0.88\n  User ubuntu\n  ProxyJump ops@bastion:22\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	kv := &memKV{}
+	raw, err := json.Marshal(persistedState{Hosts: []HostEntry{{ID: "ssh-saved-1", Name: "saved-box", Host: "10.0.1.9", User: "dev", Port: 2222, RemoteServePort: 9420, Source: "manual"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kv.KVPut(context.Background(), kvCollection, kvStateKey, raw, nil, 0); err != nil {
+		t.Fatal(err)
+	}
 	eng := newSSHEngine()
 	eng.AttachKV(kv)
-	eng.legacyPrefsPath = prefsPath
 	eng.sshConfigPath = sshCfgPath
 	eng.discoverEnvFn = func(_ context.Context) LocalSSHEnv {
 		return LocalSSHEnv{
@@ -333,10 +334,10 @@ func TestLegacyMigrationSidecarRPCMentionsAndSDUI(t *testing.T) {
 		}
 	}
 
-	// 1. Legacy preferences.json ssh_servers auto-migrated once.
+	// 1. Restore hosts from plugin storage.
 	snap := eng.Snapshot(context.Background())
-	if len(snap.Hosts) != 1 || snap.Hosts[0].Name != "legacy-box" || snap.Hosts[0].Source != "migrated" {
-		t.Fatalf("expected 1 migrated legacy host, got %+v", snap.Hosts)
+	if len(snap.Hosts) != 1 || snap.Hosts[0].Name != "saved-box" || snap.Hosts[0].Source != "manual" {
+		t.Fatalf("expected 1 saved host, got %+v", snap.Hosts)
 	}
 
 	// 2. Import ~/.ssh/config + probe + start tunnel via UI events.
@@ -447,14 +448,13 @@ func TestLegacyMigrationSidecarRPCMentionsAndSDUI(t *testing.T) {
 		}
 	}
 
-	// 5. Idempotency check: reloading with same KV must not re-migrate deleted legacy host.
-	eng.RemoveHost(context.Background(), "ssh-legacy-1")
+	// 5. Deletion survives a restart.
+	eng.RemoveHost(context.Background(), "ssh-saved-1")
 	eng2 := newSSHEngine()
 	eng2.AttachKV(kv)
-	eng2.legacyPrefsPath = prefsPath
 	eng2.LoadPersisted(context.Background())
 	if len(eng2.Snapshot(context.Background()).Hosts) != 1 {
-		t.Fatalf("expected deleted legacy host not to be re-migrated, got %+v", eng2.Snapshot(context.Background()).Hosts)
+		t.Fatalf("expected only the remaining host, got %+v", eng2.Snapshot(context.Background()).Hosts)
 	}
 	_ = time.Second
 }

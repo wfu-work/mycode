@@ -11,6 +11,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/core"
+	"mycode/internal/storage"
 )
 
 func TestDesktopPendingRunRejectsStandaloneMutations(t *testing.T) {
@@ -28,7 +29,7 @@ func TestDesktopPendingRunRejectsStandaloneMutations(t *testing.T) {
 		{ID: "sibling", Workspace: "worktree", WorktreePath: wt},
 		{ID: "other", Workspace: "quick", Provider: "codex"},
 	}
-	if err := config.Save(path, prefs); err != nil {
+	if err := storage.SaveSettings(path, prefs); err != nil {
 		t.Fatal(err)
 	}
 	requests := make(chan agent.RunRequest, 10)

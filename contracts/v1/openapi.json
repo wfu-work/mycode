@@ -104,11 +104,13 @@
       "get": {
         "operationId": "events",
         "parameters": [
+          {"name": "stream_id", "in": "query", "schema": {"type": "string"}, "description": "Send the stream_id of the snapshot that supplied the cursor."},
           {"name": "since", "in": "query", "schema": {"type": "integer", "minimum": 0}},
           {"in": "header", "name": "Last-Event-ID", "schema": {"type": "string"}}
         ],
         "responses": {
           "200": {
+            "headers": {"X-MyCode-Stream-ID": {"schema": {"type": "string"}}},
             "description": "events",
             "content": {"text/event-stream": {"schema": {"type": "string"}, "x-data-schema": {"$ref": "events.schema.json"}}}
           },
@@ -141,6 +143,7 @@
             "description": "createThread",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Thread"}}}
           },
+          "409": {"$ref": "#/components/responses/Error"},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -237,6 +240,60 @@
           "409": {"$ref": "#/components/responses/Error"}
         },
         "description": "Supply retry_of only for an explicit retry of the latest completed run on an idle thread. A busy thread can enqueue a normal submission."
+      }
+    },
+    "/api/v1/threads/{id}/messages/attachments": {
+      "post": {
+        "operationId": "sendAttachmentMessage",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SendAttachmentMessage"}}}},
+        "responses": {
+          "202": {
+            "description": "sendAttachmentMessage",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}
+          },
+          "default": {"$ref": "#/components/responses/Error"},
+          "400": {"$ref": "#/components/responses/Error"},
+          "404": {"$ref": "#/components/responses/Error"},
+          "409": {"$ref": "#/components/responses/Error"}
+        },
+        "description": "Attachments use the same request ID scope as text messages."
+      }
+    },
+    "/api/v1/threads/{id}/handoff/preview": {
+      "post": {
+        "operationId": "previewHandoff",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HandoffPreviewInput"}}}},
+        "responses": {
+          "200": {
+            "description": "previewHandoff",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HandoffPreview"}}}
+          },
+          "default": {"$ref": "#/components/responses/Error"},
+          "400": {"$ref": "#/components/responses/Error"},
+          "404": {"$ref": "#/components/responses/Error"},
+          "409": {"$ref": "#/components/responses/Error"}
+        },
+        "description": "The preview ID binds the resolved prompt, target, permissions and workspace context."
+      }
+    },
+    "/api/v1/threads/{id}/handoff": {
+      "post": {
+        "operationId": "createHandoff",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HandoffInput"}}}},
+        "responses": {
+          "201": {
+            "description": "createHandoff",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Thread"}}}
+          },
+          "default": {"$ref": "#/components/responses/Error"},
+          "400": {"$ref": "#/components/responses/Error"},
+          "404": {"$ref": "#/components/responses/Error"},
+          "409": {"$ref": "#/components/responses/Error"}
+        },
+        "description": "On handoff_changed, fetch a new preview and ask for confirmation."
       }
     },
     "/api/v1/threads/{id}/cancel": {
@@ -626,6 +683,8 @@
         "type": "object",
         "required": ["host", "repos", "agents", "threads", "approvals", "event_seq"],
         "properties": {
+          "stream_id": {"type": "string"},
+          "submission_ids": {"type": "boolean"},
           "host": {"$ref": "#/components/schemas/Host"},
           "repos": {"type": ["array", "null"], "items": {"$ref": "#/components/schemas/Repo"}},
           "agents": {"type": ["array", "null"], "items": {"$ref": "#/components/schemas/Agent"}},
@@ -634,10 +693,104 @@
           "event_seq": {"type": "integer", "minimum": 0}
         }
       },
+      "Submission": {
+        "type": "object",
+        "required": ["thread_id", "state"],
+        "properties": {
+          "request_id": {"type": "string"},
+          "thread_id": {"type": "string"},
+          "run_id": {"type": "string"},
+          "state": {"type": "string", "description": "Submission outcome, independent of eventual execution. Values include created, accepted, created_only, start_failed and unknown."},
+          "replayed": {"type": "boolean"}
+        }
+      },
+      "AttachmentUpload": {
+        "type": "object",
+        "required": ["name", "data"],
+        "properties": {
+          "name": {"type": "string"},
+          "data": {"type": "string", "contentEncoding": "base64"}
+        }
+      },
+      "SendAttachmentMessage": {
+        "type": "object",
+        "required": ["attachments"],
+        "properties": {
+          "request_id": {"type": "string", "maxLength": 128, "description": "Stable per paired device and operation. Retry the same input with the original ID after a lost response."},
+          "text": {"type": "string"},
+          "permission_mode": {"type": "string"},
+          "quoted_files": {"type": "array", "items": {"type": "string"}},
+          "retry_of": {"type": "string"},
+          "attachments": {"type": "array", "items": {"$ref": "#/components/schemas/AttachmentUpload"}, "minItems": 1}
+        }
+      },
+      "HandoffPreviewInput": {
+        "type": "object",
+        "properties": {
+          "kind": {"type": "string"},
+          "target_provider": {"type": "string"},
+          "goal": {"type": "string"},
+          "instructions": {"type": "string"},
+          "extended_history": {"type": "boolean"},
+          "include_added": {"type": "boolean"}
+        }
+      },
+      "HandoffInput": {
+        "type": "object",
+        "required": ["target_provider"],
+        "properties": {
+          "kind": {"type": "string"},
+          "target_provider": {"type": "string"},
+          "goal": {"type": "string"},
+          "instructions": {"type": "string"},
+          "extended_history": {"type": "boolean"},
+          "include_added": {"type": "boolean"},
+          "preview_id": {"type": "string"},
+          "request_id": {"type": "string", "maxLength": 128, "description": "Stable per paired device and operation. Retry the same input with the original ID after a lost response."}
+        }
+      },
+      "HandoffAgentOption": {
+        "type": "object",
+        "required": ["provider", "name"],
+        "properties": {
+          "provider": {"type": "string"},
+          "name": {"type": "string"},
+          "default_model": {"type": "string"},
+          "permission_mode": {"type": "string"},
+          "permission_label": {"type": "string"},
+          "read_only": {"type": "boolean"}
+        }
+      },
+      "HandoffPreview": {
+        "type": "object",
+        "required": ["kind", "source_thread_id", "source_provider", "source_title", "agents"],
+        "properties": {
+          "preview_id": {"type": "string"},
+          "kind": {"type": "string"},
+          "source_thread_id": {"type": "string"},
+          "source_provider": {"type": "string"},
+          "source_title": {"type": "string"},
+          "branch": {"type": "string"},
+          "default_goal": {"type": "string"},
+          "target_provider": {"type": "string"},
+          "target_model": {"type": "string"},
+          "permission_mode": {"type": "string"},
+          "permission_label": {"type": "string"},
+          "read_only": {"type": "boolean"},
+          "has_changes": {"type": "boolean"},
+          "partial_patch": {"type": "boolean"},
+          "preview_text": {"type": "string"},
+          "preview_snapshot": {"type": "string"},
+          "agents": {"type": ["array", "null"], "items": {"$ref": "#/components/schemas/HandoffAgentOption"}},
+          "busy": {"type": "boolean"},
+          "busy_reason": {"type": "string"}
+        }
+      },
       "CreateThread": {
         "type": "object",
         "required": ["provider", "workspace_mode"],
         "properties": {
+          "request_id": {"type": "string", "maxLength": 128, "description": "Stable per paired device and operation. Retry the same input with the original ID after a lost response."},
           "provider": {"type": "string"},
           "workspace_mode": {"type": "string", "enum": ["worktree", "main", "quick"]},
           "repo_name": {"type": "string"},
@@ -661,6 +814,7 @@
         "type": "object",
         "required": ["text"],
         "properties": {
+          "request_id": {"type": "string", "maxLength": 128, "description": "Stable per paired device and operation. Retry the same input with the original ID after a lost response."},
           "text": {"type": "string"},
           "permission_mode": {"type": "string"},
           "quoted_files": {"type": "array", "items": {"type": "string"}},
@@ -671,6 +825,9 @@
         "type": "object",
         "required": ["id", "role", "text"],
         "properties": {
+          "submission": {"$ref": "#/components/schemas/Submission"},
+          "handoff_from": {"type": "string"},
+          "handoff_to": {"type": "string"},
           "id": {"type": "string"},
           "role": {"type": "string"},
           "text": {"type": "string"},
@@ -701,6 +858,8 @@
           "deleted"
         ],
         "properties": {
+          "submission": {"$ref": "#/components/schemas/Submission"},
+          "handoff_source": {"type": "string"},
           "id": {"type": "string"},
           "title": {"type": "string"},
           "repo_id": {"type": "string"},
@@ -876,6 +1035,10 @@
           "capabilities": {
             "type": "object",
             "properties": {
+              "handoff": {"type": "boolean"},
+              "handoff_preview_id": {"type": "boolean"},
+              "submission_ids": {"type": "boolean"},
+              "stream_id": {"type": "boolean"},
               "workflows": {"type": "boolean"},
               "workflow_queue": {"type": "boolean"},
               "workflow_resume": {"type": "boolean"},

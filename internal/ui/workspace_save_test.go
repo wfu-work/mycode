@@ -1,10 +1,8 @@
 package mycodeui
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -48,8 +46,8 @@ wait:
 			t.Fatal("mock turn not finished")
 		}
 	}
-	before, err := config.Load(p)
-	if err != nil || len(before.Threads) != 1 || !config.HasThreadMessagesFile(p, th.ID) {
+	before, err := storage.Load(p)
+	if err != nil || len(before.Threads) != 1 {
 		t.Fatalf("no fresh thread: %v", err)
 	}
 	a.ThemeMode = 1
@@ -58,17 +56,16 @@ wait:
 	if !errors.Is(saveErr, storage.ErrStale) {
 		t.Fatalf("stale snapshot: %v", saveErr)
 	}
-	after, err := config.Load(p)
+	after, err := storage.Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if len(after.Threads) != 1 || len(after.Threads[0].Messages) != len(before.Threads[0].Messages) || !config.HasThreadMessagesFile(p, th.ID) {
-		t.Fatal("stale desktop replaced newer JSON")
+	if len(after.Threads) != 1 || len(after.Threads[0].Messages) != len(before.Threads[0].Messages) {
+		t.Fatal("stale desktop replaced newer history")
 	}
-	db, err := storage.Load(p)
-	if err != nil || db.WorkspaceRevision != after.WorkspaceRevision || len(db.Threads) != 1 || db.Threads[0].ID != th.ID {
-		t.Fatalf("newer history lost: %v", err)
+	if after.WorkspaceRevision != before.WorkspaceRevision || after.Threads[0].ID != th.ID {
+		t.Fatal("newer history lost")
 	}
 }
 
@@ -92,7 +89,7 @@ func TestWorkspaceSaverOnlyCachesSuccessfulWrites(t *testing.T) {
 	}
 }
 
-func TestOfflineWorktreeSurvivesDesktopMigration(t *testing.T) {
+func TestOfflineWorktreeSurvivesDesktopReload(t *testing.T) {
 	t.Setenv("MYCODE_HOME", t.TempDir())
 	path, err := config.DefaultPath()
 	if err != nil {
@@ -102,22 +99,24 @@ func TestOfflineWorktreeSurvivesDesktopMigration(t *testing.T) {
 	missing := t.TempDir() + "/unmounted"
 	p.Repos = []config.SavedRepo{{ID: "repo", Name: "repo", Path: missing}}
 	p.Threads = []config.SavedThread{{ID: "offline", RepoID: "repo", Workspace: "worktree", WorktreePath: missing, Messages: []config.SavedMessage{{ID: "msg", Text: "keep this"}}}}
-	if err := config.Save(path, p); err != nil {
+	if err := storage.SaveSettings(path, p); err != nil {
 		t.Fatal(err)
 	}
 	a := NewApp()
 	a.DisableLiveTerminal()
+	p, err = storage.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.ApplyPreferences(path, p)
 	a.Close()
-	for _, read := range []func(string) (config.Preferences, error){storage.Load, config.LoadLegacy} {
-		got, err := read(path)
-		if err != nil || len(got.Threads) != 1 || got.Threads[0].ID != "offline" || len(got.Threads[0].Messages) != 1 || got.Threads[0].Messages[0].Text != "keep this" {
-			t.Fatalf("offline history disappeared: %v", err)
-		}
+	got, err := storage.Load(path)
+	if err != nil || len(got.Threads) != 1 || got.Threads[0].ID != "offline" || len(got.Threads[0].Messages) != 1 || got.Threads[0].Messages[0].Text != "keep this" {
+		t.Fatalf("offline history disappeared: %v", err)
 	}
 }
 
-func TestLegacyLongHistoryRetainedAcrossTurnAndReload(t *testing.T) {
+func TestLongHistoryRetainedAcrossTurnAndReload(t *testing.T) {
 	t.Setenv("MYCODE_HOME", t.TempDir())
 	path, err := config.DefaultPath()
 	if err != nil {
@@ -129,28 +128,22 @@ func TestLegacyLongHistoryRetainedAcrossTurnAndReload(t *testing.T) {
 		th.Messages = append(th.Messages, config.SavedMessage{ID: fmt.Sprintf("msg-%d", i), Text: fmt.Sprintf("turn %d", i), IsUser: i%2 == 0})
 	}
 	p.Threads = []config.SavedThread{th}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0600); err != nil {
+	if err := storage.SaveSettings(path, p); err != nil {
 		t.Fatal(err)
 	}
 	a := NewApp()
 	a.DisableLiveTerminal()
-	a.ApplyPreferences(path, p)
 	first, err := storage.Load(path)
+	a.ApplyPreferences(path, first)
 	if err != nil || len(first.Threads) != 1 || len(first.Threads[0].Messages) != 100 {
 		a.Close()
-		t.Fatalf("truncated initial migration: %v", err)
+		t.Fatalf("truncated initial history: %v", err)
 	}
 	a.Threads[0].Messages = append(a.Threads[0].Messages, &Message{ID: "new", Text: "new turn"})
 	a.Close()
-	for _, read := range []func(string) (config.Preferences, error){storage.Load, config.LoadLegacy} {
-		got, err := read(path)
-		if err != nil || len(got.Threads) != 1 || len(got.Threads[0].Messages) != 101 || got.Threads[0].Messages[0].Text != "turn 0" || got.Threads[0].Messages[100].Text != "new turn" {
-			t.Fatalf("truncated history after editing: %v", err)
-		}
+	got, err := storage.Load(path)
+	if err != nil || len(got.Threads) != 1 || len(got.Threads[0].Messages) != 101 || got.Threads[0].Messages[0].Text != "turn 0" || got.Threads[0].Messages[100].Text != "new turn" {
+		t.Fatalf("truncated history after editing: %v", err)
 	}
 }
 

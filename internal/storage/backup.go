@@ -202,23 +202,21 @@ func newBackupOutput(src, out string, write func(*os.Root) error) error {
 // unrelated state. Omit all of it. A backup payload must match exactly.
 func workspaceFiles(root *os.Root, strict bool) ([]backupEntry, error) {
 	var files []backupEntry
-	var profile, db, log bool
+	var db bool
 	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || name == "." {
 			return err
 		}
 		switch name {
-		case "threads", checkpointDir:
+		case checkpointDir:
 			if !entry.IsDir() {
 				return fmt.Errorf("invalid workspace directory %q", name)
 			}
 			return nil
-		case profileName:
-			profile = true
 		case profileName + ".sqlite":
 			db = true
 		case profileName + ".sqlite-wal", profileName + ".sqlite-journal":
-			log = true
+			// Keep the recovery log alongside the database.
 		case profileName + ".workflows.json", profileName + ".workflow-draft.json", profileName + ".workflow-templates.json":
 		default:
 			if !workspaceChild(name) {
@@ -240,8 +238,8 @@ func workspaceFiles(root *os.Root, strict bool) ([]backupEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !profile && !db || log && !db {
-		return nil, errors.New("missing workspace profile or SQLite database")
+	if !db {
+		return nil, errors.New("missing workspace SQLite database")
 	}
 	// The manifest has a canonical order independent of filesystem enumeration.
 	slices.SortFunc(files, func(a, b backupEntry) int { return strings.Compare(a.Path, b.Path) })
@@ -258,8 +256,6 @@ func workspaceChild(name string) bool {
 		return false
 	}
 	switch dir {
-	case "threads":
-		return validID(profileName, id) && !strings.ContainsAny(id, `:<>"|?*`)
 	case checkpointDir:
 		if len(id) != sha256.Size*2 || strings.ToLower(id) != id {
 			return false

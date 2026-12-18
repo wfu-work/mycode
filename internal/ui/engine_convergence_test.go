@@ -19,6 +19,7 @@ import (
 	"mycode/internal/core"
 	"mycode/internal/pluginhost"
 	"mycode/internal/remote"
+	"mycode/internal/storage"
 )
 
 func TestDesktopAppSharesEngineEventBusAndPluginRemoteAPI(t *testing.T) {
@@ -501,7 +502,7 @@ func TestDesktopAndHeadlessProduceIdenticalSavedThreadAndMessages(t *testing.T) 
 	app.ApplyPreferences(desktopPrefsPath, inputPrefs)
 	app.SavePreferences()
 
-	desktopLoaded, err := config.Load(desktopPrefsPath)
+	desktopLoaded, err := storage.Load(desktopPrefsPath)
 	if err != nil {
 		t.Fatalf("load desktop preferences: %v", err)
 	}

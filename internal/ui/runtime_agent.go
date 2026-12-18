@@ -54,7 +54,7 @@ func (a *App) startRealWorktreeAndAgentWithImages(repo Repo, th *Thread, msg *Me
 			}
 			th.Branch = finalBranch
 			th.WorktreePath = finalWt
-			a.savePreferences()
+			a.saveReply(th, msg)
 			a.launchAgentTurnWithImages(th, msg, prompt, images)
 		})
 	}()
@@ -161,7 +161,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 	if !isDemo && a.PrefsPath != "" {
 		saved = make(chan error, 1)
 		saveFailed = a.t("reply.turnNotSaved")
-		a.savePreferencesAfter(func(err error) { saved <- err })
+		a.saveThreadAfter(th, func(err error) { saved <- err })
 	}
 
 	// Install controls before waiting for the durable checkpoint, terminal
@@ -291,6 +291,9 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				break
 			}
 		}
+	}
+	if th != nil && msg != nil && len(th.Messages) > 0 && th.Messages[len(th.Messages)-1] != msg {
+		th.dirtyMessage(msg)
 	}
 	if ev.Kind == agent.EventGoal {
 		a.applyGoalReport(th, msg, ev)
@@ -631,7 +634,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		if title := ev.TitleForSession(th.SessionID); title != "" && title != th.Title {
 			th.Title = title
 			if !th.IsDemo {
-				a.savePreferences()
+				a.saveReply(th, msg)
 			}
 			if th.CustomTitle == "" {
 				// Session bindings update the labels without replacing a pressed tab.
@@ -818,7 +821,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			a.markThreadUnreadAuto(th, false, false)
 		}
 		if !th.IsDemo {
-			a.savePreferences()
+			a.saveReply(th, msg)
 			if a.threadHasGitDiffs(th) {
 				a.refreshThreadDiffsWithBaselineAsync(th, msg, baseline, false)
 			}
@@ -1049,7 +1052,7 @@ func (a *App) stopThreadRun(th *Thread, m *Message) {
 	th.TerminalLogs = append(th.TerminalLogs, "■ "+a.t("reply.agentStopped"))
 	a.scheduleTopBarPluginRefreshDebounced()
 	if !th.IsDemo {
-		a.savePreferences()
+		a.saveReply(th, m)
 	}
 	a.events().Status(th.ID, th.Status.Wire(), "")
 	a.reportTurn(th, m)

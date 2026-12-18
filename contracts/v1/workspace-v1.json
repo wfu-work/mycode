@@ -17,10 +17,20 @@
       "worktree_relative_path": "topic", "provider": "codex", "tool_name": "Read",
       "command": "read demo.txt", "created_at": "2026-01-01T00:00:00Z"
     }],
-    "event_seq": 42
+    "event_seq": 42, "stream_id": "stream-a", "submission_ids": true
   },
-  "create": {"workspace_mode": "quick", "provider": "codex", "prompt": "", "title": "Review", "model_id": ""},
-  "send": {"text": "Review changes", "quoted_files": ["demo.txt"]},
+  "create": {"request_id": "create-1", "workspace_mode": "quick", "provider": "codex", "prompt": "", "title": "Review", "model_id": ""},
+  "send": {"request_id": "send-1", "text": "Review changes", "quoted_files": ["demo.txt"]},
+  "upload": {"request_id": "upload-1", "text": "Review", "attachments": [{"name": "sample.txt", "data": "YQ=="}]},
+  "handoff_request": {"kind": "continue", "target_provider": "claude", "instructions": "Add tests"},
+  "handoff_preview": {
+    "preview_id": "preview-1", "kind": "continue", "source_thread_id": "t1", "source_provider": "codex",
+    "source_title": "Review", "target_provider": "claude", "preview_text": "Add tests",
+    "agents": [{"provider": "claude", "name": "Claude"}]
+  },
+  "handoff": {"preview_id": "preview-1", "request_id": "handoff-1", "kind": "continue", "target_provider": "claude", "instructions": "Add tests"},
+  "submission": {"request_id": "handoff-1", "thread_id": "t2", "run_id": "m2", "state": "start_failed", "replayed": true},
+  "changed": {"error": "Review the updated preview", "code": "handoff_changed"},
   "decision": {"decision": "approved"},
   "thread": {
     "id": "t1", "repo_id": "r1", "repo_name": "demo", "title": "Review", "snippet": "Waiting",
@@ -82,6 +92,6 @@
     "payload": {"workflow_id": "wf-demo", "status": "succeeded", "finished_at": "2026-01-01T00:00:02Z"}
   },
   "event": {"seq": 43, "kind": "thread.finished", "timestamp": "2026-01-01T00:00:01Z", "payload": {"thread_id": "t1", "status": "ready"}},
-  "resync": {"latest_seq": 3},
+  "resync": {"latest_seq": 3, "stream_id": "stream-b"},
   "quotas": {"providers": [{"provider": "codex", "name": "Codex", "installed": true, "tracked": true, "status": "ok", "windows": [{"minutes": 300, "used_percent": 25}]}]}
 }

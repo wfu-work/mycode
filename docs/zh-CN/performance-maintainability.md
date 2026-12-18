@@ -9,17 +9,33 @@
 - WebSocket 事件序列化错误现在带上下文返回，连接处理会停止并记录调用方可见的错误路径。不可序列化事件和正常 ping 数据都有回归测试。
 - 移动端、服务端和桌面端保留独立工作流。服务端灰度 Compose 继续要求固定镜像摘要、只读文件系统、最小权限和专用数据槽位。
 
+## 超长会话加载与退出校验
+
+[加载与退出对比](workspace-load-performance.md)记录了 5 万条消息和 20.48 MB 工具输出的同机测试。5 万条消息的启动恢复中位耗时从 214 ms 降至 125 ms，首次打开后台标签从 171 ms 降至 95 ms，无修改退出从 59 ms 降至 26 ms。SQLite 格式保持不变。
+
+## 停止写入旧版 JSON 后的保存性能
+
+工作区设置和会话现在只写入 [SQLite](workspace-upgrade.md)。2026 年 12 月 18 日，用同一份已加载的 10,000 条合成消息做对比，其中 5,000 条各有 4 KiB 工具输出。原来的会话 JSON 为 21.65 MB。每次改变指定消息的正文，保留工具输出。
+
+| 修改位置 | 之前同时导出 JSON | 当前只提交 SQLite | 每次分配量变化 |
+| --- | ---: | ---: | ---: |
+| 最后一条 | 63.30 ms | 2.09 ms | 461.7 kB → 46.2 kB |
+| 第 2 条 | 56.75 ms | 1.30 ms | 458.1 kB → 43.6 kB |
+
+使用 Apple M2、macOS arm64、Go 1.27.3 和下方的环境变量。预编译两版测试程序，交替先后顺序跑 6 轮，每轮 5 次，表中取每轮均值的中位数。计时从修改消息到同步保存返回，每轮结束后逐条验证 SQLite 数据。准备会话、读回验证和界面绘制均不计时。测试期间机器负载有波动，当前版本的末条修改在 0.97–40.91 ms 之间。此前的对比报告记录各阶段当时的保存方式。
+
 ## 运行基准
 
 在桌面仓库执行以下命令。默认输出写入 `build/performance/`，也可以指定一个临时文件路径。
 
 ```sh
 export CGO_ENABLED=0 GOMAXPROCS=2 GOPROXY=off
+go test -run '^$' -bench '^BenchmarkWorkspaceDeepEdit$/^tool_' -benchmem -benchtime=5x -count=6 ./internal/ui
 make bench-performance
 make bench-performance BENCH_OUTPUT=/tmp/mycode-performance.txt
 ```
 
-命令覆盖工作区启动、尾部提交、Git 差异刷新和分页、SSE 回放以及长会话分页。比较不同提交时使用同一台机器、同一 Go 版本和相同的 `GOMAXPROCS`。基准结果用于发现趋势，不把单台机器的绝对数值作为发布门槛。
+命令覆盖工作区启动、尾部提交、[字号和消息队列保存](workspace-save-performance.md)、[超长会话尾部修改与追加](workspace-tail-performance.md)、[大文件、历史消息修改与退出保存](workspace-deep-performance.md)、Git 差异刷新和分页、SSE 回放以及长会话分页。比较不同提交时使用同一台机器、同一 Go 版本和相同的 `GOMAXPROCS`。基准结果用于发现趋势，不把单台机器的绝对数值作为发布门槛。
 
 ## 并发和可靠性约定
 

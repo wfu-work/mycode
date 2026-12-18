@@ -368,6 +368,9 @@ func (e *Engine) completeLocked(report TurnReport) {
 func (e *Engine) hydrateFromPreferences(p config.Preferences) {
 	repos, threads := HydratePreferences(p, e.prefsPath, e.registryLocked())
 	e.workspace = WorkspaceService{repos: repos}
+	for _, th := range threads {
+		th.checkpointPrefix = max(0, len(th.Messages)-1)
+	}
 	e.threads = append(e.threads, threads...)
 }
 
@@ -411,14 +414,27 @@ func (e *Engine) persistLocked() error {
 	}
 	e.prefs.Threads = make([]config.SavedThread, 0, len(e.threads))
 	for _, t := range e.threads {
-		e.prefs.Threads = append(e.prefs.Threads, ExportSavedThread(t, reg))
+		index := ExportSavedThread(t, reg)
+		if _, dirty := e.pendingTranscripts[t.ID]; dirty && t.checkpointPrefix > 0 {
+			start := t.checkpointPrefix
+			if t.History != nil {
+				start += t.History.Count
+			}
+			index.History = &config.DeferredHistory{Count: start}
+		}
+		e.prefs.Threads = append(e.prefs.Threads, index)
 	}
 	if e.workspaceWriter == nil {
 		e.workspaceWriter = storage.NewWriter(e.prefsPath, e.prefs.WorkspaceRevision)
 	}
 	err := e.workspaceWriter.Commit(e.prefs, e.pendingTranscripts)
 	e.persistErr = err
-	if storage.Committed(err) {
+	if err == nil {
+		for _, t := range e.threads {
+			if rows, ok := e.pendingTranscripts[t.ID]; ok {
+				t.checkpointPrefix = max(0, t.checkpointPrefix+len(rows)-1)
+			}
+		}
 		e.pendingTranscripts = nil
 	}
 	if err != nil {
@@ -429,16 +445,11 @@ func (e *Engine) persistLocked() error {
 }
 
 // PublishSaveError deliberately omits file paths and database error details.
-// Older clients can ignore both event types.
 func (e *Engine) PublishSaveError(err error) {
 	if err == nil || e.bus == nil {
 		return
 	}
-	if storage.Committed(err) {
-		e.Events().Publish("workspace.mirror_pending", nil)
-	} else {
-		e.Events().Publish("workspace.save_failed", nil)
-	}
+	e.Events().Publish("workspace.save_failed", nil)
 }
 
 func (e *Engine) persistThreadMessagesLocked(th *Thread) {
@@ -453,7 +464,16 @@ func (e *Engine) stageThreadLocked(th *Thread) {
 	if e.pendingTranscripts == nil {
 		e.pendingTranscripts = storage.Transcripts{}
 	}
-	e.pendingTranscripts[th.ID] = ExportWorkspaceMessages(th)
+	// The headless engine modifies the current reply or appends a turn.
+	// Keep the old boundary until commit so retries include the entire edit.
+	if th.checkpointPrefix >= len(th.Messages) {
+		th.checkpointPrefix = 0
+	}
+	if len(th.Messages) == 0 {
+		e.pendingTranscripts[th.ID] = nil
+		return
+	}
+	e.pendingTranscripts[th.ID] = exportMessagesFrom(th, th.checkpointPrefix)
 }
 
 func cloneIntPtr(v *int) *int {
@@ -598,6 +618,9 @@ func randomHex(nBytes int) string {
 }
 
 func truncate(s string, maxRunes int) string {
+	if len(s) <= maxRunes {
+		return s
+	}
 	rs := []rune(s)
 	if len(rs) <= maxRunes {
 		return s

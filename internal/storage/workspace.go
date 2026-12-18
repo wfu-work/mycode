@@ -1,6 +1,5 @@
 // Package storage owns the durable workspace shared by the desktop and daemon.
-// SQLite is authoritative. The old JSON layout is a recoverable compatibility
-// projection for the CLI, older clients and explicit downgrade exports.
+// SQLite holds settings, session metadata and ordered messages.
 package storage
 
 import (
@@ -35,10 +34,11 @@ CREATE TABLE IF NOT EXISTS sessions (
  metadata BLOB NOT NULL,
  messages BLOB
 );
-CREATE TABLE IF NOT EXISTS mirror_pending (id TEXT PRIMARY KEY);
 PRAGMA user_version=1;`
 
-// Each owner keeps one Writer. Commits are serialized, including JSON export.
+const schemaVersion = 3
+
+// Each owner keeps one Writer. Commits are serialized.
 type Writer struct {
 	path       string
 	readerKey  string
@@ -135,7 +135,7 @@ func openReadOnly(path string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(4)
 	var version int
-	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
 		_ = db.Close()
 		return open(path)
 	}
@@ -236,9 +236,9 @@ func open(path string) (*sql.DB, error) {
 	var version int
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err == nil {
 		switch version {
-		case 0, 1:
+		case 0, 1, 2:
 			err = upgradeSchema(db)
-		case 2:
+		case schemaVersion:
 		default:
 			err = fmt.Errorf("unsupported workspace database version %d", version)
 		}
@@ -250,8 +250,7 @@ func open(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Load never treats a damaged database as an empty workspace. Legacy profiles
-// remain untouched until a successful first save.
+// Load returns defaults for a new profile and rejects damaged databases.
 func Load(path string) (config.Preferences, error) {
 	return load(path, false)
 }
@@ -265,7 +264,7 @@ func load(path string, startup bool) (config.Preferences, error) {
 		return config.DefaultPreferences(), nil
 	}
 	if _, err := os.Stat(databasePath(path)); os.IsNotExist(err) {
-		return config.LoadLegacy(path)
+		return config.DefaultPreferences(), nil
 	} else if err != nil {
 		return config.Preferences{}, err
 	}
@@ -283,7 +282,7 @@ func load(path string, startup bool) (config.Preferences, error) {
 	var rev int64
 	err = tx.QueryRow("SELECT revision,settings FROM workspace WHERE singleton=1").Scan(&rev, &settings)
 	if errors.Is(err, sql.ErrNoRows) {
-		return initialProfile(tx, path)
+		return initialProfile(tx)
 	}
 	if err != nil {
 		return config.Preferences{}, err
@@ -294,15 +293,6 @@ func load(path string, startup bool) (config.Preferences, error) {
 	}
 	if prefs.WorkspaceRevision != rev {
 		return prefs, fmt.Errorf("inconsistent workspace revision")
-	}
-	// Local settings can still be edited in JSON. Never accept a stale mirror's
-	// settings or use its session index to replace the database.
-	if raw, readErr := os.ReadFile(path); readErr == nil {
-		if local, decodeErr := config.DecodeIndex(raw); decodeErr == nil && local.WorkspaceRevision == rev {
-			local.Threads = nil
-			local.Repos = prefs.Repos
-			prefs = local
-		}
 	}
 	openTabs := make(map[string]bool)
 	var visit func(*config.SavedPane)
@@ -347,6 +337,7 @@ func load(path string, startup bool) (config.Preferences, error) {
 	if err := rows.Err(); err != nil {
 		return prefs, err
 	}
+	prefs.ApplyTabTitles()
 	for i := range prefs.Threads {
 		th := &prefs.Threads[i]
 		start := 0
@@ -365,22 +356,21 @@ func load(path string, startup bool) (config.Preferences, error) {
 	return prefs, nil
 }
 
-// A crash before the first commit can leave an empty database. A missing
-// workspace row alongside existing sessions is corruption, not an invitation
-// to overwrite the database with an older JSON projection.
-func initialProfile(tx *sql.Tx, path string) (config.Preferences, error) {
+// A crash before the first commit can leave an empty database. Never
+// overwrite sessions if the workspace revision has gone missing.
+func initialProfile(tx *sql.Tx) (config.Preferences, error) {
 	var populated bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sessions) OR EXISTS(SELECT 1 FROM mirror_pending) OR EXISTS(SELECT 1 FROM session_messages)").Scan(&populated); err != nil {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sessions) OR EXISTS(SELECT 1 FROM session_messages)").Scan(&populated); err != nil {
 		return config.Preferences{}, err
 	}
 	if populated {
 		return config.Preferences{}, errors.New("workspace revision missing in populated database")
 	}
-	return config.LoadLegacy(path)
+	return config.DefaultPreferences(), nil
 }
 
 func validID(path, id string) bool {
-	return id == strings.TrimSpace(id) && config.ThreadFilePath(path, id) != ""
+	return path != "" && id != "" && id == strings.TrimSpace(id) && id != "." && id != ".." && !strings.ContainsAny(id, `/\`)
 }
 
 type Transcripts map[string][]config.SavedMessage
@@ -389,6 +379,12 @@ type Transcripts map[string][]config.SavedMessage
 // transcripts. A present nil entry clears a transcript. The revision check and
 // all mutations share one immediate write transaction.
 func (w *Writer) Commit(p config.Preferences, changed Transcripts) error {
+	return w.CommitEdits(p, changed, nil)
+}
+
+// CommitEdits applies non-overlapping row edits and suffix replacements
+// together with the complete session index in the same transaction.
+func (w *Writer) CommitEdits(p config.Preferences, changed Transcripts, patches MessagePatches) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.path == "" {
@@ -397,6 +393,10 @@ func (w *Writer) Commit(p config.Preferences, changed Transcripts) error {
 	if w.db == nil {
 		db, err := open(w.path)
 		if err != nil {
+			return err
+		}
+		if _, err = db.Exec(receiptSchema); err != nil {
+			db.Close()
 			return err
 		}
 		w.db = db
@@ -408,10 +408,8 @@ func (w *Writer) Commit(p config.Preferences, changed Transcripts) error {
 	defer tx.Rollback()
 	var current int64
 	err = tx.QueryRow("SELECT revision FROM workspace WHERE singleton=1").Scan(&current)
-	var initial config.Preferences
 	if errors.Is(err, sql.ErrNoRows) {
-		initial, err = initialProfile(tx, w.path)
-		current = initial.WorkspaceRevision
+		_, err = initialProfile(tx)
 	}
 	if err != nil {
 		return err
@@ -428,7 +426,10 @@ func (w *Writer) Commit(p config.Preferences, changed Transcripts) error {
 			w.cacheBytes = 0
 		}
 	}()
-	if err = w.writeSessions(tx, w.path, p.Threads, changed, initial.Threads); err != nil {
+	if err = w.writeSessions(tx, w.path, p.Threads, changed, patches); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(checkpointReceipts); err != nil {
 		return err
 	}
 	settings := p
@@ -445,41 +446,12 @@ func (w *Writer) Commit(p config.Preferences, changed Transcripts) error {
 	}
 	committed = true
 	w.revision = p.WorkspaceRevision
-	// JSON is recoverable even if the process exits between these transactions.
-	// An outstanding projection is repeated on the next successful commit.
-	if err = w.mirror(p); err != nil {
-		return &MirrorError{err}
-	}
 	return nil
 }
 
-// MirrorError means SQLite has already committed. Do not undo the in-memory
-// operation or re-run an agent because an older client's projection failed.
-type MirrorError struct{ Err error }
-
-func (e *MirrorError) Error() string {
-	return "workspace committed but JSON export pending: " + e.Err.Error()
-}
-func (e *MirrorError) Unwrap() error { return e.Err }
-
-// Committed reports whether the primary transaction is durable.
-func Committed(err error) bool {
-	var mirror *MirrorError
-	return err == nil || errors.As(err, &mirror)
-}
-
-func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedThread, changed Transcripts, legacy []config.SavedThread) error {
+func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedThread, changed Transcripts, patches MessagePatches) error {
 	active := make(map[string]bool, len(threads))
 	previous := map[string]bool{}
-	imported := Transcripts{}
-	for _, th := range legacy {
-		if validID(path, th.ID) {
-			previous[th.ID] = true
-			if len(th.Messages) > 0 {
-				imported[th.ID] = th.Messages
-			}
-		}
-	}
 	rows, err := tx.Query("SELECT id FROM sessions")
 	if err != nil {
 		return err
@@ -503,10 +475,6 @@ func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedTh
 		return err
 	}
 	defer setMeta.Close()
-	mark := func(id string) error {
-		_, err := tx.Exec("INSERT OR IGNORE INTO mirror_pending(id) VALUES(?)", id)
-		return err
-	}
 	for n, th := range threads {
 		if !validID(path, th.ID) || active[th.ID] {
 			return fmt.Errorf("invalid or duplicate session ID %q", th.ID)
@@ -516,8 +484,12 @@ func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedTh
 		if !update && th.Messages != nil {
 			msgs, update = th.Messages, true
 		}
-		if !update {
-			msgs, update = imported[th.ID]
+		limit := -1
+		if update {
+			limit = 0
+			if th.History != nil {
+				limit = th.History.Count
+			}
 		}
 		th.Messages = nil
 		meta, err := json.Marshal(th)
@@ -528,19 +500,19 @@ func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedTh
 			return err
 		}
 		if update {
-			start := 0
-			if th.History != nil {
-				start = th.History.Count
-			}
-			dirty, err := w.writeMessages(tx, th.ID, start, msgs)
-			if err != nil {
+			if err := w.writeMessages(tx, th.ID, limit, msgs); err != nil {
 				return err
 			}
-			if dirty || (len(imported[th.ID]) > 0 && len(msgs) == 0) {
-				if err = mark(th.ID); err != nil {
-					return err
-				}
+		}
+		if edits := patches[th.ID]; len(edits) > 0 {
+			if err := w.patchMessages(tx, th.ID, edits, limit); err != nil {
+				return err
 			}
+		}
+	}
+	for id := range patches {
+		if !active[id] {
+			return fmt.Errorf("patch for unknown session %q", id)
 		}
 	}
 	for id := range previous {
@@ -553,74 +525,9 @@ func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedTh
 			if _, err = tx.Exec("DELETE FROM sessions WHERE id=?", id); err != nil {
 				return err
 			}
-			if err = mark(id); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
-}
-
-func (w *Writer) mirror(p config.Preferences) error {
-	tx, err := w.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var current int64
-	if err = tx.QueryRow("SELECT revision FROM workspace WHERE singleton=1").Scan(&current); err != nil {
-		return err
-	}
-	if current != p.WorkspaceRevision {
-		return ErrStale
-	}
-	rows, err := tx.Query("SELECT id FROM mirror_pending")
-	if err != nil {
-		return err
-	}
-	var pending, remove []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		pending = append(pending, id)
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	for _, id := range pending {
-		if !validID(w.path, id) {
-			return fmt.Errorf("invalid session ID %q", id)
-		}
-		records, err := w.mirrorRecords(tx, id)
-		if err != nil {
-			return err
-		}
-		if len(records) == 0 {
-			remove = append(remove, id)
-			continue
-		}
-		if err = config.SaveEncodedThreadMessages(w.path, id, records); err != nil {
-			return err
-		}
-	}
-	if err = config.SaveIndex(w.path, p); err != nil {
-		return err
-	}
-	// Delete only owned records after publishing the new index. Never sweep an
-	// entire directory using a possibly stale list of IDs.
-	for _, id := range remove {
-		if err = config.DeleteThreadMessages(w.path, id); err != nil {
-			return err
-		}
-	}
-	if _, err = tx.Exec("DELETE FROM mirror_pending"); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // SaveSettings is for one-shot bootstrapping, e.g. relay registration.

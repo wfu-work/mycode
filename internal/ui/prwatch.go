@@ -98,7 +98,7 @@ func (a *App) watchCI(th *Thread, msg *Message, created *PRBadge, pushed, oid st
 			if msg != nil && slices.Contains(th.Messages, msg) {
 				rememberCI(th, msg, watch)
 			}
-			a.savePreferences()
+			a.saveReply(th, msg)
 			if badge != nil {
 				a.refreshPR(badge.URL)
 			} else {
@@ -109,11 +109,12 @@ func (a *App) watchCI(th *Thread, msg *Message, created *PRBadge, pushed, oid st
 }
 
 func rememberCI(th *Thread, msg *Message, watch config.SavedCI) {
-	for _, reply := range th.Messages {
+	for pos, reply := range th.Messages {
 		for i, prev := range reply.CI {
 			if prev.Branch == watch.Branch && prev.Head == watch.Head && (prev.URL == watch.URL || prev.URL == "" || watch.URL == "") {
 				if prev.URL == "" {
 					reply.CI[i].URL = watch.URL
+					th.dirtyRow(pos)
 				}
 				return
 			}
@@ -132,12 +133,13 @@ func (a *App) applyCI(raw, head string, result git.CheckState, current *git.Pull
 	if head == "" {
 		return
 	}
-	changed := false
+	var changed []*Thread
 	for _, th := range a.Threads {
+		dirty := false
 		if current != nil && !a.prMatchesWorkspace(th, raw, *current) {
 			continue
 		}
-		for _, msg := range th.Messages {
+		for pos, msg := range th.Messages {
 			for i := range msg.CI {
 				w := &msg.CI[i]
 				if w.Head != head {
@@ -145,7 +147,8 @@ func (a *App) applyCI(raw, head string, result git.CheckState, current *git.Pull
 				}
 				if current != nil && w.Branch == current.HeadRefName && w.URL == "" {
 					w.URL = raw
-					changed = true
+					th.dirtyRow(pos)
+					dirty = true
 				}
 				if w.URL != raw || (current == nil && w.Result != "") {
 					continue
@@ -158,13 +161,17 @@ func (a *App) applyCI(raw, head string, result git.CheckState, current *git.Pull
 					if a.canSyncSignals() {
 						bumpSig(th.turnRev)
 					}
-					changed = true
+					th.dirtyRow(pos)
+					dirty = true
 				}
 			}
 		}
+		if dirty {
+			changed = append(changed, th)
+		}
 	}
-	if changed {
-		a.savePreferences()
+	if len(changed) > 0 {
+		a.saveWorkspace(changed, true, nil)
 	}
 }
 

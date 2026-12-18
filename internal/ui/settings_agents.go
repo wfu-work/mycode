@@ -59,7 +59,7 @@ func (a *App) renderSettingsAgents(pal components.Palette, q string) bool {
 						return
 					}
 					a.EnabledAgents[prov] = next
-					a.savePreferences()
+					a.SaveSettings()
 					a.markSettings()
 				})
 			})

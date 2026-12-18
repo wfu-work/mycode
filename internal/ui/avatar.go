@@ -225,7 +225,7 @@ func (a *App) chooseRepoAvatar(id string) {
 func (a *App) setRepoAvatar(id, path string) {
 	if repo := a.repoByID(id); repo != nil && repo.AvatarPath != path {
 		repo.AvatarPath = path
-		a.savePreferences()
+		a.SaveSettings()
 		a.markSidebar()
 	}
 }

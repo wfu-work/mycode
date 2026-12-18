@@ -8,6 +8,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -739,7 +740,7 @@ func TestGoalRestore(t *testing.T) {
 	g := &agent.Goal{Objective: "Mock objective", Status: "paused", ID: "mock-id", TimeUsedSeconds: 19, TokenBudget: 99}
 	a.applyAgentEvent(th, &Message{}, agent.Event{Kind: agent.EventGoal, SessionID: th.SessionID, Goal: g}, nil, false)
 	a.Close()
-	loaded, err := config.Load(path)
+	loaded, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

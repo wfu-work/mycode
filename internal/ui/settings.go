@@ -35,7 +35,7 @@ func (a *App) closeSettings() {
 	if a.Win != nil && strings.TrimSpace(a.WorkspaceName) != "" {
 		a.Win.SetTitle(strings.TrimSpace(a.WorkspaceName))
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markScreen()
 }
 

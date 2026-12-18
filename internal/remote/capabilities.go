@@ -28,19 +28,22 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, dev 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"protocol_version": workspaceProtocolVersion,
 		"capabilities": map[string]bool{
-			"task":              task,
-			"workflows":         workflows,
-			"workflow_resume":   workflows,
-			"workflow_pause":    workflows,
-			"workflow_events":   workflows && s.engine.Bus() != nil,
-			"workflow_apns":     directPush,
-			"workflow_queue":    workflows,
-			"queue":             queue,
-			"quotas":            quotas,
-			"handoff":           handoff,
-			"thread_pagination": true,
-			"diff_pagination":   true,
-			"event_replay":      s.engine != nil && s.engine.Bus() != nil,
+			"task":               task,
+			"workflows":          workflows,
+			"workflow_resume":    workflows,
+			"workflow_pause":     workflows,
+			"workflow_events":    workflows && s.engine.Bus() != nil,
+			"workflow_apns":      directPush,
+			"workflow_queue":     workflows,
+			"queue":              queue,
+			"quotas":             quotas,
+			"handoff":            handoff,
+			"handoff_preview_id": handoff,
+			"submission_ids":     true,
+			"stream_id":          s.engine != nil && s.engine.Bus() != nil,
+			"thread_pagination":  true,
+			"diff_pagination":    true,
+			"event_replay":       s.engine != nil && s.engine.Bus() != nil,
 		},
 		"limits": map[string]int{
 			"max_thread_tail":     maxThreadTail,
@@ -91,6 +94,14 @@ func writeWorkspaceError(w http.ResponseWriter, status int, err error) {
 		code = "invalid_answer"
 	case errors.Is(err, core.ErrWorktreeBusy):
 		code = "worktree_busy"
+	case errors.Is(err, core.ErrRequestID):
+		status, code = http.StatusBadRequest, "invalid_request_id"
+	case errors.Is(err, core.ErrSubmissionPending):
+		status, code = http.StatusConflict, "submission_pending"
+	case errors.Is(err, core.ErrRequestConflict):
+		status, code = http.StatusConflict, "request_conflict"
+	case errors.Is(err, core.ErrPreviewChanged):
+		status, code = http.StatusConflict, "handoff_changed"
 	case errors.Is(err, core.ErrHandoffBusy):
 		status, code = http.StatusConflict, "handoff_busy"
 	case errors.Is(err, core.ErrHandoffUnavailable):

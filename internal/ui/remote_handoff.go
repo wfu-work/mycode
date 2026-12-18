@@ -2,7 +2,6 @@ package mycodeui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -49,11 +48,9 @@ func (a *App) isWorkspaceBusyForHandoffLocked(t *Thread) bool {
 }
 
 type desktopHandoffPrep struct {
-	preview core.HandoffPreview
-	input   *handoffInput
-	note    string
-	goal    string
-	target  Provider
+	plan   core.HandoffPlan
+	input  *handoffInput
+	target Provider
 }
 
 func (d *desktopRemoteAdapter) prepareDesktopHandoff(ctx context.Context, threadID string, in core.HandoffPreviewInput) (desktopHandoffPrep, error) {
@@ -144,103 +141,29 @@ func (d *desktopRemoteAdapter) prepareDesktopHandoff(ctx context.Context, thread
 			srcView = &copied
 		}
 
-		selectable := a.selectableAgents()
-		eligible := make([]core.HandoffAgentOption, 0, len(selectable))
-		defaultIdx := -1
-		for _, opt := range selectable {
-			if opt.Provider == th.Provider {
-				continue
-			}
-			mode := a.handoffMode(uiKind, opt.Provider)
-			permLabel := a.permissionLabel(a.permissionModeOption(opt.Provider, mode))
-			modelLabel := a.defaultModelIDFor(opt.Provider)
-			if modelLabel == "" {
-				modelLabel = a.t("model.default")
-			}
-			item := core.HandoffAgentOption{
-				Provider:        string(opt.Provider),
-				Name:            opt.Name,
-				DefaultModel:    modelLabel,
-				PermissionMode:  mode,
-				PermissionLabel: permLabel,
-				ReadOnly:        mode == agent.ModeCodexReadOnly,
-			}
-			if defaultIdx < 0 || opt.Provider == ProviderCodex {
-				defaultIdx = len(eligible)
-			}
-			eligible = append(eligible, item)
+		var catalog []core.AgentInfo
+		for _, opt := range a.selectableAgents() {
+			catalog = append(catalog, core.AgentInfo{
+				ID: string(opt.Provider), Name: opt.Name, Enabled: true, Installed: true,
+				DefaultModel: a.defaultModelIDFor(opt.Provider),
+				Permissions:  core.ConvertPermissionChoicesWithRegistry(a.providerRegistry(), agent.Provider(opt.Provider), a.lang(), a.t),
+			})
 		}
-
-		var selectedOpt core.HandoffAgentOption
-		requestedTarget := strings.ToLower(strings.TrimSpace(in.TargetProvider))
-		if requestedTarget != "" {
-			for _, item := range eligible {
-				if strings.EqualFold(item.Provider, requestedTarget) {
-					selectedOpt = item
-					break
-				}
-			}
-		} else if defaultIdx >= 0 {
-			selectedOpt = eligible[defaultIdx]
-		}
-
-		defaultGoal := handoffGoal(srcView)
-		goal := strings.TrimSpace(in.Goal)
-		if kind == core.HandoffKindContinue || goal == "" {
-			goal = defaultGoal
-		}
-
-		targetProv := Provider(selectedOpt.Provider)
-		h := a.makeHandoff(srcView, uiKind, targetProv, goal, patch, in.ExtendedHistory)
-		note := strings.TrimSpace(in.Instructions)
-		if note == "" {
-			h.autoNote = true
-			switch uiKind {
-			case handoffReview:
-				note = a.t("handoff.submitReview")
-			case handoffVerify:
-				note = a.t("handoff.submitVerify")
-			default:
-				note = a.t("handoff.submit")
-			}
-		}
-
 		hasChanges := len(th.Files) > 0
 		if kind == core.HandoffKindReview {
 			hasChanges = strings.Contains(patch, "@@ ")
 		}
-
-		busyReason := ""
-		if busy {
-			busyReason = a.t("handoff.busy")
+		plan, err := core.PlanHandoff(*handoffSource(srcView), a.lang(), catalog, a.providerRegistry(), in, patch, partialPatch, hasChanges, busy)
+		if err != nil {
+			return err
 		}
-
-		prep = desktopHandoffPrep{
-			preview: core.HandoffPreview{
-				Kind:            kind,
-				SourceThreadID:  th.ID,
-				SourceProvider:  string(th.Provider),
-				SourceTitle:     th.displayTitle(),
-				Branch:          th.Branch,
-				DefaultGoal:     defaultGoal,
-				TargetProvider:  selectedOpt.Provider,
-				TargetModel:     selectedOpt.DefaultModel,
-				PermissionMode:  selectedOpt.PermissionMode,
-				PermissionLabel: selectedOpt.PermissionLabel,
-				ReadOnly:        selectedOpt.ReadOnly,
-				HasChanges:      hasChanges,
-				PartialPatch:    partialPatch,
-				PreviewText:     h.prompt(note),
-				PreviewSnapshot: h.snapshot,
-				Agents:          eligible,
-				Busy:            busy,
-				BusyReason:      busyReason,
-			},
-			input:  h,
-			note:   note,
-			goal:   goal,
-			target: targetProv,
+		target := Provider(plan.Preview.TargetProvider)
+		h := &handoffInput{
+			kind: uiKind, autoNote: plan.AutoNote, goal: plan.Goal, sourceID: th.ID,
+			messages: len(th.Messages), from: th.Provider, target: target,
+			mode: plan.Preview.PermissionMode, context: plan.Context, snapshot: plan.Preview.PreviewSnapshot,
 		}
+		prep = desktopHandoffPrep{plan: plan, input: h, target: target}
 		return nil
 	}); err != nil {
 		return desktopHandoffPrep{}, err
@@ -253,35 +176,16 @@ func (d *desktopRemoteAdapter) PreviewHandoff(ctx context.Context, threadID stri
 	if err != nil {
 		return core.HandoffPreview{}, err
 	}
-	return prep.preview, nil
+	return prep.plan.Preview, nil
 }
 
 func (d *desktopRemoteAdapter) CreateHandoff(ctx context.Context, threadID string, in core.HandoffInput) (core.Thread, error) {
-	prep, err := d.prepareDesktopHandoff(ctx, threadID, core.HandoffPreviewInput{
-		Kind:            in.Kind,
-		TargetProvider:  in.TargetProvider,
-		Goal:            in.Goal,
-		Instructions:    in.Instructions,
-		ExtendedHistory: in.ExtendedHistory,
-		IncludeAdded:    in.IncludeAdded,
-	})
+	prep, err := d.prepareDesktopHandoff(ctx, threadID, in.PreviewInput())
 	if err != nil {
 		return core.Thread{}, err
 	}
-	if prep.preview.Busy {
-		return core.Thread{}, core.ErrHandoffBusy
-	}
-	if len(prep.preview.Agents) == 0 {
-		return core.Thread{}, core.ErrHandoffUnavailable
-	}
-	if prep.target == "" {
-		return core.Thread{}, fmt.Errorf("%w: target agent is not available", core.ErrHandoffUnavailable)
-	}
-	if prep.preview.Kind == core.HandoffKindReview && !prep.preview.HasChanges {
-		return core.Thread{}, core.ErrHandoffEmpty
-	}
-	if prep.preview.Kind != core.HandoffKindContinue && strings.TrimSpace(in.Goal) == "" && strings.TrimSpace(prep.goal) == "" {
-		return core.Thread{}, fmt.Errorf("%w: task goal is required", core.ErrHandoffInvalid)
+	if err = prep.plan.Validate(in); err != nil {
+		return core.Thread{}, err
 	}
 
 	var created core.Thread
@@ -294,19 +198,26 @@ func (d *desktopRemoteAdapter) CreateHandoff(ctx context.Context, threadID strin
 			return core.ErrHandoffUnavailable
 		}
 
-		modelID := a.defaultModelIDFor(prep.target)
+		modelID := prep.plan.ModelID
+		if src.Provider != prep.input.from || len(src.Messages) != prep.input.messages || modelID != a.defaultModelIDFor(prep.target) || prep.input.mode != a.handoffMode(prep.input.kind, prep.target) {
+			return core.ErrPreviewChanged
+		}
 		effort := a.defaultEffortFor(prep.target)
 		displayLabel := a.composerModelLabel(prep.target, modelID, effort, false)
 		title := src.displayTitle()
-		switch prep.preview.Kind {
+		switch prep.plan.Preview.Kind {
 		case core.HandoffKindReview:
 			title = a.t("handoff.review") + " · " + title
 		case core.HandoffKindVerify:
 			title = a.t("handoff.verify") + " · " + title
 		}
 
+		targetID, runID := core.ReservedIDs(ctx)
+		if targetID == "" {
+			targetID = a.nextID("th")
+		}
 		target := &Thread{
-			ID:            a.nextID("th"),
+			ID:            targetID,
 			RepoID:        src.RepoID,
 			Title:         title,
 			Branch:        src.Branch,
@@ -324,7 +235,7 @@ func (d *desktopRemoteAdapter) CreateHandoff(ctx context.Context, threadID strin
 			IsDemo:        src.IsDemo,
 			Files:         cloneHandoffFiles(src),
 			HandoffSource: src.ID,
-			HandoffGoal:   handoffClip(prep.goal, 8000),
+			HandoffGoal:   handoffClip(prep.plan.Goal, 8000),
 		}
 		a.Threads = append([]*Thread{target}, a.Threads...)
 		if a.ActiveThreadID == "" {
@@ -332,13 +243,13 @@ func (d *desktopRemoteAdapter) CreateHandoff(ctx context.Context, threadID strin
 		}
 		a.markSidebar()
 		a.markTabs()
-		a.savePreferences()
+		a.saveThreads(target)
 		a.events().ThreadCreated(target.ID, nil)
 		if !target.IsDemo && a.threadHasGitDiffs(target) {
 			a.refreshThreadDiffsAsync(target, nil, false)
 		}
 		a.dispatchQueuedMessage(nil, target, QueuedMessage{
-			Text:    prep.note,
+			ID: runID, Text: prep.plan.DisplayNote,
 			handoff: prep.input,
 		})
 		a.Sync()

@@ -47,7 +47,7 @@ func (a *App) completeOnboarding() {
 	}
 	a.ShowOnboarding = false
 	a.OnboardingStep = 0
-	a.savePreferences()
+	a.SaveSettings()
 	a.markScreen()
 }
 

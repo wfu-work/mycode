@@ -45,14 +45,15 @@ type PlanStep struct {
 
 // ToolCall represents one tool invocation inside an assistant turn.
 type ToolCall struct {
-	ID           string `json:"id"`
-	Kind         string `json:"kind"` // "read", "edit", "command", etc.
-	Label        string `json:"label"`
-	HookName     string `json:"hook_name,omitempty"`
-	DurationText string `json:"duration_text"`
-	IsRunning    bool   `json:"is_running"`
-	Failed       bool   `json:"failed,omitempty"`
-	Output       string `json:"output"`
+	ID             string `json:"id"`
+	Kind           string `json:"kind"` // "read", "edit", "command", etc.
+	Label          string `json:"label"`
+	HookName       string `json:"hook_name,omitempty"`
+	DurationText   string `json:"duration_text"`
+	IsRunning      bool   `json:"is_running"`
+	Failed         bool   `json:"failed,omitempty"`
+	Output         string `json:"output"`
+	ImportedOutput string `json:"-"` // keep already persisted tool details intact when only the reply changes
 
 	Target     string           `json:"target,omitempty"`
 	Summary    string           `json:"summary,omitempty"`
@@ -146,6 +147,7 @@ type MessageFile struct {
 
 // Message represents one user or assistant turn in a thread transcript.
 type Message struct {
+	Submission        *Submission               `json:"submission,omitempty"`
 	QueuePaused       bool                      `json:"queue_paused,omitempty"`
 	NeedsContext      bool                      `json:"needs_context,omitempty"`
 	Execution         config.SavedExecution     `json:"-"`
@@ -212,7 +214,10 @@ type DiffFile struct {
 
 // Thread is a live or persisted agent conversation attached to a worktree or repo.
 type Thread struct {
-	History *config.DeferredHistory `json:"-"`
+	// Live engine only. Appends move the queue off the previous last message.
+	checkpointPrefix int
+	Submission       *Submission             `json:"submission,omitempty"`
+	History          *config.DeferredHistory `json:"-"`
 
 	ID                string               `json:"id"`
 	RepoID            string               `json:"repo_id,omitempty"`
@@ -339,12 +344,14 @@ type DirListing struct {
 
 // Snapshot is the full workspace state returned by GET /api/v1/snapshot.
 type Snapshot struct {
-	Host      HostInfo    `json:"host"`
-	Repos     []Repo      `json:"repos"`
-	Agents    []AgentInfo `json:"agents"`
-	Threads   []Thread    `json:"threads"`
-	Approvals []Approval  `json:"approvals"`
-	EventSeq  uint64      `json:"event_seq"`
+	SubmissionIDs bool        `json:"submission_ids,omitempty"`
+	StreamID      string      `json:"stream_id,omitempty"`
+	Host          HostInfo    `json:"host"`
+	Repos         []Repo      `json:"repos"`
+	Agents        []AgentInfo `json:"agents"`
+	Threads       []Thread    `json:"threads"`
+	Approvals     []Approval  `json:"approvals"`
+	EventSeq      uint64      `json:"event_seq"`
 }
 
 // Event is a sequenced incremental update published over SSE.
@@ -367,6 +374,7 @@ type MentionRef struct {
 
 // CreateThreadInput describes a remote request to launch a new agent task.
 type CreateThreadInput struct {
+	RequestID         string `json:"request_id,omitempty"`
 	workflowSettings  *WorkflowDesktopSettings
 	WorkflowNode      bool         `json:"-"`
 	RepoName          string       `json:"repo_name,omitempty"`
@@ -403,6 +411,7 @@ type UpdateThreadInput struct {
 
 // SendMessageInput describes a follow-up prompt sent to an existing thread.
 type SendMessageInput struct {
+	RequestID       string             `json:"request_id,omitempty"`
 	Workflow        *WorkflowTurn      `json:"-"`
 	HandoffPrompt   string             `json:"-"` // Full prompt sent to the agent when different from display Text.
 	HandoffSnapshot string             `json:"-"` // Extended omitted history attached via a temporary file.
@@ -450,6 +459,7 @@ type HandoffAgentOption struct {
 // HandoffPreview returns selectable target agents, defaults, validation flags, and
 // the exact rendered prompt/snapshot that CreateHandoff will send.
 type HandoffPreview struct {
+	PreviewID       string               `json:"preview_id,omitempty"`
 	Kind            HandoffKind          `json:"kind"`
 	SourceThreadID  string               `json:"source_thread_id"`
 	SourceProvider  string               `json:"source_provider"`
@@ -472,6 +482,8 @@ type HandoffPreview struct {
 
 // HandoffInput requests creating a new sibling handoff thread in the same workspace.
 type HandoffInput struct {
+	PreviewID       string      `json:"preview_id,omitempty"`
+	RequestID       string      `json:"request_id,omitempty"`
 	Kind            HandoffKind `json:"kind,omitempty"`
 	TargetProvider  string      `json:"target_provider"`
 	Goal            string      `json:"goal,omitempty"`

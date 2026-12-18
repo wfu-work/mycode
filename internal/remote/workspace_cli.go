@@ -8,7 +8,7 @@ import (
 	"mycode/internal/storage"
 )
 
-// RunWorkspaceCLI exposes the same migration and downgrade path in both hosts.
+// RunWorkspaceCLI exposes SQLite migration, export and backup in both hosts.
 func RunWorkspaceCLI(args []string) error {
 	const usage = "usage: workspace migrate | workspace export --out NEW_DIRECTORY | workspace backup --out NEW_DIRECTORY | workspace restore --from DIRECTORY --out NEW_DIRECTORY"
 	if len(args) == 0 {
@@ -36,10 +36,10 @@ func RunWorkspaceCLI(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := storage.SaveSettings(path, p); err != nil {
-			return err
+		if p.WorkspaceRevision == 0 {
+			return errors.New("no stored SQLite workspace to migrate")
 		}
-		fmt.Printf("Workspace saved (%d sessions)\n", len(p.Threads))
+		fmt.Printf("Workspace checked (%d sessions)\n", len(p.Threads))
 		return nil
 	default:
 		return errors.New(usage)

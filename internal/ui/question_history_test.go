@@ -13,6 +13,7 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/core"
 	"mycode/internal/remote"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo"
 )
@@ -202,7 +203,7 @@ func TestAsyncQuestionSkipSaved(t *testing.T) {
 	if err := tester.Click("Skip"); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := config.LoadThreadMessages(a.PrefsPath, th.ID)
+	saved, err := storage.LoadPrefix(t.Context(), a.PrefsPath, th.ID, 1)
 	if err != nil || len(saved) != 1 {
 		t.Fatalf("load: %v", err)
 	}

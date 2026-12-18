@@ -53,7 +53,7 @@ type Options struct {
 	CreatePRFunc         func(ctx context.Context, worktreePath, baseBranch, title, body string) (PRResult, error)
 	DisableAutoLoad      bool // Embedded mode: skip reading PrefsPath and startup diff scans.
 	DisableHookServer    bool // Embedded mode: do not bind a loopback HookServer in NewEngine.
-	DisablePersist       bool // Embedded mode: host owns preferences.json writes.
+	DisablePersist       bool // Embedded mode: host owns workspace writes.
 	DisableRegistryWatch bool // Embedded mode: defer subscribing to ProviderRegistry until WatchRegistry is called.
 }
 
@@ -652,6 +652,7 @@ func (e *Engine) Snapshot() Snapshot {
 		Threads:   threads,
 		Approvals: approvals,
 		EventSeq:  e.bus.Seq(),
+		StreamID:  e.bus.StreamID(),
 	}
 }
 

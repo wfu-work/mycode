@@ -11,6 +11,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/remote"
+	"mycode/internal/storage"
 )
 
 type recordingRecoveryRunner struct {
@@ -271,7 +272,7 @@ func TestSessionRecoveryAutoResumeAndLoopGuard(t *testing.T) {
 	app1.Close()
 	close(blockCh)
 
-	saved, err := config.Load(prefsPath)
+	saved, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load saved prefs after close: %v", err)
 	}
@@ -379,7 +380,7 @@ func TestSessionRecoveryGeneralSettingsAndExportImport(t *testing.T) {
 		t.Fatalf("expected RestartRecoveryMode=%d, got %d", config.RestartRecoveryAuto, app.RestartRecoveryMode)
 	}
 
-	loaded, err := config.Load(prefsPath)
+	loaded, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatalf("load prefs: %v", err)
 	}

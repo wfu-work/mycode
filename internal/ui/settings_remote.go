@@ -235,7 +235,7 @@ func (a *App) SetThinkingDisplayMode(mode string) {
 	if a.sig.thinkingDisplayMode != nil {
 		a.sig.thinkingDisplayMode.Set(norm)
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markChat()
 }
 
@@ -302,7 +302,7 @@ func (a *App) renderSettingsChat(pal components.Palette, q string) bool {
 								return
 							}
 							a.HideHookOutput = !on
-							a.savePreferences()
+							a.SaveSettings()
 							a.markChat()
 						})
 					})
@@ -332,7 +332,7 @@ func (a *App) renderSettingsChat(pal components.Palette, q string) bool {
 						ui.Box().Style(s.Width(140)).Children(func() {
 							components.ImmersiveTextField(pal, "set-hook-port", a.sig.hookPort, "54912").OnSubmit(func() {
 								a.HookPort = a.sig.hookPort.Peek()
-								a.savePreferences()
+								a.SaveSettings()
 							})
 						})
 					})
@@ -607,7 +607,7 @@ func (a *App) renderMobileSyncRelayRow(pal components.Palette, dividerAbove bool
 				components.Switch(pal, "set-relay-toggle", relaySig, a.t("settings.general.relayTitle"), func(on bool) {
 					if on {
 						a.RelayEnabled = true
-						a.savePreferences()
+						a.SaveSettings()
 						if strings.TrimSpace(a.RelayURL) != "" && strings.TrimSpace(a.RelaySecret) != "" {
 							_ = a.ConfigureRelay(a.RelayURL, a.RelaySecret, true)
 						} else {

@@ -201,7 +201,7 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 								a.ProjectFilterID = ""
 								open.Set(false)
 								a.markSidebar()
-								a.savePreferences()
+								a.SaveSettings()
 							})
 						}
 						for _, repo := range matched {
@@ -217,7 +217,7 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 								a.RepoCollapsed[r.ID] = false
 								open.Set(false)
 								a.markSidebar()
-								a.savePreferences()
+								a.SaveSettings()
 							})
 						}
 						if !showAll && len(matched) == 0 {
@@ -259,7 +259,7 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 						a.ProjectDisplay = o.mode
 						open.Set(false)
 						a.markSidebar()
-						a.savePreferences()
+						a.SaveSettings()
 					})
 				}
 			})
@@ -284,7 +284,7 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 						a.ProjectSort = o.mode
 						open.Set(false)
 						a.markSidebar()
-						a.savePreferences()
+						a.SaveSettings()
 					})
 				}
 			})

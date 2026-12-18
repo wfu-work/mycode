@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"mycode/internal/config"
+	"mycode/internal/storage"
 )
 
 func TestSettingsImportPreservesLiveWorkspace(t *testing.T) {
@@ -85,7 +86,7 @@ func TestSettingsImportPreservesLiveWorkspace(t *testing.T) {
 			t.Fatal("import cleared the engine's existing thread", err)
 		}
 	}
-	saved, err := config.Load(path)
+	saved, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,6 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/git"
-	"mycode/internal/storage"
 )
 
 // ThreadByID returns a full copy of thread id including full message transcript and diff metadata.
@@ -39,13 +38,16 @@ func (e *Engine) CreateThread(ctx context.Context, in CreateThreadInput) (Thread
 	if err != nil {
 		return Thread{}, err
 	}
-	th.ID = "th-" + randomHex(4)
+	th.ID, _ = ReservedIDs(ctx)
+	if th.ID == "" {
+		th.ID = "th-" + randomHex(4)
+	}
 	th.Snippet = "已创建工作区，准备启动…"
 	prompt := strings.TrimSpace(in.Prompt)
 
 	e.mu.Lock()
 	e.threads = append([]*Thread{th}, e.threads...)
-	if err := e.persistLocked(); !storage.Committed(err) {
+	if err := e.persistLocked(); err != nil {
 		e.threads = e.threads[1:]
 		e.mu.Unlock()
 		return Thread{}, fmt.Errorf("persist new session: %w", err)
@@ -226,8 +228,12 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 			return Message{}, ErrQueueBusy
 		}
 	}
+	_, runID := ReservedIDs(ctx)
+	if runID == "" {
+		runID = "msg-" + randomHex(4)
+	}
 	userMsg := Message{
-		ID:              "msg-" + randomHex(4),
+		ID:              runID,
 		Role:            "user",
 		Text:            text,
 		SentAt:          time.Now().UTC(),
@@ -329,7 +335,7 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	e.bgWG.Add(1)
 
 	e.persistThreadMessagesLocked(th)
-	if err := e.persistErr; !storage.Committed(err) {
+	if err := e.persistErr; err != nil {
 		delete(e.activeRuns, threadID)
 		attempt.Release()
 		e.bgWG.Done()
@@ -474,7 +480,7 @@ func (e *Engine) UpdateThread(ctx context.Context, threadID string, in UpdateThr
 		th.Effort = strings.TrimSpace(in.Effort)
 		th.UpdatedAt = time.Now().UTC()
 	}
-	if err := e.persistLocked(); !storage.Committed(err) {
+	if err := e.persistLocked(); err != nil {
 		*th = previous
 		e.mu.Unlock()
 		return Thread{}, fmt.Errorf("persist thread update: %w", err)
@@ -566,7 +572,7 @@ func (e *Engine) DeleteThread(ctx context.Context, threadID string, removeWorktr
 	run := e.activeRuns[threadID]
 	previous := e.threads
 	e.threads = slices.DeleteFunc(slices.Clone(previous), func(t *Thread) bool { return removeIDs[t.ID] })
-	if err := e.persistLocked(); !storage.Committed(err) {
+	if err := e.persistLocked(); err != nil {
 		e.threads = previous
 		e.mu.Unlock()
 		return fmt.Errorf("persist session removal: %w", err)

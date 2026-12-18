@@ -10,6 +10,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/remote"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -164,7 +165,7 @@ func TestBackgroundChatRestoresStartedTurn(t *testing.T) {
 	next(client.watchStarted)
 	id := <-client.started
 	first.Close()
-	prefs, err := config.Load(prefsPath)
+	prefs, err := storage.Load(prefsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestBackgroundChatRestoresStartedTurn(t *testing.T) {
 		second.approveToolCall(thread, message, message.Approvals[0], false)
 	})
 	next(client.saved)
-	prefs, err = config.Load(prefsPath)
+	prefs, err = storage.Load(prefsPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestBackgroundChatSettingPersistsAndRoutesNewTurnsLocally(t *testing.T) {
 		tester.Advance(260 * time.Millisecond)
 		savePNG(t, filepath.Join(dir, "mycode-background-setting-dark.png"), tester.Image())
 	}
-	persisted, err := config.Load(path)
+	persisted, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +326,7 @@ func TestBackgroundChatResubmitsPendingStartAfterReopen(t *testing.T) {
 	first.launchAgentTurnWithImages(thread, thread.Messages[1], "synthetic prompt", nil)
 	wait(firstClient.startRequests)
 	first.Close()
-	prefs, err := config.Load(path)
+	prefs, err := storage.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

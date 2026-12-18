@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	_ "github.com/ncruces/go-sqlite3/driver" // read-only workspace usage for telemetry
 	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 	"github.com/wfu/mycode/sdk/plugin-go/telemetry"
 	"github.com/wfu/mycode/sdk/relayclient"

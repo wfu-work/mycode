@@ -1,10 +1,8 @@
-// Package config persists lightweight local user preferences (onboarding
-// completion, language preference, and enabled coding agents) as atomic JSON.
+// Package config defines workspace preferences and their storage representation.
 package config
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -236,7 +234,7 @@ type SavedGoal struct {
 }
 
 // DeferredHistory describes an unchanged prefix retained in SQLite. It never
-// appears in a JSON export. Usage has no prompts or tool content.
+// appears in persisted session metadata. Usage has no prompts or tool content.
 type DeferredHistory struct {
 	Count       int
 	MaxSequence int
@@ -376,7 +374,7 @@ type SavedSidebar struct {
 
 // Preferences stores MyCode's first-launch and workspace settings.
 type Preferences struct {
-	// WorkspaceRevision identifies the SQLite commit mirrored by this JSON index.
+	// WorkspaceRevision identifies the SQLite commit that owns these settings.
 	WorkspaceRevision     int64             `json:"workspace_revision,omitempty"`
 	Onboarded             bool              `json:"onboarded"`
 	Locale                string            `json:"locale"` // "" = follow system, "en", "zh-Hans"
@@ -535,7 +533,7 @@ func DefaultPreferences() Preferences {
 	}
 }
 
-// DefaultPath returns the preferences file path inside DataDir().
+// DefaultPath returns the workspace base path. Storage appends ".sqlite".
 // Respects MYCODE_HOME and MYCODE_DEV when configured.
 func DefaultPath() (string, error) {
 	dir, err := DataDir()
@@ -545,53 +543,7 @@ func DefaultPath() (string, error) {
 	return filepath.Join(dir, "preferences.json"), nil
 }
 
-// Load reads preferences from path, falling back to DefaultPreferences when
-// the file does not exist yet. For threads whose messages are stored in
-// split per-thread files (`threads/<id>.json`), Load hydrates them transparently
-// while preserving full compatibility with legacy monolithic preference files.
-func Load(path string) (Preferences, error) {
-	return load(path, false)
-}
-
-// LoadLegacy reads the pre-SQLite layout for migration. Never silently import
-// a corrupt split transcript as an empty history.
-func LoadLegacy(path string) (Preferences, error) {
-	return load(path, true)
-}
-
-func load(path string, strict bool) (Preferences, error) {
-	def := DefaultPreferences()
-	if path == "" {
-		return def, nil
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return def, nil
-		}
-		return def, err
-	}
-	p, err := DecodeIndex(raw)
-	if err != nil {
-		return def, err
-	}
-	for i := range p.Threads {
-		th := &p.Threads[i]
-		if len(th.Messages) == 0 && th.ID != "" {
-			msgs, err := LoadThreadMessages(path, th.ID)
-			if err != nil && strict {
-				return def, err
-			}
-			if len(msgs) > 0 {
-				th.Messages = msgs
-			}
-		}
-	}
-	return p, nil
-}
-
-// DecodeIndex applies the same defaults and legacy title migration to both
-// JSON and transactional workspace indexes, without reading any transcripts.
+// DecodeIndex applies defaults to settings loaded from the workspace.
 func DecodeIndex(raw []byte) (Preferences, error) {
 	def := DefaultPreferences()
 	var p Preferences
@@ -616,6 +568,11 @@ func DecodeIndex(raw []byte) (Preferences, error) {
 	p.FontSize = ClampFontSize(p.FontSize)
 	p.UIFont = strings.TrimSpace(p.UIFont)
 	p.MonoFont = strings.TrimSpace(p.MonoFont)
+	return p, nil
+}
+
+// ApplyTabTitles must run after the host loads session metadata.
+func (p *Preferences) ApplyTabTitles() {
 	tabTitles := make(map[string]string)
 	p.ChatLayout.takeTabTitles(tabTitles)
 	for i := range p.Threads {
@@ -623,7 +580,6 @@ func DecodeIndex(raw []byte) (Preferences, error) {
 			p.Threads[i].CustomTitle = tabTitles[p.Threads[i].ID]
 		}
 	}
-	return p, nil
 }
 
 // Earlier versions stored manual names on tabs. Move them to the session
@@ -643,235 +599,4 @@ func (pane *SavedPane) takeTabTitles(titles map[string]string) {
 	}
 	pane.First.takeTabTitles(titles)
 	pane.Second.takeTabTitles(titles)
-}
-
-// ThreadsDir returns the directory holding per-thread conversation JSON files
-// alongside prefsPath (e.g. `<configDir>/mycode/threads`).
-func ThreadsDir(prefsPath string) string {
-	if strings.TrimSpace(prefsPath) == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(prefsPath), "threads")
-}
-
-// ThreadFilePath returns the isolated message log path for threadID, or "" if
-// prefsPath is empty or threadID contains path separators / traversal tokens.
-func ThreadFilePath(prefsPath, threadID string) string {
-	dir := ThreadsDir(prefsPath)
-	id := strings.TrimSpace(threadID)
-	if dir == "" || id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
-		return ""
-	}
-	return filepath.Join(dir, id+".json")
-}
-
-// HasThreadMessagesFile reports whether a split per-thread message file already
-// exists on disk for threadID.
-func HasThreadMessagesFile(prefsPath, threadID string) bool {
-	fp := ThreadFilePath(prefsPath, threadID)
-	if fp == "" {
-		return false
-	}
-	st, err := os.Stat(fp)
-	return err == nil && !st.IsDir()
-}
-
-type threadMessagesFile struct {
-	ThreadID string         `json:"thread_id"`
-	Messages []SavedMessage `json:"messages,omitempty"`
-}
-
-// LoadThreadMessages reads persisted messages for threadID from its isolated
-// file under `threads/<threadID>.json`. Missing files return (nil, nil).
-func LoadThreadMessages(prefsPath, threadID string) ([]SavedMessage, error) {
-	fp := ThreadFilePath(prefsPath, threadID)
-	if fp == "" {
-		return nil, nil
-	}
-	raw, err := os.ReadFile(fp)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var doc threadMessagesFile
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, err
-	}
-	return doc.Messages, nil
-}
-
-// SaveThreadMessages atomically writes one thread's message history to
-// `threads/<threadID>.json` using compact JSON so updates never rewrite
-// unrelated threads or bloat preferences.json.
-func SaveThreadMessages(prefsPath, threadID string, msgs []SavedMessage) error {
-	fp := ThreadFilePath(prefsPath, threadID)
-	if fp == "" {
-		return nil
-	}
-	if len(msgs) == 0 {
-		return DeleteThreadMessages(prefsPath, threadID)
-	}
-	data, err := json.Marshal(threadMessagesFile{
-		ThreadID: threadID,
-		Messages: msgs,
-	})
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(fp, data)
-}
-
-// SaveEncodedThreadMessages publishes an ordered list of individually encoded
-// database rows without decoding and re-encoding the entire history.
-func SaveEncodedThreadMessages(path, id string, records [][]byte) error {
-	fp := ThreadFilePath(path, id)
-	if fp == "" {
-		return os.ErrInvalid
-	}
-	if len(records) == 0 {
-		return DeleteThreadMessages(path, id)
-	}
-	name, err := json.Marshal(id)
-	if err != nil {
-		return err
-	}
-	size := len(records) + len(name) + 32
-	for _, raw := range records {
-		size += len(raw)
-	}
-	data := make([]byte, 0, size)
-	data = append(data, `{"thread_id":`...)
-	data = append(data, name...)
-	data = append(data, `,"messages":[`...)
-	for i, raw := range records {
-		if i > 0 {
-			data = append(data, ',')
-		}
-		data = append(data, raw...)
-	}
-	data = append(data, ']', '}')
-	return writeFileAtomic(fp, data)
-}
-
-// DeleteThreadMessages removes the isolated message file for a deleted thread.
-func DeleteThreadMessages(prefsPath, threadID string) error {
-	fp := ThreadFilePath(prefsPath, threadID)
-	if fp == "" {
-		return nil
-	}
-	if err := os.Remove(fp); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
-}
-
-// PruneOrphanThreadFiles removes any `threads/*.json` files whose thread ID is
-// no longer present in activeIDs.
-func PruneOrphanThreadFiles(prefsPath string, activeIDs map[string]bool) error {
-	dir := ThreadsDir(prefsPath)
-	if dir == "" {
-		return nil
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	for _, ent := range entries {
-		if ent.IsDir() {
-			continue
-		}
-		name := ent.Name()
-		if !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		id := strings.TrimSuffix(name, ".json")
-		if !activeIDs[id] {
-			_ = os.Remove(filepath.Join(dir, name))
-		}
-	}
-	return nil
-}
-
-// SaveIndex writes ONLY the lightweight preferences & thread metadata index to
-// path (stripping per-thread Messages so preferences.json stays a few KB).
-func SaveIndex(path string, p Preferences) error {
-	if path == "" {
-		return nil
-	}
-	idx := p
-	if len(p.Threads) > 0 {
-		idx.Threads = make([]SavedThread, len(p.Threads))
-		for i, th := range p.Threads {
-			th.Messages = nil
-			idx.Threads[i] = th
-		}
-	}
-	data, err := json.MarshalIndent(idx, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(path, data)
-}
-
-// Save persists preferences with split per-thread conversation files: each
-// thread's Messages are written atomically to `threads/<id>.json`, orphan
-// thread files are pruned, and `preferences.json` stores only lightweight
-// settings and thread metadata.
-func Save(path string, p Preferences) error {
-	if path == "" {
-		return nil
-	}
-	activeIDs := make(map[string]bool, len(p.Threads))
-	for _, th := range p.Threads {
-		if th.ID == "" {
-			continue
-		}
-		activeIDs[th.ID] = true
-		if len(th.Messages) > 0 {
-			if err := SaveThreadMessages(path, th.ID, th.Messages); err != nil {
-				return err
-			}
-		} else {
-			_ = DeleteThreadMessages(path, th.ID)
-		}
-	}
-	// Order matters for crash safety: persist per-thread files BEFORE rewriting
-	// preferences.json without inline messages, and prune orphans only AFTER the
-	// updated index is safely on disk.
-	if err := SaveIndex(path, p); err != nil {
-		return err
-	}
-	_ = PruneOrphanThreadFiles(path, activeIDs)
-	return nil
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := f.Name()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
 }

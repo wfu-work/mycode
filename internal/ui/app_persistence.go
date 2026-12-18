@@ -89,7 +89,65 @@ func (a *App) savePreferences() {
 	a.savePreferencesAfter(nil)
 }
 
+// SaveSettings writes the complete workspace index (including layout and
+// sidebar metadata), without projecting any transcript or queued draft.
+func (a *App) SaveSettings() {
+	a.saveWorkspace(nil, false, nil)
+}
+
+func (a *App) saveThreads(changed ...*Thread) {
+	a.saveWorkspace(changed, false, nil)
+}
+
+// Save the live tail and any earlier rows marked dirty. A callback makes
+// this exact snapshot a barrier for launch or acknowledgement.
+func (a *App) saveThreadAfter(th *Thread, onSaved func(error)) {
+	a.saveWorkspace([]*Thread{th}, true, onSaved)
+}
+
+// Full checkpoints remain available for migration, explicit saves and close.
 func (a *App) savePreferencesAfter(onSaved func(error)) {
+	a.saveWorkspace(a.Threads, false, onSaved)
+}
+
+// A turn may also update an earlier reply (steering, approvals, late diffs).
+// Search backwards so the usual live-reply case is constant time.
+func (th *Thread) dirtyMessage(m *Message) {
+	for i := len(th.Messages) - 1; i >= 0; i-- {
+		if th.Messages[i] == m {
+			th.dirtyRow(i)
+			return
+		}
+	}
+	th.savePrefix = 0
+}
+
+// Fold nearby edits into the existing suffix. A distant edit is an
+// independent replacement and must never truncate intervening history.
+func (th *Thread) dirtyRow(i int) {
+	if th.savePrefix-i <= 8 {
+		th.savePrefix = min(th.savePrefix, i)
+		return
+	}
+	if th.dirtyRows == nil {
+		th.dirtyRows = make(map[int]bool)
+	}
+	th.dirtyRows[historyOffset(th.history)+i] = true
+}
+
+func (a *App) saveReply(th *Thread, m *Message) {
+	th.dirtyMessage(m)
+	a.saveThreadAfter(th, nil)
+}
+
+// Always include the old last row. It owns the queue until the next turn
+// moves that checkpoint to the new last row.
+func (th *Thread) stagedMessages() {
+	th.savePrefix = max(0, len(th.Messages)-1)
+	th.dirtyRows = nil
+}
+
+func (a *App) saveWorkspace(changed []*Thread, tailOnly bool, onSaved func(error)) {
 	if a.PrefsPath == "" {
 		if onSaved != nil {
 			onSaved(errors.New("MyCode preferences path is unavailable"))
@@ -124,11 +182,22 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 		}
 	}
 
+	prefsPath := a.PrefsPath
+	if a.workspaceWriter == nil || a.workspaceWriter.Path() != prefsPath {
+		a.workspaceWriter = newWorkspaceSaver(prefsPath, 0)
+		tailOnly = false
+	}
+	writer := a.workspaceWriter
 	var (
-		savedThreads []config.SavedThread
-		changes      = storage.Transcripts{}
+		savedThreads = make([]config.SavedThread, 0, len(a.Threads))
+		edits        = make(map[*Thread]bool, len(changed))
+		changes      = make(storage.Transcripts, len(changed))
+		patches      storage.MessagePatches
 		activeIDs    = make(map[string]bool, len(a.Threads))
 	)
+	for _, th := range changed {
+		edits[th] = true
+	}
 	reg := a.providerRegistry()
 	for _, th := range a.Threads {
 		if th.IsDemo {
@@ -144,15 +213,45 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 				sidebar.CollapsedWorktrees[key] = true
 			}
 		}
-		ct := a.projectUIThreadToCore(th, threadProjectOptions{
-			includeMessages: true,
-			forPersist:      true,
-		})
-		changes[th.ID] = core.ExportWorkspaceMessages(&ct)
+		includeMessages := edits[th]
+		opts := threadProjectOptions{includeMessages: includeMessages, forPersist: true}
+		if includeMessages && tailOnly && th.savePrefix > 0 && th.savePrefix < len(th.Messages) {
+			start := writer.tailStart(th.ID, th.history, th.savePrefix)
+			if start > 0 {
+				opts.page = &core.MessagePage{Start: start, End: len(th.Messages)}
+			}
+		}
+		ct := a.projectUIThreadToCore(th, opts)
+		if includeMessages {
+			changes[th.ID] = core.ExportWorkspaceMessages(&ct)
+			th.savedActivityUnix = ct.LastActiveUnix
+			skipped := 0
+			if opts.page != nil {
+				skipped = opts.page.Start
+				ct.History = &config.DeferredHistory{Count: historyOffset(th.history) + skipped}
+			}
+			for pos := range th.dirtyRows {
+				local := pos - historyOffset(th.history)
+				if local < 0 || local >= skipped {
+					continue
+				}
+				if patches == nil {
+					patches = make(storage.MessagePatches)
+				}
+				if patches[th.ID] == nil {
+					patches[th.ID] = make(map[int]config.SavedMessage)
+				}
+				patches[th.ID][pos] = projectSavedRow(th, th.Messages[local])
+			}
+			th.stagedMessages()
+			if len(ct.Messages)+skipped != len(th.Messages) {
+				// Nil entries are skipped by projection, so ordinals no longer align.
+				th.savePrefix = 0
+			}
+		}
 		savedThreads = append(savedThreads, core.ExportSavedThread(&ct, reg))
 	}
 
-	prefsPath := a.PrefsPath
 	indexPrefs := a.currentPreferencesSnapshot()
 	indexPrefs.Threads = savedThreads
 	indexPrefs.ChatLayout = a.savePaneLayout(a.chatLayout, activeIDs)
@@ -160,12 +259,9 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 	indexPrefs.SkippedVersion = a.SkippedVersion
 	indexPrefs.PluginMigrationDismissed = a.PluginMigrationDismissed
 
-	if a.workspaceWriter == nil || a.workspaceWriter.Path() != prefsPath {
-		a.workspaceWriter = newWorkspaceSaver(prefsPath, 0)
-	}
-	writer := a.workspaceWriter
+	batch := writer.stageEdits(savedThreads, changes, patches)
 	a.queuePersistence(persistJob{replaceable: onSaved == nil, run: func() {
-		err := writer.save(indexPrefs, changes)
+		err := writer.flush(indexPrefs, batch)
 		if err != nil {
 			log.Printf("workspace save: %v", err)
 			if eng := a.engineIfInit(); eng != nil {
@@ -173,9 +269,6 @@ func (a *App) savePreferencesAfter(onSaved func(error)) {
 			}
 		}
 		if onSaved != nil {
-			if storage.Committed(err) {
-				err = nil
-			}
 			onSaved(err)
 		}
 	}})
@@ -333,7 +426,7 @@ func (a *App) currentPreferencesSnapshot() config.Preferences {
 // residency when closing the main window, persisting the choice immediately.
 func (a *App) SetKeepInMenuBar(on bool) {
 	a.KeepInMenuBar = on
-	a.savePreferences()
+	a.SaveSettings()
 	if a.OnKeepInMenuBarChange != nil {
 		a.OnKeepInMenuBarChange(on)
 	}
@@ -606,7 +699,7 @@ func (a *App) tf(key string, args map[string]any) string {
 
 func (a *App) toggleLocale() {
 	a.SetLocale(i18n.NextLocale(a.lang()))
-	a.savePreferences()
+	a.SaveSettings()
 }
 
 // ToggleSidebar returns to the workspace and toggles its sidebar.
@@ -663,7 +756,7 @@ func (a *App) SetFontSize(size int) {
 		return
 	}
 	a.FontSize = clamped
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -684,7 +777,7 @@ func (a *App) SetUIFont(family string) {
 		return
 	}
 	a.UIFont = trimmed
-	a.savePreferences()
+	a.SaveSettings()
 	a.Sync()
 }
 
@@ -697,7 +790,7 @@ func (a *App) SetMonoFont(family string) {
 	}
 	a.MonoFont = trimmed
 	a.syncTerminalFonts()
-	a.savePreferences()
+	a.SaveSettings()
 	a.Sync()
 }
 
@@ -848,7 +941,18 @@ func (a *App) Close() {
 	// completed refresh may enqueue a preference save) and before exit/cleanup.
 	a.diffRefreshWG.Wait()
 	a.persistWG.Wait()
-	a.savePreferences()
+	// All producers and the serial writer have drained. Verify every resident
+	// row against its last durable projection, including unannounced edits.
+	if w := a.workspaceWriter; w != nil && w.Path() == a.PrefsPath {
+		for _, th := range a.Threads {
+			if !th.IsDemo {
+				w.verifyCheckpoint(th)
+			}
+		}
+		a.saveWorkspace(a.Threads, true, nil)
+	} else {
+		a.savePreferences()
+	}
 	a.persistWG.Wait()
 	a.resetViewStates()
 	if a.workspaceWriter != nil {

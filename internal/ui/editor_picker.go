@@ -208,7 +208,7 @@ func (a *App) SetExternalEditorChoice(ed git.InstalledEditor) {
 	if a.sig.externalEditor != nil {
 		a.sig.externalEditor.Set(a.ExternalEditor)
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markChat()
 	a.Sync()

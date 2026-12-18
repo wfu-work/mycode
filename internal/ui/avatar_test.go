@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mycode/internal/config"
+	"mycode/internal/storage"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -142,7 +143,7 @@ func TestRepoAvatarMenu(t *testing.T) {
 			}
 			assertAvatarColor(t, tester, "Aurora", purple)
 
-			prefs, err := config.Load(prefsPath)
+			prefs, err := storage.Load(prefsPath)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,7 +177,7 @@ func TestRepoAvatarMenu(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeAvatarFixture(t, custom, purple)
-			prefs, err = config.Load(prefsPath)
+			prefs, err = storage.Load(prefsPath)
 			if err != nil {
 				t.Fatal(err)
 			}

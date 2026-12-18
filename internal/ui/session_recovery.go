@@ -62,7 +62,7 @@ func (a *App) SetRestartRecoveryMode(mode int) {
 		return
 	}
 	a.RestartRecoveryMode = mode
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -147,7 +147,7 @@ func (a *App) RecoverInterruptedSessions() {
 				a.startInterruptedRecovery(th, msg)
 			} else if config.NormalizeRestartRecoveryMode(a.RestartRecoveryMode) == config.RestartRecoveryOff {
 				msg.recovery = nil
-				a.savePreferences()
+				a.saveReply(th, msg)
 				a.syncThreadTurn(th)
 			} else if strings.TrimSpace(msg.Text) == "" && strings.TrimSpace(firstNonEmptyStr(msg.recovery.SessionID, th.SessionID)) != "" {
 				// Re-check upstream transcript once on next launch in case the provider
@@ -207,7 +207,7 @@ func (a *App) startInterruptedRecovery(th *Thread, msg *Message) {
 	mode := config.NormalizeRestartRecoveryMode(a.RestartRecoveryMode)
 	if mode == config.RestartRecoveryOff && sid == "" {
 		msg.recovery = nil
-		a.savePreferences()
+		a.saveReply(th, msg)
 		a.syncThreadTurn(th)
 		return
 	}
@@ -310,7 +310,7 @@ func (a *App) applyReconciledCompletion(th *Thread, msg *Message, res agent.Reco
 	bumpSig(msg.activityRev)
 	a.markThreadUnreadAuto(th, false, false)
 	a.syncDockBadge()
-	a.savePreferences()
+	a.saveReply(th, msg)
 	a.syncThreadTurn(th)
 	a.toast(a.tf("recovery.reconciledToast", map[string]any{"title": th.displayTitle()}))
 	if a.NotifyComplete {
@@ -327,7 +327,7 @@ func (a *App) applyRecoveryPolicy(th *Thread, msg *Message) {
 	case config.RestartRecoveryOff:
 		msg.recovery = nil
 		bumpSig(msg.activityRev)
-		a.savePreferences()
+		a.saveReply(th, msg)
 		a.syncThreadTurn(th)
 		return
 	case config.RestartRecoveryAuto:
@@ -342,7 +342,7 @@ func (a *App) applyRecoveryPolicy(th *Thread, msg *Message) {
 	// Prompt mode (or auto-resume budget already used): show Recovery Card.
 	bumpSig(msg.activityRev)
 	a.syncDockBadge()
-	a.savePreferences()
+	a.saveReply(th, msg)
 	a.syncThreadTurn(th)
 }
 
@@ -402,6 +402,7 @@ func (a *App) resumeInterruptedTurnInternal(pane *ChatPane, tab *ChatTab, th *Th
 		}
 	}
 
+	th.dirtyMessage(msg)
 	msg.recovery = nil
 	msg.reconciling = false
 	bumpSig(msg.activityRev)
@@ -446,7 +447,7 @@ func (a *App) DismissInterruptedRecovery(th *Thread, msg *Message) {
 	msg.reconciling = false
 	bumpSig(msg.activityRev)
 	a.syncDockBadge()
-	a.savePreferences()
+	a.saveReply(th, msg)
 	a.syncThreadTurn(th)
 	a.Sync()
 }

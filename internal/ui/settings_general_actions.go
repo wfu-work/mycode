@@ -85,7 +85,7 @@ func (a *App) SetPreventSleep(on bool) {
 	}
 	a.PreventSleep = on
 	a.syncSleepInhibitor()
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -106,7 +106,7 @@ func (a *App) SetLaunchAtLogin(on bool) {
 		return
 	}
 	a.LaunchAtLogin = on
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -118,7 +118,7 @@ func (a *App) SetStartupBehavior(mode int) {
 		return
 	}
 	a.StartupBehavior = mode
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -128,7 +128,7 @@ func (a *App) SetConfirmOnQuit(on bool) {
 		return
 	}
 	a.ConfirmOnQuit = on
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -143,7 +143,7 @@ func (a *App) SetCustomEditorCmd(cmd string) {
 	if a.sig.customEditorCmd != nil {
 		a.sig.customEditorCmd.Set(a.CustomEditorCmd)
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markChat()
 }
@@ -158,7 +158,7 @@ func (a *App) SetTerminalShell(shell string) {
 	if a.sig.terminalShell != nil {
 		a.sig.terminalShell.Set(a.TerminalShell)
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -169,7 +169,7 @@ func (a *App) SetExternalTerminal(termID string) {
 		return
 	}
 	a.ExternalTerminal = norm
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 }
 
@@ -198,7 +198,7 @@ func (a *App) SetProxyConfig(mode int, proxyURL, noProxy string) error {
 		a.sig.noProxy.Set(noProxy)
 	}
 	a.applyProxyConfigToSubsystems()
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	return nil
 }
@@ -365,7 +365,7 @@ func (a *App) ImportPreferencesFrom(path string) error {
 	a.syncEngineRepos()
 	a.syncDockBadge()
 	a.Sync()
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markSidebar()
 	return nil

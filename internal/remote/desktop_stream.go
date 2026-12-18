@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -47,7 +48,7 @@ func (s *Server) handleDesktopSubscribe(w http.ResponseWriter, r *http.Request, 
 
 // handleDesktopRPC handles multiplexed JSON-RPC 2.0 state mutations & queries
 // over `POST /api/v1/desktop/rpc`, pairing cleanly with `/api/v1/desktop/subscribe`.
-func (s *Server) handleDesktopRPC(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+func (s *Server) handleDesktopRPC(w http.ResponseWriter, r *http.Request, dev PairedDevice) {
 	var req desktopRPCRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, desktopRPCResponse{
@@ -57,7 +58,7 @@ func (s *Server) handleDesktopRPC(w http.ResponseWriter, r *http.Request, _ Pair
 		return
 	}
 
-	res, rpcErr := s.dispatchDesktopRPC(r.Context(), req.Method, req.Params)
+	res, rpcErr := s.dispatchDesktopRPC(r.Context(), dev.ID, req.Method, req.Params)
 	resp := desktopRPCResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
@@ -67,10 +68,12 @@ func (s *Server) handleDesktopRPC(w http.ResponseWriter, r *http.Request, _ Pair
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (s *Server) dispatchDesktopRPC(ctx context.Context, method string, rawParams json.RawMessage) (any, *desktopRPCError) {
+func (s *Server) dispatchDesktopRPC(ctx context.Context, device, method string, rawParams json.RawMessage) (any, *desktopRPCError) {
 	switch method {
 	case "snapshot":
-		return s.engine.Snapshot(), nil
+		snap := s.engine.Snapshot()
+		snap.SubmissionIDs = true
+		return snap, nil
 
 	case "repo.register":
 		var p struct {
@@ -90,7 +93,7 @@ func (s *Server) dispatchDesktopRPC(ctx context.Context, method string, rawParam
 		if err := json.Unmarshal(rawParams, &in); err != nil {
 			return nil, &desktopRPCError{Code: -32602, Message: "invalid thread.create params"}
 		}
-		th, err := s.engine.CreateThread(ctx, in)
+		th, err := s.submissions.Create(ctx, s.engine, device, in)
 		if err != nil {
 			return nil, &desktopRPCError{Code: -32000, Message: err.Error()}
 		}
@@ -111,17 +114,21 @@ func (s *Server) dispatchDesktopRPC(ctx context.Context, method string, rawParam
 
 	case "thread.send":
 		var p struct {
-			ThreadID string                `json:"thread_id"`
-			Input    core.SendMessageInput `json:"input"`
-			Text     string                `json:"text"`
+			RequestID string                `json:"request_id"`
+			ThreadID  string                `json:"thread_id"`
+			Input     core.SendMessageInput `json:"input"`
+			Text      string                `json:"text"`
 		}
 		if err := json.Unmarshal(rawParams, &p); err != nil || strings.TrimSpace(p.ThreadID) == "" {
 			return nil, &desktopRPCError{Code: -32602, Message: "thread_id is required"}
 		}
+		if p.Input.RequestID == "" {
+			p.Input.RequestID = p.RequestID
+		}
 		if p.Input.Text == "" && p.Text != "" {
 			p.Input.Text = p.Text
 		}
-		msg, err := s.engine.SendMessage(ctx, p.ThreadID, p.Input)
+		msg, err := s.submissions.Send(ctx, s.engine, device, p.ThreadID, p.Input)
 		if err != nil {
 			return nil, &desktopRPCError{Code: -32000, Message: err.Error()}
 		}
@@ -175,10 +182,11 @@ func (s *Server) dispatchDesktopRPC(ctx context.Context, method string, rawParam
 // DesktopStreamClient connects a remote desktop or CLI observer to a MyCode server's
 // incremental SSE state stream (/api/v1/desktop/subscribe) and JSON-RPC channel (/api/v1/desktop/rpc).
 type DesktopStreamClient struct {
-	BaseURL string
-	Token   string
-	HTTP    *http.Client
-	rpcSeq  atomic.Uint64
+	BaseURL  string
+	Token    string
+	HTTP     *http.Client
+	rpcSeq   atomic.Uint64
+	streamID atomic.Pointer[string]
 }
 
 // NewDesktopStreamClient creates a client targeting baseURL with Bearer auth.
@@ -281,6 +289,9 @@ func (c *DesktopStreamClient) Subscribe(
 	endpoint := c.BaseURL + "/api/v1/desktop/subscribe"
 	if sinceSeq > 0 {
 		endpoint += "?since=" + strconv.FormatUint(sinceSeq, 10)
+		if id := c.streamID.Load(); id != nil && *id != "" {
+			endpoint += "&stream_id=" + url.QueryEscape(*id)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -318,6 +329,7 @@ func (c *DesktopStreamClient) Subscribe(
 				return fmt.Errorf("invalid desktop snapshot: %w", err)
 			}
 			last = snap.EventSeq
+			c.streamID.Store(&snap.StreamID)
 			if onSnapshot != nil {
 				onSnapshot(snap)
 			}

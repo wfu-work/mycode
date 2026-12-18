@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"mycode/internal/config"
-	"mycode/internal/storage"
 )
 
 var ErrQueueBusy = errors.New("wait for the active run and outstanding approvals before sending a recovered draft")
@@ -49,7 +48,7 @@ func (e *Engine) replaceQueueLocked(th *Thread, next []queuedMessage) error {
 	previous := th.queue
 	th.queue = next
 	e.stageThreadLocked(th)
-	if err := e.persistLocked(); !storage.Committed(err) {
+	if err := e.persistLocked(); err != nil {
 		th.queue = previous
 		e.stageThreadLocked(th)
 		return err

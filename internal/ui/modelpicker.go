@@ -563,7 +563,7 @@ func (a *App) renderModePickerPopover(pal components.Palette, tab *ChatTab, winB
 						if tab.pendingSwitch == nil {
 							a.rememberModeSelection(prov, opt.ID, false)
 						}
-						a.savePreferences()
+						a.SaveSettings()
 						a.SimplePicker.Open = false
 						a.markChat()
 						a.markOverlays()
@@ -694,7 +694,7 @@ func (a *App) setDefaultModelForProvider(prov Provider, modelID, effort string) 
 		}
 	}
 
-	a.savePreferences()
+	a.SaveSettings()
 	a.markSettings()
 	a.markChat()
 }
@@ -768,7 +768,7 @@ func (a *App) applyPickedModel(prov Provider, modelID, effort string) {
 			a.rememberModelSelection(prov, modelID, effort, false)
 		}
 	}
-	a.savePreferences()
+	a.SaveSettings()
 	a.closeModelPicker()
 	a.markChat()
 	a.markTabs()
@@ -808,7 +808,7 @@ func (a *App) handoffWorktreeToAgent(pane *ChatPane, src *Thread, targetProv Pro
 	}
 	a.openThreadInPane(pane, th.ID)
 	if !th.IsDemo {
-		a.savePreferences()
+		a.saveThreads(th)
 		if a.threadHasGitDiffs(th) {
 			a.refreshThreadDiffsAsync(th, nil, false)
 		}
@@ -900,7 +900,7 @@ func (a *App) forkThreadToNewTab(pane *ChatPane, src *Thread) *Thread {
 	}
 	a.openThreadInPane(pane, th.ID)
 	if !th.IsDemo {
-		a.savePreferences()
+		a.saveThreads(th)
 		if a.threadHasGitDiffs(th) {
 			a.refreshThreadDiffsAsync(th, nil, false)
 		}
@@ -1062,7 +1062,7 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 						a.renderSpeedChoices(pal, "speed-"+pane.ID+"-"+tab.ID, tiers, current, *selected, func(value string) {
 							*selected = value
 							if boundThread != nil && tab.pendingSwitch == nil {
-								a.savePreferences()
+								a.SaveSettings()
 							}
 							a.closeModelPicker()
 							a.markChat()

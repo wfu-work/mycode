@@ -14,6 +14,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/core"
+	"mycode/internal/storage"
 )
 
 type stubHandoffRunner struct{}
@@ -38,7 +39,7 @@ func TestRemoteHandoffEndpointsAndCapabilities(t *testing.T) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
-	if err := config.SaveIndex(prefsPath, config.Preferences{
+	if err := storage.SaveSettings(prefsPath, config.Preferences{
 		Locale:        "en",
 		EnabledAgents: []string{"claude", "codex"},
 	}); err != nil {
@@ -81,8 +82,10 @@ func TestRemoteHandoffEndpointsAndCapabilities(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &capsResp); err != nil {
 		t.Fatal(err)
 	}
-	if !capsResp.Capabilities["handoff"] {
-		t.Fatalf("expected capabilities.handoff=true, got %+v", capsResp.Capabilities)
+	for _, k := range []string{"handoff", "handoff_preview_id", "submission_ids", "stream_id"} {
+		if !capsResp.Capabilities[k] {
+			t.Errorf("missing capability %s", k)
+		}
 	}
 
 	// 2. Create source thread and call preview + create handoff.
@@ -110,11 +113,25 @@ func TestRemoteHandoffEndpointsAndCapabilities(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &preview); err != nil {
 		t.Fatal(err)
 	}
-	if preview.TargetProvider != "codex" || len(preview.Agents) == 0 {
+	if preview.PreviewID == "" || preview.TargetProvider != "codex" || len(preview.Agents) == 0 {
 		t.Fatalf("unexpected preview: %+v", preview)
 	}
 
+	edited, _ := json.Marshal(core.HandoffInput{
+		Kind: core.HandoffKindContinue, TargetProvider: "codex", Instructions: "Edited text",
+		RequestID: "confirm", PreviewID: preview.PreviewID,
+	})
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/threads/"+src.ID+"/handoff", bytes.NewReader(edited))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("handoff_changed")) || len(eng.Snapshot().Threads) != 1 {
+		t.Fatalf("stale preview: HTTP %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A pre-commit rejection must release its reservation.
 	createBody, _ := json.Marshal(core.HandoffInput{
+		RequestID: "confirm", PreviewID: preview.PreviewID,
 		Kind:           core.HandoffKindContinue,
 		TargetProvider: "codex",
 		Instructions:   "Check edge cases",
