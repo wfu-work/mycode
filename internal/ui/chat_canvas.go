@@ -1143,21 +1143,29 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 				a.renderCreatedPRRow(pal, pr)
 			})
 
-			if tab.edit == nil && isLast && !m.ThinkingLive && len(m.Suggestions) > 0 && t != nil && t.Status != StatusRunning {
-				a.renderPromptSuggestions(pal, pane, tab, t, m)
+			if a.DisableNextPrompt && tab.edit == nil && isLast && !m.ThinkingLive && len(m.Suggestions) > 0 && t != nil && t.Status != StatusRunning {
+				renderPromptChoices(pal, pane, tab, m.ID, m.Suggestions, func(sug string) {
+					if !a.DisableNextPrompt || !a.emptyForPrompt(tab, t) || pane.currentTab() != tab {
+						return
+					}
+					a.focusPane(pane)
+					tab.ComposerInput = sug
+					a.sendMessageInTab(pane, tab)
+					a.Sync()
+				})
 			}
 		})
 	})
 }
 
-func (a *App) renderPromptSuggestions(pal components.Palette, pane *ChatPane, tab *ChatTab, t *Thread, m *Message) {
-	ui.Row().Key("sug-"+pane.ID+"-"+m.ID).Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true), style.Padding(4, 0, 0, 0)).Children(func() {
-		for idx, raw := range m.Suggestions {
+func renderPromptChoices(pal components.Palette, pane *ChatPane, tab *ChatTab, messageID string, choices []string, onChoose func(string)) {
+	ui.Row().Key("sug-"+pane.ID+"-"+tab.ID+"-"+messageID).Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true), style.Padding(4, 0, 0, 0)).Children(func() {
+		for idx, raw := range choices {
 			sug := strings.TrimSpace(raw)
 			if sug == "" {
 				continue
 			}
-			btn := ui.ButtonBase().Key(fmt.Sprintf("sug-btn-%s-%s-%d", pane.ID, m.ID, idx)).
+			btn := ui.ButtonBase().Key(fmt.Sprintf("sug-btn-%s-%s-%s-%d", pane.ID, tab.ID, messageID, idx)).
 				Label(sug).
 				Style(
 					style.Padding(5, 11),
@@ -1172,14 +1180,7 @@ func (a *App) renderPromptSuggestions(pal components.Palette, pane *ChatPane, ta
 					components.HoverTransition,
 					components.PressScale(0.98),
 				).
-				OnClick(func() {
-					a.focusPane(pane)
-					if tab != nil {
-						tab.ComposerInput = sug
-						a.sendMessageInTab(pane, tab)
-						a.Sync()
-					}
-				})
+				OnClick(func() { onChoose(sug) })
 			btn.Children(func() {
 				ui.Icon(icons.sparkles).Style(style.FontSize(11), style.TextColor(pal.TextMuted), style.NoShrink(true))
 				ui.Text(truncateRunes(sug, 64)).Style(style.FontSize(12), style.TextColor(pal.TextSecondary), style.SingleLine(true))

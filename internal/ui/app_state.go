@@ -261,6 +261,7 @@ type AppGeneralPrefs struct {
 	PreventSleep        bool
 	StartupBehavior     int // 0 restore last layout, 1 fresh chat
 	ConfirmOnQuit       bool
+	DisableNextPrompt   bool
 	ProxyMode           int // 0 system, 1 direct, 2 custom
 	ProxyURL            string
 	NoProxy             string

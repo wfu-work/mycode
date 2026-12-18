@@ -409,6 +409,7 @@ func (a *App) currentPreferencesSnapshot() config.Preferences {
 		PreventSleep:          a.PreventSleep,
 		StartupBehavior:       normalizeStartupBehavior(a.StartupBehavior),
 		ConfirmOnQuit:         a.ConfirmOnQuit,
+		DisableNextPrompt:     a.DisableNextPrompt,
 		ProxyMode:             config.NormalizeProxyMode(a.ProxyMode),
 		ProxyURL:              strings.TrimSpace(a.ProxyURL),
 		NoProxy:               strings.TrimSpace(a.NoProxy),

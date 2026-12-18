@@ -199,6 +199,7 @@ func (a *App) applyPortableSettings(p config.Preferences) {
 	a.PreventSleep = p.PreventSleep
 	a.StartupBehavior = normalizeStartupBehavior(p.StartupBehavior)
 	a.ConfirmOnQuit = p.ConfirmOnQuit
+	a.DisableNextPrompt = p.DisableNextPrompt
 	a.ProxyMode = config.NormalizeProxyMode(p.ProxyMode)
 	a.ProxyURL = strings.TrimSpace(p.ProxyURL)
 	a.NoProxy = strings.TrimSpace(p.NoProxy)

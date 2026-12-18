@@ -123,6 +123,7 @@ func applyPortablePreferences(dst *Preferences, src Preferences, overwriteAll bo
 	dst.PreventSleep = src.PreventSleep
 	dst.StartupBehavior = src.StartupBehavior
 	dst.ConfirmOnQuit = src.ConfirmOnQuit
+	dst.DisableNextPrompt = src.DisableNextPrompt
 	dst.ProxyMode = NormalizeProxyMode(src.ProxyMode)
 	dst.ProxyURL = strings.TrimSpace(src.ProxyURL)
 	dst.NoProxy = strings.TrimSpace(src.NoProxy)

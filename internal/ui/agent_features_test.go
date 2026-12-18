@@ -163,6 +163,7 @@ func TestSessionTitleRestoresExistingTabName(t *testing.T) {
 
 func TestUIContextWindowSuggestionsSlashCommandsAndFork(t *testing.T) {
 	app := NewApp()
+	app.DisableNextPrompt = true // Legacy suggestion chips alongside the slash menu.
 	app.DisableLiveTerminal()
 	app.ShowOnboarding = false
 	app.LocaleOverride = "en"

@@ -436,6 +436,7 @@ type Preferences struct {
 	PreventSleep          bool              `json:"prevent_sleep,omitempty"`
 	StartupBehavior       int               `json:"startup_behavior,omitempty"` // 0 restore last layout, 1 fresh chat
 	ConfirmOnQuit         bool              `json:"confirm_on_quit,omitempty"`
+	DisableNextPrompt     bool              `json:"disable_next_prompt,omitempty"`
 	ProxyMode             int               `json:"proxy_mode,omitempty"` // 0 follow system, 1 direct, 2 custom
 	ProxyURL              string            `json:"proxy_url,omitempty"`
 	NoProxy               string            `json:"no_proxy,omitempty"`

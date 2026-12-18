@@ -842,6 +842,9 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				a.notifyThreadQuestion(th, msg, question)
 			}
 		}
+		if msg.outcome == "" && question == nil && !state.Question && !state.Approval {
+			a.offerNextPrompt(th, msg)
+		}
 		if question == nil || !a.NotifyApproval {
 			switch msg.outcome {
 			case "":

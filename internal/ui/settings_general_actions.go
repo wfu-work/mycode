@@ -122,6 +122,20 @@ func (a *App) SetStartupBehavior(mode int) {
 	a.markSettings()
 }
 
+func (a *App) setNextPromptEnabled(enabled bool) {
+	a.DisableNextPrompt = !enabled
+	if !enabled {
+		for _, pane := range a.Panes {
+			for _, tab := range pane.Tabs {
+				tab.clearNextPrompt()
+			}
+		}
+	}
+	a.SaveSettings()
+	a.markSettings()
+	a.markChat()
+}
+
 // SetConfirmOnQuit toggles asking for confirmation before quitting while agents run.
 func (a *App) SetConfirmOnQuit(on bool) {
 	if a.ConfirmOnQuit == on {

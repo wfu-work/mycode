@@ -17,6 +17,7 @@ func (a *App) renderSettingsGeneral(pal components.Palette, q string) bool {
 	// Group 1: Workspace & Language
 	nameTitle, nameDesc := a.t("settings.general.workspaceName"), a.t("settings.general.workspaceNameDesc")
 	langTitle, langDesc := a.t("settings.general.language"), a.t("settings.general.languageDesc")
+	nextTitle, nextDesc := a.t("settings.general.nextPrompt"), a.t("settings.general.nextPromptDesc")
 
 	// Group 2: Tools & Terminal
 	edTitle, edDesc := a.t("settings.general.editor"), a.t("settings.general.editorDesc")
@@ -66,7 +67,8 @@ func (a *App) renderSettingsGeneral(pal components.Palette, q string) bool {
 	showCache := matchesQuery(q, cacheTitle, cacheDesc, "cache", "clear", "clean", "缓存", "清理")
 	showCLI := matchesQuery(q, cliTitle, cliDesc, "cli", "path", "mycode", "command", "命令行")
 
-	showGroupWS := showName || showLang
+	showNext := matchesQuery(q, nextTitle, nextDesc, "composer", "suggestions", "Tab", "追问", "输入框")
+	showGroupWS := showName || showLang || showNext
 	showGroupTools := showEd || showShell || showTermPos || showExtTerm
 	showGroupSys := showLaunch || showStartup || showBackground || showRecovery || showKeepMenu || showSleep || showConfirmQuit
 	showGroupData := showProxy || showDataDir || showBackup || showCache || showCLI
@@ -120,6 +122,9 @@ func (a *App) renderSettingsGeneral(pal components.Palette, q string) bool {
 							})
 						})
 					})
+				}
+				if showNext {
+					g.SwitchRow("set-next-prompt", nextTitle, nextDesc, !a.DisableNextPrompt, a.setNextPromptEnabled)
 				}
 			})
 		}

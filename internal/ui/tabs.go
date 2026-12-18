@@ -127,6 +127,7 @@ type ChatTab struct {
 	// mounted without losing focus, selection, or IME composition.
 	pageScroll       *ui.ScrollState
 	composerSig      *ui.Signal[string]
+	nextPrompt       *ui.Signal[*composerSuggestion]
 	trayInputSig     *ui.Signal[string]
 	newPromptSig     *ui.Signal[string]
 	showTraySig      *ui.Signal[bool]
@@ -214,6 +215,9 @@ func (t *ChatTab) ensureEditorPickerOpenSig() *ui.Signal[bool] {
 }
 
 func (t *ChatTab) syncSignals() {
+	if t.ComposerInput != "" {
+		t.clearNextPrompt()
+	}
 	if t.composerSig != nil && t.composerSig.Peek() != t.ComposerInput {
 		t.composerSig.Set(t.ComposerInput)
 	}

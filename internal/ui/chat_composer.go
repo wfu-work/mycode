@@ -772,6 +772,9 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 	composerSig := tab.ensureComposerSig()
 	ui.Watch(composerSig.Get, func(v, _ string) {
 		tab.ComposerInput = v
+		if v != "" {
+			tab.clearNextPrompt()
+		}
 	})
 	dragOverSig := ui.NewSignal(false)
 
@@ -882,84 +885,101 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 					a.renderVoiceRecordingStrip(pal, pane, tab, false)
 
 					var area *ui.TextAreaElement
-					area = ui.TextAreaBase(a.goalEditorText(tab, t, composerSig)).
-						Placeholder(func() string {
-							a.trackChat(&t.turnRev)
-							_ = a.sig.locale.Get()
-							if agent.IsGoalCommand(agent.Provider(t.Provider), composerSig.Get()) {
-								return a.t("goal.placeholder")
-							}
-							switch {
-							case func() bool { r, _ := threadActiveRun(t); return r && !t.monitoringTasks() }():
-								return a.t("chat.composerPlaceholderRunning")
-							case t.isQuickChat():
-								return a.t("chat.composerPlaceholderQuick")
-							case t.isMainRepo():
-								if r := a.repoByID(t.RepoID); r != nil && r.NonGit {
-									return a.t("chat.composerPlaceholderFolder")
-								}
-								return a.t("chat.composerPlaceholderMainRepo")
-							default:
-								return a.t("chat.composerPlaceholder")
-							}
-						}).
-						Lines(2, 5).
-						OnPaste(func(text string) bool {
-							ok := a.handleComposerPaste(c, tab, text)
-							if ok {
-								a.markChat()
-							}
-							return ok
-						}).
-						OnTextKey(func(k ui.TextKey) bool {
-							if k.Key == ui.KeyUp && k.Mods == 0 && composerSig.Peek() == "" && len(tab.Attachments) == 0 && len(tab.QuotedRefs) == 0 {
-								return a.beginMessageEdit(pane, tab, t, a.editableMessage(tab, t))
-							}
-							if k.Key != ui.KeyEnter {
-								return false
-							}
-							if k.Mods == ui.Cmd {
-								selStart, selEnd := area.TextSelection()
-								area.ReplaceText(selStart, selEnd, "\n")
-								return true
-							}
-							if k.Mods == ui.Cmd|ui.Shift {
-								tab.ComposerInput = composerSig.Peek()
-								if strings.TrimSpace(tab.ComposerInput) != "" || len(tab.Attachments) > 0 {
-									a.steerMessageInTab(pane, tab)
-									a.Sync()
-								}
-								return true
-							}
-							if k.Mods != 0 {
-								return false
-							}
-							tab.ComposerInput = composerSig.Peek()
-							if strings.TrimSpace(tab.ComposerInput) != "" || len(tab.Attachments) > 0 {
-								a.sendMessageInTab(pane, tab)
-								a.Sync()
-							}
-							return true
-						})
-					ui.Watch(func() *messageEdit {
-						_ = a.sig.chatRev.Get()
-						return tab.edit
-					}, func(edit, prev *messageEdit) {
-						if edit != nil && edit != prev {
-							// The editor applies the replacement draft before it can place the caret.
-							c.Post(func() {
-								if tab.edit != edit || !area.Valid() {
-									return
-								}
-								area.Focus()
-								end := len([]rune(edit.target.Text))
-								area.SetTextSelection(end, end)
+					ui.Dynamic(func() {
+						hint := a.currentPrompt(tab, t)
+						if hint != nil && len(hint.prompts) > 1 {
+							renderPromptChoices(pal, pane, tab, hint.messageID, hint.prompts[1:], func(prompt string) {
+								a.acceptNextPrompt(pane, tab, t, area, hint, prompt)
 							})
 						}
 					})
-					area.Key("comp-"+tab.ID).
-						Label(a.t("chat.composerPlaceholder")).
-						Style(style.PlaceholderColor(pal.TextMuted), style.FontSize(13), style.TextColor(pal.Text), style.Width(style.Fill))
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Start)).Children(func() {
+						area = ui.TextAreaBase(a.goalEditorText(tab, t, composerSig)).
+							Placeholder(func() string {
+								a.trackChat(&t.turnRev)
+								_ = a.sig.locale.Get()
+								if agent.IsGoalCommand(agent.Provider(t.Provider), composerSig.Get()) {
+									return a.t("goal.placeholder")
+								}
+								if hint := a.currentPrompt(tab, t); hint != nil {
+									return hint.prompts[0]
+								}
+								switch {
+								case func() bool { r, _ := threadActiveRun(t); return r && !t.monitoringTasks() }():
+									return a.t("chat.composerPlaceholderRunning")
+								case t.isQuickChat():
+									return a.t("chat.composerPlaceholderQuick")
+								case t.isMainRepo():
+									if r := a.repoByID(t.RepoID); r != nil && r.NonGit {
+										return a.t("chat.composerPlaceholderFolder")
+									}
+									return a.t("chat.composerPlaceholderMainRepo")
+								default:
+									return a.t("chat.composerPlaceholder")
+								}
+							}).
+							Lines(2, 5).
+							OnPaste(func(text string) bool {
+								ok := a.handleComposerPaste(c, tab, text)
+								if ok {
+									a.markChat()
+								}
+								return ok
+							}).
+							OnTextKey(func(k ui.TextKey) bool {
+								if a.handlePromptKey(k, pane, tab, t, area) {
+									return true
+								}
+								if k.Key == ui.KeyUp && k.Mods == 0 && composerSig.Peek() == "" && len(tab.Attachments) == 0 && len(tab.QuotedRefs) == 0 {
+									return a.beginMessageEdit(pane, tab, t, a.editableMessage(tab, t))
+								}
+								if k.Key != ui.KeyEnter {
+									return false
+								}
+								if k.Mods == ui.Cmd {
+									selStart, selEnd := area.TextSelection()
+									area.ReplaceText(selStart, selEnd, "\n")
+									return true
+								}
+								if k.Mods == ui.Cmd|ui.Shift {
+									tab.ComposerInput = composerSig.Peek()
+									if strings.TrimSpace(tab.ComposerInput) != "" || len(tab.Attachments) > 0 {
+										a.steerMessageInTab(pane, tab)
+										a.Sync()
+									}
+									return true
+								}
+								if k.Mods != 0 {
+									return false
+								}
+								tab.ComposerInput = composerSig.Peek()
+								if strings.TrimSpace(tab.ComposerInput) != "" || len(tab.Attachments) > 0 {
+									a.sendMessageInTab(pane, tab)
+									a.Sync()
+								}
+								return true
+							})
+						ui.Watch(func() *messageEdit {
+							_ = a.sig.chatRev.Get()
+							return tab.edit
+						}, func(edit, prev *messageEdit) {
+							if edit != nil && edit != prev {
+								// The editor applies the replacement draft before it can place the caret.
+								c.Post(func() {
+									if tab.edit != edit || !area.Valid() {
+										return
+									}
+									area.Focus()
+									end := len([]rune(edit.target.Text))
+									area.SetTextSelection(end, end)
+								})
+							}
+						})
+						area.Key("comp-"+tab.ID).
+							Label(a.t("chat.composerPlaceholder")).
+							Style(style.PlaceholderColor(pal.TextMuted), style.FontSize(13), style.TextColor(pal.Text), style.Grow(1), style.MinWidth(0))
+						a.renderPromptKeycap(pal, pane, tab, t, area)
+					})
 
 					ui.Dynamic(func() {
 						a.trackChat(&t.turnRev)
