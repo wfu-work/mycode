@@ -44,6 +44,69 @@ func TestPopulateUsageTiming(t *testing.T) {
 	if fallbackMsg.Usage.TokensPerSec < 39.9 || fallbackMsg.Usage.TokensPerSec > 40.1 {
 		t.Fatalf("fallback TokensPerSec = %.2f, want ~40.0", fallbackMsg.Usage.TokensPerSec)
 	}
+
+	// Short buffered streaming window (<500ms), small sample (<30 tok), and
+	// physically implausible burst (>600 t/s) must suppress TokensPerSec to 0.
+	burstShort := &Message{
+		StartedAt:    now.Add(-8132 * time.Millisecond),
+		FirstTokenAt: now.Add(-72 * time.Millisecond),
+		Usage:        &MessageUsage{ThinkingTokens: 54, OutputTokens: 66},
+	}
+	PopulateUsageTiming(burstShort, &Thread{Provider: "antigravity"}, now)
+	if burstShort.Usage.TTFTMs != 8060 || burstShort.Usage.DurationMs != 8132 || burstShort.Usage.TokensPerSec != 0 {
+		t.Fatalf("short 72ms burst should keep TTFT/Duration and zero TPS, got %+v", burstShort.Usage)
+	}
+
+	smallOut := &Message{
+		StartedAt:    now.Add(-3 * time.Second),
+		FirstTokenAt: now.Add(-1 * time.Second),
+		Usage:        &MessageUsage{OutputTokens: 15},
+	}
+	PopulateUsageTiming(smallOut, &Thread{Provider: "antigravity"}, now)
+	if smallOut.Usage.TokensPerSec != 0 {
+		t.Fatalf("small output (<30 tok) should zero TPS, got %.2f", smallOut.Usage.TokensPerSec)
+	}
+
+	multiChunkBurst := &Message{
+		StartedAt:    now.Add(-32 * time.Second),
+		FirstTokenAt: now.Add(-2 * time.Second),
+		Usage:        &MessageUsage{OutputTokens: 5000},
+	}
+	PopulateUsageTiming(multiChunkBurst, &Thread{Provider: "antigravity"}, now)
+	if multiChunkBurst.Usage.TokensPerSec != 0 {
+		t.Fatalf("2500 t/s multi-chunk burst should zero TPS, got %.2f", multiChunkBurst.Usage.TokensPerSec)
+	}
+}
+
+func TestRecordMessageUsageStepBurstSanitizationAndActiveSessionFallback(t *testing.T) {
+	base := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
+	th := &Thread{ID: "th-burst", Provider: "antigravity", Status: "running", ModelID: "gemini-4-neon"}
+	msg := &Message{ID: "a-1", Role: "assistant", StartedAt: base, FirstTokenAt: base.Add(1 * time.Second)}
+
+	// Valid step 1.
+	RecordMessageUsageStep(msg, th, &agent.StepUsage{
+		StepID:       "s-1",
+		OutputTokens: 310,
+		TokensPerSec: 154.9,
+	}, base.Add(3*time.Second))
+
+	// Provider-reported buffered burst step 2 (>600 t/s) must be sanitized to 0.
+	RecordMessageUsageStep(msg, th, &agent.StepUsage{
+		StepID:       "s-2",
+		OutputTokens: 120,
+		TokensPerSec: 1666.7,
+	}, base.Add(11*time.Second))
+
+	if len(msg.UsageSteps) != 2 || msg.UsageSteps[1].TokensPerSec != 0 {
+		t.Fatalf("expected step 2 burst TPS sanitized to 0, got %+v", msg.UsageSteps)
+	}
+
+	// Live sessions snapshot should skip trailing 0-TPS buffered step and retain 154.9.
+	th.Messages = []Message{*msg}
+	active := BuildLiveSessionsSnapshot([]*Thread{th}, "th-burst", base.Add(12*time.Second))
+	if len(active.Sessions) != 1 || active.Sessions[0].TokensPerSec < 154.8 || active.Sessions[0].TokensPerSec > 155.0 {
+		t.Fatalf("expected active session TPS to fall back to latest valid step 154.9, got %+v", active.Sessions)
+	}
 }
 
 func TestRecordMessageUsageStepDeduplicationAndTiming(t *testing.T) {

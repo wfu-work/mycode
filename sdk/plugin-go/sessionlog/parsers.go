@@ -20,7 +20,39 @@ const (
 	DefaultMaxUsageFileBytes = 32 << 20
 	// DefaultMaxJSONLLineBytes is the per-line bufio.Scanner cap for JSONL logs.
 	DefaultMaxJSONLLineBytes = 4 << 20
+
+	// MinStreamingTPSWindowMs is the minimum measured streaming window (ms)
+	// required before reporting a step's streaming decode throughput (t/s).
+	// Shorter windows are typically server-buffered bursts whose actual decode
+	// time was absorbed into TTFT before flushing over the wire.
+	MinStreamingTPSWindowMs int64 = 500
+	// MinStreamingTPSOutputTokens is the minimum combined output+thinking tokens
+	// required to avoid tiny-sample discretization noise in tokens/sec.
+	MinStreamingTPSOutputTokens = 30
+	// MaxPlausibleStreamingTPS caps physically plausible real-time streaming
+	// decode throughput; higher readings indicate buffered multi-chunk bursts
+	// flushed rapidly after server-side generation completed during TTFT.
+	MaxPlausibleStreamingTPS = 600.0
 )
+
+// ComputeStreamingTPS derives a streaming decode speed (tokens/sec) from
+// combined output+thinking tokens and the measured streaming window.
+// It returns (0, true) when output was observed over a positive window that is
+// too short, too small, or exceeds MaxPlausibleStreamingTPS (buffered burst),
+// and (0, false) when output or timing data is absent.
+func ComputeStreamingTPS(outTokens int, streamingMs int64) (tps float64, buffered bool) {
+	if outTokens <= 0 || streamingMs <= 0 {
+		return 0, false
+	}
+	if streamingMs < MinStreamingTPSWindowMs || outTokens < MinStreamingTPSOutputTokens {
+		return 0, true
+	}
+	raw := float64(outTokens) / (float64(streamingMs) / 1000.0)
+	if raw > MaxPlausibleStreamingTPS {
+		return 0, true
+	}
+	return raw, false
+}
 
 // StepRecord is the canonical per-API-call telemetry record shared across
 // step-usage, context-window, and future telemetry plugins.
@@ -32,6 +64,7 @@ type StepRecord struct {
 	Model          string  `json:"model"`
 	ShortModel     string  `json:"short_model"`
 	TokensPerSec   float64 `json:"tokens_per_sec"`
+	BufferedBurst  bool    `json:"buffered_burst,omitempty"`
 	TTFTMs         int64   `json:"ttft_ms"`
 	StreamingMs    int64   `json:"streaming_ms,omitempty"`
 	DurationMs     int64   `json:"duration_ms"`
@@ -468,13 +501,12 @@ func ParseClaudeJSONLSteps(path, fallbackModel, agentRole, agentLabel string, on
 				thinkEst, respEst := SplitClaudeOutputTokens(rec.Message.Content, u.OutputTokens)
 				var durMs int64
 				var tps float64
+				var bufferedBurst bool
 				if !ts.IsZero() && !prevTS.IsZero() && ts.After(prevTS) {
 					d := ts.Sub(prevTS)
-					if d >= 50*time.Millisecond && d < 10*time.Minute {
+					if d > 0 && d < 10*time.Minute {
 						durMs = d.Milliseconds()
-						if u.OutputTokens > 0 {
-							tps = float64(u.OutputTokens) / d.Seconds()
-						}
+						tps, bufferedBurst = ComputeStreamingTPS(u.OutputTokens, durMs)
 					}
 				}
 				stepID := pricing.FirstNonEmpty(rec.Message.ID, rec.RequestID)
@@ -485,6 +517,7 @@ func ParseClaudeJSONLSteps(path, fallbackModel, agentRole, agentLabel string, on
 					Model:          model,
 					ShortModel:     pricing.FormatShortModel(model),
 					TokensPerSec:   tps,
+					BufferedBurst:  bufferedBurst,
 					DurationMs:     durMs,
 					ContextUsed:    ctxUsed,
 					InputTokens:    u.InputTokens + u.CacheCreationInputTokens,
@@ -632,13 +665,12 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 			if ctxUsed+outTotal > 0 {
 				var durMs int64
 				var tps float64
+				var bufferedBurst bool
 				if !ts.IsZero() && !prevTS.IsZero() && ts.After(prevTS) {
 					d := ts.Sub(prevTS)
-					if d >= 50*time.Millisecond && d < 10*time.Minute {
+					if d > 0 && d < 10*time.Minute {
 						durMs = d.Milliseconds()
-						if outTotal > 0 {
-							tps = float64(outTotal) / d.Seconds()
-						}
+						tps, bufferedBurst = ComputeStreamingTPS(outTotal, durMs)
 					}
 				}
 				cost := pricing.EstimateCostUSD(currentModel, int64(uncached), int64(outTotal), int64(u.CachedInputTokens), int64(u.CacheWriteInputTokens))
@@ -649,6 +681,7 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 					Model:          currentModel,
 					ShortModel:     pricing.FormatShortModel(currentModel),
 					TokensPerSec:   tps,
+					BufferedBurst:  bufferedBurst,
 					DurationMs:     durMs,
 					ContextUsed:    ctxUsed,
 					InputTokens:    uncached,
@@ -716,6 +749,11 @@ func ParseAntigravityTranscriptSteps(path, fallbackModel string, onObj func(obj 
 		uncached := max(0, ctxUsed-cachedTok)
 		model := pricing.FirstNonEmpty(StrField(obj, "model"), StrField(obj, "modelId"), fallbackModel)
 		tps := FloatField(obj, "tokensPerSec", "tokens_per_sec", "tps")
+		var bufferedBurst bool
+		if tps > MaxPlausibleStreamingTPS {
+			tps = 0
+			bufferedBurst = true
+		}
 		ttftMs := int64(IntField(obj, "ttftMs", "ttft_ms"))
 		durMs := int64(IntField(obj, "durationMs", "duration_ms"))
 		cost := FloatField(obj, "costUsd", "cost_usd")
@@ -733,6 +771,7 @@ func ParseAntigravityTranscriptSteps(path, fallbackModel string, onObj func(obj 
 			Model:          model,
 			ShortModel:     pricing.FormatShortModel(model),
 			TokensPerSec:   tps,
+			BufferedBurst:  bufferedBurst,
 			TTFTMs:         ttftMs,
 			DurationMs:     durMs,
 			ContextUsed:    ctxUsed,

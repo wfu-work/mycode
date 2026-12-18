@@ -451,3 +451,121 @@ PRAGMA wal_checkpoint(TRUNCATE);
 		t.Fatalf("expected th-b to stay isolated with default tab=0 filter=all, got tab=%d filter=%q", tabB, filterB)
 	}
 }
+
+func TestBufferedBurstFilteringWeightedAvgAndPlanAUI(t *testing.T) {
+	// Mirror real Antigravity neon-4 session:
+	// #169: 2200+11300=13500 tok over 72.0s  -> 187.5 t/s (valid)
+	// #171: 54+66=120 tok over 72ms          -> buffered burst (0, —)
+	// #173: 3100+62=3162 tok over 20.413s    -> 154.9 t/s (valid)
+	// #175: 38+62=100 tok over 65ms          -> buffered burst (0, —)
+	// #177: 192+5000=5192 tok over 2.011s    -> multi-chunk burst >600 t/s (0, —)
+	s169 := buildSyntheticAntigravityGenBlob("conv-plan-a", 168, "gemini-4-neon", 225600, 220400, 2200, 11300, 8, 900_000_000, 72, 0)
+	s171 := buildSyntheticAntigravityGenBlob("conv-plan-a", 170, "gemini-4-neon", 239200, 225600, 54, 66, 8, 60_000_000, 0, 72_000_000)
+	s173 := buildSyntheticAntigravityGenBlob("conv-plan-a", 172, "gemini-4-neon", 239400, 237000, 3100, 62, 8, 200_000_000, 20, 413_000_000)
+	s175 := buildSyntheticAntigravityGenBlob("conv-plan-a", 174, "gemini-4-neon", 243000, 239400, 38, 62, 7, 860_000_000, 0, 65_000_000)
+	s177 := buildSyntheticAntigravityGenBlob("conv-plan-a", 176, "gemini-4-neon", 245000, 240000, 192, 5000, 30, 637_000_000, 2, 11_000_000)
+
+	steps, _ := parseAntigravityGenRows("conv-plan-a", "gemini-4-neon", &antigravityDBSnapshot{
+		GenRows: []antigravityRawGenRow{
+			{Idx: 0, Data: s169},
+			{Idx: 1, Data: s171},
+			{Idx: 2, Data: s173},
+			{Idx: 3, Data: s175},
+			{Idx: 4, Data: s177},
+		},
+	})
+	if len(steps) != 5 {
+		t.Fatalf("expected 5 steps, got %d", len(steps))
+	}
+
+	// Merging host sub-steps (even with exact StepID or tail-align) must NEVER
+	// overwrite server-confirmed buffered burst rows with host TPS.
+	merged := mergeLogStepsWithHost(steps, nil, []sidecar.SessionUsageStep{
+		{Index: 1, StepID: "ag-gen-1", Role: "assistant", IsSubStep: true, TTFTMs: 8060, TokensPerSec: 1666.7},
+		{Index: 2, StepID: "ag-gen-3", Role: "assistant", IsSubStep: true, TTFTMs: 7860, TokensPerSec: 95.0},
+		{Index: 3, StepID: "ag-gen-4", Role: "assistant", IsSubStep: true, TTFTMs: 30637, TokensPerSec: 2581.8},
+	}, true)
+
+	if merged[1].TokensPerSec != 0 || !merged[1].BufferedBurst {
+		t.Fatalf("#171 buffered burst must stay suppressed after host merge, got %+v", merged[1])
+	}
+	if merged[3].TokensPerSec != 0 || !merged[3].BufferedBurst {
+		t.Fatalf("#175 buffered burst must not be overwritten by host TPS 95.0, got %+v", merged[3])
+	}
+	if merged[4].TokensPerSec != 0 || !merged[4].BufferedBurst {
+		t.Fatalf("#177 multi-chunk burst must stay suppressed, got %+v", merged[4])
+	}
+
+	sum, latestTPS, latestTTFT := summarizeStepRecords(merged)
+	// Token/time-weighted AvgTPS = (13500 + 3162) / (72.0 + 20.413) = 180.299 t/s
+	// (vs unweighted arithmetic average (187.5 + 154.9)/2 = 171.2 t/s).
+	if sum.AvgTPS < 180.1 || sum.AvgTPS > 180.5 {
+		t.Fatalf("expected token-weighted AvgTPS ~180.3, got %.2f", sum.AvgTPS)
+	}
+	if len(sum.ByModel) != 1 || sum.ByModel[0].AvgTPS < 180.1 || sum.ByModel[0].AvgTPS > 180.5 {
+		t.Fatalf("expected per-model weighted AvgTPS ~180.3, got %+v", sum.ByModel)
+	}
+	if sum.ValidTPSStepCount != 2 || sum.BufferedBurstCount != 3 {
+		t.Fatalf("expected ValidTPSStepCount=2 BufferedBurstCount=3, got valid=%d burst=%d", sum.ValidTPSStepCount, sum.BufferedBurstCount)
+	}
+	// Topbar latest TPS must skip trailing buffered steps (#175, #177) and hold #173's 154.9 t/s.
+	if latestTPS < 154.8 || latestTPS > 155.0 {
+		t.Fatalf("expected stabilized latestTPS ~154.9, got %.2f", latestTPS)
+	}
+	// Latest TTFT still reflects the newest step (#177 = 30637ms).
+	if latestTTFT != 30637 {
+		t.Fatalf("expected latestTTFT=30637, got %d", latestTTFT)
+	}
+
+	rep := StepReport{
+		HasSession:    true,
+		ThreadID:      "th-plan-a",
+		Title:         "Plan A Burst Check",
+		Provider:      "antigravity",
+		Model:         "gemini-4-neon",
+		Status:        "ready",
+		Steps:         merged,
+		Summary:       sum,
+		LatestTPS:     latestTPS,
+		LatestTTFTMs:  latestTTFT,
+		SourceQuality: "Antigravity SQLite",
+	}
+
+	// Topbar capsule shows stabilized 154.9 t/s and never leaks 1538/1666/2581.
+	topRaw, _ := json.Marshal(renderTopBarSlot(rep))
+	if !strings.Contains(string(topRaw), "154.9 t/s") {
+		t.Fatalf("expected topbar capsule to show stabilized 154.9 t/s, got %s", string(topRaw))
+	}
+
+	// Steps table renders "—" for buffered steps and detailed streaming breakdown in tooltips.
+	prefs := newStepViewPrefs()
+	stepsRaw, _ := json.Marshal(renderPanelRoot(rep, prefs, "th-plan-a", false))
+	stepsJSON := string(stepsRaw)
+	for _, want := range []string{
+		`"text":"—"`,
+		"缓冲返回，不计入流式速率",
+		"流式 72ms",
+		"流式 65ms",
+		"流式 20.4s",
+		"154.9 t/s",
+		"187.5 t/s",
+	} {
+		if !strings.Contains(stepsJSON, want) {
+			t.Fatalf("expected Plan A steps UI to contain %q, got %s", want, stepsJSON)
+		}
+	}
+	for _, forbidden := range []string{"1538.5", "1666.7", "2581.8"} {
+		if strings.Contains(stepsJSON, forbidden) {
+			t.Fatalf("steps UI must not contain inflated burst TPS %q: %s", forbidden, stepsJSON)
+		}
+	}
+
+	// Summary tab shows weighted AvgTPS and effective step count.
+	sumRaw, _ := json.Marshal(renderSummaryTab(rep))
+	sumJSON := string(sumRaw)
+	for _, want := range []string{"180.3 t/s", "有效 2/5 步（加权）"} {
+		if !strings.Contains(sumJSON, want) {
+			t.Fatalf("expected summary tab to contain %q, got %s", want, sumJSON)
+		}
+	}
+}

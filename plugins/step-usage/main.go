@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
+	"github.com/wfu/mycode/sdk/plugin-go/sessionlog"
 	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 )
 
@@ -500,7 +501,7 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 			shortCombo := fmt.Sprintf("%s/%s", formatCompactTokens(st.ContextUsed), formatCompactTokens(st.OutputTokens+st.ThinkingTokens))
 			rows = append(rows, []any{
 				map[string]any{"text": stepLbl, "mono": true, "muted": true, "tooltip": rowTip},
-				map[string]any{"text": formatTPS(st.TokensPerSec), "mono": true, "weight": "medium", "tooltip": rowTip},
+				stepTPSCell(st, rowTip),
 				map[string]any{"text": formatDurationSec(st.TTFTMs), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
 				map[string]any{"text": shortCombo, "mono": true, "tooltip": rowTip},
 				map[string]any{"text": formatPercent(st.CachePct), "mono": true, "tone": string(cacheTone), "tooltip": rowTip},
@@ -511,7 +512,7 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 		rows = append(rows, []any{
 			map[string]any{"text": stepLbl, "mono": true, "muted": true, "tooltip": rowTip},
 			map[string]any{"text": st.ShortModel, "mono": true, "tooltip": rowTip},
-			map[string]any{"text": formatTPS(st.TokensPerSec), "mono": true, "weight": "medium", "tooltip": rowTip},
+			stepTPSCell(st, rowTip),
 			map[string]any{"text": formatDurationSec(st.TTFTMs), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
 			map[string]any{"text": ctxCombo, "mono": true, "tooltip": rowTip},
 			map[string]any{"text": formatPercent(st.CachePct), "mono": true, "tone": string(cacheTone), "tooltip": rowTip},
@@ -534,6 +535,23 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 	return sdui.Column("su-steps-col", 7, filterRow, sdui.Scroll("su-steps-scroll", 380, 4, tbl))
 }
 
+func formatStreamDuration(ms int64) string {
+	if ms <= 0 {
+		return "—"
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	return formatDurationSec(ms)
+}
+
+func stepTPSCell(st StepRecord, rowTip string) map[string]any {
+	if st.TokensPerSec <= 0 {
+		return map[string]any{"text": "—", "mono": true, "muted": true, "tooltip": rowTip}
+	}
+	return map[string]any{"text": formatTPS(st.TokensPerSec), "mono": true, "weight": "medium", "tooltip": rowTip}
+}
+
 func buildStepTooltip(st StepRecord) string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("步骤 #%d · %s", st.StepNumber, firstNonEmpty(st.Model, st.ShortModel)))
@@ -543,13 +561,33 @@ func buildStepTooltip(st StepRecord) string {
 		formatCompactTokens(st.CachedTokens),
 		formatPercent(st.CachePct),
 	))
-	lines = append(lines, fmt.Sprintf("输出: 思考 %s + 正文 %s（速度 %s）",
-		formatCompactTokens(st.ThinkingTokens),
-		formatCompactTokens(st.OutputTokens),
-		formatTPS(st.TokensPerSec),
-	))
-	if st.TTFTMs > 0 || st.DurationMs > 0 {
-		lines = append(lines, fmt.Sprintf("耗时: 首字 %s · 总耗时 %s", formatDurationSec(st.TTFTMs), formatDurationSec(st.DurationMs)))
+	if st.BufferedBurst {
+		reason := "缓冲返回，不计入流式速率"
+		if st.StreamingMs >= sessionlog.MinStreamingTPSWindowMs && st.ThinkingTokens+st.OutputTokens < sessionlog.MinStreamingTPSOutputTokens {
+			reason = "短输出样本，不计入流式速率"
+		}
+		lines = append(lines, fmt.Sprintf("输出: 思考 %s + 正文 %s（%s）",
+			formatCompactTokens(st.ThinkingTokens),
+			formatCompactTokens(st.OutputTokens),
+			reason,
+		))
+	} else {
+		lines = append(lines, fmt.Sprintf("输出: 思考 %s + 正文 %s（速度 %s）",
+			formatCompactTokens(st.ThinkingTokens),
+			formatCompactTokens(st.OutputTokens),
+			formatTPS(st.TokensPerSec),
+		))
+	}
+	if st.TTFTMs > 0 || st.StreamingMs > 0 || st.DurationMs > 0 {
+		if st.StreamingMs > 0 {
+			lines = append(lines, fmt.Sprintf("耗时: 首字 %s · 流式 %s · 总耗时 %s",
+				formatDurationSec(st.TTFTMs),
+				formatStreamDuration(st.StreamingMs),
+				formatDurationSec(st.DurationMs),
+			))
+		} else {
+			lines = append(lines, fmt.Sprintf("耗时: 首字 %s · 总耗时 %s", formatDurationSec(st.TTFTMs), formatDurationSec(st.DurationMs)))
+		}
 	}
 	lines = append(lines, fmt.Sprintf("估算费用: %s", formatUSD(st.CostUSD)))
 	if st.RetryCount > 0 {
@@ -570,8 +608,12 @@ func renderSummaryTab(rep StepReport) sdui.UINode {
 		cacheTone = sdui.ToneWarning
 	}
 
+	avgTPSSub := fmt.Sprintf("共 %d 步 · 最新 %s", sum.StepCount, formatTPS(rep.LatestTPS))
+	if sum.BufferedBurstCount > 0 {
+		avgTPSSub = fmt.Sprintf("有效 %d/%d 步（加权）· 最新 %s", sum.ValidTPSStepCount, sum.StepCount, formatTPS(rep.LatestTPS))
+	}
 	kpis := sdui.Grid("su-sum-kpis", 2, 8,
-		sdui.KpiMetric("su-kpi-tps", "平均输出速度", formatTPS(sum.AvgTPS), fmt.Sprintf("共 %d 步 · 最新 %s", sum.StepCount, formatTPS(rep.LatestTPS)), sdui.ToneAccent),
+		sdui.KpiMetric("su-kpi-tps", "平均输出速度", formatTPS(sum.AvgTPS), avgTPSSub, sdui.ToneAccent),
 		sdui.KpiMetric("su-kpi-ttft", "平均首字耗时", formatDurationSec(sum.AvgTTFTMs), fmt.Sprintf("最新 %s · 慢首字 %d 步", formatDurationSec(rep.LatestTTFTMs), sum.SlowTTFTCount), sdui.ToneNeutral),
 		sdui.KpiMetric("su-kpi-cache", "总缓存命中率", formatPercent(sum.CacheHitPct), "约省 "+formatUSD(sum.CacheSavingsUSD), cacheTone),
 		sdui.KpiMetric("su-kpi-cost", "会话估算费用", formatUSD(sum.TotalCostUSD), "峰值上下文 "+formatCompactTokens(sum.PeakContext), sdui.ToneNeutral),

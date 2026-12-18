@@ -356,20 +356,33 @@ func buildHostSteps(snap *sidecar.SessionSnapshot) []StepRecord {
 			}
 			cost = estimateCostUSD(model, int64(uncached), int64(st.OutputTokens+st.ThinkingTokens), int64(st.CachedTokens), 0)
 		}
+		outTok := st.OutputTokens + st.ThinkingTokens
 		tps := st.TokensPerSec
-		if tps <= 0 && st.DurationMs >= 100 && (st.OutputTokens+st.ThinkingTokens) > 0 {
-			genMs := st.DurationMs
-			if st.TTFTMs > 0 && st.DurationMs > st.TTFTMs+50 {
+		var streamingMs int64
+		var bufferedBurst bool
+		if tps > sessionlog.MaxPlausibleStreamingTPS {
+			tps = 0
+			bufferedBurst = true
+		} else if tps <= 0 && outTok > 0 {
+			var genMs int64
+			if st.TTFTMs > 0 && st.DurationMs > st.TTFTMs {
 				genMs = st.DurationMs - st.TTFTMs
+				streamingMs = genMs
+			} else if st.DurationMs > 0 {
+				genMs = st.DurationMs
 			}
-			tps = float64(st.OutputTokens+st.ThinkingTokens) / (float64(genMs) / 1000.0)
+			if genMs > 0 {
+				tps, bufferedBurst = sessionlog.ComputeStreamingTPS(outTok, genMs)
+			}
 		}
 		out = append(out, StepRecord{
 			StepNumber:     len(out) + 1,
 			Model:          model,
 			ShortModel:     formatShortModel(model),
 			TokensPerSec:   tps,
+			BufferedBurst:  bufferedBurst,
 			TTFTMs:         st.TTFTMs,
+			StreamingMs:    streamingMs,
 			DurationMs:     st.DurationMs,
 			ContextUsed:    ctxUsed,
 			InputTokens:    st.InputTokens,
@@ -393,7 +406,7 @@ func mergeStepsWithHostTiming(logSteps, hostSteps []StepRecord) []StepRecord {
 		if merged[li].TTFTMs == 0 && hostSteps[hi].TTFTMs > 0 {
 			merged[li].TTFTMs = hostSteps[hi].TTFTMs
 		}
-		if merged[li].TokensPerSec <= 0 && hostSteps[hi].TokensPerSec > 0 {
+		if !merged[li].BufferedBurst && merged[li].TokensPerSec <= 0 && hostSteps[hi].TokensPerSec > 0 && hostSteps[hi].TokensPerSec <= sessionlog.MaxPlausibleStreamingTPS {
 			merged[li].TokensPerSec = hostSteps[hi].TokensPerSec
 		}
 		hi--
@@ -404,8 +417,8 @@ func mergeStepsWithHostTiming(logSteps, hostSteps []StepRecord) []StepRecord {
 func summarizeSteps(steps []StepRecord) (SessionSummary, float64, int64) {
 	var sum SessionSummary
 	sum.StepCount = len(steps)
-	var tpsSum float64
-	var tpsCount int
+	var tpsOutSum float64
+	var tpsSecSum float64
 	var ttftSum int64
 	var ttftCount int
 	var totalCtx int
@@ -425,9 +438,19 @@ func summarizeSteps(steps []StepRecord) (SessionSummary, float64, int64) {
 		if st.ContextUsed > 0 {
 			totalCtx += st.ContextUsed
 		}
-		if !st.IsCompact && st.TokensPerSec > 0 {
-			tpsSum += st.TokensPerSec
-			tpsCount++
+		if !st.IsCompact && st.TokensPerSec > 0 && st.TokensPerSec <= sessionlog.MaxPlausibleStreamingTPS {
+			out := st.ThinkingTokens + st.OutputTokens
+			if out > 0 {
+				tpsOutSum += float64(out)
+				tpsSecSum += float64(out) / st.TokensPerSec
+			} else if st.StreamingMs > 0 {
+				sec := float64(st.StreamingMs) / 1000.0
+				tpsOutSum += st.TokensPerSec * sec
+				tpsSecSum += sec
+			} else {
+				tpsOutSum += st.TokensPerSec
+				tpsSecSum += 1.0
+			}
 			latestTPS = st.TokensPerSec
 		}
 		if !st.IsCompact && st.TTFTMs > 0 {
@@ -436,8 +459,8 @@ func summarizeSteps(steps []StepRecord) (SessionSummary, float64, int64) {
 			latestTTFT = st.TTFTMs
 		}
 	}
-	if tpsCount > 0 {
-		sum.AvgTPS = tpsSum / float64(tpsCount)
+	if tpsSecSum > 0 {
+		sum.AvgTPS = tpsOutSum / tpsSecSum
 	}
 	if ttftCount > 0 {
 		sum.AvgTTFTMs = ttftSum / int64(ttftCount)

@@ -4,7 +4,7 @@
     "en": "Context Window",
     "zh-Hans": "上下文窗口"
   },
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": {
     "en": "Top-right status bar capsule and floating popover displaying 10-category context window breakdown with main and subagent switching.",
     "zh-Hans": "顶部状态栏右上角常驻胶囊与悬浮看板：专注拆解当前会话 10 类上下文窗口构成，并支持主/子代理切换查看。"

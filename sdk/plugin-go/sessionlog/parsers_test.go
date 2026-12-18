@@ -159,3 +159,84 @@ func TestParseClaudeCodexAndAntigravitySteps(t *testing.T) {
 		t.Fatalf("unexpected antigravity proto step: %+v", agSteps)
 	}
 }
+
+func TestComputeStreamingTPSAndAntigravityBurstGuard(t *testing.T) {
+	// Direct helper checks.
+	if tps, buf := ComputeStreamingTPS(0, 1000); tps != 0 || buf {
+		t.Fatalf("zero tokens should return (0, false), got (%.2f, %v)", tps, buf)
+	}
+	if tps, buf := ComputeStreamingTPS(120, 0); tps != 0 || buf {
+		t.Fatalf("zero stream duration should return (0, false), got (%.2f, %v)", tps, buf)
+	}
+	if tps, buf := ComputeStreamingTPS(120, 72); tps != 0 || !buf {
+		t.Fatalf("72ms buffered burst should return (0, true), got (%.2f, %v)", tps, buf)
+	}
+	if tps, buf := ComputeStreamingTPS(20, 800); tps != 0 || !buf {
+		t.Fatalf("small output sample (<30 tok) should return (0, true), got (%.2f, %v)", tps, buf)
+	}
+	if tps, buf := ComputeStreamingTPS(5192, 2011); tps != 0 || !buf {
+		t.Fatalf("multi-chunk burst (>600 t/s) should return (0, true), got (%.2f, %v)", tps, buf)
+	}
+	if tps, buf := ComputeStreamingTPS(30, 500); buf || tps < 59.9 || tps > 60.1 {
+		t.Fatalf("boundary (30 tok / 500ms) should return (60.0, false), got (%.2f, %v)", tps, buf)
+	}
+	if tps, buf := ComputeStreamingTPS(9572, 21986); buf || tps < 435.0 || tps > 436.0 {
+		t.Fatalf("valid long fast stream should return (~435.4, false), got (%.2f, %v)", tps, buf)
+	}
+
+	buildGen := func(stepIdx, think, resp int, ttftSec, ttftNanos, streamSec, streamNanos uint64) []byte {
+		var usage []byte
+		usage = append(usage, pbBytesField(1, []byte("gemini-4-neon"))...)
+		usage = append(usage, pbVarField(2, 240000)...)
+		usage = append(usage, pbVarField(3, uint64(think+resp))...)
+		usage = append(usage, pbVarField(5, 225000)...)
+		usage = append(usage, pbVarField(9, uint64(think))...)
+		usage = append(usage, pbVarField(10, uint64(resp))...)
+		var ttft, stream []byte
+		if ttftSec > 0 {
+			ttft = append(ttft, pbVarField(1, ttftSec)...)
+		}
+		if ttftNanos > 0 {
+			ttft = append(ttft, pbVarField(2, ttftNanos)...)
+		}
+		if streamSec > 0 {
+			stream = append(stream, pbVarField(1, streamSec)...)
+		}
+		if streamNanos > 0 {
+			stream = append(stream, pbVarField(2, streamNanos)...)
+		}
+		var mapEnt []byte
+		mapEnt = append(mapEnt, pbBytesField(1, []byte("cascade_id"))...)
+		mapEnt = append(mapEnt, pbBytesField(2, []byte("conv-burst"))...)
+		var chat []byte
+		chat = append(chat, pbBytesField(4, usage)...)
+		chat = append(chat, pbBytesField(11, ttft)...)
+		chat = append(chat, pbBytesField(12, stream)...)
+		chat = append(chat, pbBytesField(19, []byte("gemini-4-neon"))...)
+		chat = append(chat, pbBytesField(20, mapEnt)...)
+		var gen []byte
+		gen = append(gen, pbBytesField(1, chat)...)
+		gen = append(gen, pbVarField(2, uint64(stepIdx))...)
+		return gen
+	}
+
+	steps, _ := ParseAntigravityGenRows("conv-burst", "", &AntigravityDBSnapshot{
+		GenRows: []AntigravityRawGenRow{
+			{Idx: 1, Data: buildGen(168, 2200, 11300, 8, 900_000_000, 72, 0)},
+			{Idx: 2, Data: buildGen(170, 54, 66, 8, 60_000_000, 0, 72_000_000)},
+			{Idx: 3, Data: buildGen(819, 192, 5000, 30, 637_000_000, 2, 11_000_000)},
+		},
+	})
+	if len(steps) != 3 {
+		t.Fatalf("expected 3 steps, got %d", len(steps))
+	}
+	if steps[0].BufferedBurst || steps[0].TokensPerSec < 187.0 || steps[0].TokensPerSec > 188.0 {
+		t.Fatalf("step 0 should preserve valid streaming TPS ~187.5, got %+v", steps[0])
+	}
+	if !steps[1].BufferedBurst || steps[1].TokensPerSec != 0 || steps[1].StreamingMs != 72 || steps[1].TTFTMs != 8060 {
+		t.Fatalf("step 1 (72ms burst) should suppress TPS and flag BufferedBurst, got %+v", steps[1])
+	}
+	if !steps[2].BufferedBurst || steps[2].TokensPerSec != 0 || steps[2].StreamingMs != 2011 {
+		t.Fatalf("step 2 (2581 t/s multi-chunk burst) should suppress TPS and flag BufferedBurst, got %+v", steps[2])
+	}
+}

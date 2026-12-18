@@ -23,6 +23,23 @@ func compactLiveSnippet(raw string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
 }
 
+const (
+	minStreamingTPSWindow      = 500 * time.Millisecond
+	minStreamingTPSOutputToken = 30
+	maxPlausibleStreamingTPS   = 600.0
+)
+
+func deriveStreamingTPS(outTok int, genDur time.Duration) float64 {
+	if outTok < minStreamingTPSOutputToken || genDur < minStreamingTPSWindow {
+		return 0
+	}
+	tps := float64(outTok) / genDur.Seconds()
+	if tps > maxPlausibleStreamingTPS {
+		return 0
+	}
+	return tps
+}
+
 // ApplyUsageTiming fills DurationMs, TTFTMs, and TokensPerSec on usage from the
 // turn's start and first-token timestamps.
 func ApplyUsageTiming(usage *MessageUsage, startedAt, firstTokenAt, now time.Time) {
@@ -45,9 +62,7 @@ func ApplyUsageTiming(usage *MessageUsage, startedAt, firstTokenAt, now time.Tim
 	} else if now.After(startedAt) {
 		genDur = now.Sub(startedAt)
 	}
-	if genDur >= 50*time.Millisecond {
-		usage.TokensPerSec = float64(outTok) / genDur.Seconds()
-	}
+	usage.TokensPerSec = deriveStreamingTPS(outTok, genDur)
 }
 
 // PopulateUsageTiming computes duration, TTFT, and tokens/sec on msg.Usage
@@ -92,6 +107,11 @@ func RecordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 	if us.ContextWindow == 0 && th != nil {
 		us.ContextWindow = th.ContextWindow
 	}
+	providerBurst := false
+	if us.TokensPerSec > maxPlausibleStreamingTPS {
+		us.TokensPerSec = 0
+		providerBurst = true
+	}
 	start := msg.StepStartedAt
 	if start.IsZero() {
 		start = msg.StartedAt
@@ -112,16 +132,14 @@ func RecordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 			us.TTFTMs = firstTok.Sub(start).Milliseconds()
 		}
 		outTok := us.OutputTokens + us.ThinkingTokens
-		if us.TokensPerSec <= 0 && outTok > 0 {
+		if !providerBurst && us.TokensPerSec <= 0 && outTok > 0 {
 			var genDur time.Duration
 			if !firstTok.IsZero() && now.After(firstTok) {
 				genDur = now.Sub(firstTok)
 			} else if now.After(start) {
 				genDur = now.Sub(start)
 			}
-			if genDur >= 50*time.Millisecond {
-				us.TokensPerSec = float64(outTok) / genDur.Seconds()
-			}
+			us.TokensPerSec = deriveStreamingTPS(outTok, genDur)
 		}
 	}
 
@@ -489,10 +507,14 @@ func BuildLiveSessionsSnapshot(threads []*Thread, activeThreadID string, now tim
 
 		var tps float64
 		if lastAssist != nil {
-			if n := len(lastAssist.UsageSteps); n > 0 {
-				tps = lastAssist.UsageSteps[n-1].TokensPerSec
+			for i := len(lastAssist.UsageSteps) - 1; i >= 0; i-- {
+				st := lastAssist.UsageSteps[i]
+				if !st.IsCompact && st.TokensPerSec > 0 && st.TokensPerSec <= maxPlausibleStreamingTPS {
+					tps = st.TokensPerSec
+					break
+				}
 			}
-			if tps <= 0 && lastAssist.Usage != nil {
+			if tps <= 0 && lastAssist.Usage != nil && lastAssist.Usage.TokensPerSec <= maxPlausibleStreamingTPS {
 				tps = lastAssist.Usage.TokensPerSec
 			}
 		}

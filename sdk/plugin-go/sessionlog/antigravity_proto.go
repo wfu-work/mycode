@@ -771,10 +771,7 @@ func ParseAntigravityGenRows(sessionID, fallbackModel string, snap *AntigravityD
 			}
 		}
 
-		var tps float64
-		if gm.StreamingMs >= 50 && totalOut > 0 {
-			tps = float64(totalOut) / (float64(gm.StreamingMs) / 1000.0)
-		}
+		tps, bufferedBurst := ComputeStreamingTPS(totalOut, gm.StreamingMs)
 		durMs := gm.TTFTMs + gm.StreamingMs
 		cost := pricing.EstimateCostUSD(model, int64(uncachedIn), int64(totalOut), int64(u.CacheReadTokens), 0)
 
@@ -786,6 +783,7 @@ func ParseAntigravityGenRows(sessionID, fallbackModel string, snap *AntigravityD
 			Model:          model,
 			ShortModel:     pricing.FormatShortModel(model),
 			TokensPerSec:   tps,
+			BufferedBurst:  bufferedBurst,
 			TTFTMs:         gm.TTFTMs,
 			StreamingMs:    gm.StreamingMs,
 			DurationMs:     durMs,
