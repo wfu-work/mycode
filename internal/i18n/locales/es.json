@@ -1,4 +1,5 @@
 {
+  "stepUsage.timingLegend": "≈ indica la velocidad del paso o el tiempo hasta la primera actividad. Los promedios solo usan mediciones.",
   "quota.shortcut": "Uso de agentes",
   "quota.title": "Uso de la cuenta",
   "quota.subtitle": "El uso de los agentes en seguimiento se actualiza cada {minutes} min.",

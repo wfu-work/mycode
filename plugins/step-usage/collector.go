@@ -39,25 +39,30 @@ type ModelStepSummary struct {
 
 // StepSessionSummary holds session-wide aggregate metrics.
 type StepSessionSummary struct {
-	StepCount          int                `json:"step_count"`
-	MainStepCount      int                `json:"main_step_count"`
-	SubStepCount       int                `json:"sub_step_count"`
-	SlowTTFTCount      int                `json:"slow_ttft_count"`
-	LowCacheCount      int                `json:"low_cache_count"`
-	CompactCount       int                `json:"compact_count"`
-	ValidTPSStepCount  int                `json:"valid_tps_step_count,omitempty"`
-	BufferedBurstCount int                `json:"buffered_burst_count,omitempty"`
-	AvgTPS             float64            `json:"avg_tps"`
-	AvgTTFTMs       int64              `json:"avg_ttft_ms"`
-	TotalInput      int                `json:"total_input"`
-	TotalCached     int                `json:"total_cached"`
-	TotalThinking   int                `json:"total_thinking"`
-	TotalOutput     int                `json:"total_output"`
-	PeakContext     int                `json:"peak_context"`
-	CacheHitPct     float64            `json:"cache_hit_pct"`
-	TotalCostUSD    float64            `json:"total_cost_usd"`
-	CacheSavingsUSD float64            `json:"cache_savings_usd"`
-	ByModel         []ModelStepSummary `json:"by_model,omitempty"`
+	StepCount           int                `json:"step_count"`
+	MainStepCount       int                `json:"main_step_count"`
+	SubStepCount        int                `json:"sub_step_count"`
+	SlowTTFTCount       int                `json:"slow_ttft_count"`
+	LowCacheCount       int                `json:"low_cache_count"`
+	CompactCount        int                `json:"compact_count"`
+	ValidTPSStepCount   int                `json:"valid_tps_step_count,omitempty"`
+	ValidTTFTStepCount  int                `json:"valid_ttft_step_count,omitempty"`
+	EstimatedTPSCount   int                `json:"estimated_tps_count,omitempty"`
+	EstimatedTTFTCount  int                `json:"estimated_ttft_count,omitempty"`
+	LatestTPSEstimated  bool               `json:"latest_tps_estimated,omitempty"`
+	LatestTTFTEstimated bool               `json:"latest_ttft_estimated,omitempty"`
+	BufferedBurstCount  int                `json:"buffered_burst_count,omitempty"`
+	AvgTPS              float64            `json:"avg_tps"`
+	AvgTTFTMs           int64              `json:"avg_ttft_ms"`
+	TotalInput          int                `json:"total_input"`
+	TotalCached         int                `json:"total_cached"`
+	TotalThinking       int                `json:"total_thinking"`
+	TotalOutput         int                `json:"total_output"`
+	PeakContext         int                `json:"peak_context"`
+	CacheHitPct         float64            `json:"cache_hit_pct"`
+	TotalCostUSD        float64            `json:"total_cost_usd"`
+	CacheSavingsUSD     float64            `json:"cache_savings_usd"`
+	ByModel             []ModelStepSummary `json:"by_model,omitempty"`
 }
 
 // StepReport is the complete per-step usage report for the active thread.
@@ -124,7 +129,6 @@ func (c *StepCollector) Collect(ctx context.Context, snap *sidecar.SessionSnapsh
 		}
 	}
 
-	hostSteps := buildHostStepRecords(snap)
 	var logSteps []StepRecord
 	quality := "宿主实时每步采集"
 
@@ -148,7 +152,13 @@ func (c *StepCollector) Collect(ctx context.Context, snap *sidecar.SessionSnapsh
 		}
 	}
 
-	if len(logSteps) > 0 {
+	hostSteps := buildHostStepRecords(snap, len(logSteps) > 0)
+	if len(logSteps) > 0 && rep.Provider == "codex" {
+		rep.Steps = logSteps
+		if mergeCodexTimings(rep.Steps, hostSteps) {
+			quality += " + 宿主实时采集"
+		}
+	} else if len(logSteps) > 0 {
 		hasSub := hasHostSubSteps(snap)
 		rep.Steps = mergeLogStepsWithHost(logSteps, hostSteps, snap.Steps, hasSub)
 		if hasSub {
@@ -422,13 +432,14 @@ func (c *StepCollector) loadCodexSteps(sessionID, fallbackModel string) ([]StepR
 }
 
 // Tier 4: Host SessionSnapshot Steps & Exact StepID Merge
-func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
+func buildHostStepRecords(snap *sidecar.SessionSnapshot, subStepsOnly bool) []StepRecord {
 	if snap == nil {
 		return nil
 	}
 	var out []StepRecord
+	codex := strings.EqualFold(strings.TrimSpace(snap.Provider), "codex")
 	for _, st := range snap.Steps {
-		if st.Role != "assistant" {
+		if st.Role != "assistant" || (subStepsOnly && st.StepID == "" && !st.IsSubStep) {
 			continue
 		}
 		ctxUsed := st.ContextUsed
@@ -454,17 +465,23 @@ func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
 		if tps > sessionlog.MaxPlausibleStreamingTPS {
 			tps = 0
 			bufferedBurst = true
-		} else if tps <= 0 && outTok > 0 {
-			var genMs int64
-			if st.TTFTMs > 0 && st.DurationMs > st.TTFTMs {
-				genMs = st.DurationMs - st.TTFTMs
-				streamingMs = genMs
-			} else if st.DurationMs > 0 {
-				genMs = st.DurationMs
+		} else {
+			if st.TTFTMs > 0 && st.DurationMs > st.TTFTMs && (codex || tps <= 0) {
+				streamingMs = st.DurationMs - st.TTFTMs
 			}
-			if genMs > 0 {
+			if tps <= 0 && outTok > 0 {
+				genMs := streamingMs
+				if genMs <= 0 {
+					genMs = st.DurationMs
+				}
 				tps, bufferedBurst = sessionlog.ComputeStreamingTPS(outTok, genMs)
 			}
+		}
+		// Never subtract an item timestamp from the duration to derive a
+		// streaming rate: the remaining time can be entirely tool execution.
+		ttft := st.TTFTMs
+		if codex && ttft <= 0 && st.FirstItemMs > 0 && (st.DurationMs <= 0 || st.FirstItemMs <= st.DurationMs) {
+			ttft = st.FirstItemMs
 		}
 		role := firstNonEmpty(st.AgentRole, "main")
 		lbl := "主"
@@ -488,8 +505,10 @@ func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
 			DisplayModel:   formatDisplayModel(model),
 			Effort:         stepEff,
 			TokensPerSec:   tps,
+			EstimatedTPS:   codex && tps > 0 && (st.TTFTMs <= 0 || (st.DurationMs > 0 && streamingMs <= 0)),
 			BufferedBurst:  bufferedBurst,
-			TTFTMs:         st.TTFTMs,
+			TTFTMs:         ttft,
+			EstimatedTTFT:  ttft > 0 && st.TTFTMs <= 0,
 			StreamingMs:    streamingMs,
 			DurationMs:     st.DurationMs,
 			ContextUsed:    ctxUsed,
@@ -504,6 +523,62 @@ func buildHostStepRecords(snap *sidecar.SessionSnapshot) []StepRecord {
 		})
 	}
 	return out
+}
+
+// The Codex app-server's step IDs restart on resume and aren't in JSONL.
+// Match a unique usage tuple on both sides. A late or missing row must not
+// shift another step's timings onto a different API call.
+func mergeCodexTimings(logs, host []StepRecord) bool {
+	type usage struct{ context, cached, output, thinking int }
+	key := func(st StepRecord) usage {
+		return usage{st.ContextUsed, st.CachedTokens, st.OutputTokens, st.ThinkingTokens}
+	}
+	byUsage := make(map[usage]*StepRecord, len(host))
+	for i := range host {
+		h := &host[i]
+		if h.AgentRole == "subagent" {
+			continue
+		}
+		k := key(*h)
+		if _, duplicate := byUsage[k]; duplicate {
+			byUsage[k] = nil
+		} else {
+			byUsage[k] = h
+		}
+	}
+	count := make(map[usage]int, len(logs))
+	for _, st := range logs {
+		count[key(st)]++
+	}
+	matched := false
+	for i := range logs {
+		st := &logs[i]
+		k := key(*st)
+		h := byUsage[k]
+		if h == nil || count[k] != 1 {
+			continue
+		}
+		matched = true
+		st.StepID = h.StepID
+		st.IsCompact = st.IsCompact || h.IsCompact
+		if st.Effort == "" {
+			st.Effort = h.Effort
+		}
+		if h.DurationMs > 0 {
+			st.DurationMs = h.DurationMs
+		}
+		if h.TTFTMs > 0 {
+			st.TTFTMs, st.EstimatedTTFT = h.TTFTMs, h.EstimatedTTFT
+		} else if st.EstimatedTTFT && st.TTFTMs > st.DurationMs {
+			st.TTFTMs, st.EstimatedTTFT = 0, false
+		}
+		if h.TokensPerSec > 0 || h.BufferedBurst {
+			st.TokensPerSec, st.EstimatedTPS = h.TokensPerSec, h.EstimatedTPS
+			st.StreamingMs, st.BufferedBurst = h.StreamingMs, h.BufferedBurst
+		}
+		st.SourceTag = "Codex JSONL + " + h.SourceTag
+	}
+	return matched
 }
 
 func mergeLogStepsWithHost(logSteps, hostSteps []StepRecord, rawHostSteps []sidecar.SessionUsageStep, allowTailAlign bool) []StepRecord {
@@ -601,7 +676,7 @@ func applyHostTiming(dst *StepRecord, hs StepRecord, exactMatch bool) {
 // stepWeightedTPSContribution returns (outputTokens, streamingSeconds) for
 // token/time-weighted throughput averaging across non-compact valid streaming steps.
 func stepWeightedTPSContribution(st StepRecord) (outTok float64, durSec float64, ok bool) {
-	if st.IsCompact || st.TokensPerSec <= 0 || st.TokensPerSec > sessionlog.MaxPlausibleStreamingTPS {
+	if st.EstimatedTPS || st.IsCompact || st.TokensPerSec <= 0 || st.TokensPerSec > sessionlog.MaxPlausibleStreamingTPS {
 		return 0, 0, false
 	}
 	out := st.ThinkingTokens + st.OutputTokens
@@ -637,7 +712,6 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 	var tpsOutSum float64
 	var tpsSecSum float64
 	var ttftSum int64
-	var ttftN int
 	var totalCtx int
 	var latestTPS float64
 	var latestTTFT int64
@@ -648,7 +722,7 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 		} else {
 			sum.MainStepCount++
 		}
-		if st.TTFTMs >= 10000 {
+		if !st.EstimatedTTFT && st.TTFTMs >= 10000 {
 			sum.SlowTTFTCount++
 		}
 		if st.ContextUsed > 0 && st.CachePct < 60 {
@@ -678,12 +752,23 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 			tpsOutSum += outW
 			tpsSecSum += secW
 			sum.ValidTPSStepCount++
+		}
+		if validTPS || (!st.IsCompact && st.EstimatedTPS && st.TokensPerSec > 0) {
 			latestTPS = st.TokensPerSec
+			sum.LatestTPSEstimated = st.EstimatedTPS
+			if st.EstimatedTPS {
+				sum.EstimatedTPSCount++
+			}
 		}
 		if !st.IsCompact && st.TTFTMs > 0 {
-			ttftSum += st.TTFTMs
-			ttftN++
 			latestTTFT = st.TTFTMs
+			sum.LatestTTFTEstimated = st.EstimatedTTFT
+			if st.EstimatedTTFT {
+				sum.EstimatedTTFTCount++
+			} else {
+				ttftSum += st.TTFTMs
+				sum.ValidTTFTStepCount++
+			}
 		}
 
 		// Merge steps that used different reasoning effort tiers of the same base model
@@ -708,7 +793,7 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 			acc.tpsOutSum += outW
 			acc.tpsSecSum += secW
 		}
-		if !st.IsCompact && st.TTFTMs > 0 {
+		if !st.IsCompact && !st.EstimatedTTFT && st.TTFTMs > 0 {
 			acc.ttftSum += st.TTFTMs
 			acc.ttftN++
 		}
@@ -717,8 +802,8 @@ func summarizeStepRecords(steps []StepRecord) (StepSessionSummary, float64, int6
 	if tpsSecSum > 0 {
 		sum.AvgTPS = tpsOutSum / tpsSecSum
 	}
-	if ttftN > 0 {
-		sum.AvgTTFTMs = ttftSum / int64(ttftN)
+	if sum.ValidTTFTStepCount > 0 {
+		sum.AvgTTFTMs = ttftSum / int64(sum.ValidTTFTStepCount)
 	}
 	if totalCtx > 0 {
 		sum.CacheHitPct = calcPct(sum.TotalCached, totalCtx)

@@ -1,4 +1,5 @@
 {
+  "stepUsage.timingLegend": "≈ marks whole-step speed or time to first activity. Averages use measured values only.",
   "quota.shortcut": "Agent usage",
   "quota.title": "Account usage",
   "quota.subtitle": "Refreshes every {minutes} minutes for tracked agents.",

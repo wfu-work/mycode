@@ -1,4 +1,5 @@
 {
+  "stepUsage.timingLegend": "≈ indique le débit par étape ou le délai avant la première activité. Seules les mesures entrent dans les moyennes.",
   "quota.shortcut": "Utilisation des agents",
   "quota.title": "Utilisation du compte",
   "quota.subtitle": "L’utilisation des agents suivis est actualisée toutes les {minutes} min.",

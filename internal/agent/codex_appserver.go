@@ -69,6 +69,7 @@ type codexAppServerSession struct {
 
 	codexStepMu           sync.Mutex
 	codexStepStartedAt    time.Time
+	codexStepActivityAt   time.Time
 	codexStepFirstTokenAt time.Time
 	codexStepSeq          int
 	codexLastUsageKey     string

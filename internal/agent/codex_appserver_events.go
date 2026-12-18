@@ -39,13 +39,28 @@ func (s *codexAppServerSession) updateGoal(method string, raw json.RawMessage, r
 
 func (s *codexAppServerSession) markCodexStepToken() {
 	s.codexStepMu.Lock()
-	if s.codexStepStartedAt.IsZero() {
-		s.codexStepStartedAt = time.Now()
-	}
 	if s.codexStepFirstTokenAt.IsZero() {
 		s.codexStepFirstTokenAt = time.Now()
+		if s.codexStepStartedAt.IsZero() {
+			s.codexStepStartedAt = s.codexStepFirstTokenAt
+		}
 	}
 	s.codexStepMu.Unlock()
+}
+
+// A tool or reasoning item can be the only observable activity in a step.
+// Keep its timestamp separate so a later text delta still wins, and tool
+// execution time is never used as the streaming window.
+func (s *codexAppServerSession) markCodexStepActivity(kind string) {
+	switch kind {
+	case "agentMessage", "reasoning", "commandExecution", "fileChange", "mcpToolCall",
+		"webSearch", "collabAgentToolCall", "dynamicToolCall", "imageGeneration":
+		s.codexStepMu.Lock()
+		if s.codexStepActivityAt.IsZero() && !s.codexStepStartedAt.IsZero() {
+			s.codexStepActivityAt = time.Now()
+		}
+		s.codexStepMu.Unlock()
+	}
 }
 
 func (s *codexAppServerSession) handleServerRequest(rawID json.RawMessage, method string, rawParams json.RawMessage) {
@@ -370,12 +385,14 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 					if stepTotal == 0 {
 						stepTotal = stepCtx + l.OutputTokens + l.ReasoningOutputTokens
 					}
-					var durMs, ttftMs int64
+					var durMs, ttftMs, activityMs int64
 					var tps float64
 					if !s.codexStepStartedAt.IsZero() && now.After(s.codexStepStartedAt) {
 						durMs = now.Sub(s.codexStepStartedAt).Milliseconds()
 						if !s.codexStepFirstTokenAt.IsZero() && s.codexStepFirstTokenAt.After(s.codexStepStartedAt) {
 							ttftMs = s.codexStepFirstTokenAt.Sub(s.codexStepStartedAt).Milliseconds()
+						} else if s.codexStepActivityAt.After(s.codexStepStartedAt) {
+							activityMs = s.codexStepActivityAt.Sub(s.codexStepStartedAt).Milliseconds()
 						}
 						outTok := l.OutputTokens + l.ReasoningOutputTokens
 						if outTok > 0 {
@@ -400,11 +417,13 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 						ContextWindow:  p.TokenUsage.ModelContextWindow,
 						DurationMs:     durMs,
 						TTFTMs:         ttftMs,
+						FirstItemMs:    activityMs,
 						TokensPerSec:   tps,
 						IsCompact:      s.codexNextCompact,
 					}
 					s.codexNextCompact = false
 					s.codexStepStartedAt = now
+					s.codexStepActivityAt = time.Time{}
 					s.codexStepFirstTokenAt = time.Time{}
 				}
 				s.codexStepMu.Unlock()
@@ -428,6 +447,7 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 		s.goals.turnStarted()
 		s.codexStepMu.Lock()
 		s.codexStepStartedAt = time.Now()
+		s.codexStepActivityAt = time.Time{}
 		s.codexStepFirstTokenAt = time.Time{}
 		s.codexStepMu.Unlock()
 		var p struct {
@@ -483,11 +503,11 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 		}
 
 	case "item/reasoning/textDelta", "item/reasoning/summaryTextDelta":
-		s.markCodexStepToken()
 		var p struct {
 			Delta string `json:"delta"`
 		}
 		if json.Unmarshal(rawParams, &p) == nil && p.Delta != "" {
+			s.markCodexStepToken()
 			s.emit(Event{Kind: EventThinking, Text: p.Delta})
 		}
 
@@ -560,6 +580,9 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 		}
 		completed := method == "item/completed"
 		it := p.Item
+		if !completed {
+			s.markCodexStepActivity(it.Type)
+		}
 		switch it.Type {
 		case "agentMessage":
 			if completed {

@@ -66,8 +66,10 @@ type StepRecord struct {
 	DisplayModel   string  `json:"display_model,omitempty"`
 	Effort         string  `json:"effort,omitempty"`
 	TokensPerSec   float64 `json:"tokens_per_sec"`
+	EstimatedTPS   bool    `json:"estimated_tps,omitempty"` // Whole-step rate, including waits.
 	BufferedBurst  bool    `json:"buffered_burst,omitempty"`
 	TTFTMs         int64   `json:"ttft_ms"`
+	EstimatedTTFT  bool    `json:"estimated_ttft,omitempty"` // First observed item, not a text delta.
 	StreamingMs    int64   `json:"streaming_ms,omitempty"`
 	DurationMs     int64   `json:"duration_ms"`
 	ContextUsed    int     `json:"context_used"`
@@ -607,6 +609,57 @@ type CodexLine struct {
 	Output      string
 }
 
+// Codex writes several bookkeeping and tool rows between model output and
+// token_count. Only a turn start or a prior usage boundary can start a step.
+type codexStepClock struct {
+	start, firstItem time.Time
+}
+
+func (c *codexStepClock) observe(kind, item string, startedMs int64, ts time.Time) {
+	switch kind {
+	case "task_started", "turn_started":
+		*c = codexStepClock{start: ts}
+	case "task_complete", "turn_aborted", "turn_completed":
+		*c = codexStepClock{}
+	case "item_started", "item_completed":
+		switch strings.ToLower(item) {
+		case "reasoning", "agentmessage", "commandexecution", "filechange", "mcptoolcall",
+			"websearch", "collabagenttoolcall", "dynamictoolcall", "imagegeneration":
+			if startedMs > 0 {
+				at := time.UnixMilli(startedMs)
+				if !at.After(ts) {
+					c.observeItem(at)
+				}
+			} else if kind == "item_started" {
+				c.observeItem(ts)
+			}
+		}
+	case "custom_tool_call", "function_call":
+		// A completed call is only an upper bound on the first activity.
+		c.observeItem(ts)
+	}
+}
+
+func (c *codexStepClock) observeItem(at time.Time) {
+	// Background tools may finish several steps after they started.
+	if !c.start.IsZero() && at.After(c.start) && (c.firstItem.IsZero() || at.Before(c.firstItem)) {
+		c.firstItem = at
+	}
+}
+
+func (c *codexStepClock) finish(ts time.Time, st *StepRecord) {
+	if d := ts.Sub(c.start); !c.start.IsZero() && d > 0 && d < 10*time.Minute {
+		st.DurationMs = d.Milliseconds()
+		st.TokensPerSec, _ = ComputeStreamingTPS(st.OutputTokens+st.ThinkingTokens, st.DurationMs)
+		st.EstimatedTPS = st.TokensPerSec > 0
+		if !c.firstItem.IsZero() && !c.firstItem.After(ts) {
+			st.TTFTMs = c.firstItem.Sub(c.start).Milliseconds()
+			st.EstimatedTTFT = st.TTFTMs > 0
+		}
+	}
+	*c = codexStepClock{start: ts}
+}
+
 // ParseCodexJSONLSteps parses per-step token/latency records from a Codex session JSONL log.
 func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (steps []StepRecord, contextWindow int, finalModel string) {
 	f, err := os.Open(path)
@@ -617,7 +670,7 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 
 	currentModel := pricing.FirstNonEmpty(fallbackModel, "gpt-5-codex")
 	_, currentEffort := pricing.SplitModelAndEffort(currentModel, "")
-	var prevTS time.Time
+	var clock codexStepClock
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 32*1024), DefaultMaxJSONLLineBytes)
 
@@ -638,8 +691,12 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 				Effort          string          `json:"effort"`
 				ReasoningEffort string          `json:"reasoning_effort"`
 				Content         json.RawMessage `json:"content"`
-				Output          string          `json:"output"`
-				Info            *struct {
+				Output          json.RawMessage `json:"output"`
+				StartedAtMs     int64           `json:"started_at_ms"`
+				Item            struct {
+					Type string `json:"type"`
+				} `json:"item"`
+				Info *struct {
 					ModelContextWindow int `json:"model_context_window"`
 					LastTokenUsage     *struct {
 						InputTokens           int `json:"input_tokens"`
@@ -655,6 +712,7 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 			continue
 		}
 		ts, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
+		clock.observe(rec.Payload.Type, rec.Payload.Item.Type, rec.Payload.StartedAtMs, ts)
 		if rec.Payload.Model != "" {
 			currentModel = rec.Payload.Model
 			if _, eff := pricing.SplitModelAndEffort(currentModel, ""); eff != "" {
@@ -665,12 +723,17 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 			currentEffort = eff
 		}
 		if onLine != nil {
+			var output string
+			if len(rec.Payload.Output) > 0 && json.Unmarshal(rec.Payload.Output, &output) != nil {
+				// Newer Codex versions also send arrays of content blocks.
+				output = string(rec.Payload.Output)
+			}
 			onLine(CodexLine{
 				PayloadType: rec.Payload.Type,
 				Role:        rec.Payload.Role,
 				Model:       currentModel,
 				Content:     rec.Payload.Content,
-				Output:      rec.Payload.Output,
+				Output:      output,
 			})
 		}
 		if rec.Payload.Info != nil && rec.Payload.Info.LastTokenUsage != nil {
@@ -685,19 +748,9 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 			uncached := max(0, ctxUsed-u.CachedInputTokens)
 			outTotal := u.OutputTokens + u.ReasoningOutputTokens
 			if ctxUsed+outTotal > 0 {
-				var durMs int64
-				var tps float64
-				var bufferedBurst bool
-				if !ts.IsZero() && !prevTS.IsZero() && ts.After(prevTS) {
-					d := ts.Sub(prevTS)
-					if d > 0 && d < 10*time.Minute {
-						durMs = d.Milliseconds()
-						tps, bufferedBurst = ComputeStreamingTPS(outTotal, durMs)
-					}
-				}
 				cost := pricing.EstimateCostUSD(currentModel, int64(uncached), int64(outTotal), int64(u.CachedInputTokens), int64(u.CacheWriteInputTokens))
 				_, stepEffort := pricing.SplitModelAndEffort(currentModel, currentEffort)
-				steps = append(steps, StepRecord{
+				st := StepRecord{
 					StepNumber:     len(steps) + 1,
 					AgentRole:      "main",
 					AgentLabel:     "主",
@@ -705,9 +758,6 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 					ShortModel:     pricing.FormatShortModel(currentModel),
 					DisplayModel:   pricing.FormatDisplayModel(currentModel),
 					Effort:         stepEffort,
-					TokensPerSec:   tps,
-					BufferedBurst:  bufferedBurst,
-					DurationMs:     durMs,
 					ContextUsed:    ctxUsed,
 					InputTokens:    uncached,
 					CachedTokens:   u.CachedInputTokens,
@@ -716,11 +766,10 @@ func ParseCodexJSONLSteps(path, fallbackModel string, onLine func(CodexLine)) (s
 					CachePct:       pricing.CalcPercent(u.CachedInputTokens, ctxUsed),
 					CostUSD:        cost,
 					SourceTag:      "Codex JSONL",
-				})
+				}
+				clock.finish(ts, &st)
+				steps = append(steps, st)
 			}
-		}
-		if !ts.IsZero() {
-			prevTS = ts
 		}
 	}
 	return steps, contextWindow, currentModel

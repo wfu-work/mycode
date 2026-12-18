@@ -231,10 +231,12 @@ func renderTopBarSlot(rep StepReport) sdui.UINode {
 		})
 	}
 	if rep.LatestTPS > 0 {
-		tpsTxt := formatShortTPS(rep.LatestTPS)
+		tpsTxt := rep.latestSpeedText()
 		parts = append(parts, tpsTxt)
 		tpsTone := string(sdui.ToneSuccess)
-		if rep.LatestTPS < 25 {
+		if rep.Summary.LatestTPSEstimated {
+			tpsTone = string(sdui.ToneNeutral)
+		} else if rep.LatestTPS < 25 {
 			tpsTone = string(sdui.ToneDanger)
 		} else if rep.LatestTPS < 60 {
 			tpsTone = string(sdui.ToneWarning)
@@ -247,14 +249,16 @@ func renderTopBarSlot(rep StepReport) sdui.UINode {
 		})
 	}
 	if rep.LatestTTFTMs > 0 {
-		ttftTxt := formatDurationSec(rep.LatestTTFTMs)
+		ttftTxt := rep.latestTTFTText()
 		parts = append(parts, ttftTxt)
 		seg := map[string]any{
 			"text":       ttftTxt,
 			"metric_key": sdui.MetricKeyStepTTFT,
 			"divider":    len(segs) > 0,
 		}
-		if rep.LatestTTFTMs >= 20000 {
+		if rep.Summary.LatestTTFTEstimated {
+			seg["muted"] = true
+		} else if rep.LatestTTFTMs >= 20000 {
 			seg["tone"] = string(sdui.ToneDanger)
 		} else if rep.LatestTTFTMs >= 12000 {
 			seg["tone"] = string(sdui.ToneWarning)
@@ -283,7 +287,7 @@ func renderTopBarSlot(rep StepReport) sdui.UINode {
 		tips = append(tips, "模型: "+mLbl)
 	}
 	if rep.LatestTPS > 0 || rep.LatestTTFTMs > 0 {
-		tips = append(tips, fmt.Sprintf("最新步: %s · 首字 %s", formatTPS(rep.LatestTPS), formatDurationSec(rep.LatestTTFTMs)))
+		tips = append(tips, fmt.Sprintf("最新步: %s · 首字 %s", rep.latestSpeedText(), rep.latestTTFTText()))
 	}
 	if rep.Summary.StepCount > 0 {
 		tips = append(tips, fmt.Sprintf("均速 %s · 缓存 %s · 累计 %s",
@@ -373,6 +377,9 @@ func renderPanelRoot(rep StepReport, prefs *stepViewPrefs, prefKey string, compa
 	}
 
 	footer := sdui.Text("su-source-note", "口径: "+firstNonEmpty(rep.SourceQuality, "实时会话"), 11, true)
+	if rep.hasEstimates() {
+		footer.Props["text"] = timingLegend
+	}
 	return sdui.Column("su-popover-root", 9, topStrip, tabs, body, footer)
 }
 
@@ -384,7 +391,7 @@ func filterSteps(steps []StepRecord, filter string) []StepRecord {
 	for _, st := range steps {
 		switch filter {
 		case "slow_ttft":
-			if st.TTFTMs >= 10000 {
+			if !st.EstimatedTTFT && st.TTFTMs >= 10000 {
 				out = append(out, st)
 			}
 		case "low_cache":
@@ -468,9 +475,9 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 		}
 
 		ttftTone := sdui.ToneNeutral
-		if st.TTFTMs >= 20000 {
+		if !st.EstimatedTTFT && st.TTFTMs >= 20000 {
 			ttftTone = sdui.ToneDanger
-		} else if st.TTFTMs >= 12000 {
+		} else if !st.EstimatedTTFT && st.TTFTMs >= 12000 {
 			ttftTone = sdui.ToneWarning
 		}
 
@@ -502,7 +509,7 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 			rows = append(rows, []any{
 				map[string]any{"text": stepLbl, "mono": true, "muted": true, "tooltip": rowTip},
 				stepTPSCell(st, rowTip),
-				map[string]any{"text": formatDurationSec(st.TTFTMs), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
+				map[string]any{"text": markEstimate(formatDurationSec(st.TTFTMs), st.EstimatedTTFT), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
 				map[string]any{"text": shortCombo, "mono": true, "tooltip": rowTip},
 				map[string]any{"text": formatPercent(st.CachePct), "mono": true, "tone": string(cacheTone), "tooltip": rowTip},
 			})
@@ -514,7 +521,7 @@ func renderStepsTab(rep StepReport, filter string, compact bool) sdui.UINode {
 			map[string]any{"text": stepLbl, "mono": true, "muted": true, "tooltip": rowTip},
 			map[string]any{"text": modelText, "mono": false, "tooltip": rowTip},
 			stepTPSCell(st, rowTip),
-			map[string]any{"text": formatDurationSec(st.TTFTMs), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
+			map[string]any{"text": markEstimate(formatDurationSec(st.TTFTMs), st.EstimatedTTFT), "mono": true, "tone": string(ttftTone), "tooltip": rowTip},
 			map[string]any{"text": ctxCombo, "mono": true, "tooltip": rowTip},
 			map[string]any{"text": formatPercent(st.CachePct), "mono": true, "tone": string(cacheTone), "tooltip": rowTip},
 			map[string]any{"text": formatUSD(st.CostUSD), "mono": true, "weight": "medium", "tooltip": rowTip},
@@ -546,11 +553,30 @@ func formatStreamDuration(ms int64) string {
 	return formatDurationSec(ms)
 }
 
+func markEstimate(value string, estimated bool) string {
+	if estimated && value != "—" && value != "" {
+		return "≈" + value
+	}
+	return value
+}
+
+func (r StepReport) hasEstimates() bool {
+	return r.Summary.EstimatedTPSCount > 0 || r.Summary.EstimatedTTFTCount > 0
+}
+
+func (r StepReport) latestSpeedText() string {
+	return markEstimate(formatTPS(r.LatestTPS), r.Summary.LatestTPSEstimated)
+}
+
+func (r StepReport) latestTTFTText() string {
+	return markEstimate(formatDurationSec(r.LatestTTFTMs), r.Summary.LatestTTFTEstimated)
+}
+
 func stepTPSCell(st StepRecord, rowTip string) map[string]any {
 	if st.TokensPerSec <= 0 {
 		return map[string]any{"text": "—", "mono": true, "muted": true, "tooltip": rowTip}
 	}
-	return map[string]any{"text": formatTPS(st.TokensPerSec), "mono": true, "weight": "medium", "tooltip": rowTip}
+	return map[string]any{"text": markEstimate(formatTPS(st.TokensPerSec), st.EstimatedTPS), "mono": true, "weight": "medium", "tooltip": rowTip}
 }
 
 func buildStepTooltip(st StepRecord) string {
@@ -584,18 +610,18 @@ func buildStepTooltip(st StepRecord) string {
 		lines = append(lines, fmt.Sprintf("输出: 思考 %s + 正文 %s（速度 %s）",
 			formatCompactTokens(st.ThinkingTokens),
 			formatCompactTokens(st.OutputTokens),
-			formatTPS(st.TokensPerSec),
+			markEstimate(formatTPS(st.TokensPerSec), st.EstimatedTPS),
 		))
 	}
 	if st.TTFTMs > 0 || st.StreamingMs > 0 || st.DurationMs > 0 {
 		if st.StreamingMs > 0 {
 			lines = append(lines, fmt.Sprintf("耗时: 首字 %s · 流式 %s · 总耗时 %s",
-				formatDurationSec(st.TTFTMs),
+				markEstimate(formatDurationSec(st.TTFTMs), st.EstimatedTTFT),
 				formatStreamDuration(st.StreamingMs),
 				formatDurationSec(st.DurationMs),
 			))
 		} else {
-			lines = append(lines, fmt.Sprintf("耗时: 首字 %s · 总耗时 %s", formatDurationSec(st.TTFTMs), formatDurationSec(st.DurationMs)))
+			lines = append(lines, fmt.Sprintf("耗时: 首字 %s · 总耗时 %s", markEstimate(formatDurationSec(st.TTFTMs), st.EstimatedTTFT), formatDurationSec(st.DurationMs)))
 		}
 	}
 	lines = append(lines, fmt.Sprintf("估算费用: %s", formatUSD(st.CostUSD)))
@@ -617,13 +643,17 @@ func renderSummaryTab(rep StepReport) sdui.UINode {
 		cacheTone = sdui.ToneWarning
 	}
 
-	avgTPSSub := fmt.Sprintf("共 %d 步 · 最新 %s", sum.StepCount, formatTPS(rep.LatestTPS))
-	if sum.BufferedBurstCount > 0 {
-		avgTPSSub = fmt.Sprintf("有效 %d/%d 步（加权）· 最新 %s", sum.ValidTPSStepCount, sum.StepCount, formatTPS(rep.LatestTPS))
+	avgTPSSub := fmt.Sprintf("共 %d 步 · 最新 %s", sum.StepCount, rep.latestSpeedText())
+	if sum.ValidTPSStepCount < sum.StepCount {
+		avgTPSSub = fmt.Sprintf("有效 %d/%d 步（加权）· 最新 %s", sum.ValidTPSStepCount, sum.StepCount, rep.latestSpeedText())
+	}
+	avgTTFTSub := fmt.Sprintf("最新 %s · 慢首字 %d 步", rep.latestTTFTText(), sum.SlowTTFTCount)
+	if sum.ValidTTFTStepCount < sum.StepCount {
+		avgTTFTSub = fmt.Sprintf("有效 %d/%d 步 · 最新 %s", sum.ValidTTFTStepCount, sum.StepCount, rep.latestTTFTText())
 	}
 	kpis := sdui.Grid("su-sum-kpis", 2, 8,
 		sdui.KpiMetric("su-kpi-tps", "平均输出速度", formatTPS(sum.AvgTPS), avgTPSSub, sdui.ToneAccent),
-		sdui.KpiMetric("su-kpi-ttft", "平均首字耗时", formatDurationSec(sum.AvgTTFTMs), fmt.Sprintf("最新 %s · 慢首字 %d 步", formatDurationSec(rep.LatestTTFTMs), sum.SlowTTFTCount), sdui.ToneNeutral),
+		sdui.KpiMetric("su-kpi-ttft", "平均首字耗时", formatDurationSec(sum.AvgTTFTMs), avgTTFTSub, sdui.ToneNeutral),
 		sdui.KpiMetric("su-kpi-cache", "总缓存命中率", formatPercent(sum.CacheHitPct), "约省 "+formatUSD(sum.CacheSavingsUSD), cacheTone),
 		sdui.KpiMetric("su-kpi-cost", "会话估算费用", formatUSD(sum.TotalCostUSD), "峰值上下文 "+formatCompactTokens(sum.PeakContext), sdui.ToneNeutral),
 	)
@@ -683,10 +713,14 @@ func renderSummaryTab(rep StepReport) sdui.UINode {
 
 func renderPageRoot(rep StepReport, prefs *stepViewPrefs, prefKey string) sdui.UINode {
 	_, filter := prefs.snapshot(prefKey)
+	subtitle := sdui.Bi("按倒序追踪每次模型调用的速度、首字耗时、上下文压缩与费用明细", "Track per-step t/s, TTFT, cache efficiency, and cost in reverse chronological order")
+	if rep.hasEstimates() {
+		subtitle = timingLegend
+	}
 	hdr := sdui.PageHeader(
 		"su-page-hdr",
 		sdui.Bi("Token 每步调用明细监控", "Per-Step Token & Latency Monitor"),
-		sdui.Bi("按倒序追踪每次模型调用的速度、首字耗时、上下文压缩与费用明细", "Track per-step t/s, TTFT, cache efficiency, and cost in reverse chronological order"),
+		subtitle,
 		sdui.ButtonL("su-page-refresh", sdui.Bi("刷新数据", "Refresh"), "secondary", "refresh"),
 	)
 	if !rep.HasSession {

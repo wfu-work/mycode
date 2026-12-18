@@ -11,6 +11,23 @@ import (
 	"mycode/internal/contract/plugin"
 )
 
+func TestFirstItemTimeSurvivesHistoryAndSnapshot(t *testing.T) {
+	base := time.Unix(1700000000, 0)
+	th := &Thread{ID: "th-1", Provider: "codex"}
+	msg := Message{ID: "m-1", Role: "assistant", StartedAt: base, StepFirstTokenAt: base.Add(4 * time.Second)}
+	step := &agent.StepUsage{StepID: "codex-step-1", FirstItemMs: 1500, OutputTokens: 200}
+	RecordMessageUsageStep(&msg, th, step, base.Add(5*time.Second))
+	step.FirstItemMs = 0
+	RecordMessageUsageStep(&msg, th, step, base.Add(5*time.Second))
+	th.Messages = []Message{msg}
+	saved := ExportWorkspaceMessages(th)
+	th.Messages[0] = HydrateSavedMessage(saved[0])
+	snap := BuildSessionSnapshot([]*Thread{th}, th.ID, th.ID)
+	if len(snap.Steps) != 1 || snap.Steps[0].FirstItemMs != 1500 || snap.Steps[0].TTFTMs != 0 || snap.Steps[0].TokensPerSec != 40 {
+		t.Fatalf("item timing must stay separate from measured TTFT: %+v", snap.Steps)
+	}
+}
+
 func TestPopulateUsageTiming(t *testing.T) {
 	now := time.Date(2026, 4, 10, 12, 0, 10, 0, time.UTC)
 

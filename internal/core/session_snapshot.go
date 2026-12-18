@@ -91,6 +91,7 @@ func RecordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 		StartedAtUnix:  now.Unix(),
 		DurationMs:     step.DurationMs,
 		TTFTMs:         step.TTFTMs,
+		FirstItemMs:    step.FirstItemMs,
 		TokensPerSec:   step.TokensPerSec,
 		InputTokens:    step.InputTokens,
 		OutputTokens:   step.OutputTokens,
@@ -134,6 +135,11 @@ func RecordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 		if firstTok.IsZero() && len(msg.UsageSteps) == 0 {
 			firstTok = msg.FirstTokenAt
 		}
+		if us.FirstItemMs > 0 && us.TTFTMs <= 0 {
+			// The provider saw an item but no delta. A completed message or
+			// tool-generated text can still have set the generic text timer.
+			firstTok = time.Time{}
+		}
 		if us.TTFTMs <= 0 && !firstTok.IsZero() && firstTok.After(start) {
 			us.TTFTMs = firstTok.Sub(start).Milliseconds()
 		}
@@ -155,6 +161,9 @@ func RecordMessageUsageStep(msg *Message, th *Thread, step *agent.StepUsage, now
 				prev := msg.UsageSteps[i]
 				if us.TTFTMs <= 0 {
 					us.TTFTMs = prev.TTFTMs
+				}
+				if us.FirstItemMs <= 0 {
+					us.FirstItemMs = prev.FirstItemMs
 				}
 				if us.DurationMs <= 0 {
 					us.DurationMs = prev.DurationMs
@@ -357,6 +366,7 @@ func buildSessionSnapshot(th *Thread, running int) *plugin.SessionSnapshot {
 					StartedAtUnix:  us.StartedAtUnix,
 					DurationMs:     us.DurationMs,
 					TTFTMs:         us.TTFTMs,
+					FirstItemMs:    us.FirstItemMs,
 					TokensPerSec:   us.TokensPerSec,
 					InputTokens:    us.InputTokens,
 					OutputTokens:   us.OutputTokens,

@@ -109,6 +109,7 @@ type StepUsage struct {
 	CostUSD        float64
 	DurationMs     int64
 	TTFTMs         int64
+	FirstItemMs    int64 // Fallback only. Start of the first model/tool item, not a token delta.
 	TokensPerSec   float64
 	IsCompact      bool
 }

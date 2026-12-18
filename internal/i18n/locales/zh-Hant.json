@@ -1,4 +1,5 @@
 {
+  "stepUsage.timingLegend": "≈ 表示整步均速或首次活動耗時。彙總平均值僅計入實測資料。",
   "quota.shortcut": "智能體額度",
   "quota.title": "帳戶額度",
   "quota.subtitle": "已開啟追蹤的智能體每 {minutes} 分鐘重新整理一次。",

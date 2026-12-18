@@ -1,4 +1,5 @@
 {
+  "stepUsage.timingLegend": "≈ zeigt das Schritttempo oder die Zeit bis zur ersten Aktivität. Mittelwerte nutzen nur Messwerte.",
   "quota.shortcut": "Agent-Nutzung",
   "quota.title": "Kontonutzung",
   "quota.subtitle": "Verfolgte Agenten werden alle {minutes} Min. aktualisiert.",

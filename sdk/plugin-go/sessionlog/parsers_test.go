@@ -240,3 +240,48 @@ func TestComputeStreamingTPSAndAntigravityBurstGuard(t *testing.T) {
 		t.Fatalf("step 2 (2581 t/s multi-chunk burst) should suppress TPS and flag BufferedBurst, got %+v", steps[2])
 	}
 }
+
+func TestCodexStepClockIgnoresAdjacentLogRows(t *testing.T) {
+	const usage = `"payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1000,"output_tokens":100}}}}`
+	data := strings.Join([]string{
+		`{"timestamp":"2023-11-14T22:13:20Z","payload":{"type":"task_started"}}`,
+		`{"timestamp":"2023-11-14T22:13:23Z","payload":{"type":"item_completed","item":{"type":"Reasoning"},"started_at_ms":1700000002000}}`,
+		`{"timestamp":"2023-11-14T22:13:24Z","payload":{"type":"custom_tool_call"}}`,
+		`{"timestamp":"2023-11-14T22:13:24.998Z","payload":{"type":"custom_tool_call_output","output":[{"text":"ok"}]}}`,
+		`{"timestamp":"2023-11-14T22:13:25Z",` + usage,
+		// An old background tool completing after a step boundary is not first activity.
+		`{"timestamp":"2023-11-14T22:13:26Z","payload":{"type":"item_completed","item":{"type":"CommandExecution"},"started_at_ms":1700000001000}}`,
+		`{"timestamp":"2023-11-14T22:13:28Z","payload":{"type":"function_call"}}`,
+		`{"timestamp":"2023-11-14T22:13:33Z","payload":{"type":"function_call_output","output":"plain"}}`,
+		`{"timestamp":"2023-11-14T22:13:33Z",` + usage,
+		`{"timestamp":"2023-11-14T22:13:34Z","payload":{"type":"task_complete"}}`,
+		`{"timestamp":"2023-11-14T22:14:20Z","payload":{"type":"custom_tool_call_output","output":[]}}`,
+		`{"timestamp":"2023-11-14T22:14:21Z",` + usage,
+		`{"timestamp":"2023-11-14T22:14:22Z","payload":{"type":"task_started"}}`,
+		`{"timestamp":"2023-11-14T22:14:22.002Z",` + usage,
+	}, "\n")
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var outputs []string
+	steps, _, _ := ParseCodexJSONLSteps(path, "", func(l CodexLine) {
+		if l.Output != "" {
+			outputs = append(outputs, l.Output)
+		}
+	})
+	if len(outputs) != 3 || !strings.Contains(outputs[0], "ok") || outputs[1] != "plain" {
+		t.Fatalf("unexpected string/array tool outputs %q", outputs)
+	}
+	if len(steps) != 4 || steps[0].DurationMs != 5000 || steps[0].TTFTMs != 2000 || steps[0].TokensPerSec != 20 || !steps[0].EstimatedTPS || !steps[0].EstimatedTTFT || steps[0].BufferedBurst {
+		t.Fatalf("wrong timing for reasoning + tool: %+v", steps)
+	}
+	if steps[1].DurationMs != 8000 || steps[1].TTFTMs != 3000 || !steps[1].EstimatedTTFT || steps[1].TokensPerSec != 12.5 {
+		t.Fatalf("wrong timing for tool only: %+v", steps[1])
+	}
+	for _, st := range steps[2:] {
+		if st.TTFTMs != 0 || st.TokensPerSec != 0 || st.BufferedBurst || st.EstimatedTTFT || st.EstimatedTPS {
+			t.Fatalf("missing or too-short windows must not imply streaming: %+v", st)
+		}
+	}
+}

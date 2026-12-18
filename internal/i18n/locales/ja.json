@@ -1,4 +1,5 @@
 {
+  "stepUsage.timingLegend": "≈ はステップ全体の速度または最初の動作までの時間です。平均には実測値のみを使います。",
   "quota.shortcut": "エージェントの使用量",
   "quota.title": "アカウントの使用量",
   "quota.subtitle": "追跡中の使用量は {minutes} 分ごとに更新されます。",

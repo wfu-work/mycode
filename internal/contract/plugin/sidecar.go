@@ -114,6 +114,7 @@ type SessionUsageStep struct {
 	StartedAtUnix  int64   `json:"started_at_unix,omitempty"`
 	DurationMs     int64   `json:"duration_ms,omitempty"`
 	TTFTMs         int64   `json:"ttft_ms,omitempty"`
+	FirstItemMs    int64   `json:"first_item_ms,omitempty"` // First item start when no token delta was observed.
 	TokensPerSec   float64 `json:"tokens_per_sec,omitempty"`
 	InputTokens    int     `json:"input_tokens,omitempty"`
 	OutputTokens   int     `json:"output_tokens,omitempty"`
