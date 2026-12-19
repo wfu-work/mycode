@@ -5,15 +5,12 @@ import (
 	"math"
 	"runtime"
 	"strings"
-	"sync"
 
 	"mycode/internal/components"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
-
-var usageDonutCache sync.Map // key: "pct|fg|track" -> *ui.SVG
 
 func usageModalShortcutHint() string {
 	if runtime.GOOS == "darwin" {
@@ -206,54 +203,17 @@ func (a *App) usageProviderLabel(p Provider) string {
 	return a.providerDisplayName(p)
 }
 
-func usageToneColors(pal components.Palette, tone string) (fg s.Color, bg s.Color, hexFg string) {
-	switch tone {
-	case "danger":
-		return pal.Danger, pal.Danger.Alpha(0.14), "#EF4444"
-	case "warning":
-		return pal.Warning, pal.Warning.Alpha(0.15), "#F59E0B"
-	default:
-		return pal.Success, pal.Success.Alpha(0.14), "#22C55E"
-	}
-}
-
-func usageDonutRingSVG(pct int, fgHex, trackHex string) *ui.SVG {
-	if pct < 0 {
-		pct = 0
-	}
-	if pct > 100 {
-		pct = 100
-	}
-	key := fmt.Sprintf("%d|%s|%s", pct, fgHex, trackHex)
-	if cached, ok := usageDonutCache.Load(key); ok {
-		return cached.(*ui.SVG)
-	}
-	const cx, cy, r = 22.0, 22.0, 17.5
-	var arc string
+func usageQuotaColor(pal components.Palette, remaining int) s.Color {
 	switch {
-	case pct >= 100:
-		arc = fmt.Sprintf(`<circle cx="%.1f" cy="%.1f" r="%.1f" fill="none" stroke="%s" stroke-width="3.8"/>`, cx, cy, r, fgHex)
-	case pct > 0:
-		angle := (float64(pct) / 100.0) * 2.0 * math.Pi
-		endX := cx + r*math.Sin(angle)
-		endY := cy - r*math.Cos(angle)
-		largeArc := 0
-		if pct > 50 {
-			largeArc = 1
-		}
-		arc = fmt.Sprintf(`<path d="M %.2f %.2f A %.2f %.2f 0 %d 1 %.2f %.2f" fill="none" stroke="%s" stroke-width="3.8" stroke-linecap="round"/>`,
-			cx, cy-r, r, r, largeArc, endX, endY, fgHex)
+	case remaining < usageQuotaLowPct:
+		return pal.Danger
+	case remaining < 50:
+		return pal.Warning
+	case remaining < 75:
+		return pal.Link
+	default:
+		return pal.Success
 	}
-	src := fmt.Sprintf(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44"><circle cx="%.1f" cy="%.1f" r="%.1f" fill="none" stroke="%s" stroke-width="3.8"/>%s</svg>`,
-		cx, cy, r, trackHex, arc,
-	)
-	parsed, err := ui.ParseSVG([]byte(src))
-	if err != nil {
-		return icons.gauge
-	}
-	usageDonutCache.Store(key, parsed)
-	return parsed
 }
 
 func usageNiceAxisMax(val float64) float64 {
@@ -611,9 +571,9 @@ func (a *App) renderUsageModalLeftRail(pal components.Palette, dataRevSig, hover
 									})
 								})
 								if ag.HasLiveQuota {
-									fg, pillBg, _ := usageToneColors(pal, ag.QuotaTone)
+									fg := usageQuotaColor(pal, ag.MinRemainingPc)
 									ui.Box().Style(s.ZIndex(1), s.NoShrink(true)).Children(func() {
-										components.Badge(pillBg, fg, fmt.Sprintf("%d%%", ag.MinRemainingPc))
+										components.Badge(fg.Alpha(0.14), fg, fmt.Sprintf("%d%%", ag.MinRemainingPc))
 									})
 								}
 							})
@@ -890,7 +850,7 @@ func (a *App) renderUsageModalRightPane(pal components.Palette, dark bool, dataR
 				rep := a.cachedUsageModalReport()
 				ui.Column().Style(s.Width(s.Fill), s.Gap(16), s.Padding(0, 0, 8, 0)).Children(func() {
 					// 1. Real-Time Quota Section (2x2 donut ring cards + notice + budget guardrail).
-					a.renderUsageQuotaSection(pal, rep, dark)
+					a.renderUsageQuotaSection(pal, rep)
 
 					// 2. Unified Cost / Token Activity Chart + Token Breakdown + Cache Savings Card.
 					a.renderUsageActivityCard(pal, rep, dark, hoverSig)
@@ -968,12 +928,7 @@ func (a *App) renderUsagePillSwitcher(pal components.Palette, keyPrefix string, 
 	})
 }
 
-func (a *App) renderUsageQuotaSection(pal components.Palette, rep usageModalReport, dark bool) {
-	trackHex := "#E5E7EB"
-	if dark {
-		trackHex = "#2E313A"
-	}
-
+func (a *App) renderUsageQuotaSection(pal components.Palette, rep usageModalReport) {
 	ui.Column().Key("usage-live-quota-section").Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 		// Header row: "实时额度" + live update status.
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
@@ -998,9 +953,9 @@ func (a *App) renderUsageQuotaSection(pal components.Palette, rep usageModalRepo
 			ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 				for i := 0; i < len(rep.QuotaCards); i += 2 {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-						a.renderUsageQuotaRingCard(pal, rep.QuotaCards[i], trackHex)
+						a.renderUsageQuotaRingCard(pal, rep.QuotaCards[i])
 						if i+1 < len(rep.QuotaCards) {
-							a.renderUsageQuotaRingCard(pal, rep.QuotaCards[i+1], trackHex)
+							a.renderUsageQuotaRingCard(pal, rep.QuotaCards[i+1])
 						} else {
 							ui.Box().Style(s.Grow(1), s.MinWidth(0))
 						}
@@ -1026,10 +981,12 @@ func (a *App) renderUsageQuotaSection(pal components.Palette, rep usageModalRepo
 	})
 }
 
-func (a *App) renderUsageQuotaRingCard(pal components.Palette, card usageQuotaCard, trackHex string) {
-	fg, _, hexFg := usageToneColors(pal, card.Tone)
-	ringSVG := usageDonutRingSVG(card.RemainingPct, hexFg, trackHex)
-	paceText := a.t("usageModal.pace." + card.PaceKey)
+func (a *App) renderUsageQuotaRingCard(pal components.Palette, card usageQuotaCard) {
+	fg := usageQuotaColor(pal, card.RemainingPct)
+	paceColor := fg
+	if card.PaceKey == "usageModal.pace.fast" {
+		paceColor = pal.Warning
+	}
 
 	ui.Row().Key(card.Key).Style(
 		s.Grow(1),
@@ -1042,27 +999,18 @@ func (a *App) renderUsageQuotaRingCard(pal components.Palette, card usageQuotaCa
 		s.Align(s.Center),
 		s.Gap(12),
 	).Children(func() {
-		// Circular vector progress ring + centered percentage.
-		ui.Box().Style(s.Width(44), s.Height(44), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-			ui.Icon(ringSVG).Style(s.FontSize(44))
-			ui.Box().PassThrough(true).Style(
-				s.Position(s.Absolute),
-				s.Left(0),
-				s.Top(0),
-				s.Width(s.Fill),
-				s.Height(s.Fill),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-			).Children(func() {
+		components.ProgressRing(44, card.RemainingPct, fg, fg.Alpha(0.20)).
+			Label(card.Title).
+			Value(a.tf("quota.remaining", map[string]any{"percent": card.RemainingPct})).
+			Children(func() {
 				ui.Text(fmt.Sprintf("%d%%", card.RemainingPct)).Style(
 					s.FontSize(11),
-					s.FontWeight(components.WeightSemibold),
+					s.FontWeight(components.WeightMedium),
 					s.FontFeatures(components.TabularNums),
-					s.TextColor(pal.Text),
+					s.TextColor(fg),
 					s.SingleLine(true),
 				)
 			})
-		})
 
 		// Title + pace/reset metadata.
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
@@ -1078,8 +1026,8 @@ func (a *App) renderUsageQuotaRingCard(pal components.Palette, card usageQuotaCa
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
-					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(components.RadiusPill), s.Background(fg), s.NoShrink(true))
-					ui.Text(paceText).Style(s.FontSize(11.5), s.TextColor(fg), s.SingleLine(true))
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(components.RadiusPill), s.Background(paceColor), s.NoShrink(true))
+					ui.Text(a.t(card.PaceKey)).Style(s.FontSize(11.5), s.TextColor(paceColor), s.SingleLine(true))
 				})
 				if card.ResetText != "" {
 					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {

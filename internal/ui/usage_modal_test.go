@@ -3,6 +3,7 @@ package mycodeui
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,13 +11,109 @@ import (
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/components"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/contract/sdui"
 	"mycode/internal/pluginhost"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wfu/mycode/sdk/plugin-go/sessionlog"
 )
+
+func TestUsageQuotaColorThresholds(t *testing.T) {
+	pal := components.NewPalette(false)
+	for pct, want := range map[int]s.Color{
+		0: pal.Danger, 19: pal.Danger,
+		20: pal.Warning, 49: pal.Warning,
+		50: pal.Link, 74: pal.Link,
+		75: pal.Success, 100: pal.Success,
+	} {
+		if got := usageQuotaColor(pal, pct); got != want {
+			t.Errorf("remaining %d%%: got %v, want %v", pct, got, want)
+		}
+	}
+}
+
+func TestUsageQuotaRings(t *testing.T) {
+	for _, tc := range []struct {
+		name, locale string
+		dark         bool
+	}{
+		{"light-zh", "zh-Hans", false},
+		{"dark-zh", "zh-Hans", true},
+		{"dark-en", "en", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tester := newHeadlessApp(tc.dark, tc.locale)
+			defer a.Close()
+			now := time.Now()
+			a.quota.entries = map[Provider]*quotaEntry{
+				ProviderCodex: {reading: agent.Quota{Windows: []agent.QuotaWindow{
+					{Minutes: 10080, UsedPercent: 49, ResetsAt: now.Add(142 * time.Hour)},
+				}}},
+				ProviderAntigravity: {reading: agent.Quota{Windows: []agent.QuotaWindow{
+					{Name: "Gemini Pro", Minutes: 10080, UsedPercent: 100, ResetsAt: now.Add(34 * time.Minute)},
+					{Name: "Gemini", Minutes: 300, UsedPercent: 0, ResetsAt: now.Add(5 * time.Hour)},
+					{Name: "Gemini", Minutes: 10080, UsedPercent: 67, ResetsAt: now.Add(120 * time.Hour)},
+					{Name: "Claude & GPT", Minutes: 300, UsedPercent: 88, ResetsAt: now.Add(2 * time.Hour)},
+					{Name: "Claude & GPT", Minutes: 10080, UsedPercent: 18, ResetsAt: now.Add(110 * time.Hour)},
+				}}},
+			}
+			a.OpenUsageModal()
+			tester.Advance(time.Second)
+			img := tester.Image()
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "quota-rings-"+tc.name+".png"), img)
+			}
+			if !tester.HasExactText(a.t("quota.statusExhausted")) {
+				t.Error("0% should be marked as exhausted")
+			}
+			pal := components.NewPalette(tc.dark)
+			cards := a.cachedUsageModalReport().QuotaCards
+			if len(cards) != 6 {
+				t.Fatalf("got %d quota cards, want 6", len(cards))
+			}
+			for _, card := range cards {
+				meter, ok := tester.AccessByRole(ui.RoleMeter, card.Title)
+				if !ok || meter.Now != float64(card.RemainingPct) {
+					t.Fatalf("missing remaining quota for %s", card.Title)
+				}
+				fg := usageQuotaColor(pal, card.RemainingPct)
+				near := func(x, y int, want s.Color) bool {
+					p := img.RGBAAt(x, y)
+					dr, dg, db := int(p.R)-int(want.R), int(p.G)-int(want.G), int(p.B)-int(want.B)
+					return dr*dr+dg*dg+db*db < 24*24
+				}
+				// Sample the painted stroke clockwise from twelve. An icon tint
+				// used to flatten the arc and track into a single solid ring.
+				r := meter.Bounds
+				center := r.Center()
+				for _, pct := range []int{6, 25, 42, 65, 75, 92} {
+					sin, cos := math.Sincos(float64(pct) * 2 * math.Pi / 100)
+					x := int(center.X + r.W*0.42*float32(sin))
+					y := int(center.Y - r.H*0.42*float32(cos))
+					want := fg
+					if pct > card.RemainingPct {
+						want = pal.Surface.Mix(fg, 0.20)
+					}
+					if !near(x, y, want) {
+						t.Errorf("%d%% remaining: unexpected stroke at %d%%: %v, want %v", card.RemainingPct, pct, img.RGBAAt(x, y), want)
+					}
+				}
+				digits := false
+				for y := int(center.Y - r.H/6); y < int(center.Y+r.H/6); y++ {
+					for x := int(center.X - r.W/4); x < int(center.X+r.W/4); x++ {
+						digits = digits || near(x, y, fg)
+					}
+				}
+				if !digits {
+					t.Errorf("%d%%: missing percentage text in the expected color", card.RemainingPct)
+				}
+			}
+		})
+	}
+}
 
 func TestSidebarUsageTriggerVisibilityAndModalDashboard(t *testing.T) {
 	app, tester := newHeadlessApp(false, "zh-Hans")

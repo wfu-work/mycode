@@ -144,9 +144,8 @@ type usageQuotaCard struct {
 	Provider     Provider
 	Title        string
 	RemainingPct int
-	PaceKey      string // "plenty" | "steady" | "fast" | "low"
+	PaceKey      string // Localized pace or exhaustion message key.
 	ResetText    string
-	Tone         string // "success" | "warning" | "danger"
 }
 
 type usageAgentRow struct {
@@ -158,7 +157,6 @@ type usageAgentRow struct {
 	Sessions       int
 	HasLiveQuota   bool
 	MinRemainingPc int
-	QuotaTone      string
 }
 
 type usageBudgetSettings struct {
@@ -463,7 +461,6 @@ func (a *App) buildUsageModalReport(now time.Time) usageModalReport {
 				}
 			}
 			row.MinRemainingPc = minRem
-			row.QuotaTone = quotaRemainingTone(minRem)
 		} else if selected == "" || selected == p {
 			rep.NoQuotaAgents = append(rep.NoQuotaAgents, name)
 		}
@@ -472,6 +469,8 @@ func (a *App) buildUsageModalReport(now time.Time) usageModalReport {
 
 	return rep
 }
+
+const usageQuotaLowPct = 20
 
 func (a *App) buildUsageQuotaCard(p Provider, providerName string, idx int, w agent.QuotaWindow, now time.Time) usageQuotaCard {
 	remFloat := math.Max(0, math.Min(100, 100-w.UsedPercent))
@@ -487,23 +486,25 @@ func (a *App) buildUsageQuotaCard(p Provider, providerName string, idx int, w ag
 		title = fmt.Sprintf("%s · %s", providerName, strings.TrimSpace(w.Name))
 	}
 
-	paceKey := "steady"
+	paceKey := "usageModal.pace.steady"
 	switch {
 	case remPct >= 95:
-		paceKey = "plenty"
-	case remPct < 15:
-		paceKey = "low"
+		paceKey = "usageModal.pace.plenty"
+	case remPct == 0:
+		paceKey = "quota.statusExhausted"
+	case remPct < usageQuotaLowPct:
+		paceKey = "usageModal.pace.low"
 	default:
 		if !w.ResetsAt.IsZero() && w.Minutes > 0 {
 			leftMins := w.ResetsAt.Sub(now).Minutes()
 			if leftMins > 0 {
 				expectedRem := (leftMins / float64(w.Minutes)) * 100
 				if float64(remPct) < expectedRem-18 {
-					paceKey = "fast"
+					paceKey = "usageModal.pace.fast"
 				}
 			}
 		} else if remPct < 45 {
-			paceKey = "fast"
+			paceKey = "usageModal.pace.fast"
 		}
 	}
 
@@ -519,18 +520,6 @@ func (a *App) buildUsageQuotaCard(p Provider, providerName string, idx int, w ag
 		RemainingPct: remPct,
 		PaceKey:      paceKey,
 		ResetText:    resetText,
-		Tone:         quotaRemainingTone(remPct),
-	}
-}
-
-func quotaRemainingTone(remPct int) string {
-	switch {
-	case remPct < 20:
-		return "danger"
-	case remPct < 50:
-		return "warning"
-	default:
-		return "success"
 	}
 }
 

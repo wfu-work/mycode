@@ -145,6 +145,28 @@ func Badge(bg, fg s.Color, label string) {
 	})
 }
 
+// ProgressRing draws a clockwise percentage meter, leaving room for a centered label.
+func ProgressRing(size float32, percent int, fg, track s.Color) ui.Element {
+	percent = min(100, max(0, percent))
+	return ui.Box().Role(ui.RoleMeter).Range(0, 100, float64(percent)).
+		Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			center := r.Center()
+			diameter := min(r.W, r.H)
+			width := diameter * 0.08
+			circle := new(ui.Path).Circle(center.X, center.Y, diameter*0.42)
+			if percent < 100 {
+				p.StrokePath(circle, width, track)
+			}
+			if percent > 0 {
+				// Circle starts at three o'clock. Start the fill at twelve.
+				p.Transform(ui.Rotation(-90).Around(center.X, center.Y), func() {
+					p.StrokePath(circle.Trim(0, float32(percent)/100), width, fg)
+				})
+			}
+		})
+}
+
 // Keycap renders a tactile Retina keyboard hint matching macOS desktop keycaps.
 func Keycap(pal Palette, text string, inverted bool) {
 	bg := s.LightDark(pal.Background, pal.SurfaceHover)
