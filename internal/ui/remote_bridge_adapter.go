@@ -34,6 +34,54 @@ func (d *desktopRemoteAdapter) ListDirectoryEntries(dir string, includeFiles boo
 	return core.ListDirectoryWithOptions(dir, includeFiles)
 }
 
+func (d *desktopRemoteAdapter) Models(ctx context.Context, q core.ModelQuery) ([]core.ModelOption, error) {
+	a := d.app
+	var probe *modelProbe
+	var scopeErr error
+	err := a.runOnUISync(ctx, false, func() {
+		if ctx.Err() != nil {
+			return
+		}
+		var dir string
+		if q.ThreadID != "" {
+			th := a.threadByID(q.ThreadID)
+			if th == nil || th.IsDemo || string(th.Provider) != q.Provider {
+				scopeErr = core.ErrThreadNotFound
+				return
+			}
+			dir = th.WorktreePath
+		} else if q.RepoID != "" {
+			repo := a.repoByID(q.RepoID)
+			if repo == nil || repo.IsDemo {
+				scopeErr = core.ErrRepoNotFound
+				return
+			}
+			dir = repo.Path
+		}
+		if a.providerRegistered(Provider(q.Provider)) {
+			probe = a.startModelProbe(Provider(q.Provider), expandHome(dir), false)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	if probe == nil {
+		return nil, core.ErrModelsUnavailable
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-probe.done:
+		if len(probe.models) == 0 {
+			return nil, core.ErrModelsUnavailable
+		}
+		return core.ConvertAgentModels(probe.models), nil
+	}
+}
+
 func (d *desktopRemoteAdapter) AccountQuotas(ctx context.Context, refresh bool) core.AccountQuotasSnapshot {
 	if ctx == nil {
 		ctx = context.Background()

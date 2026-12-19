@@ -9,6 +9,8 @@
 
 `GET /api/v1/threads/{id}/task` 只返回执行摘要。后端缺少该能力时返回 501，找不到线程时返回 404，错误正文为含 `error` 字符串的 JSON 对象。已获 `session.read` 的插件可从 `host.session.info` 的可选 `task` 字段读取同一模型。
 
+`GET /api/v1/models?provider=codex` 返回按桌面端顺序排列的模型列表。已有会话附加 `thread_id`，新建项目任务附加 `repo_id`，快速对话省略两者。主机从已有记录解析目录，两个 ID 互斥。桌面端刷新模型后发送 `models.changed`，事件的 `payload.provider` 指定需要刷新的智能体。移动端仅在选择器打开时重新查询，失败时保留同一主机和工作区的上次结果，首次失败或旧版主机使用快照中的 `agents[].models`。
+
 ## 能力与降级
 
 配对后用设备令牌访问 `GET /api/v1/capabilities`。响应中的 `protocol_version` 与 OpenAPI 版本一致。旧主机返回 404 或缺少某项能力时，客户端可仅使用基础接口。401 表示需要重新认证。
@@ -23,6 +25,7 @@
 | `workflow_events` | 接收 `workflow.updated` 和 `workflow.finished`，以主机最新快照为准 |
 | `workflow_apns` | 本次配对已注册且开启工作流 APNs 通知，主机已配置投递。避免与本地提醒重复 |
 | `queue` | 结合线程的 `can_manage_queue` 展示提升、发送和移除操作 |
+| `models` | 打开模型选择器时获取当前工作区的模型及推理强度 |
 | `quotas` | 请求账号配额。旧后端可能返回空列表 |
 | `thread_pagination` | 使用 `tail` 和 `before`，单页上限见 `limits.max_thread_tail` |
 | `diff_pagination` | 使用 `file`、`offset` 和 `limit`，单页上限见 `limits.max_diff_page_lines` |

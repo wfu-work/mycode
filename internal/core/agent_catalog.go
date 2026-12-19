@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"strings"
 
@@ -169,4 +170,59 @@ func ConvertAgentModels(choices []agent.ModelChoice) []ModelOption {
 		})
 	}
 	return out
+}
+
+// ModelQuery identifies a host-owned directory. A quick chat has neither ID.
+// Never accept a client-supplied working directory for CLI discovery.
+type ModelQuery struct {
+	Provider string
+	ThreadID string
+	RepoID   string
+}
+
+var ErrModelsUnavailable = errors.New("model catalog unavailable")
+
+func (e *Engine) modelWorkDir(q ModelQuery) (string, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if q.ThreadID != "" {
+		th := e.findThreadLocked(q.ThreadID)
+		if th == nil || th.Provider != q.Provider {
+			return "", ErrThreadNotFound
+		}
+		return th.WorktreePath, nil
+	}
+	if q.RepoID != "" {
+		repo, err := e.workspace.Resolve(q.RepoID)
+		if err != nil || repo.ID != q.RepoID {
+			return "", ErrRepoNotFound
+		}
+		return repo.Path, nil
+	}
+	return "", nil
+}
+
+// Models probes only the requested provider, outside the engine lock. A
+// failed probe must not replace the client's last good result with defaults.
+func (e *Engine) Models(ctx context.Context, q ModelQuery) ([]ModelOption, error) {
+	dir, err := e.modelWorkDir(q)
+	if err != nil {
+		return nil, err
+	}
+	provider, ok := e.Registry().Get(agent.Provider(q.Provider))
+	if !ok {
+		return nil, ErrModelsUnavailable
+	}
+	cli, err := provider.DetectCLI(ctx, agent.ResolveCLI)
+	if err != nil || !cli.Installed || cli.InWSL() {
+		return nil, ErrModelsUnavailable
+	}
+	if !provider.UsesWorkspaceModels() {
+		dir = ""
+	}
+	choices, err := provider.FetchModels(ctx, cli, dir)
+	if err != nil || len(choices) == 0 {
+		return nil, ErrModelsUnavailable
+	}
+	return ConvertAgentModels(choices), nil
 }

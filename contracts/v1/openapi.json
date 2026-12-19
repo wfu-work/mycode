@@ -118,6 +118,24 @@
         }
       }
     },
+    "/api/v1/models": {
+      "get": {
+        "operationId": "models",
+        "description": "Discover models for one provider. Supply either an existing thread ID or a registered repo ID. Omit both for quick chat.",
+        "parameters": [
+          {"name": "provider", "in": "query", "required": true, "schema": {"type": "string"}},
+          {"name": "thread_id", "in": "query", "schema": {"type": "string"}},
+          {"name": "repo_id", "in": "query", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Ordered choices including optional CLI default and reasoning effort variants",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Models"}}}
+          },
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
     "/api/v1/quotas": {
       "get": {
         "operationId": "quotas",
@@ -637,6 +655,21 @@
           "branches": {"type": "array", "items": {"type": "string"}}
         }
       },
+      "Models": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["id", "label"],
+          "properties": {
+            "id": {"type": "string", "description": "Empty for the CLI default"},
+            "label": {"type": "string"},
+            "icon_kind": {"type": "string"},
+            "default_effort": {"type": "string"},
+            "efforts": {"type": "array", "items": {"type": "string"}},
+            "effort_models": {"type": "object", "additionalProperties": {"type": "string"}}
+          }
+        }
+      },
       "Agent": {
         "type": "object",
         "required": ["id", "name", "label", "installed", "enabled"],
@@ -645,6 +678,7 @@
           "name": {"type": "string"},
           "label": {"type": "string"},
           "installed": {"type": "boolean"},
+          "models": {"$ref": "#/components/schemas/Models"},
           "enabled": {"type": "boolean"}
         }
       },
@@ -1048,6 +1082,7 @@
               "task": {"type": "boolean"},
               "queue": {"type": "boolean"},
               "quotas": {"type": "boolean"},
+              "models": {"type": "boolean"},
               "thread_pagination": {"type": "boolean"},
               "diff_pagination": {"type": "boolean"},
               "event_replay": {"type": "boolean"}

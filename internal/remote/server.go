@@ -42,6 +42,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 
 	mux.HandleFunc("GET /api/v1/capabilities", s.requireAuth(s.handleCapabilities))
 	mux.HandleFunc("GET /api/v1/snapshot", s.requireAuth(s.handleSnapshot))
+	mux.HandleFunc("GET /api/v1/models", s.requireAuth(s.handleModels))
 	mux.HandleFunc("GET /api/v1/quotas", s.requireAuth(s.handleGetQuotas))
 	mux.HandleFunc("GET /api/v1/events", s.requireAuth(s.handleEventsSSE))
 	mux.HandleFunc("GET /api/v1/desktop/subscribe", s.requireAuth(s.handleDesktopSubscribe))
@@ -208,6 +209,36 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, _ Paired
 	snap := s.engine.Snapshot()
 	snap.SubmissionIDs = true
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleModels(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	backend, ok := s.engine.(core.ModelBackend)
+	if !ok {
+		writeJSONError(w, http.StatusNotImplemented, "model discovery unsupported")
+		return
+	}
+	values := r.URL.Query()
+	q := core.ModelQuery{
+		Provider: strings.TrimSpace(values.Get("provider")),
+		ThreadID: strings.TrimSpace(values.Get("thread_id")),
+		RepoID:   strings.TrimSpace(values.Get("repo_id")),
+	}
+	if q.Provider == "" || (q.ThreadID != "" && q.RepoID != "") {
+		writeJSONError(w, http.StatusBadRequest, "expected provider and at most one workspace scope")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	models, err := backend.Models(ctx, q)
+	switch {
+	case errors.Is(err, core.ErrThreadNotFound), errors.Is(err, core.ErrRepoNotFound):
+		writeJSONError(w, http.StatusNotFound, "model workspace not found")
+	case err != nil:
+		writeJSONError(w, http.StatusServiceUnavailable, "model catalog unavailable")
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, models)
+	}
 }
 
 func (s *Server) handleGetQuotas(w http.ResponseWriter, r *http.Request, _ PairedDevice) {

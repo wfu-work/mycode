@@ -56,6 +56,8 @@ def compatible(old, new, path):
 
 def check_examples(examples, spec, events, slots, *, baseline=False):
     models = MODELS.copy()
+    if not baseline or "models" in examples:
+        models["models"] = "Models"
     if not baseline or "handoff" in examples:
         models.update(upload="SendAttachmentMessage", handoff_request="HandoffPreviewInput",
                       handoff_preview="HandoffPreview", handoff="HandoffInput",

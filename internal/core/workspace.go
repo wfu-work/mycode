@@ -15,6 +15,7 @@ type Workspace interface {
 	ThreadPageBackend
 	ListEntriesBackend
 	QuotaBackend
+	ModelBackend
 	ExecutionBackend
 	HandoffBackend
 }
@@ -56,6 +57,10 @@ type PagedDiffBackend interface {
 
 type ListEntriesBackend interface {
 	ListDirectoryEntries(dir string, includeFiles bool) (DirListing, error)
+}
+
+type ModelBackend interface {
+	Models(ctx context.Context, query ModelQuery) ([]ModelOption, error)
 }
 
 type QuotaBackend interface {

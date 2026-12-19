@@ -38,7 +38,7 @@ func TestWorkspaceContractV1(t *testing.T) {
 		ContextID string                  `json:"context_id"`
 	}
 	for key, wire := range map[string]any{
-		"snapshot": &core.Snapshot{}, "create": &core.CreateThreadInput{},
+		"models": &[]core.ModelOption{}, "snapshot": &core.Snapshot{}, "create": &core.CreateThreadInput{},
 		"upload": &core.SendMessageInput{}, "handoff_request": &core.HandoffPreviewInput{},
 		"handoff_preview": &core.HandoffPreview{}, "handoff": &core.HandoffInput{},
 		"submission": &core.Submission{},

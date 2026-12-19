@@ -24,6 +24,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, dev 
 		s.auth.workflowPushTargets()[dev.APNSDeviceToken].ID == dev.ID
 	_, queue := s.engine.(queueBackend)
 	_, quotas := s.engine.(quotaBackend)
+	_, models := s.engine.(core.ModelBackend)
 	_, handoff := s.engine.(handoffBackend)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"protocol_version": workspaceProtocolVersion,
@@ -37,6 +38,7 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, dev 
 			"workflow_queue":     workflows,
 			"queue":              queue,
 			"quotas":             quotas,
+			"models":             models,
 			"handoff":            handoff,
 			"handoff_preview_id": handoff,
 			"submission_ids":     true,

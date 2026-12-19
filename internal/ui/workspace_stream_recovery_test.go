@@ -26,14 +26,24 @@ type streamTestHost struct {
 func newStreamTestHost(t *testing.T, desktop bool) *streamTestHost {
 	t.Helper()
 	var backend core.Workspace
+	reg := agent.NewProviderRegistry()
+	provider := &scopedModelProvider{isolatedTestProvider: &isolatedTestProvider{desc: agent.ProviderDescriptor{
+		ID: agent.ProviderCodex, Binary: "codex", Name: "Codex", BuiltIn: true,
+		Permissions: agent.PermissionChoices(agent.ProviderCodex),
+	}}}
+	if err := reg.Register(provider); err != nil {
+		t.Fatal(err)
+	}
 	if desktop {
 		app := NewApp()
 		app.DisableLiveTerminal()
-		app.SetRegistry(agent.NewProviderRegistry())
+		app.SetRegistry(reg)
+		st, _ := provider.DetectCLI(t.Context(), nil)
+		app.CLIStatus = map[agent.Provider]agent.CLIStatus{agent.ProviderCodex: st}
 		t.Cleanup(app.Close)
 		backend = &desktopRemoteAdapter{app: app}
 	} else {
-		eng, err := core.NewEngine(core.Options{Runner: syntheticRemoteRunner{}, Registry: agent.NewProviderRegistry(), DisableAutoLoad: true, DisablePersist: true, DisableHookServer: true})
+		eng, err := core.NewEngine(core.Options{Runner: syntheticRemoteRunner{}, Registry: reg, DisableAutoLoad: true, DisablePersist: true, DisableHookServer: true})
 		if err != nil {
 			t.Fatal(err)
 		}

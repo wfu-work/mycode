@@ -3,6 +3,10 @@
     "device_id": "device-demo", "device_name": "Test client", "token": "fixture-only",
     "host": {"id": "host-demo", "name": "Studio", "os": "darwin", "tailscale_host": "example.test", "version": "dev", "online": true}
   },
+  "models": [
+    {"id": "", "label": "Default (CLI)"},
+    {"id": "project-model", "label": "Project Model", "icon_kind": "codex", "default_effort": "high", "efforts": ["low", "high"], "effort_models": {"high": "project-model-high"}}
+  ],
   "snapshot": {
     "host": {"id": "host-demo", "name": "Studio", "os": "darwin", "tailscale_host": "example.test", "version": "dev", "online": true},
     "repos": [{"id": "r1", "name": "demo", "path": "/demo", "base_branch": "trunk"}],

@@ -6,8 +6,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/git"
@@ -203,9 +205,18 @@ type modelCatalogKey struct {
 }
 
 type modelCatalog struct {
-	status  agent.CLIStatus
-	models  []agent.ModelChoice
-	loading bool
+	status agent.CLIStatus
+	models []agent.ModelChoice
+	probe  *modelProbe
+}
+
+// Desktop and remote pickers share one in-flight request per catalog key.
+// Only the UI thread updates catalogs. Closing done publishes the result
+// to HTTP waiters without blocking a frame or exposing mutable UI state.
+type modelProbe struct {
+	done   chan struct{}
+	models []agent.ModelChoice
+	notify bool
 }
 
 // RefreshModelCatalogs starts the provider-wide probes once a window can apply their results.
@@ -237,11 +248,15 @@ func (a *App) refreshWorkspaceModelsAsync(p Provider, workDir string) {
 }
 
 func (a *App) refreshModelsAsync(p Provider, workDir string) {
+	a.startModelProbe(p, workDir, true)
+}
+
+func (a *App) startModelProbe(p Provider, workDir string, notify bool) *modelProbe {
 	provider := agent.Provider(p)
 	reg := a.providerRegistry()
 	status := a.CLIStatus[provider]
 	if !status.Installed || status.InWSL() {
-		return
+		return nil
 	}
 	workspaceModels := reg.UsesWorkspaceModels(provider)
 	if !workspaceModels {
@@ -256,22 +271,34 @@ func (a *App) refreshModelsAsync(p Provider, workDir string) {
 		catalog = &modelCatalog{status: status}
 		a.modelCatalogs[key] = catalog
 	}
-	if catalog.loading {
-		return
+	if catalog.probe != nil {
+		catalog.probe.notify = catalog.probe.notify || notify
+		return catalog.probe
 	}
-	catalog.loading = true
+	probe := &modelProbe{done: make(chan struct{}), notify: notify}
+	catalog.probe = probe
 	go func() {
-		ctx := context.Background()
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
 		models, err := reg.FetchModels(ctx, status, workDir)
 		a.runOnUI(func() {
-			catalog.loading = false
-			if err != nil || a.CLIStatus[provider] != status || a.modelCatalogs[key] != catalog {
+			defer close(probe.done)
+			catalog.probe = nil
+			if a.CLIStatus[provider] != status || a.modelCatalogs[key] != catalog || a.providerRegistry() != reg {
 				return
 			}
-			if len(models) == 0 {
-				models = reg.DefaultModels(provider)
+			probe.models = catalog.models
+			if err != nil || len(models) == 0 {
+				return
 			}
+			changed := !reflect.DeepEqual(catalog.models, models)
 			catalog.models = models
+			probe.models = models
+			// Remote requests already return their result. Only desktop-initiated
+			// refreshes send hints, so a phone responding to SSE cannot loop.
+			if changed && probe.notify {
+				a.events().Publish("models.changed", map[string]string{"provider": string(provider)})
+			}
 			if workDir == "" {
 				a.markSettings()
 			}
@@ -281,6 +308,7 @@ func (a *App) refreshModelsAsync(p Provider, workDir string) {
 			a.markOverlays()
 		})
 	}()
+	return probe
 }
 
 // RefreshCLIStatus scans PATH for claude, codex, and agy binaries.
