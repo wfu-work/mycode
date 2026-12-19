@@ -208,28 +208,36 @@ func detectDownloadMimeType(name string, header []byte) string {
 	return "application/octet-stream"
 }
 
-func parseFileURLPath(raw string) (string, bool) {
+// Markdown links may use a plain path (Codex) or a file:// URL (Gemini).
+// Let url.Parse decode the path once and separate any query or fragment.
+func parseLocalArtifactPath(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	trimmed = strings.TrimPrefix(trimmed, "<")
 	trimmed = strings.TrimSuffix(trimmed, ">")
-	if !strings.HasPrefix(strings.ToLower(trimmed), "file://") {
-		return "", false
+	if runtime.GOOS == "windows" && filepath.IsAbs(trimmed) && len(filepath.VolumeName(trimmed)) == 2 {
+		// Prevent url.Parse from treating a drive letter as a URL scheme.
+		trimmed = "/" + trimmed
 	}
 	dest, err := url.Parse(trimmed)
-	if err != nil {
+	if err != nil || dest.Path == "" || dest.User != nil {
 		return "", false
 	}
-	if dest.Host != "" && !strings.EqualFold(dest.Host, "localhost") {
+	if strings.HasPrefix(strings.ToLower(trimmed), "file://") {
+		if dest.Host != "" && !strings.EqualFold(dest.Host, "localhost") {
+			return "", false
+		}
+	} else if dest.Scheme != "" || dest.Host != "" {
 		return "", false
 	}
 	p := dest.Path
 	if runtime.GOOS == "windows" && len(p) > 2 && p[0] == '/' && p[2] == ':' {
 		p = p[1:]
 	}
-	if p == "" {
+	p = filepath.FromSlash(p)
+	if strings.HasPrefix(p, "//") || strings.HasPrefix(p, `\\`) {
 		return "", false
 	}
-	return filepath.FromSlash(p), true
+	return p, true
 }
 
 func resolveScopedFileStat(absPath string, roots []string) (root string, rel string, info os.FileInfo, sensitive bool, ok bool) {
@@ -263,7 +271,7 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 	if strings.TrimSpace(message.Text) == "" {
 		return nil
 	}
-	if !strings.Contains(strings.ToLower(message.Text), "file://") {
+	if !strings.Contains(message.Text, "[") && !strings.Contains(strings.ToLower(message.Text), "file://") {
 		return nil
 	}
 
@@ -283,10 +291,10 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 		}
 		clean := filepath.Clean(expandHomePath(rawPath))
 		if !filepath.IsAbs(clean) {
-			if !filepath.IsAbs(thread.WorktreePath) {
+			if !filepath.IsLocal(clean) || !filepath.IsAbs(thread.WorktreePath) {
 				return
 			}
-			clean = filepath.Clean(filepath.Join(thread.WorktreePath, clean))
+			clean = filepath.Join(thread.WorktreePath, clean)
 		}
 		if idx, exists := positions[clean]; exists {
 			if files[idx].Markdown == "" && markup != "" {
@@ -333,10 +341,7 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 			}
 			switch node.Kind {
 			case parser.Link:
-				if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(node.Dest)), "file://") {
-					continue
-				}
-				localPath, ok := parseFileURLPath(node.Dest)
+				localPath, ok := parseLocalArtifactPath(node.Dest)
 				if !ok {
 					continue
 				}
@@ -352,7 +357,7 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 				}
 				for _, raw := range reBareFileURL.FindAllString(node.Text, -1) {
 					trimmed := strings.TrimRight(raw, ".,;:!?")
-					if localPath, ok := parseFileURLPath(trimmed); ok {
+					if localPath, ok := parseLocalArtifactPath(trimmed); ok {
 						appendLocal(localPath, "", trimmed)
 					}
 				}
