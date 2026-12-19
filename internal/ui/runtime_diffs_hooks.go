@@ -356,6 +356,7 @@ func (a *App) handleHookEvent(ev agent.HookEvent) {
 				card := &ApprovalCard{
 					ID:             a.nextID("ap"),
 					HookApprovalID: ev.ApprovalID,
+					RequestedAt:    time.Now().UTC(),
 					Risk:           "high",
 					Headline:       headline,
 					Note:           preToolBlockReason,
@@ -383,6 +384,7 @@ func (a *App) handleHookEvent(ev agent.HookEvent) {
 				Approvals: []*ApprovalCard{{
 					ID:             a.nextID("ap"),
 					HookApprovalID: ev.ApprovalID,
+					RequestedAt:    time.Now().UTC(),
 					Risk:           "high",
 					Headline:       headline,
 					Note:           note,

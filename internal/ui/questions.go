@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/components"
@@ -35,6 +36,7 @@ func (a *QuestionAnswerState) ensureOtherSig() *ui.Signal[string] {
 // QuestionCardState holds a parsed or structured questionnaire attached to an
 // assistant message along with per-question selection state.
 type QuestionCardState struct {
+	requestedAt       time.Time
 	ID                string
 	Responder         agent.QuestionResponder
 	QuestionID        string

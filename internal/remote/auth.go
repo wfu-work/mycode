@@ -60,6 +60,7 @@ type AuthStore struct {
 	devices   map[string]*PairedDevice
 	ephemeral map[string]*PairedDevice
 	tickets   map[string]pairingTicket
+	onRemoved func(string)
 }
 
 // NewAuthStore loads paired devices from path (if it exists) and returns a
@@ -197,6 +198,13 @@ func (s *AuthStore) ExchangePairingCodeForClient(code, deviceName, clientID stri
 		s.devices = previous
 		return PairedDevice{}, "", err
 	}
+	if s.onRemoved != nil {
+		for id := range previous {
+			if s.devices[id] == nil {
+				s.onRemoved(id)
+			}
+		}
+	}
 	return *dev, rawToken, nil
 }
 
@@ -326,7 +334,16 @@ func (s *AuthStore) revokeDevice(deviceID string) (bool, error) {
 		s.devices[deviceID] = dev
 		return false, err
 	}
+	if s.onRemoved != nil {
+		s.onRemoved(deviceID)
+	}
 	return true, nil
+}
+
+func (s *AuthStore) paired(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.devices[id] != nil
 }
 
 func (s *AuthStore) pruneExpiredTicketsLocked(now time.Time) {

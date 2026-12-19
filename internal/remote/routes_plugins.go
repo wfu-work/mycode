@@ -188,6 +188,13 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request, _ P
 		writeJSONError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	// Installation must not seed the host's MyPush destination remotely.
+	for key := range body.ConfigPlain {
+		if strings.HasPrefix(key, "mypush_") {
+			writeJSONError(w, http.StatusForbidden, "configure MyPush on the desktop")
+			return
+		}
+	}
 	for _, p := range body.GrantedPermissions {
 		if !plugin.ValidPermission(p) {
 			writeJSONError(w, http.StatusBadRequest, "invalid permission: "+string(p))
@@ -269,6 +276,11 @@ func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 	id := r.PathValue("id")
+	// Only the desktop owner may change the destination of the shared sender.
+	if id == "mycode-mobile-sync" {
+		writeJSONError(w, http.StatusForbidden, "configure mobile sync on the desktop")
+		return
+	}
 	if err := pm.UpdateConfig(r.Context(), id, body.Config); err != nil {
 		writePluginError(w, err)
 		return
@@ -605,6 +617,11 @@ func (s *Server) handlePluginUIEvent(w http.ResponseWriter, r *http.Request, _ P
 	}
 	if strings.TrimSpace(body.ActionID) == "" {
 		writeJSONError(w, http.StatusBadRequest, "action_id is required")
+		return
+	}
+	// Remote callers must use their own paired /devices/mypush/test endpoint.
+	if id == "mycode-mobile-sync" && strings.HasPrefix(strings.TrimSpace(body.ActionID), "mypush_test:") {
+		writeJSONError(w, http.StatusForbidden, "desktop only")
 		return
 	}
 	ev := sdui.UIEvent{

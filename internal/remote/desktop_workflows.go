@@ -183,6 +183,9 @@ func (s *desktopRuns) workflowEngine() (*core.Engine, error) {
 		_ = e.Close()
 		return nil, context.Canceled
 	}
+	if s.push != nil {
+		e.SetNotifier(desktopResultNotifier{s})
+	}
 	s.workflowHost = e
 	s.mu.Unlock()
 	return e, nil

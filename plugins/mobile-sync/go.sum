@@ -6,7 +6,11 @@ github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 h1:3OpU6umShLMvdcUlk5sCNDgr/Lb0
 github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500/go.mod h1:ySwmykj2X2GTpBQBV7pBassZ3XnwOX/Jqi8xSvGgVWQ=
 github.com/ncruces/julianday v1.0.0 h1:fH0OKwa7NWvniGQtxdJRxAgkBMolni2BjDHaWTxqt7M=
 github.com/ncruces/julianday v1.0.0/go.mod h1:Dusn2KvZrrovOMJuOt0TNXL6tB7U2E8kvza5fFc9G7g=
+github.com/wfu-work/mypush-sdk/go v0.4.0 h1:BAHwo7jAx95a+zV43hDiIcOobJ5Oky6ydOlPTX8BatI=
+github.com/wfu-work/mypush-sdk/go v0.4.0/go.mod h1:2Cxlkvg6cl7KxRTkI3E0J8rTlztFT/IrnvBgEVCr2sg=
 golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
 golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
 golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+golang.org/x/text v0.45.0 h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs=
+golang.org/x/text v0.45.0/go.mod h1:HyjXI45nxFL2/k49Jgo8aVuS9htpab6JRFtRaNntmaU=

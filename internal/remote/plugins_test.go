@@ -152,6 +152,19 @@ func TestRemotePluginRESTAndPrePromptHookAndDesktopReload(t *testing.T) {
 		return rec
 	}
 
+	for _, request := range []struct{ method, path string }{
+		{"PUT", "config"}, {"POST", "ui/event"},
+	} {
+		rec := doReq(request.method, "/api/v1/plugins/mycode-mobile-sync/"+request.path, map[string]any{"action_id": "mypush_test:other"})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("remote MyPush administration returned %d", rec.Code)
+		}
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/plugins/install", map[string]any{
+		"config_plain": map[string]any{"mypush_enabled": true},
+	}); rec.Code != http.StatusForbidden {
+		t.Fatalf("remote MyPush config on install returned %d", rec.Code)
+	}
 	// 1a. Remote install rejects local_path and unsigned archives.
 	rec := doReq(http.MethodPost, "/api/v1/plugins/install", map[string]any{
 		"local_path": "/etc/passwd",

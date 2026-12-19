@@ -42,6 +42,8 @@ func renderDesktopLaunchPlist(label, executable, root string) string {
 		<string>serve</string>
 		<string>--desktop-dir</string>
 		<string>%s</string>
+		<string>--plugins-dir</string>
+		<string>%s</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -49,7 +51,7 @@ func renderDesktopLaunchPlist(label, executable, root string) string {
 	<string>%s</string>
 </dict>
 </plist>
-`, label, html.EscapeString(executable), html.EscapeString(root), html.EscapeString(filepath.Join(root, "serve.log")))
+`, label, html.EscapeString(executable), html.EscapeString(root), html.EscapeString(pluginhost.DefaultDataDir()), html.EscapeString(filepath.Join(root, "serve.log")))
 }
 
 func privateDesktopDirectory(dir string) error {
@@ -130,6 +132,11 @@ func runDesktopServe(dir, pluginsDir string, safeMode bool) error {
 		pluginMgr.BindProviderRegistry(reg)
 		if sErr := pluginMgr.Start(context.Background()); sErr == nil {
 			runs.plugins = pluginMgr
+			if !safeMode && filepath.Base(dir) == "background" && privateDesktopDirectory(filepath.Dir(dir)) == nil {
+				if err := runs.startPush(filepath.Dir(dir), pluginMgr.BackgroundPushConfig); err != nil {
+					fmt.Fprintln(os.Stderr, "MyPush: background outbox unavailable")
+				}
+			}
 		} else {
 			_ = pluginMgr.Close(context.Background())
 		}

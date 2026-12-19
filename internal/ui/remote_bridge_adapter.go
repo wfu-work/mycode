@@ -269,6 +269,7 @@ func (d *desktopRemoteAdapter) buildSnapshotLocked(includeMessages bool) core.Sn
 
 	threads := make([]core.Thread, 0, len(a.Threads))
 	var approvals []core.Approval
+	questions := []core.PendingQuestion{}
 	for _, th := range a.Threads {
 		if th == nil || th.IsDemo {
 			continue
@@ -276,12 +277,15 @@ func (d *desktopRemoteAdapter) buildSnapshotLocked(includeMessages bool) core.Sn
 		ct := d.convertThreadLocked(th, repoNameByID, includeMessages)
 		threads = append(threads, ct)
 		approvals = append(approvals, projectUIPendingApprovalsToCore(th, ct.RepoName)...)
+		questions = appendDesktopQuestions(questions, th)
 	}
 	bus := a.ensureRemoteBus()
 	return core.Snapshot{
 		Host: hostInfo, Repos: repos, Agents: agents,
-		Threads: threads, Approvals: approvals,
-		EventSeq: bus.Seq(), StreamID: bus.StreamID(),
+		Threads:   threads,
+		Approvals: approvals,
+		Questions: questions,
+		EventSeq:  bus.Seq(), StreamID: bus.StreamID(),
 	}
 }
 
@@ -983,4 +987,42 @@ func (d *desktopRemoteAdapter) ConfirmSubmission(ctx context.Context, path strin
 		return err
 	}
 	return <-saved
+}
+
+// PendingSnapshot reads pending gates and the bus watermark together, without
+// building repo, agent, message or diff projections for background polling.
+func (d *desktopRemoteAdapter) PendingSnapshot(ctx context.Context) (core.Snapshot, error) {
+	var snap core.Snapshot
+	err := d.app.runOnUISync(ctx, false, func() {
+		for _, th := range d.app.Threads {
+			if th != nil && !th.IsDemo {
+				snap.Approvals = append(snap.Approvals, projectUIPendingApprovalsToCore(th, "")...)
+				snap.Questions = appendDesktopQuestions(snap.Questions, th)
+			}
+		}
+		snap.EventSeq = d.app.ensureRemoteBus().Seq()
+	})
+	return snap, err
+}
+
+func appendDesktopQuestions(dst []core.PendingQuestion, th *Thread) []core.PendingQuestion {
+	for i := len(th.Messages) - 1; i >= 0; i-- {
+		m := th.Messages[i]
+		if m == nil || m.IsUser {
+			if th.background == nil {
+				break
+			}
+			continue
+		}
+		for _, card := range th.pendingQuestionCards(m) {
+			if card.requestedAt.IsZero() || (card.ID == "" && card.QuestionID == "") {
+				continue
+			}
+			dst = append(dst, core.PendingQuestion{ID: questionCardID(m, card), ThreadID: th.ID, MessageID: m.ID, CreatedAt: card.requestedAt})
+		}
+		if th.background == nil || m.backgroundRun != nil {
+			break
+		}
+	}
+	return dst
 }

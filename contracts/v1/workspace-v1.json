@@ -17,6 +17,7 @@
       "worktree_relative_path": "topic", "provider": "codex", "tool_name": "Read",
       "command": "read demo.txt", "created_at": "2026-01-01T00:00:00Z"
     }],
+    "pending_questions": [{"id": "q1", "thread_id": "t1", "message_id": "m1", "created_at": "2026-01-01T00:00:00Z"}],
     "event_seq": 42, "stream_id": "stream-a", "submission_ids": true
   },
   "create": {"request_id": "create-1", "workspace_mode": "quick", "provider": "codex", "prompt": "", "title": "Review", "model_id": ""},

@@ -31,6 +31,7 @@ type backgroundRuntime struct {
 }
 
 type backgroundRun struct {
+	executionID  string
 	id           string
 	ctx          context.Context
 	done         chan struct{}
@@ -89,7 +90,7 @@ func (a *App) ResumeBackgroundRuns() {
 
 func (a *App) attachBackgroundRun(th *Thread, msg *Message) *backgroundRun {
 	run := &backgroundRun{
-		id: msg.backgroundRun.ID, ctx: a.background.ctx,
+		executionID: executionID(th, msg), id: msg.backgroundRun.ID, ctx: a.background.ctx,
 		done: make(chan struct{}), ready: make(chan struct{}),
 		steering: make(map[string]QueuedMessage), actions: make(map[string]bool),
 	}
@@ -153,7 +154,7 @@ func (a *App) launchBackgroundRun(th *Thread, msg *Message, req agent.RunRequest
 				}
 				wireBaseline := remote.DesktopDiffBaseline(baseline)
 				err = a.background.client.Start(run.ctx, run.id, remote.DesktopRunRequest{
-					RunRequest:  dispatchReq,
+					ExecutionID: run.executionID, RunRequest: dispatchReq,
 					Baseline:    &wireBaseline,
 					Environment: dispatchReq.Environment,
 				})
@@ -249,6 +250,15 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 				}}
 			}
 			a.applyAgentEventWithBaseline(th, target, event, baseline)
+			if target != nil && !ev.RequestedAt.IsZero() && event.Kind == agent.EventQuestions && len(event.Questions) > 0 {
+				if ev.StructuredQuestion || event.AsyncQuestionID != "" {
+					if n := len(target.LiveQuestions); n > 0 {
+						target.LiveQuestions[n-1].requestedAt = ev.RequestedAt
+					}
+				} else if target.Questions != nil {
+					target.Questions.requestedAt = ev.RequestedAt
+				}
+			}
 
 		})
 	}
@@ -259,7 +269,7 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 	if errors.Is(err, remote.ErrDesktopRunMissing) && run.request.ThreadID != "" && !run.stop.Load() {
 		// The service releases its journal only after the final transcript commits.
 		// A missing journal with a pending request is safe to submit under its old ID.
-		retryReq := remote.DesktopRunRequest{RunRequest: run.request}
+		retryReq := remote.DesktopRunRequest{ExecutionID: run.executionID, RunRequest: run.request}
 		if a.ProxyMode != config.ProxyModeSystem {
 			retryReq.Environment = config.ApplyProxyEnv(os.Environ(), a.ProxyMode, a.ProxyURL, a.NoProxy)
 		}
@@ -374,13 +384,17 @@ func (a *App) steerBackgroundRun(th *Thread, prompt QueuedMessage) {
 	text, images := buildAgentPromptWithAttachments(display, prompt.Attachments)
 	id := remote.NewDesktopRunID()
 	run.steering[id] = prompt
+	var execution string
+	if !codexGoalCommand(th, prompt.Text) {
+		execution = firstNonEmptyStr(prompt.ID, "msg-u-"+id)
+	}
 	go func() {
 		<-run.ready
 		if run.ctx.Err() != nil {
 			return
 		}
 		err := a.background.client.Action(run.ctx, run.id, remote.DesktopAction{
-			Steer: &remote.DesktopSteer{ID: id, Text: display}, Prompt: text, Images: images,
+			Steer: &remote.DesktopSteer{ID: id, ExecutionID: execution, Text: display}, Prompt: text, Images: images,
 		})
 		if err == nil {
 			return
@@ -464,7 +478,7 @@ func (a *App) applyBackgroundSteer(th *Thread, run *backgroundRun, steer remote.
 		th.Messages = slices.Insert(th.Messages, at, user, reply)
 	}
 	if reply.execution.ID == "" {
-		reply.execution = core.NewExecution(firstNonEmptyStr(prompt.ID, user.ID), string(th.Provider), th.ModelID, th.ModelLabel, "")
+		reply.execution = core.NewExecution(firstNonEmptyStr(steer.ExecutionID, prompt.ID, user.ID), string(th.Provider), th.ModelID, th.ModelLabel, "")
 	}
 	previous.finishedAt = user.SentAt
 	reply.startedAt = user.SentAt

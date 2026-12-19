@@ -10,7 +10,7 @@
     "es": "Sincro. móvil",
     "fr": "Sync mobile"
   },
-  "version": "1.0.7",
+  "version": "1.4.0",
   "description": {
     "en": "Official L2 Sidecar plugin exposing MyCode Mobile LAN sync (0.0.0.0:8420), QR code pairing, Tailscale detection, custom port forwarding, and self-hosted Relay reverse proxy over the host's private loopback workspace bridge.",
     "zh-Hans": "官方手机远程同步插件：提供局域网实时同步（0.0.0.0:8420）、二维码配对、已配对设备管理、Tailscale 检测、自定义转发地址与自建中转服务器接入；未安装或停用时主程序零对外端口监听。"
@@ -24,6 +24,101 @@
     "ui.slot",
     "kv.storage",
     "net.http_outbound"
+  ],
+  "config_schema": [
+    {
+      "key": "mypush_enabled",
+      "label": {
+        "en": "Enable MyPush for Android",
+        "zh-Hans": "启用 Android MyPush 推送",
+        "zh-Hant": "啟用 Android MyPush 推播",
+        "ja": "Android で MyPush を有効化",
+        "ko": "Android MyPush 켜기",
+        "es": "Activar MyPush para Android",
+        "fr": "Activer MyPush pour Android",
+        "de": "MyPush für Android aktivieren"
+      },
+      "type": "bool",
+      "default_val": false,
+      "description": {
+        "en": "Use a dedicated app without webhooks. Bind each phone in Notifications.",
+        "zh-Hans": "使用未配置 Webhook 的独立应用，在手机通知设置中绑定。",
+        "zh-Hant": "使用未設定 Webhook 的獨立應用程式，在手機通知設定中綁定。",
+        "ja": "Webhook のない専用アプリを作成し、スマホの通知設定で登録します。",
+        "ko": "웹훅 없는 전용 앱을 만들고 휴대폰 알림 설정에서 연결하세요.",
+        "es": "Usa una aplicación sin webhooks y vincula el móvil en Notificaciones.",
+        "fr": "Utilisez une application dédiée sans webhook et associez le téléphone dans Notifications.",
+        "de": "Eigene App ohne Webhooks nutzen. In den Benachrichtigungen des Telefons koppeln."
+      }
+    },
+    {
+      "key": "mypush_url",
+      "label": {
+        "en": "MyPush server (HTTPS)",
+        "zh-Hans": "MyPush 服务地址（HTTPS）",
+        "zh-Hant": "MyPush 服務位址（HTTPS）",
+        "ja": "MyPush サーバー（HTTPS）",
+        "ko": "MyPush 서버 (HTTPS)",
+        "es": "Servidor MyPush (HTTPS)",
+        "fr": "Serveur MyPush (HTTPS)",
+        "de": "MyPush-Server (HTTPS)"
+      },
+      "type": "string"
+    },
+    {
+      "key": "mypush_app_id",
+      "label": {
+        "en": "Application ID (app_)",
+        "zh-Hans": "应用 ID（app_）",
+        "zh-Hant": "應用程式 ID（app_）",
+        "ja": "アプリ ID（app_）",
+        "ko": "앱 ID (app_)",
+        "es": "ID de aplicación (app_)",
+        "fr": "ID application (app_)",
+        "de": "App-ID (app_)"
+      },
+      "type": "string"
+    },
+    {
+      "key": "mypush_client_key",
+      "label": {
+        "en": "Client key (mpc_)",
+        "zh-Hans": "接收密钥（mpc_）",
+        "zh-Hant": "接收金鑰（mpc_）",
+        "ja": "クライアントキー（mpc_）",
+        "ko": "클라이언트 키 (mpc_)",
+        "es": "Clave del cliente (mpc_)",
+        "fr": "Clé client (mpc_)",
+        "de": "Client-Schlüssel (mpc_)"
+      },
+      "type": "string",
+      "secret": true
+    },
+    {
+      "key": "mypush_app_secret",
+      "label": {
+        "en": "Server secret (mps_)",
+        "zh-Hans": "发送密钥（mps_）",
+        "zh-Hant": "傳送金鑰（mps_）",
+        "ja": "サーバー秘密鍵（mps_）",
+        "ko": "서버 비밀 키 (mps_)",
+        "es": "Secreto del servidor (mps_)",
+        "fr": "Secret du serveur (mps_)",
+        "de": "Server-Schlüssel (mps_)"
+      },
+      "type": "string",
+      "secret": true,
+      "description": {
+        "en": "Re-enter both keys when changing the server or app.",
+        "zh-Hans": "更换服务地址或应用时，请重新填写两项密钥。",
+        "zh-Hant": "更換服務位址或應用程式時，請重新填寫兩項金鑰。",
+        "ja": "サーバーまたはアプリを変える場合は両方のキーを再入力します。",
+        "ko": "서버 또는 앱 변경 시 두 키를 다시 입력하세요.",
+        "es": "Si cambias de servidor o aplicación, vuelve a indicar ambas claves.",
+        "fr": "Ressaisissez les deux clés si le serveur ou l’application change.",
+        "de": "Bei Server- oder App-Wechsel beide Schlüssel erneut eingeben."
+      }
+    }
   ],
   "settings_tabs": [
     {
@@ -39,7 +134,7 @@
         "fr": "Synchronisation mobile"
       },
       "icon": "sync",
-      "keywords": "mobile iphone android lan qr pair tailscale relay custom forward remote 手机 同步 局域网 配对 二维码 中转",
+      "keywords": "mobile iphone android mypush push 推送 lan qr pair tailscale relay custom forward remote 手机 同步 局域网 配对 二维码 中转",
       "priority": 10
     }
   ],

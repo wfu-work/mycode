@@ -638,7 +638,9 @@ func (e *Engine) Snapshot() Snapshot {
 
 	repos := e.workspace.Repos()
 	threads := make([]Thread, 0, len(e.threads))
+	questions := []PendingQuestion{}
 	for _, t := range e.threads {
+		questions = appendPendingQuestions(questions, t)
 		threads = append(threads, cloneThread(t, false))
 	}
 	approvals := make([]Approval, 0, len(e.approvals))
@@ -651,6 +653,7 @@ func (e *Engine) Snapshot() Snapshot {
 		Agents:    agents,
 		Threads:   threads,
 		Approvals: approvals,
+		Questions: questions,
 		EventSeq:  e.bus.Seq(),
 		StreamID:  e.bus.StreamID(),
 	}

@@ -310,6 +310,7 @@ type ApprovalParam struct {
 
 // ApprovalCard embeds an interactive permission gate inline in chat.
 type ApprovalCard struct {
+	RequestedAt    time.Time
 	ID             string
 	HookApprovalID string
 	ToolID         string

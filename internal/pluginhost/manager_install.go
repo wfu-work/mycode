@@ -70,6 +70,9 @@ func (m *Manager) InstallFromArchive(ctx context.Context, r io.Reader, opts Inst
 	if granted == nil && len(meta.Manifest.Permissions) > 0 && !opts.HasGrantedOverride {
 		granted = append([]plugin.Permission(nil), meta.Manifest.Permissions...)
 	}
+	if err := m.checkPushSettings(&plugin.InstalledPlugin{ID: pluginID, Manifest: meta.Manifest}, opts.ConfigPlain); err != nil {
+		return nil, err
+	}
 	cfgPlain, encSecrets, err := m.splitAndEncryptConfig(pluginID, meta.Manifest.ConfigSchema, opts.ConfigPlain, "")
 	if err != nil {
 		return nil, fmt.Errorf("pluginhost: encrypt secrets for %q: %w", pluginID, err)
@@ -160,6 +163,14 @@ func (m *Manager) Upgrade(ctx context.Context, pluginID string, r io.Reader, opt
 		CreatedAt:     now,
 	}); err != nil {
 		return nil, fmt.Errorf("pluginhost: snapshot new version: %w", err)
+	}
+
+	if opts.ConfigPlain != nil {
+		current := cloneInstalled(*prev)
+		current.Manifest = meta.Manifest
+		if err := m.checkPushSettings(&current, opts.ConfigPlain); err != nil {
+			return nil, err
+		}
 	}
 
 	// Suppress async onRuntimeStateChange callbacks while swapping binaries so
@@ -353,6 +364,9 @@ func (m *Manager) SetEnabled(ctx context.Context, pluginID string, enabled bool)
 func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, cfgPlain map[string]any) error {
 	pl, err := m.Get(ctx, pluginID)
 	if err != nil {
+		return err
+	}
+	if err := m.checkPushSettings(pl, cfgPlain); err != nil {
 		return err
 	}
 	plainOnly, encSecrets, err := m.splitAndEncryptConfig(pluginID, pl.Manifest.ConfigSchema, cfgPlain, pl.EncryptedSecrets)

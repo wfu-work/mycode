@@ -122,15 +122,15 @@ func renderMobileSyncView(req sdui.ViewRequest, st gatewayStatus, activeTab int)
 		activeURLCap = strings.TrimSpace(st.PairingURL)
 	}
 
-	apnsReady := 0
+	pushReady := 0
 	for _, d := range st.Devices {
-		if d.HasAPNS || d.HasLiveToken {
-			apnsReady++
+		if d.HasMyPush || d.HasAPNS || d.HasLiveToken {
+			pushReady++
 		}
 	}
 	var devDelta any
-	if apnsReady > 0 {
-		devDelta = sdui.Bi(fmt.Sprintf("%d 推送就绪", apnsReady), fmt.Sprintf("%d Push Ready", apnsReady))
+	if pushReady > 0 {
+		devDelta = sdui.Bi(fmt.Sprintf("%d 推送就绪", pushReady), fmt.Sprintf("%d Push Ready", pushReady))
 	}
 	devTone := sdui.ToneNeutral
 	if len(st.Devices) > 0 {
@@ -558,6 +558,15 @@ func renderPairedDevicesTab(st gatewayStatus) []sdui.UINode {
 				pushTxt = sdui.Bi("APNs 已就绪", "APNs Ready")
 				pushTone = sdui.ToneSuccess
 			}
+			if d.HasMyPush {
+				pushTxt = pushLabels["bound"]
+				pushTone = sdui.ToneSuccess
+			}
+			controls := []sdui.UINode{sdui.BadgeL("ms-dev-push-"+d.ID, pushTxt, pushTone)}
+			if d.HasMyPush {
+				controls = append(controls, sdui.ButtonL("ms-dev-test-"+d.ID, pushLabels["test"], "secondary", "mypush_test:"+d.ID))
+			}
+			controls = append(controls, sdui.ButtonL("ms-dev-revoke-"+d.ID, sdui.Bi("撤销授权", "Revoke"), "danger_compact", "revoke:"+d.ID))
 			lastSeen := d.LastSeenAt.Format("01-02 15:04")
 			row := sdui.Row(
 				"ms-dev-row-"+d.ID, 10, "between", "center",
@@ -572,8 +581,7 @@ func renderPairedDevicesTab(st gatewayStatus) []sdui.UINode {
 				),
 				fitRow(
 					"ms-dev-right-"+d.ID, 8, "end", "center",
-					sdui.BadgeL("ms-dev-push-"+d.ID, pushTxt, pushTone),
-					sdui.ButtonL("ms-dev-revoke-"+d.ID, sdui.Bi("撤销授权", "Revoke"), "danger_compact", "revoke:"+d.ID),
+					controls...,
 				),
 			)
 			row.Props["wrap"] = true
@@ -661,4 +669,48 @@ func withCopyable(node sdui.UINode, raw string) sdui.UINode {
 	node.Props["copyable"] = true
 	node.Props["copy_text"] = trimmed
 	return node
+}
+
+// Mirrors settings.mypush.* in the host catalogs for the standalone sidecar.
+var pushLabels = map[string]sdui.LocalizedText{
+	"bound": {
+		"en":      "MyPush paired",
+		"zh-Hans": "MyPush 已绑定",
+		"zh-Hant": "MyPush 已綁定",
+		"ja":      "MyPush 連携済み",
+		"ko":      "MyPush 연결됨",
+		"es":      "MyPush vinculado",
+		"fr":      "MyPush associé",
+		"de":      "MyPush gekoppelt",
+	},
+	"test": {
+		"en":      "Send test",
+		"zh-Hans": "发送测试",
+		"zh-Hant": "傳送測試",
+		"ja":      "テスト送信",
+		"ko":      "테스트 전송",
+		"es":      "Enviar prueba",
+		"fr":      "Envoyer un test",
+		"de":      "Test senden",
+	},
+	"testQueued": {
+		"en":      "MyPush accepted the test. Open MyCode on the phone to sync now.",
+		"zh-Hans": "MyPush 已受理测试，打开手机端 MyCode 即可立即同步。",
+		"zh-Hant": "MyPush 已接受測試，開啟手機上的 MyCode 即可立即同步。",
+		"ja":      "テストを受け付けました。スマホで MyCode を開くと同期します。",
+		"ko":      "테스트 접수됨. 휴대폰에서 MyCode를 열어 동기화하세요.",
+		"es":      "Prueba aceptada. Abre MyCode en el móvil para sincronizar.",
+		"fr":      "Test accepté. Ouvrez MyCode sur le téléphone pour synchroniser.",
+		"de":      "Test angenommen. Zum Synchronisieren MyCode am Telefon öffnen.",
+	},
+	"testFailed": {
+		"en":      "Check MyPush settings and pairing, then retry in 5 seconds.",
+		"zh-Hans": "请检查 MyPush 配置和手机绑定，5 秒后重试。",
+		"zh-Hant": "請檢查 MyPush 設定和手機綁定，5 秒後重試。",
+		"ja":      "MyPush 設定と連携を確認し、5 秒後に再試行してください。",
+		"ko":      "MyPush 설정과 연결을 확인하고 5초 후 다시 시도하세요.",
+		"es":      "Revisa la configuración y vinculación de MyPush y reintenta en 5 s.",
+		"fr":      "Vérifiez les réglages et l’association MyPush puis réessayez dans 5 s.",
+		"de":      "MyPush-Einstellungen und Kopplung prüfen, nach 5 s erneut versuchen.",
+	},
 }

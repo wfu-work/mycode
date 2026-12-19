@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -26,6 +27,11 @@ func buildServer(in io.Reader, out io.Writer, gw *mobileGateway) *sidecar.Server
 		if strings.TrimSpace(init.WorkDir) != "" {
 			gw.setStateDir(init.WorkDir)
 			gw.loadPersistedState()
+		}
+		if slices.Contains(init.Permissions, "net.http_outbound") {
+			gw.mu.Lock()
+			gw.readPushSettings = srv.Host().ConfigGet
+			gw.mu.Unlock()
 		}
 		gw.applyConfig(init.Config)
 		gw.mu.RLock()
@@ -141,10 +147,13 @@ func buildServer(in io.Reader, out io.Writer, gw *mobileGateway) *sidecar.Server
 	})
 
 	srv.HandleUI(
-		func(_ context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
+		func(ctx context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
 			uiMu.Lock()
 			tab := activeTab
 			uiMu.Unlock()
+			if tab == 2 && req.Kind != "slot" {
+				_, _ = gw.pushService(ctx)
+			}
 			return renderMobileSyncView(req, gw.Status(), tab), nil
 		},
 		func(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
@@ -352,6 +361,13 @@ func buildServer(in io.Reader, out io.Writer, gw *mobileGateway) *sidecar.Server
 				gw.SetPreferredNetwork(strings.TrimPrefix(ev.ActionID, "route:"))
 				gw.savePersistedState()
 
+			case strings.HasPrefix(ev.ActionID, "mypush_test:"):
+				key, tone := "testQueued", sdui.ToneSuccess
+				if err := gw.testPush(ctx, strings.TrimPrefix(ev.ActionID, "mypush_test:")); err != nil {
+					key, tone = "testFailed", sdui.ToneWarning
+				}
+				text := pushLabels[key]
+				toast = &sdui.ToastMessage{Text: text["en"], TextI18n: text, Tone: tone}
 			case strings.HasPrefix(ev.ActionID, "revoke:"):
 				id := strings.TrimPrefix(ev.ActionID, "revoke:")
 				if ok, err := gw.RevokeDevice(id); err != nil {
@@ -364,6 +380,9 @@ func buildServer(in io.Reader, out io.Writer, gw *mobileGateway) *sidecar.Server
 			uiMu.Lock()
 			tab := activeTab
 			uiMu.Unlock()
+			if tab == 2 {
+				_, _ = gw.pushService(ctx)
+			}
 			resp := renderMobileSyncView(sdui.ViewRequest{Kind: "settings", Route: "mobile"}, gw.Status(), tab)
 			resp.Toast = toast
 			resp.CopyText = copyText

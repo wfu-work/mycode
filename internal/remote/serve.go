@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	pushdispatch "github.com/wfu/mycode/sdk/mobilepush/dispatch"
 	"github.com/wfu/mycode/sdk/plugin-go/telemetry"
 
 	"mycode/internal/agent"
@@ -43,6 +44,7 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 	hostName := fs.String("host-name", DefaultHostname(), "Display name shown in MyCode Mobile")
 	publicHost := fs.String("public-host", "", "Explicit host or URL advertised to mobile clients (auto-detects LAN IP if empty)")
 	hookPort := fs.String("hook-port", "", "Loopback HookServer port (defaults to workspace settings)")
+	pushConfig := fs.String("mypush-config", os.Getenv("MYCODE_MYPUSH_CONFIG"), "Path to private JSON MyPush settings (omit to disable)")
 	apnsKey := fs.String("apns-key", os.Getenv("MYCODE_APNS_KEY"), "Path to Apple APNs .p8 AuthKey")
 	apnsKeyID := fs.String("apns-key-id", os.Getenv("MYCODE_APNS_KEY_ID"), "Apple APNs 10-char Key ID")
 	apnsTeamID := fs.String("apns-team-id", os.Getenv("MYCODE_APNS_TEAM_ID"), "Apple Developer Team ID")
@@ -248,6 +250,19 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 		}
 	}
 
+	apiHandler := NewServer(eng, auth)
+	if path := strings.TrimSpace(*pushConfig); path != "" {
+		cfg, err := loadPushConfig(path)
+		if err != nil {
+			return err
+		}
+		if err = apiHandler.enableMobilePush(cfg); err != nil {
+			return fmt.Errorf("init MyPush: %w", err)
+		}
+		defer apiHandler.push.worker.Close()
+		fmt.Println("MyPush enabled for verified mobile subscriptions")
+	}
+
 	pairCode := auth.CreatePairingCode(10 * time.Minute)
 	baseURL := AdvertisedBaseURL(advHost)
 	pairURI := fmt.Sprintf("mycode://pair?host=%s&code=%s", url.QueryEscape(baseURL), url.QueryEscape(pairCode))
@@ -273,7 +288,6 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 	fmt.Printf("\nOne-time mobile pairing code (valid 10m): %s\n", pairCode)
 	fmt.Printf("Pairing URI: %s\n\n", pairURI)
 
-	apiHandler := NewServer(eng, auth)
 	if listenPort != "" {
 		mcpToken := auth.MintEphemeralToken("mycode-session-mcp")
 		eng.SetSessionMCPTarget("http://127.0.0.1:"+listenPort, mcpToken)
@@ -321,7 +335,7 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 			HostName:             *hostName,
 			HostKind:             "headless",
 			HostVersion:          version,
-			Handler:              apiHandler,
+			Handler:              pushdispatch.TunnelHandler(apiHandler, cleanRelayURL),
 			ExcludedPreviewPorts: excludedPorts,
 			OnStatus: func(st RelayStatus) {
 				switch st.State {

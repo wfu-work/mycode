@@ -94,7 +94,7 @@ func (a *App) EnsureLocalCoreBridge(ctx context.Context) (*plugin.RemoteBridgeEn
 		return nil, err
 	}
 	a.ensureRemoteBus()
-	handler := remote.NewServer(&desktopRemoteAdapter{app: a}, auth)
+	handler := remote.NewMobileBridgeServer(&desktopRemoteAdapter{app: a}, auth)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,

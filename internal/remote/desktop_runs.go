@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wfu/mycode/sdk/mobilepush/dispatch"
 	"mycode/internal/agent"
 	"mycode/internal/core"
 	"mycode/internal/pluginhost"
@@ -26,6 +27,7 @@ const desktopProtocolVersion = "1"
 
 // DesktopEvent is one frame of a background run's replayable agent stream.
 type DesktopEvent struct {
+	RequestedAt        time.Time              `json:"requested_at,omitzero"`
 	Agent              *agent.Event           `json:"agent,omitempty"`
 	ApprovalID         string                 `json:"approval_id,omitempty"`
 	Decision           agent.ApprovalDecision `json:"decision,omitempty"`
@@ -41,14 +43,16 @@ type DesktopEvent struct {
 type DesktopDiffBaseline = core.TurnDiffBaseline
 
 type DesktopRunRequest struct {
+	ExecutionID string `json:"execution_id,omitempty"`
 	agent.RunRequest
 	Baseline    *DesktopDiffBaseline `json:"baseline,omitempty"`
 	Environment []string             `json:"environment,omitempty"`
 }
 
 type DesktopSteer struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
+	ExecutionID string `json:"execution_id,omitempty"`
+	ID          string `json:"id"`
+	Text        string `json:"text"`
 }
 
 // DesktopAction controls a run owned by the desktop's local serve process.
@@ -66,6 +70,8 @@ type DesktopAction struct {
 }
 
 type desktopRuns struct {
+	push            *dispatch.Background
+	pushWG          sync.WaitGroup
 	workflowHost    *core.Engine
 	workflowClients int
 	workflowMu      sync.Mutex
@@ -90,9 +96,10 @@ type desktopQuestionRequest struct {
 }
 
 type desktopRun struct {
-	file   *os.File
-	cancel context.CancelFunc
-	ready  chan struct{}
+	executionID string
+	file        *os.File
+	cancel      context.CancelFunc
+	ready       chan struct{}
 
 	steerMu     sync.Mutex
 	mu          sync.Mutex
@@ -163,6 +170,11 @@ func (s *desktopRuns) close() {
 	if e != nil {
 		_ = e.Close()
 	}
+	s.wg.Wait()
+	s.pushWG.Wait()
+	if s.push != nil {
+		s.push.Close()
+	}
 	if pm != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = pm.Close(closeCtx)
@@ -174,7 +186,6 @@ func (s *desktopRuns) close() {
 	if s.hooks != nil {
 		_ = s.hooks.Close()
 	}
-	s.wg.Wait()
 }
 
 func (s *desktopRuns) retireWhenIdle(ctx context.Context, stop context.CancelFunc) {
@@ -186,6 +197,9 @@ func (s *desktopRuns) retireWhenIdle(ctx context.Context, stop context.CancelFun
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if s.push != nil && s.push.Pending() {
+				continue
+			}
 			s.mu.Lock()
 			// Keep a busy service through UI restarts and upgrades. When idle,
 			// launchd can use the current app binary for the next command.
@@ -247,7 +261,7 @@ func (s *desktopRuns) start(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	run := &desktopRun{
-		file: file, cancel: cancel, ready: make(chan struct{}), changed: make(chan struct{}),
+		executionID: req.ExecutionID, file: file, cancel: cancel, ready: make(chan struct{}), changed: make(chan struct{}),
 		questions: make(map[string]desktopQuestionRequest), approvals: make(map[string]bool),
 	}
 	req.RunRequest.Environment = req.Environment
@@ -333,13 +347,18 @@ func (s *desktopRuns) execute(ctx context.Context, id string, req agent.RunReque
 	run.finished = true
 	run.append(DesktopEvent{Agent: &last})
 	_ = run.file.Close()
+	execution := run.executionID
 	run.mu.Unlock()
 	s.mu.Unlock()
+	s.recordTurn(req.ThreadID, execution, last)
 }
 
 // append is called with run.mu held so a decision is replayed before the
 // provider events it unblocks, and readers never see a partial frame.
 func (run *desktopRun) append(ev DesktopEvent) {
+	if ev.Agent != nil && ev.Agent.Kind == agent.EventQuestions && len(ev.Agent.Questions) > 0 {
+		ev.RequestedAt = time.Now().UTC()
+	}
 	if run.writeErr == nil {
 		run.writeErr = json.NewEncoder(run.file).Encode(ev)
 		if run.writeErr != nil {
@@ -380,6 +399,9 @@ func (run *desktopRun) steer(action DesktopAction) bool {
 	defer run.mu.Unlock()
 	run.steering = false
 	if accepted {
+		if action.Steer.ExecutionID != "" {
+			run.executionID = action.Steer.ExecutionID
+		}
 		run.append(DesktopEvent{Steered: action.Steer})
 	}
 	for _, event := range run.duringSteer {

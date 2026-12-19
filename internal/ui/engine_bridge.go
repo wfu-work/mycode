@@ -581,7 +581,7 @@ func projectUIPendingApprovalsToCore(th *Thread, repoName string) []core.Approva
 				Provider:             string(th.Provider),
 				ToolName:             "PreToolUse",
 				Command:              strings.TrimPrefix(ap.Headline, "Run "),
-				CreatedAt:            time.Now().UTC(),
+				CreatedAt:            ap.RequestedAt,
 			})
 		}
 	}

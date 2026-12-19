@@ -26,6 +26,7 @@ type Server struct {
 	pairTries     map[string][]time.Time
 	workflowLists workflowListCache
 	submissions   core.Submissions
+	push          *headlessPush
 }
 
 // NewServer constructs an HTTP handler wiring /api/v1/* to backend and auth.
@@ -77,6 +78,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("POST /api/v1/workflows/{id}/pause", s.requireAuth(s.handleWorkflows))
 	mux.HandleFunc("POST /api/v1/workflows/{id}/resume", s.requireAuth(s.handleWorkflows))
 	s.registerPluginRoutes(mux)
+	mux.HandleFunc("/api/v1/devices/mypush/", s.handleMobilePush)
 
 	s.handler = gzipJSONMiddleware(mux)
 	return s

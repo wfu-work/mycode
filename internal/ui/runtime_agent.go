@@ -575,6 +575,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		if len(ev.Questions) > 0 {
 			card := newQuestionCardState(ev.Questions, true)
 			card.QuestionID = ev.QuestionID
+			card.requestedAt = time.Now().UTC()
 			card.toolID = ev.ToolID
 			card.offset = len(msg.Text)
 			if msg.Tools != nil {
@@ -589,7 +590,13 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				}
 				msg.LiveQuestions = append(msg.LiveQuestions, card)
 			} else if ev.QuestionRequest != nil {
-				card.ID = a.nextID("q")
+				if th.background != nil {
+					// Journal replay must reproduce the original public ID even when the
+					// provider reuses its private RPC IDs.
+					card.ID = fmt.Sprintf("bg-%s-%d", th.background.id, len(msg.LiveQuestions))
+				} else {
+					card.ID = a.nextID("q")
+				}
 				card.Responder = ev.QuestionRequest
 				card.backgroundPending = th.background != nil
 				msg.LiveQuestions = append(msg.LiveQuestions, card)
@@ -681,6 +688,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		msg.Approvals = append(msg.Approvals, &ApprovalCard{
 			ID:             a.nextID("ap"),
 			HookApprovalID: ev.ApprovalID,
+			RequestedAt:    time.Now().UTC(),
 			ToolID:         ev.ToolID,
 			Risk:           ev.ApprovalRisk,
 			Headline:       ev.ApprovalHeadline,

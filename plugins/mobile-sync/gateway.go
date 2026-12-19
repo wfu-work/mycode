@@ -18,7 +18,9 @@ import (
 	"sync"
 	"time"
 
-	_ "github.com/ncruces/go-sqlite3/driver" // read-only workspace usage for telemetry
+	_ "github.com/ncruces/go-sqlite3/driver" // telemetry
+	"github.com/wfu/mycode/sdk/mobilepush"
+	"github.com/wfu/mycode/sdk/mobilepush/dispatch"
 	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
 	"github.com/wfu/mycode/sdk/plugin-go/telemetry"
 	"github.com/wfu/mycode/sdk/relayclient"
@@ -69,25 +71,28 @@ type endpointFetcher func(ctx context.Context) (*sidecar.RemoteBridgeEndpoint, e
 type tailscaleProbe func(ctx context.Context) string
 
 type mobileGateway struct {
-	mu          sync.RWMutex
-	initMu      sync.Mutex
-	cfg         gatewayConfig
-	stateDir    string
-	upstream    *sidecar.RemoteBridgeEndpoint
-	auth        *deviceAuthStore
-	handler     http.Handler
-	server      *http.Server
-	listener    net.Listener
-	listenAddr  string
-	lanURL      string
-	tailscale   string
-	customURL   string
-	pairingCode string
-	qrURI       string
-	qrDataURI   string
-	showQR      bool
-	lastErr     string
-	pairTries   map[string][]time.Time
+	push             *mobilepush.Service
+	worker           *dispatch.Worker
+	readPushSettings pushSettings
+	mu               sync.RWMutex
+	initMu           sync.Mutex
+	cfg              gatewayConfig
+	stateDir         string
+	upstream         *sidecar.RemoteBridgeEndpoint
+	auth             *deviceAuthStore
+	handler          http.Handler
+	server           *http.Server
+	listener         net.Listener
+	listenAddr       string
+	lanURL           string
+	tailscale        string
+	customURL        string
+	pairingCode      string
+	qrURI            string
+	qrDataURI        string
+	showQR           bool
+	lastErr          string
+	pairTries        map[string][]time.Time
 
 	relayTunnel  *relayclient.Tunnel
 	relayStatus  relayclient.Status
@@ -374,6 +379,7 @@ func (g *mobileGateway) ensureBridgeAndHandler(ctx context.Context) (http.Handle
 		}
 	}
 
+	g.openPush(auth)
 	proxy := newLoopbackReverseProxy(upURL, ep.Token)
 	handler := g.buildHTTPHandler(auth, proxy)
 
@@ -436,6 +442,7 @@ func (g *mobileGateway) Start(ctx context.Context) error {
 	g.lastErr = ""
 	g.cfg.Enabled = true
 	g.mu.Unlock()
+	g.startPushWorker()
 
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -461,6 +468,7 @@ func (g *mobileGateway) StopLAN() {
 	if g.relayTunnel == nil {
 		g.handler = nil
 		g.upstream = nil
+		g.stopPushLocked()
 	}
 	g.mu.Unlock()
 
@@ -539,7 +547,7 @@ func (g *mobileGateway) StartRelay(ctx context.Context) error {
 		HostName:             hostName,
 		HostKind:             "desktop",
 		HostVersion:          "1.0.4",
-		Handler:              handler,
+		Handler:              dispatch.TunnelHandler(handler, relayURL),
 		ExcludedPreviewPorts: excluded,
 		OnStatus: func(st relayclient.Status) {
 			g.mu.Lock()
@@ -574,6 +582,7 @@ func (g *mobileGateway) StartRelay(ctx context.Context) error {
 	g.qrDataURI = ""
 	telEnabled := g.cfg.TelemetryEnabled
 	g.mu.Unlock()
+	g.startPushWorker()
 
 	if prevRep != nil {
 		prevRep.Stop()
@@ -683,6 +692,7 @@ func (g *mobileGateway) StopRelay() {
 	if g.server == nil {
 		g.handler = nil
 		g.upstream = nil
+		g.stopPushLocked()
 	}
 	g.mu.Unlock()
 
@@ -998,6 +1008,11 @@ func (g *mobileGateway) Status() gatewayStatus {
 	var devs []PublicDevice
 	if g.auth != nil {
 		devs = g.auth.ListDevices()
+		if g.push != nil {
+			for i := range devs {
+				devs[i].HasMyPush = g.push.Bound(devs[i].ID)
+			}
+		}
 	}
 
 	lastTelSync := ""
@@ -1138,6 +1153,8 @@ func (g *mobileGateway) buildHTTPHandler(auth *deviceAuthStore, proxy *httputil.
 		}
 		writeJSONResp(w, http.StatusOK, map[string]any{"devices": auth.ListDevices()})
 	})
+
+	mux.HandleFunc(mobilepush.Prefix, g.handlePush(auth))
 
 	mux.HandleFunc("POST /api/v1/devices/push-tokens", func(w http.ResponseWriter, r *http.Request) {
 		dev, err := auth.Authenticate(extractBearer(r))

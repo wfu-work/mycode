@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -159,14 +160,33 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 						}
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					err := a.Plugins.UpdateConfig(ctx, pl.ID, nextCfg)
-					cancel()
-					if err != nil {
-						a.toast(err.Error())
-						return
+					mgr := a.Plugins
+					save := func() error {
+						defer cancel()
+						return mgr.UpdateConfig(ctx, pl.ID, nextCfg)
 					}
-					a.toast(a.t("plugins.configSaved"))
-					a.RefreshPluginUI()
+					finish := func(err error) {
+						if err != nil {
+							if pl.ID == mobileSyncPluginID && errors.Is(err, plugin.ErrInvalidInput) {
+								a.toast(a.t("settings.mypush.invalid"))
+							} else {
+								a.toast(err.Error())
+							}
+							return
+						}
+						for _, f := range pl.Manifest.ConfigSchema {
+							if sig := st.configDrafts[pl.ID][f.Key]; pl.ID == mobileSyncPluginID && f.Secret && sig != nil && sig.Peek() == nextCfg[f.Key] {
+								sig.Set("")
+							}
+						}
+						a.toast(a.t("plugins.configSaved"))
+						a.RefreshPluginUI()
+					}
+					if pl.ID == mobileSyncPluginID && a.Win != nil {
+						go func() { err := save(); a.runOnUI(func() { finish(err) }) }()
+					} else {
+						finish(save())
+					}
 				})
 		})
 	})

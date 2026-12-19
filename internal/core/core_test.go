@@ -753,12 +753,18 @@ func TestRemoteQuestionReplyResumesActiveTurn(t *testing.T) {
 	if len(questions) != 1 || snapshot.Status != "waiting" {
 		t.Fatalf("pending question missing from thread detail: %+v", snapshot)
 	}
+	if pending := engine.Snapshot().Questions; len(pending) != 1 || pending[0].ID != questions[0].ID || pending[0].CreatedAt.IsZero() || pending[0].MessageID != snapshot.Messages[len(snapshot.Messages)-1].ID {
+		t.Fatal("question identity mismatch")
+	}
 	if _, err := engine.SendMessage(t.Context(), thread.ID, SendMessageInput{Text: "Premature follow-up"}); !errors.Is(err, ErrQuestionPending) {
 		t.Fatalf("message during live question returned %v", err)
 	}
 	answer := AnswerQuestionInput{Answers: []agent.QuestionAnswer{{Selected: []int{0}}}}
 	if err := engine.AnswerQuestion(t.Context(), thread.ID, questions[0].ID, answer); err != nil {
 		t.Fatal(err)
+	}
+	if len(engine.Snapshot().Questions) != 0 {
+		t.Fatal("resolved question in pending snapshot")
 	}
 	if got := <-replies; got != "[1] Blue" {
 		t.Fatalf("reply = %q", got)

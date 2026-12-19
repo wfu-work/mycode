@@ -37,6 +37,7 @@ type PairedDevice struct {
 
 // PublicDevice is the redacted device view returned over GET /api/v1/devices.
 type PublicDevice struct {
+	HasMyPush    bool      `json:"has_mypush,omitempty"`
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
 	HasAPNS      bool      `json:"has_apns"`
@@ -51,10 +52,11 @@ type pairingTicket struct {
 }
 
 type deviceAuthStore struct {
-	mu      sync.RWMutex
-	path    string
-	devices map[string]*PairedDevice
-	tickets map[string]pairingTicket
+	onRemoved func(string)
+	mu        sync.RWMutex
+	path      string
+	devices   map[string]*PairedDevice
+	tickets   map[string]pairingTicket
 }
 
 func newDeviceAuthStore(path string) (*deviceAuthStore, error) {
@@ -148,6 +150,13 @@ func (s *deviceAuthStore) ExchangePairingCode(code, deviceName, clientID string)
 		s.devices = prev
 		return PairedDevice{}, "", err
 	}
+	if s.onRemoved != nil {
+		for id := range prev {
+			if s.devices[id] == nil {
+				s.onRemoved(id)
+			}
+		}
+	}
 	return *dev, rawToken, nil
 }
 
@@ -186,6 +195,12 @@ func (s *deviceAuthStore) ListDevices() []PublicDevice {
 	return out
 }
 
+func (s *deviceAuthStore) paired(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.devices[id] != nil
+}
+
 func (s *deviceAuthStore) RevokeDevice(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,6 +212,9 @@ func (s *deviceAuthStore) RevokeDevice(id string) (bool, error) {
 	if err := s.persistLocked(); err != nil {
 		s.devices = prev
 		return false, err
+	}
+	if s.onRemoved != nil {
+		s.onRemoved(id)
 	}
 	return true, nil
 }

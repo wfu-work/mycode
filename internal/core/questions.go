@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"mycode/internal/agent"
 )
@@ -24,6 +25,7 @@ type Questionnaire struct {
 	BeforeText *string              `json:"before_text,omitempty"`
 	AfterText  string               `json:"after_text,omitempty"`
 
+	createdAt time.Time
 	runnerID  string
 	response  agent.QuestionResponder
 	sourceEnd int
@@ -174,13 +176,14 @@ func (q Questionnaire) reply(handle *agent.RunHandle, in AnswerQuestionInput) bo
 func (e *Engine) applyQuestionLocked(thread *Thread, message *Message, ev agent.Event) {
 	if len(ev.Questions) > 0 && message.IsStreaming && ev.AsyncQuestionID != "" {
 		message.AddAsyncQuestion(fmt.Sprintf("%s-%s-async", message.ID, randomHex(8)), ev.Questions, ev.Text, len(message.Text))
+		message.Questions[len(message.Questions)-1].createdAt = time.Now().UTC()
 		return
 	}
 	if len(ev.Questions) != 0 && message.IsStreaming && (ev.QuestionRequest != nil && ev.QuestionRequest.Pending() ||
 		ev.QuestionRequest == nil && ev.QuestionID != "") {
 		question := Questionnaire{
 			ID: fmt.Sprintf("%s-%s", message.ID, randomHex(8)), Items: ev.Questions,
-			CanCancel: ev.QuestionRequest != nil, runnerID: ev.QuestionID, response: ev.QuestionRequest,
+			createdAt: time.Now().UTC(), CanCancel: ev.QuestionRequest != nil, runnerID: ev.QuestionID, response: ev.QuestionRequest,
 		}
 		message.Questions = append(message.Questions, question)
 		thread.Status = "waiting"
@@ -225,4 +228,33 @@ func (m *Message) AddAsyncQuestion(id string, items []agent.QuestionItem, echo s
 		q.AfterText = strings.TrimLeft(m.Text[end:], "\r\n")
 	}
 	m.Questions = append(m.Questions, q)
+}
+
+// Text inferred from Markdown is not a live provider request. Only project
+// structured questions still answerable via AnswerQuestion.
+func appendPendingQuestions(dst []PendingQuestion, th *Thread) []PendingQuestion {
+	if len(th.Messages) == 0 {
+		return dst
+	}
+	m := th.Messages[len(th.Messages)-1]
+	for _, q := range m.Questions {
+		if q.ID != "" && !q.createdAt.IsZero() && (q.Async || m.IsStreaming && q.pending()) {
+			dst = append(dst, PendingQuestion{ID: q.ID, ThreadID: th.ID, MessageID: m.ID, CreatedAt: q.createdAt})
+		}
+	}
+	return dst
+}
+
+func (e *Engine) PendingSnapshot(ctx context.Context) (Snapshot, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	var snap Snapshot
+	for _, a := range e.approvals {
+		snap.Approvals = append(snap.Approvals, *a)
+	}
+	for _, th := range e.threads {
+		snap.Questions = appendPendingQuestions(snap.Questions, th)
+	}
+	snap.EventSeq = e.bus.Seq()
+	return snap, ctx.Err()
 }

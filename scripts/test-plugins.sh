@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+echo "==> Testing sdk/mobilepush"
+(cd sdk/mobilepush && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test -count=1 -v ./...)
+
 echo "==> Testing sdk/plugin-go"
 (cd sdk/plugin-go && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test -count=1 -v ./...)
 

@@ -343,15 +343,25 @@ type DirListing struct {
 }
 
 // Snapshot is the full workspace state returned by GET /api/v1/snapshot.
+// PendingQuestion is the public reference for an actionable structured request.
+// Only the authenticated thread detail includes prompts or answer choices.
+type PendingQuestion struct {
+	ID        string    `json:"id"`
+	ThreadID  string    `json:"thread_id"`
+	MessageID string    `json:"message_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type Snapshot struct {
-	SubmissionIDs bool        `json:"submission_ids,omitempty"`
-	StreamID      string      `json:"stream_id,omitempty"`
-	Host          HostInfo    `json:"host"`
-	Repos         []Repo      `json:"repos"`
-	Agents        []AgentInfo `json:"agents"`
-	Threads       []Thread    `json:"threads"`
-	Approvals     []Approval  `json:"approvals"`
-	EventSeq      uint64      `json:"event_seq"`
+	Questions     []PendingQuestion `json:"pending_questions"`
+	SubmissionIDs bool              `json:"submission_ids,omitempty"`
+	StreamID      string            `json:"stream_id,omitempty"`
+	Host          HostInfo          `json:"host"`
+	Repos         []Repo            `json:"repos"`
+	Agents        []AgentInfo       `json:"agents"`
+	Threads       []Thread          `json:"threads"`
+	Approvals     []Approval        `json:"approvals"`
+	EventSeq      uint64            `json:"event_seq"`
 }
 
 // Event is a sequenced incremental update published over SSE.

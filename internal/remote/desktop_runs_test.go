@@ -158,7 +158,7 @@ func TestDesktopRunRestoresQuestionWithoutRecordingAnswer(t *testing.T) {
 	first := &notifyingResponse{ResponseRecorder: file, onWrite: stopRead}
 	server.ServeHTTP(first, httptest.NewRequestWithContext(readCtx, http.MethodGet, path+"/events", nil))
 	var event DesktopEvent
-	if err := json.NewDecoder(file.Body).Decode(&event); err != nil || !event.StructuredQuestion {
+	if err := json.NewDecoder(file.Body).Decode(&event); err != nil || !event.StructuredQuestion || event.RequestedAt.IsZero() {
 		t.Fatalf("question frame: %+v, %v", event, err)
 	}
 	payload := `{"question_id":"synthetic-question","answers":[{"other":"synthetic secret"}]}`
@@ -169,6 +169,12 @@ func TestDesktopRunRestoresQuestionWithoutRecordingAnswer(t *testing.T) {
 	}
 	res = httptest.NewRecorder()
 	server.ServeHTTP(res, httptest.NewRequestWithContext(ctx, http.MethodGet, path+"/events?after=1", nil))
+	replay := httptest.NewRecorder()
+	server.ServeHTTP(replay, httptest.NewRequestWithContext(ctx, http.MethodGet, path+"/events", nil))
+	var restored DesktopEvent
+	if err := json.NewDecoder(replay.Body).Decode(&restored); err != nil || !restored.RequestedAt.Equal(event.RequestedAt) {
+		t.Fatal("journal replay reset the original question deadline", err)
+	}
 	if bytes.Contains(res.Body.Bytes(), []byte("synthetic secret")) {
 		t.Fatal("secret was written to the replay journal")
 	}
