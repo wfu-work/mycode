@@ -608,6 +608,128 @@ func TestChatFollowsStreamOnlyAtBottom(t *testing.T) {
 	}
 }
 
+func TestContextCompactionSeparatesCommandGroups(t *testing.T) {
+	for _, tc := range []struct {
+		mode, locale, before, notice, after string
+		dark, prefix                        bool
+	}{
+		{config.ThinkingDisplayConcise, "zh-Hans", "已运行 8 条命令", "上下文已压缩", "已运行 3 条命令", false, true},
+		{config.ThinkingDisplayMinimal, "zh-Hans", "已运行 8 条命令", "上下文已压缩", "已运行 3 条命令", true, false},
+		{config.ThinkingDisplayDetailed, "en", "Ran 8 commands", "Context compacted", "Ran 3 commands", true, true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			a, tester := newHeadlessAppWithMode(tc.dark, tc.locale, tc.mode)
+			defer a.Close()
+			th := a.activeThread()
+			th.Provider, th.Status = ProviderCodex, StatusRunning
+			msg := &Message{ID: "compaction", ThinkingLive: true}
+			th.Messages = []*Message{msg}
+			emit := func(ev agent.Event) { a.applyAgentEvent(th, msg, ev, nil, false) }
+			if tc.prefix {
+				emit(agent.Event{Kind: agent.EventText, Text: "我会先检查代码，再运行相关测试。"})
+			}
+			for i, cmd := range []string{
+				"git status", "git branch", "git diff", "git log -1", "git remote", "git rev-parse HEAD", "go version", "go env",
+				"go build ./...", "go vet ./...", "go test ./...",
+			} {
+				if i == 8 {
+					emit(agent.Event{Kind: agent.EventStatus, Text: "Context compacted"})
+					tester.Advance(260 * time.Millisecond)
+					if !tester.HasExactText(tc.notice) {
+						t.Fatal("compaction should be visible as soon as it arrives")
+					}
+				}
+				emit(agent.Event{Kind: agent.EventToolEnd, ToolID: cmd, ToolAction: agent.ToolActionCommand, ToolTarget: cmd})
+			}
+			const reply = "检查完成，相关测试已通过。"
+			emit(agent.Event{Kind: agent.EventText, Text: reply})
+			emit(agent.Event{Kind: agent.EventDone})
+			tester.Advance(260 * time.Millisecond)
+			assertOrder := func() {
+				t.Helper()
+				if _, ok := tester.AccessByRole(ui.RoleStatus, tc.notice); !ok {
+					t.Fatalf("expected a standalone status for %q", tc.notice)
+				}
+				// Find returns the whole button for a command group and the
+				// text for the notice. Allow room for the leading status icon.
+				header, _ := tester.Find(tc.before)
+				notice, _ := tester.Find(tc.notice)
+				if offset := notice.X - header.X; offset < 0 || offset > 2*header.H {
+					t.Fatalf("compaction label should align with the command rows, offset %.1f", offset)
+				}
+				var y float32
+				for _, label := range []string{tc.before, tc.notice, tc.after, reply} {
+					rect, ok := tester.Find(label)
+					if !ok || rect.Y <= y {
+						t.Fatalf("%q missing or out of order", label)
+					}
+					y = rect.Y
+				}
+			}
+			assertOrder()
+			if tester.HasExactText("git status") || tester.HasExactText("go build ./...") {
+				t.Fatal("both command groups should start collapsed")
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "context-compaction-"+tc.mode+".png"), tester.Image())
+			}
+			if err := tester.Click(tc.after); err != nil {
+				t.Fatal(err)
+			}
+			tester.Advance(260 * time.Millisecond)
+			assertOrder()
+			if !tester.HasExactText("go build ./...") || tester.HasExactText("git status") {
+				t.Fatal("the command groups should expand independently")
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "context-compaction-expanded-"+tc.mode+".png"), tester.Image())
+			}
+
+			a.ApplyPreferences("", config.Preferences{
+				Onboarded: true, Locale: tc.locale, ThinkingDisplayMode: tc.mode,
+				Threads: []config.SavedThread{{
+					ID: "restored-compaction", Workspace: string(WorkspaceQuick), Provider: string(ProviderCodex),
+					Messages: buildSavedMessages(th),
+				}},
+			})
+			a.selectThread("restored-compaction")
+			tester.Advance(260 * time.Millisecond)
+			assertOrder()
+		})
+	}
+}
+
+func TestContextCompactionStandaloneHistory(t *testing.T) {
+	a, tester := newHeadlessAppWithMode(false, "en", config.ThinkingDisplayMinimal)
+	defer a.Close()
+	msg := &Message{ID: "history", Text: "After compaction.", Tools: &ToolCallGroup{Items: []*ToolCallItem{
+		{ID: "first", Kind: "status", Label: "上下文已压缩"},
+		{ID: "second", Kind: "status", Label: "Context compacted"},
+	}}}
+	a.activeThread().Messages = []*Message{msg}
+	a.Sync()
+	tester.Advance(260 * time.Millisecond)
+	var notices int
+	for _, node := range tester.AccessAll() {
+		if node.Role == ui.RoleStatus && node.Name == "Context compacted" {
+			notices++
+		}
+	}
+	if notices != 2 || tester.HasExactText("Activity") || !tester.HasExactText(msg.Text) {
+		t.Fatalf("expected two independent notices and no empty group, got %v", tester.Texts())
+	}
+	for _, item := range []*ToolCallItem{
+		{Kind: "command", Label: "Context compacted"},
+		{Kind: "status", Label: "Context compacted", HookName: "PostToolUse"},
+		{Kind: "status", Label: "Context compacted", ParentID: "worker"},
+		{Kind: "status", Label: "Checkpoint saved"},
+	} {
+		if isContextCompaction(item) {
+			t.Fatalf("unexpected compaction boundary for %+v", item)
+		}
+	}
+}
+
 func TestChatInterleavesProseAndActivity(t *testing.T) {
 	for _, tc := range []struct {
 		locale, read, command string
@@ -2161,12 +2283,15 @@ func TestHideHookOutputSettingHidesHookRows(t *testing.T) {
 	emit(agent.Event{Kind: agent.EventToolEnd, ToolID: "plain-status", ToolKind: "status", ToolLabel: "Context compacted"})
 	emit(agent.Event{Kind: agent.EventToolEnd, ToolID: "command", ToolKind: "command", ToolLabel: "Run sample"})
 	tester.Frame()
-	hasRow := func(label string) bool {
-		return slices.ContainsFunc(tester.AccessAll(), func(node ui.AccessInfo) bool {
-			return node.Role == ui.RoleButton && node.Name == label
-		})
-	}
 	hookRow, plainStatusRow, commandRow := "PreToolUse · sample", "Context compacted", "Ran sample"
+	hasRow := func(label string) bool {
+		role := ui.RoleButton
+		if label == plainStatusRow {
+			role = ui.RoleStatus
+		}
+		_, ok := tester.AccessByRole(role, label)
+		return ok
+	}
 	if !hasRow(hookRow) || !hasRow(plainStatusRow) || !hasRow(commandRow) {
 		t.Fatalf("hook, status, and command rows should all be visible by default (hook=%v status=%v command=%v)",
 			hasRow(hookRow), hasRow(plainStatusRow), hasRow(commandRow))

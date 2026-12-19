@@ -14,6 +14,7 @@ import (
 
 type activityGroup struct {
 	card          *QuestionCardState
+	compaction    *ToolCallItem
 	prose         string
 	end           int
 	items         []*ToolCallItem
@@ -82,7 +83,10 @@ func (m *Message) activityGroups(reply replyProse, hideHooks bool) []activityGro
 		}
 	}
 	prose := core.TurnProse{Before: reply.before, After: reply.after, QuestionEnd: reply.questionEnd}
-	groups := core.GroupActivities(m.Text, prose, items, len(cards) > 0, func(item *ToolCallItem) int {
+	// Compaction must remain visible even before the first paragraph, where
+	// activities would normally be folded into the turn's work log.
+	includePrefix := len(cards) > 0 || slices.ContainsFunc(items, isContextCompaction)
+	groups := core.GroupActivities(m.Text, prose, items, includePrefix, func(item *ToolCallItem) int {
 		if off, ok := adjustedOffsets[item]; ok {
 			return off
 		}
@@ -100,13 +104,20 @@ func (m *Message) activityGroups(reply replyProse, hideHooks bool) []activityGro
 		group := activityGroup{prose: g.Prose, end: g.End, question: g.Question, afterQuestion: g.AfterQuestion}
 		for _, item := range g.Items {
 			card := cards[item]
-			if group.card != nil || card != nil && len(group.items) > 0 {
+			compacted := isContextCompaction(item)
+			// A full-width row splits tool runs even at an identical text offset.
+			// Only the first row inherits the preceding paragraph.
+			standalone := card != nil || compacted
+			if group.card != nil || group.compaction != nil || (standalone && len(group.items) > 0) {
 				out = append(out, group)
 				group = activityGroup{end: g.End, afterQuestion: g.AfterQuestion}
 			}
-			if card != nil {
+			switch {
+			case card != nil:
 				group.card = card
-			} else {
+			case compacted:
+				group.compaction = item
+			default:
 				group.items = append(group.items, item)
 			}
 		}
@@ -124,6 +135,11 @@ func (a *App) renderActivityGroup(pal components.Palette, pane *ChatPane, t *Thr
 		if first.groupOpen != nil {
 			return *first.groupOpen
 		}
+		// A work-log reveal (e.g. from the task overview) also opens prefix
+		// activities that are now split across a compaction boundary.
+		if group.Get().end == 0 && m.WorkOpen && m.Tools != nil && m.Tools.Open {
+			return true
+		}
 		if mode == config.ThinkingDisplayMinimal {
 			return false
 		}
@@ -133,8 +149,7 @@ func (a *App) renderActivityGroup(pal components.Palette, pane *ChatPane, t *Thr
 		entries := groups.Get()
 		return len(entries) > 0 && len(entries[len(entries)-1].items) > 0 && entries[len(entries)-1].items[0] == first
 	})
-	toggle := func() {
-		expanded := !open.Peek()
+	setOpen := func(expanded bool) {
 		group.Peek().items[0].groupOpen = &expanded
 	}
 	hidePureReasoningInMinimal := ui.NewMemo(func() bool {
@@ -154,11 +169,11 @@ func (a *App) renderActivityGroup(pal components.Palette, pane *ChatPane, t *Thr
 			items := group.Get().items
 			return len(items) == 1 && items[0].Kind == "reasoning"
 		}, func() {
-			a.renderReasoningTextRow(pal, pane, t, m, id, func() string { return group.Get().items[0].Detail }, open.Get, toggle)
+			a.renderReasoningTextRow(pal, pane, t, m, id, func() string { return group.Get().items[0].Detail }, open.Get, func() { setOpen(!open.Peek()) })
 		}, func() {
 			a.renderToolGroup(pal, pane, t, m, "group-"+id, func() ToolCallGroup {
 				return ToolCallGroup{Open: open.Get(), Items: group.Get().items}
-			}, toggle, nil, func() bool {
+			}, setOpen, nil, func() bool {
 				return m.ThinkingLive && !open.Get() && slices.ContainsFunc(group.Get().items, func(item *ToolCallItem) bool {
 					return item.Running
 				})

@@ -300,7 +300,12 @@ func (a *App) renderWorkLog(pal components.Palette, pane *ChatPane, t *Thread, m
 					g := *m.Tools
 					g.Items = a.visibleToolItems(g.Items)
 					return g
-				}, func() { m.Tools.Open = !m.Tools.Open }, legacyReasoning, func() bool { return m.ThinkingLive })
+				}, func(expanded bool) {
+					m.Tools.Open = expanded
+					if visible := items(); len(visible) > 0 {
+						visible[0].groupOpen = &expanded
+					}
+				}, legacyReasoning, func() bool { return m.ThinkingLive })
 			}, func() {
 				ui.Show(func() bool {
 					a.trackChat(&m.activityRev)
@@ -426,7 +431,7 @@ func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread
 	})
 }
 
-func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread, m *Message, id string, group func() ToolCallGroup, toggle func(), legacyReasoning func() *ReasoningBlock, livePreview func() bool) {
+func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread, m *Message, id string, group func() ToolCallGroup, setOpen func(bool), legacyReasoning func() *ReasoningBlock, livePreview func() bool) {
 	groupLabel := ui.NewMemo(func() string {
 		a.trackChat(&m.activityRev)
 		_ = a.sig.locale.Get()
@@ -445,9 +450,23 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 		g.Items = m.topLevelTools(g.Items)
 		return a.activeWorkPreview(&g)
 	})
+	groupIcon := ui.NewMemo(func() *ui.SVG {
+		a.trackChat(&m.activityRev)
+		items := m.topLevelTools(group().Items)
+		if len(items) > 0 && !slices.ContainsFunc(items, func(it *ToolCallItem) bool { return !isCommandTool(it) }) {
+			return icons.workTerminal
+		}
+		return icons.workTools
+	})
 	open := ui.NewMemo(func() bool {
 		a.trackChat(&m.activityRev)
-		return group().Open
+		g := group()
+		// The latest group opens automatically while streaming. Keep a completed
+		// batch compact until the user asks to see it, even between commands.
+		if !g.Open || !m.ThinkingLive || m.activityComplete || len(g.Items) < 2 || g.Items[0].groupOpen != nil {
+			return g.Open
+		}
+		return a.effectiveThinkingDisplayMode() != config.ThinkingDisplayConcise || !singleToolCluster(m.topLevelTools(g.Items))
 	})
 	ui.Column().Key(id).Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
 		hdr := ui.ButtonBase().Key("group-hdr-"+id).
@@ -462,10 +481,10 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 				style.Hover(style.Background(pal.SurfaceHover)),
 				components.HoverTransition,
 			).
-			Label(groupLabel)
+			Label(groupLabel).Expanded(open)
 		hdr.Children(func() {
 			ui.Row().Style(style.Gap(7), style.Align(style.Center), style.MinWidth(0)).Children(func() {
-				ui.Icon(icons.workTools).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+				ui.Icon(groupIcon).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
 				ui.Text(groupLabel).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
 				components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
 			})
@@ -474,7 +493,7 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 			})
 		})
 		hdr.OnClick(func() {
-			toggle()
+			setOpen(!open.Peek())
 			a.markChatDisclosure(pane)
 		})
 
@@ -575,7 +594,8 @@ type compactRailEntry struct {
 }
 
 func compactToolClusterFamily(item *ToolCallItem) string {
-	if item == nil || item.Running || item.Failed || item.Kind == "reasoning" || item.Kind == "status" || hookName(item) != "" {
+	if item == nil || item.Running || item.Failed || item.Meta == "stopped" || item.Meta == "denied" ||
+		item.Kind == "reasoning" || item.Kind == "status" || hookName(item) != "" {
 		return ""
 	}
 	sem := resolveToolSemantic(item)
@@ -590,20 +610,32 @@ func compactToolClusterFamily(item *ToolCallItem) string {
 	}
 }
 
+func singleToolCluster(items []*ToolCallItem) bool {
+	if len(items) < 2 {
+		return false
+	}
+	family := compactToolClusterFamily(items[0])
+	return family != "" && !slices.ContainsFunc(items[1:], func(it *ToolCallItem) bool {
+		return compactToolClusterFamily(it) != family
+	})
+}
+
 // compactToolRailEntries transforms raw top-level tool & reasoning items into a
 // display-mode-appropriate render list without mutating the underlying data:
-// - detailed: preserves chronological order (grouping consecutive same-hook runs only)
-// - concise / minimal: consolidates interleaved reasoning into 1 collapsible header
-//   at the top of the rail (Option 1), and merges >=2 consecutive non-running,
-//   non-failed read-only / exploratory tools within the same phase into compact
-//   micro-groups while keeping edits, writes, deletes, subagents, failed, and
-//   active running tools as standalone rows.
+//   - detailed: preserves chronological order (grouping consecutive same-hook runs only)
+//   - concise / minimal: consolidates interleaved reasoning into 1 collapsible header
+//     at the top of the rail (Option 1), and merges >=2 consecutive non-running,
+//     non-failed read-only / exploratory tools within the same phase into compact
+//     micro-groups while keeping edits, writes, deletes, subagents, failed, and
+//     active running tools as standalone rows.
 func compactToolRailEntries(all []*ToolCallItem, mode string) []compactRailEntry {
 	if len(all) == 0 {
 		return nil
 	}
 	norm := config.NormalizeThinkingDisplayMode(mode)
-	if norm == config.ThinkingDisplayDetailed {
+	// The parent header already discloses the whole group. Only introduce
+	// a nested disclosure when the cluster has siblings.
+	if norm == config.ThinkingDisplayDetailed || singleToolCluster(all) {
 		rows := make([]compactRailEntry, 0, len(all))
 		for i := 0; i < len(all); {
 			name := hookName(all[i])

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"mycode/internal/agent"
+	"mycode/internal/i18n"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -52,6 +53,21 @@ func resolveToolSemantic(item *ToolCallItem) agent.SemanticTool {
 		}
 	}
 	return agent.ParseSemanticTool(item.Kind, item.Label, item.command)
+}
+
+// Providers send "Context compacted". StatusKey events can also be saved as
+// the localized string, even if the user has since switched languages.
+var contextCompactionLabels = sync.OnceValue(func() map[string]bool {
+	labels := make(map[string]bool, len(i18n.Supported))
+	for _, locale := range i18n.Supported {
+		labels[strings.ToLower(i18n.T(locale, "chat.statusContextCompacted"))] = true
+	}
+	return labels
+})
+
+func isContextCompaction(item *ToolCallItem) bool {
+	return item != nil && item.Kind == "status" && item.ParentID == "" && hookName(item) == "" &&
+		contextCompactionLabels()[strings.ToLower(strings.TrimSpace(item.Label))]
 }
 
 func (a *App) localizeAgentStatus(raw string) string {

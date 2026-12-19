@@ -908,8 +908,8 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 			return m.activityGroups(prose.Get(), a.HideHookOutput)
 		}, func(a, b []activityGroup) bool {
 			return slices.EqualFunc(a, b, func(a, b activityGroup) bool {
-				return a.prose == b.prose && a.end == b.end && a.card == b.card && a.question == b.question &&
-					a.afterQuestion == b.afterQuestion && slices.Equal(a.items, b.items)
+				return a.prose == b.prose && a.end == b.end && a.card == b.card && a.compaction == b.compaction &&
+					a.question == b.question && a.afterQuestion == b.afterQuestion && slices.Equal(a.items, b.items)
 			})
 		})
 
@@ -954,6 +954,9 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 
 		// Keep disclosure controls mounted as more tools join the same group.
 		ui.ForStore(groups, func(g activityGroup) string {
+			if g.compaction != nil {
+				return "compaction-" + g.compaction.ID
+			}
 			if g.card != nil {
 				return "live-question-" + g.card.ID
 			}
@@ -970,6 +973,18 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 						Style(style.FontWeight(components.WeightRegular))
 				}
 			})
+			if g.Peek().compaction != nil {
+				ui.Row().Role(ui.RoleStatus).Style(
+					style.Width(style.Fill), style.Align(style.Center), style.Gap(7), style.Padding(3, 8, 3, 2),
+				).Children(func() {
+					ui.Icon(icons.workStatus).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+					ui.Text(func() string {
+						_ = a.sig.locale.Get()
+						return a.t("chat.statusContextCompacted")
+					}).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
+				})
+				return
+			}
 			if g.Peek().card != nil {
 				ui.Dynamic(func() {
 					a.trackChat(&t.turnRev)

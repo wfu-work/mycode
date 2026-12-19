@@ -1,11 +1,136 @@
 package mycodeui
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
 )
+
+func TestCommandGroupOpensDirectlyToCommands(t *testing.T) {
+	commands := []string{
+		"git status --short", "git branch --show-current", "git remote",
+		"git fetch origin", "git log -1", "git diff --stat",
+		"git pull --ff-only", "git rev-parse HEAD", "git status --branch",
+	}
+	for _, tc := range []struct {
+		mode, locale, header, nested, first string
+		dark                                bool
+	}{
+		{config.ThinkingDisplayConcise, "zh-Hans", "已运行 9 条命令", "运行了命令 · 9 项", "运行 git status --short", false},
+		{config.ThinkingDisplayMinimal, "en", "Ran 9 commands", "Ran commands · 9", "Ran git status --short", true},
+		{config.ThinkingDisplayDetailed, "en", "Ran 9 commands", "Ran commands · 9", "Ran git status --short", false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			a, tester := newHeadlessAppWithMode(tc.dark, tc.locale, tc.mode)
+			defer a.Close()
+			th := a.activeThread()
+			th.Provider, th.Status = ProviderCodex, StatusRunning
+			msg := &Message{ID: "command-group", ThinkingLive: true}
+			th.Messages = []*Message{msg}
+			emit := func(ev agent.Event) { a.applyAgentEvent(th, msg, ev, nil, false) }
+			emit(agent.Event{Kind: agent.EventText, Text: "检查各仓库的分支和本地改动。"})
+			for _, cmd := range commands {
+				ev := agent.Event{Kind: agent.EventToolStart, ToolID: cmd, ToolAction: agent.ToolActionCommand, ToolTarget: cmd}
+				emit(ev)
+				ev.Kind, ev.ToolDetail = agent.EventToolEnd, "Output for "+cmd
+				emit(ev)
+			}
+			emit(agent.Event{Kind: agent.EventText, Text: "已完成检查。"})
+			emit(agent.Event{Kind: agent.EventTurnCompleted})
+			emit(agent.Event{Kind: agent.EventDone})
+			tester.Advance(260 * time.Millisecond)
+			if !tester.HasExactText(tc.header) || tester.HasExactText(commands[0]) {
+				t.Fatal("completed commands should start collapsed")
+			}
+			if err := tester.Click(tc.header); err != nil {
+				t.Fatal(err)
+			}
+			tester.Advance(260 * time.Millisecond)
+			if tester.HasExactText(tc.nested) {
+				t.Fatal("the only cluster repeats the activity header")
+			}
+			for _, cmd := range commands {
+				if !tester.HasExactText(cmd) {
+					t.Fatalf("missing command after one click: %s", cmd)
+				}
+			}
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "command-group-"+tc.mode+".png"), tester.Image())
+			}
+			if err := tester.Click(tc.first); err != nil {
+				t.Fatal(err)
+			}
+			tester.Advance(260 * time.Millisecond)
+			if !tester.HasExactText("Output for "+commands[0]) || tester.HasExactText("Output for "+commands[1]) {
+				t.Fatal("each command should still disclose only its own output")
+			}
+		})
+	}
+}
+
+func TestLiveCommandGroupDisclosure(t *testing.T) {
+	for _, layout := range []string{"work-log", "timeline"} {
+		t.Run(layout, func(t *testing.T) {
+			a, tester := newHeadlessApp(false, "en")
+			defer a.Close()
+			th := a.activeThread()
+			msg := &Message{ID: "live-group", ThinkingLive: true}
+			th.Status, th.Messages = StatusRunning, []*Message{msg}
+			emit := func(ev agent.Event) { a.applyAgentEvent(th, msg, ev, nil, false) }
+			if layout == "timeline" {
+				emit(agent.Event{Kind: agent.EventText, Text: "Checking the project."})
+			}
+			for _, id := range []string{"check-one", "check-two"} {
+				emit(agent.Event{Kind: agent.EventToolEnd, ToolID: id, ToolAction: agent.ToolActionCommand, ToolTarget: id})
+			}
+			tester.Frame()
+			if tester.HasExactText("check-one") || tester.HasExactText("Ran commands · 2") {
+				t.Fatal("a live batch should stay compact without a second summary")
+			}
+			if err := tester.Click("Ran 2 commands"); err != nil {
+				t.Fatal(err)
+			}
+			tester.Advance(260 * time.Millisecond)
+			if !tester.HasExactText("check-one") || !tester.HasExactText("check-two") {
+				t.Fatal("one click should reveal the completed batch during streaming")
+			}
+			emit(agent.Event{Kind: agent.EventToolStart, ToolID: "third", ToolAction: agent.ToolActionCommand, ToolTarget: "check-three"})
+			tester.Advance(260 * time.Millisecond)
+			if !tester.HasText("Running check-three") {
+				t.Fatal("the running command should remain visible")
+			}
+			emit(agent.Event{Kind: agent.EventToolEnd, ToolID: "third"})
+			tester.Advance(260 * time.Millisecond)
+			if !tester.HasExactText("check-one") || !tester.HasExactText("check-three") {
+				t.Fatal("finishing a command should preserve manual expansion")
+			}
+			emit(agent.Event{Kind: agent.EventToolEnd, ToolID: "failed", ToolAction: agent.ToolActionCommand, ToolTarget: "failed-check", ToolError: true})
+			tester.Advance(260 * time.Millisecond)
+			if !tester.HasExactText("Ran commands · 3") || !tester.HasExactText("failed-check") || !tester.HasExactText("Failed") {
+				t.Fatal("a failed command should remain separate from the completed batch")
+			}
+		})
+	}
+}
+
+func TestSingleToolClusterPreservesRows(t *testing.T) {
+	for _, action := range []agent.ToolAction{agent.ToolActionRead, agent.ToolActionSearch, agent.ToolActionWebSearch} {
+		items := []*ToolCallItem{{ID: "one", Action: action}, {ID: "two", Action: action}}
+		rows := compactToolRailEntries(items, config.ThinkingDisplayConcise)
+		if len(rows) != len(items) {
+			t.Fatalf("%s: got %d rows, want %d", action, len(rows), len(items))
+		}
+		for i, row := range rows {
+			if row.kind != compactRailSingle || len(row.items) != 1 || row.items[0] != items[i] {
+				t.Fatalf("%s: row %d lost the original tool", action, i)
+			}
+		}
+	}
+}
 
 func TestExtractReasoningPreviewStripsMarkdownAndTruncates(t *testing.T) {
 	raw := "\n### **Inspect** `MyPush.app` and [Dock API](file:///tmp/dock.go)\nSecond line ignored"
