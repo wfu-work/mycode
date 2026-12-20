@@ -7,6 +7,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/core"
 	"mycode/internal/git"
 	"mycode/internal/i18n"
 
@@ -127,7 +128,7 @@ type ChatTab struct {
 	// mounted without losing focus, selection, or IME composition.
 	pageScroll       *ui.ScrollState
 	composerSig      *ui.Signal[string]
-	nextPrompt       *ui.Signal[*composerSuggestion]
+	nextPrompt       *ui.Signal[*core.NextPrompt]
 	trayInputSig     *ui.Signal[string]
 	newPromptSig     *ui.Signal[string]
 	showTraySig      *ui.Signal[bool]

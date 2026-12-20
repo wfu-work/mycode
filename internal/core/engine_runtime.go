@@ -187,6 +187,10 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 			e.persistLocked()
 		}
 		pubPayload = map[string]string{"thread_id": threadID}
+	case agent.EventSuggestions:
+		if len(ev.Suggestions) > 0 {
+			run.suggestions = slices.Clone(ev.Suggestions[:min(len(ev.Suggestions), 12)])
+		}
 	case agent.EventPlan:
 		steps := make([]PlanStep, 0, len(ev.PlanSteps))
 		for i, st := range ev.PlanSteps {
@@ -316,6 +320,17 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	th.UpdatedAt = now
 	th.LastActiveUnix = now.Unix()
 	report := th.turnReport(*message, run)
+	if result.Outcome == "" && !report.WorkflowNode && !state.Question && !state.Approval && !state.Queued &&
+		len(th.Messages) >= 2 && message.Role == "assistant" && len(message.Questions) == 0 {
+		if _, pending := textQuestionMessage(th); !pending {
+			request := th.Messages[len(th.Messages)-2].Text
+			answer := message.Text
+			if th.Provider == string(agent.ProviderCodex) && strings.Contains(answer, "::") {
+				answer, _ = agent.ExtractCodexDirectives(answer)
+			}
+			th.NextPrompt = SelectNextPrompt(message.ID, report.RunID, e.prefs.Locale, request, answer, message.PlanSteps, run.suggestions)
+		}
+	}
 	// Keep the final answer separate from presentation snippets and errors.
 	run.workflow.Finish(result.Outcome, message.Text, message.Usage, message.UsageSteps, false)
 	if result.Unread {

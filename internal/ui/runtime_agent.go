@@ -186,6 +186,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 		})
 	}
 	th.RunHandle = wrapperHandle
+	th.nextPrompt = nil
 	th.runningMessage = msg
 	a.scheduleTopBarPluginRefreshDebounced()
 
@@ -834,6 +835,16 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				a.refreshThreadDiffsWithBaselineAsync(th, msg, baseline, false)
 			}
 		}
+		// Select before publishing thread.finished and before reportTurn clears
+		// the workflow owner. A queued follow-up never exposes an interim hint.
+		th.nextPrompt = nil
+		var question *QuestionCardState
+		if !result.Advance && msg.outcome == "" {
+			_, question = pendingTextQuestion(msg, th)
+			if question == nil && !state.Question && !state.Approval {
+				a.offerNextPrompt(th, msg)
+			}
+		}
 		a.reportTurn(th, msg)
 		if result.Advance {
 			next := th.Queue[0]
@@ -841,17 +852,8 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			a.dispatchQueuedMessage(nil, th, next)
 			return
 		}
-		// Tool updates and Markdown choices only become interactive after streaming.
-		// The transcript resolver also filters out echoes of live questions.
-		var question *QuestionCardState
-		if msg.outcome == "" {
-			_, question = pendingTextQuestion(msg, th)
-			if question != nil {
-				a.notifyThreadQuestion(th, msg, question)
-			}
-		}
-		if msg.outcome == "" && question == nil && !state.Question && !state.Approval {
-			a.offerNextPrompt(th, msg)
+		if question != nil {
+			a.notifyThreadQuestion(th, msg, question)
 		}
 		if question == nil || !a.NotifyApproval {
 			switch msg.outcome {

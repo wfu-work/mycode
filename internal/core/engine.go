@@ -64,13 +64,14 @@ type queuedMessage struct {
 }
 
 type activeRun struct {
-	workflow   *WorkflowTurn
-	messageID  string
-	handle     *agent.RunHandle
-	outcome    agent.TurnOutcome
-	startedAt  time.Time
-	textBlocks agent.TextBlocks
-	textStream agent.TextStream
+	suggestions []string
+	workflow    *WorkflowTurn
+	messageID   string
+	handle      *agent.RunHandle
+	outcome     agent.TurnOutcome
+	startedAt   time.Time
+	textBlocks  agent.TextBlocks
+	textStream  agent.TextStream
 }
 
 func (r *activeRun) stop() {

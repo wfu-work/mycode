@@ -298,6 +298,7 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 		questions = th.Messages[n-1].Questions
 		th.Messages[n-1].Questions = nil
 	}
+	th.NextPrompt = nil
 	th.Messages = append(th.Messages, userMsg, assistantMsg)
 	th.Status = "running"
 	th.Snippet = "工作中…"

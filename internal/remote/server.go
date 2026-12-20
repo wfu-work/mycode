@@ -360,7 +360,7 @@ func (s *Server) handleCreateHandoff(w http.ResponseWriter, r *http.Request, dev
 		writeWorkspaceError(w, status, err)
 		return
 	}
-	s.writeThreadDetailWithStatus(w, http.StatusCreated, th)
+	s.writeThreadDetail(w, http.StatusCreated, th, nil)
 }
 
 func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
@@ -393,7 +393,15 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ Paire
 	if query.Get("include_diff_lines") == "0" {
 		stripThreadDiffLines(&th)
 	}
-	s.writeThreadDetail(w, th)
+	var prompt *core.NextPrompt
+	if query.Get("include_next_prompt") == "1" && before == "" && th.NextPrompt != nil &&
+		th.Status == "ready" && len(th.QueuedMessages) == 0 && len(th.Messages) > 0 {
+		last := th.Messages[len(th.Messages)-1]
+		if last.Role == "assistant" && last.ID == th.NextPrompt.MessageID && !last.IsStreaming && last.Outcome == "" && len(last.Questions) == 0 {
+			prompt = th.NextPrompt
+		}
+	}
+	s.writeThreadDetail(w, http.StatusOK, th, prompt)
 }
 
 func stripThreadDiffLines(th *core.Thread) {
@@ -408,11 +416,7 @@ func stripThreadDiffLines(th *core.Thread) {
 	}
 }
 
-func (s *Server) writeThreadDetail(w http.ResponseWriter, th core.Thread) {
-	s.writeThreadDetailWithStatus(w, http.StatusOK, th)
-}
-
-func (s *Server) writeThreadDetailWithStatus(w http.ResponseWriter, status int, th core.Thread) {
+func (s *Server) writeThreadDetail(w http.ResponseWriter, status int, th core.Thread, prompt *core.NextPrompt) {
 	repoPaths := s.registeredRepoPaths()
 	for i := range th.Messages {
 		message := &th.Messages[i]
@@ -423,7 +427,10 @@ func (s *Server) writeThreadDetailWithStatus(w http.ResponseWriter, status int, 
 			message.Files = append(message.Files, file.MessageFile)
 		}
 	}
-	writeJSON(w, status, th)
+	writeJSON(w, status, struct {
+		core.Thread
+		Prompt *core.NextPrompt `json:"next_prompt,omitempty"`
+	}{th, prompt})
 }
 
 func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
@@ -458,7 +465,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request, _ Pa
 	} else if query.Get("include_diff_lines") == "0" {
 		stripThreadDiffLines(&th)
 	}
-	s.writeThreadDetail(w, th)
+	s.writeThreadDetail(w, http.StatusOK, th, nil)
 }
 
 func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request, _ PairedDevice) {

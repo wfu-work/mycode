@@ -225,7 +225,8 @@
           {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
           {"name": "tail", "in": "query", "schema": {"type": "integer", "minimum": 0}},
           {"name": "before", "in": "query", "schema": {"type": "string"}},
-          {"name": "include_diff_lines", "in": "query", "schema": {"type": "string"}}
+          {"name": "include_diff_lines", "in": "query", "schema": {"type": "string"}},
+          {"name": "include_next_prompt", "in": "query", "description": "Request the current editable suggestions on the latest page only.", "schema": {"type": "string", "enum": ["0","1"]}}
         ],
         "responses": {
           "200": {
@@ -986,6 +987,15 @@
           "needs_context": {"type": "boolean"}
         }
       },
+      "NextPrompt": {
+        "type": "object", "required": ["message_id", "run_id", "items"],
+        "properties": {
+          "message_id": {"type": "string", "minLength": 1},
+          "run_id": {"type": "string", "minLength": 1},
+          "items": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1, "maxLength": 112}}
+        }
+      },
       "Thread": {
         "type": "object",
         "required": [
@@ -1004,6 +1014,7 @@
         ],
         "properties": {
           "submission": {"$ref": "#/components/schemas/Submission"},
+          "next_prompt": {"$ref": "#/components/schemas/NextPrompt"},
           "handoff_source": {"type": "string"},
           "id": {"type": "string"},
           "title": {"type": "string"},

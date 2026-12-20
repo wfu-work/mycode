@@ -37,6 +37,13 @@
   "submission": {"request_id": "handoff-1", "thread_id": "t2", "run_id": "m2", "state": "start_failed", "replayed": true},
   "changed": {"error": "Review the updated preview", "code": "handoff_changed"},
   "decision": {"decision": "approved"},
+  "thread_with_prompt": {
+    "id": "t1", "repo_id": "r1", "repo_name": "demo", "title": "Review", "snippet": "Reviewed",
+    "branch": "topic", "base_branch": "trunk", "provider": "codex", "model": "test-model",
+    "status": "ready", "updated_at": "2026-01-01T00:00:00Z", "added": 3, "deleted": 0, "queued_messages": [],
+    "messages": [{"id": "m2", "role": "assistant", "text": "Reviewed", "finished_at": "2026-01-01T00:00:00Z"}],
+    "next_prompt": {"message_id": "m2", "run_id": "r2", "items": ["Add regression tests", "Review remaining issues"]}
+  },
   "thread": {
     "id": "t1", "repo_id": "r1", "repo_name": "demo", "title": "Review", "snippet": "Waiting",
     "branch": "topic", "base_branch": "trunk", "provider": "codex", "model": "test-model",

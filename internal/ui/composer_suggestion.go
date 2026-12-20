@@ -2,20 +2,16 @@ package mycodeui
 
 import (
 	"mycode/internal/components"
+	"mycode/internal/core"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// Suggestions are transient, per tab, and never part of a saved draft.
-type composerSuggestion struct {
-	threadID, messageID string
-	prompts             []string
-}
-
-func (tab *ChatTab) promptSignal() *ui.Signal[*composerSuggestion] {
+// Tabs share the completed turn's suggestion but dismiss it independently.
+func (tab *ChatTab) promptSignal() *ui.Signal[*core.NextPrompt] {
 	if tab.nextPrompt == nil {
-		tab.nextPrompt = ui.NewSignal[*composerSuggestion](nil)
+		tab.nextPrompt = ui.NewSignal[*core.NextPrompt](nil)
 	}
 	return tab.nextPrompt
 }
@@ -33,39 +29,38 @@ func (a *App) emptyForPrompt(tab *ChatTab, t *Thread) bool {
 		!a.isVoiceActiveForTab(tab.ID)
 }
 
-// Called after queue advancement and question resolution, never for streamed
-// partial answers. A foreground or background turn can finish in another tab.
+// Select independently of open tabs. An empty composer on another device
+// can still offer this turn even if every local tab contains a draft.
 func (a *App) offerNextPrompt(t *Thread, m *Message) {
-	if a.DisableNextPrompt || m.workflow != nil || m.IsUser || m.ID == "" || m.ThinkingLive ||
-		t.Status != StatusReady || len(t.Queue) > 0 || len(t.Messages) == 0 || t.Messages[len(t.Messages)-1] != m {
+	if m.workflow != nil || m.IsUser || m.ID == "" || m.ThinkingLive || t.Status != StatusReady ||
+		len(t.Queue) > 0 || len(t.Messages) == 0 || t.Messages[len(t.Messages)-1] != m {
 		return
 	}
 	if card, _ := t.findQuestion(""); card != nil {
 		return
 	}
-	var hint *composerSuggestion
+	var plan []core.PlanStep
+	for _, step := range m.PlanSteps[:min(len(m.PlanSteps), 32)] {
+		plan = append(plan, core.PlanStep{Title: step.Title, Status: step.Status})
+	}
+	t.nextPrompt = core.SelectNextPrompt(m.ID, executionID(t, m), a.currentLocaleTag(), lastUserPrompt(t), displayMessageText(t, m), plan, m.Suggestions)
+	if a.DisableNextPrompt || t.nextPrompt == nil {
+		return
+	}
 	for _, pane := range a.Panes {
 		for _, tab := range pane.Tabs {
-			if !a.emptyForPrompt(tab, t) {
-				continue
+			if a.emptyForPrompt(tab, t) {
+				tab.promptSignal().Set(t.nextPrompt)
 			}
-			if hint == nil {
-				prompts := nextPrompts(a.currentLocaleTag(), lastUserPrompt(t), displayMessageText(t, m), m.PlanSteps, m.Suggestions)
-				if len(prompts) == 0 {
-					return
-				}
-				hint = &composerSuggestion{t.ID, m.ID, prompts}
-			}
-			tab.promptSignal().Set(hint)
 		}
 	}
 }
 
 // Both the paint and acceptance paths check the current editor and turn.
 // A mouse-up from a stale frame must not apply to a different response.
-func (a *App) currentPrompt(tab *ChatTab, t *Thread) *composerSuggestion {
+func (a *App) currentPrompt(tab *ChatTab, t *Thread) *core.NextPrompt {
 	hint := tab.promptSignal().Get()
-	if hint == nil || a.DisableNextPrompt || hint.threadID != t.ID {
+	if hint == nil || a.DisableNextPrompt || hint != t.nextPrompt {
 		return nil
 	}
 	a.trackChat(&t.turnRev)
@@ -76,13 +71,13 @@ func (a *App) currentPrompt(tab *ChatTab, t *Thread) *composerSuggestion {
 		return nil
 	}
 	m := t.Messages[len(t.Messages)-1]
-	if m.ID != hint.messageID || m.ThinkingLive || m.outcome != "" || m.IsUser {
+	if m.ID != hint.MessageID || m.ThinkingLive || m.outcome != "" || m.IsUser {
 		return nil
 	}
 	return hint
 }
 
-func (a *App) acceptNextPrompt(pane *ChatPane, tab *ChatTab, t *Thread, area *ui.TextAreaElement, hint *composerSuggestion, prompt string) {
+func (a *App) acceptNextPrompt(pane *ChatPane, tab *ChatTab, t *Thread, area *ui.TextAreaElement, hint *core.NextPrompt, prompt string) {
 	if area == nil || !area.Valid() || area.Composing() || pane.currentTab() != tab || hint == nil || a.currentPrompt(tab, t) != hint {
 		return
 	}
@@ -104,7 +99,7 @@ func (a *App) handlePromptKey(k ui.TextKey, pane *ChatPane, tab *ChatTab, t *Thr
 	if k.Key == ui.KeyEscape {
 		tab.clearNextPrompt()
 	} else {
-		a.acceptNextPrompt(pane, tab, t, area, hint, hint.prompts[0])
+		a.acceptNextPrompt(pane, tab, t, area, hint, hint.Items[0])
 	}
 	return true
 }
@@ -119,7 +114,7 @@ func (a *App) renderPromptKeycap(pal components.Palette, pane *ChatPane, tab *Ch
 		label := a.t("chat.acceptPrompt")
 		ui.ButtonBase().Key("comp-accept-"+pane.ID+"-"+tab.ID).Label(label).Tooltip(label).
 			Style(s.NoShrink(true), s.Padding(0, 0, 0, 6), s.Cursor(s.CursorPointer), s.Radius(5), s.Hover(s.Background(pal.SurfaceHover))).
-			OnClick(func() { a.acceptNextPrompt(pane, tab, t, area, hint, hint.prompts[0]) }).
+			OnClick(func() { a.acceptNextPrompt(pane, tab, t, area, hint, hint.Items[0]) }).
 			Children(func() { components.Keycap(pal, "Tab", false) })
 	})
 }

@@ -887,8 +887,8 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 					var area *ui.TextAreaElement
 					ui.Dynamic(func() {
 						hint := a.currentPrompt(tab, t)
-						if hint != nil && len(hint.prompts) > 1 {
-							renderPromptChoices(pal, pane, tab, hint.messageID, hint.prompts[1:], func(prompt string) {
+						if hint != nil && len(hint.Items) > 1 {
+							renderPromptChoices(pal, pane, tab, hint.MessageID, hint.Items[1:], func(prompt string) {
 								a.acceptNextPrompt(pane, tab, t, area, hint, prompt)
 							})
 						}
@@ -902,7 +902,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 									return a.t("goal.placeholder")
 								}
 								if hint := a.currentPrompt(tab, t); hint != nil {
-									return hint.prompts[0]
+									return hint.Items[0]
 								}
 								switch {
 								case func() bool { r, _ := threadActiveRun(t); return r && !t.monitoringTasks() }():

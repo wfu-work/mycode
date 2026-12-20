@@ -214,6 +214,7 @@ type DiffFile struct {
 
 // Thread is a live or persisted agent conversation attached to a worktree or repo.
 type Thread struct {
+	NextPrompt *NextPrompt `json:"-"`
 	// Live engine only. Appends move the queue off the previous last message.
 	checkpointPrefix int
 	Submission       *Submission             `json:"submission,omitempty"`

@@ -1,4 +1,4 @@
-package mycodeui
+package core
 
 import (
 	"regexp"
@@ -35,6 +35,25 @@ func validPrompt(s string) bool {
 	}
 	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0 &&
 		strings.IndexFunc(s, unicode.IsLetter) >= 0
+}
+
+// NextPrompt is immutable after completion. It is only exposed on opted-in
+// thread detail responses, never as part of a transcript or event.
+type NextPrompt struct {
+	MessageID string   `json:"message_id"`
+	RunID     string   `json:"run_id"`
+	Items     []string `json:"items"`
+}
+
+func SelectNextPrompt(messageID, runID, locale, request, answer string, plan []PlanStep, native []string) *NextPrompt {
+	if messageID == "" || runID == "" {
+		return nil
+	}
+	items := nextPrompts(locale, request, answer, plan, native)
+	if len(items) == 0 {
+		return nil
+	}
+	return &NextPrompt{MessageID: messageID, RunID: runID, Items: items}
 }
 
 // Select once on successful completion. There is no model request, tool

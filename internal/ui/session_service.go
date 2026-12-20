@@ -42,5 +42,8 @@ func (a *App) captureSessionLocked(q core.SessionQuery) core.SessionCapture {
 		includeDiffLines: q.View == core.SessionDetail,
 		forRemote:        q.View == core.SessionDetail,
 	})
+	if q.View == core.SessionDetail && page.End == len(th.Messages) && th.RunHandle == nil && len(th.tasks) == 0 {
+		ct.NextPrompt = th.nextPrompt
+	}
 	return core.CaptureSession(ct, a.PrefsPath, page, running)
 }
