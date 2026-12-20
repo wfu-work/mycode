@@ -91,6 +91,8 @@ func refusal(err error) string {
 	switch {
 	case errors.Is(err, capture.ErrCovered):
 		return "covered"
+	case errors.Is(err, capture.ErrAppAccess):
+		return "appAccess"
 	case errors.Is(err, capture.ErrFocus):
 		return "focus"
 	case errors.Is(err, capture.ErrChanged):

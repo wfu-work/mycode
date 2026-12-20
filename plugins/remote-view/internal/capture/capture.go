@@ -19,6 +19,7 @@ var (
 	ErrUnsupported = errors.New("requires macOS 14.4 or later")
 	ErrPermission  = errors.New("screen recording permission required")
 	ErrCovered     = errors.New("another window covers the selected point")
+	ErrAppAccess   = errors.New("accessibility access denied for the target application")
 	ErrFocus       = errors.New("bring the selected window to the front")
 	ErrChanged     = errors.New("window or target changed")
 	ErrControl     = errors.New("unsupported or disabled control")

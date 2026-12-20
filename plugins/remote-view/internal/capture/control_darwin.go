@@ -230,6 +230,25 @@ func snapshot(ctx context.Context, w Window, limit float64) (*Frame, error) {
 	return &Frame{pixels, w, before}, nil
 }
 
+// AXIsProcessTrusted can be true with access to only some apps.
+// Keep the target's API denial distinct from a background window.
+func frontmost(app ref) error {
+	const apiDisabled = -25211 // kAXErrorAPIDisabled
+	var value ref
+	status := ax.attribute(app, ns("AXFrontmost"), &value)
+	if status == apiDisabled {
+		return ErrAppAccess
+	}
+	if status != 0 || value == 0 {
+		return ErrFocus
+	}
+	defer mac.release(value)
+	if !objc.Send[bool](objc.ID(value), sel("boolValue")) {
+		return ErrFocus
+	}
+	return nil
+}
+
 func attribute(element ref, k string) ref {
 	var value ref
 	if element == 0 || ax.attribute(element, ns(k), &value) != 0 || value == 0 {
@@ -313,8 +332,11 @@ func perform(ctx context.Context, f *Frame, u, v float64, a Action, out *string,
 	if app != 0 {
 		defer mac.release(app)
 	}
-	if sys == 0 || app == 0 || ax.timeout(sys, 0.4) != 0 || !flag(app, "AXFrontmost", true) {
+	if sys == 0 || app == 0 || ax.timeout(sys, 0.4) != 0 {
 		return ErrFocus
+	}
+	if err := frontmost(app); err != nil {
+		return err
 	}
 	// Distinguish a covered point from a control with no supported role.
 	// The final placement check is still required after the pairing call.

@@ -424,3 +424,18 @@ func TestLiveTapRejectsInvalidOrRevokedInput(t *testing.T) {
 		}
 	}
 }
+
+func TestAppAccessDenialDoesNotReportLostFocus(t *testing.T) {
+	for _, tt := range []struct {
+		err    error
+		reason string
+	}{{capture.ErrAppAccess, "appAccess"}, {capture.ErrFocus, "focus"}} {
+		f := controlFixture(t)
+		f.press = func(context.Context, *capture.Frame, float64, float64, func(func() error) error) error { return tt.err }
+		c := f.arm(t)
+		c.Details = true
+		if r := f.request(t, c); r.Op != "denied" || r.Reason != tt.reason || f.g.lease != nil {
+			t.Fatal(r)
+		}
+	}
+}
