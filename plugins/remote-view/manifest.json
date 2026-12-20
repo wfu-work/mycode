@@ -10,7 +10,7 @@
     "fr": "Bureau à distance",
     "es": "Escritorio remoto"
   },
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": {
     "zh-Hans": "选择一台已配对的手机设置权限。默认仅同步会话。",
     "zh-Hant": "選擇已配對的手機設定權限。預設僅同步對話。",

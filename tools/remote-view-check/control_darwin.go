@@ -143,7 +143,7 @@ func controlPair(ctx context.Context) error {
 	} else if !ok {
 		return capture.ErrPermission
 	}
-	if !capture.Trusted() {
+	if !*capturePair && !capture.Trusted() {
 		return fmt.Errorf("accessibility permission required")
 	}
 	exe, err := os.Executable()
@@ -171,7 +171,31 @@ func controlPair(ctx context.Context) error {
 	}
 	id, err := strconv.ParseUint(scan.Text(), 10, 32)
 	if err == nil && id != 0 {
-		err = pressFixture(ctx, capture.Window{ID: uint32(id), PID: int32(child.Process.Pid)}, false)
+		target := capture.Window{ID: uint32(id), PID: int32(child.Process.Pid)}
+		if *capturePair {
+			defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+			// Run video before taking any snapshot. Snapshot bounds queries
+			// also initialize CoreGraphics and would mask cold-start failures.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+			stats, err := capture.Run(ctx, target, 3*time.Second, nil)
+			if err != nil {
+				return err
+			}
+			if stats.Keyframes == 0 {
+				return capture.ErrNoFrames
+			}
+			thumbnail, err := capture.Thumbnail(ctx, target)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("cross-process frames=%d keyframes=%d first=%dms thumbnail=%d bytes\n", stats.Frames, stats.Keyframes, stats.FirstFrameMS, len(thumbnail))
+			return nil
+		}
+		err = pressFixture(ctx, target, false)
 	} else {
 		err = capture.ErrTarget
 	}

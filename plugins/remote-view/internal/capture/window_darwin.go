@@ -137,6 +137,12 @@ func filterFor(ctx context.Context, target Window) (objc.ID, error) {
 	if !target.valid() {
 		return 0, ErrTarget
 	}
+	// The sidecar has no AppKit window to initialize CoreGraphics. Resolve
+	// the display connection before creating either SCContentFilter; a cold
+	// filter can otherwise abort the process in CGS_REQUIRE_INIT.
+	if mac.mainDisplay() == 0 {
+		return 0, ErrSuspended
+	}
 	if target.Display != 0 {
 		var filter objc.ID
 		err := eachDisplay(ctx, func(w Window, id objc.ID) bool {

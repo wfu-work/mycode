@@ -19,6 +19,7 @@ type cmTime struct {
 }
 
 var mac struct {
+	mainDisplay   func() uint32
 	sessionInfo   func() objc.ID
 	preflight     func() bool
 	request       func() bool
@@ -59,6 +60,7 @@ var load = sync.OnceValue(func() error {
 	var copyRef func(*ref, ref, uintptr) ref
 	for name, dst := range map[string]any{
 		"memcpy":                         &copyRef,
+		"CGMainDisplayID":                &mac.mainDisplay,
 		"CGSessionCopyCurrentDictionary": &mac.sessionInfo,
 		"CGRequestScreenCaptureAccess":   &mac.request,
 		"CGPreflightScreenCaptureAccess": &mac.preflight,

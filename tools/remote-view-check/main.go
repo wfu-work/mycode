@@ -20,6 +20,7 @@ import (
 	"mycode-plugin-remote-view/internal/capture"
 )
 
+var capturePair = flag.Bool("capture-pair", false, "verify a cold sidecar can capture a new child window without input")
 var mousePair = flag.Bool("mouse-pair", false, "verify a window-relative mouse click on a new child fixture")
 var pairedCheck = flag.Bool("control-pair", false, "press only a test checkbox in a separate child process with existing permissions")
 var control = flag.Bool("control", false, "snapshot the local fixture and press only its test checkbox if already authorized")
@@ -32,7 +33,8 @@ var output = flag.String("out", "", "optional new file for received H.264")
 
 func main() {
 	flag.Parse()
-	if *mousePair && *pairedCheck || (*mousePair || *pairedCheck) && (*viewer || *control || *replay != "" || *output != "") {
+	pair := *mousePair || *pairedCheck || *capturePair
+	if *mousePair && *pairedCheck || *capturePair && (*mousePair || *pairedCheck) || pair && (*viewer || *control || *replay != "" || *output != "") {
 		log.Fatal("choose one isolated fixture check")
 	}
 	if *auto && *relay {
@@ -49,7 +51,7 @@ func main() {
 		}
 		return
 	}
-	if *pairedCheck || *mousePair {
+	if pair {
 		// The real sender is a headless sidecar, independent of the UI app.
 		if err := controlPair(ctx); err != nil {
 			log.Fatal(err)
