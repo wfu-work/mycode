@@ -37,13 +37,15 @@ const (
 	PermSessionRead    Permission = "session.read"
 
 	// General host infrastructure
-	PermKVStorage    Permission = "kv.storage"
-	PermHTTPOutbound Permission = "net.http_outbound"
-	PermCronTask     Permission = "task.cron"
-	PermNotifySend   Permission = "notify.send"
-	PermDeviceBridge Permission = "device.bridge"
-	PermRemoteBridge Permission = "remote.bridge"
-	PermSSHRemote    Permission = "ssh.remote"
+	PermKVStorage     Permission = "kv.storage"
+	PermHTTPOutbound  Permission = "net.http_outbound"
+	PermCronTask      Permission = "task.cron"
+	PermNotifySend    Permission = "notify.send"
+	PermDeviceBridge  Permission = "device.bridge"
+	PermScreenCapture Permission = "screen.capture"
+	PermScreenInput   Permission = "screen.input"
+	PermRemoteBridge  Permission = "remote.bridge"
+	PermSSHRemote     Permission = "ssh.remote"
 
 	// Native Arc SDUI extensions
 	PermUISlot  Permission = "ui.slot"
@@ -64,6 +66,8 @@ var validPermissions = map[Permission]bool{
 	PermCronTask:       true,
 	PermNotifySend:     true,
 	PermDeviceBridge:   true,
+	PermScreenCapture:  true,
+	PermScreenInput:    true,
 	PermRemoteBridge:   true,
 	PermSSHRemote:      true,
 	PermUISlot:         true,
@@ -77,6 +81,8 @@ var highRiskPermissions = map[Permission]bool{
 	PermWorkspaceWrite: true,
 	PermHTTPOutbound:   true,
 	PermDeviceBridge:   true,
+	PermScreenCapture:  true,
+	PermScreenInput:    true,
 	PermRemoteBridge:   true,
 	PermSSHRemote:      true,
 }

@@ -1,0 +1,126 @@
+{
+  "id": "mycode-remote-view",
+  "name": {
+    "zh-Hans": "远程预览",
+    "zh-Hant": "遠端預覽",
+    "en": "Remote View",
+    "ja": "リモートプレビュー",
+    "ko": "원격 미리보기",
+    "de": "Fernansicht",
+    "es": "Vista remota",
+    "fr": "Aperçu distant"
+  },
+  "version": "0.4.0",
+  "description": {
+    "zh-Hans": "共享给一台已配对手机，默认只读。点击需另行授权。",
+    "zh-Hant": "分享給一台已配對手機，預設唯讀。點擊需另行授權。",
+    "en": "Share with one paired phone. Viewing is read-only until you allow clicks.",
+    "ja": "ペアリング済みの端末 1 台に共有します。クリックには別途許可が必要です。",
+    "ko": "페어링된 휴대전화 한 대와 공유합니다. 클릭은 별도로 허용해야 합니다.",
+    "de": "Ein gekoppeltes Telefon kann zusehen. Klicks separat erlauben.",
+    "es": "Comparte con un teléfono vinculado. Los clics requieren permiso aparte.",
+    "fr": "Partage avec un seul téléphone jumelé. Les clics nécessitent une autorisation distincte."
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-remote-view",
+  "lazy_activation": true,
+  "permissions": [
+    "ui.slot",
+    "screen.capture",
+    "screen.input"
+  ],
+  "settings_tabs": [
+    {
+      "id": "remote_view",
+      "title": {
+        "zh-Hans": "远程预览",
+        "zh-Hant": "遠端預覽",
+        "en": "Remote View",
+        "ja": "リモートプレビュー",
+        "ko": "원격 미리보기",
+        "de": "Fernansicht",
+        "es": "Vista remota",
+        "fr": "Aperçu distant"
+      },
+      "icon": "monitor",
+      "priority": 39,
+      "keywords": "remote view macOS screen capture H.264 screen recording 远程预览 录屏 窗口采集 TURN STUN P2P 中继"
+    }
+  ],
+  "config_schema": [
+    {
+      "key": "preview_transport",
+      "type": "select",
+      "options": [
+        "direct",
+        "auto",
+        "relay"
+      ],
+      "default_val": "direct",
+      "label": {
+        "zh-Hans": "连接模式",
+        "zh-Hant": "連線模式",
+        "en": "Connection mode",
+        "ja": "接続モード",
+        "ko": "연결 모드",
+        "de": "Verbindungsmodus",
+        "fr": "Mode de connexion",
+        "es": "Modo de conexión"
+      },
+      "description": {
+        "zh-Hans": "direct 仅直连，auto 同时尝试直连与中继，relay 仅用中继。新共享生效。",
+        "zh-Hant": "direct 僅直連，auto 同時嘗試直連與中繼，relay 僅用中繼。下次分享生效。",
+        "en": "direct uses no TURN. auto gathers both paths. relay requires TURN. Applies to new shares.",
+        "ja": "direct は直接のみ、auto は両方、relay は中継のみ。次の共有から適用します。",
+        "ko": "direct는 직접 연결, auto는 양쪽 모두, relay는 중계만 시도합니다. 다음 공유부터 적용됩니다.",
+        "de": "direct nur direkt, auto beide Wege, relay nur TURN. Gilt ab der nächsten Freigabe.",
+        "fr": "direct sans relais, auto les deux chemins, relay via TURN uniquement. Pour les prochains partages.",
+        "es": "direct sin relé, auto ambas rutas, relay solo TURN. Para nuevas sesiones."
+      }
+    },
+    {
+      "key": "preview_stun",
+      "type": "string",
+      "label": {
+        "en": "Optional STUN server for both peers (stun:host:port)",
+        "zh-Hans": "可选 STUN 服务器，供两端使用（stun:主机:端口）",
+        "zh-Hant": "選填 STUN 伺服器，供兩端使用（stun:主機:連接埠）",
+        "ja": "両端末用の STUN サーバー（任意、stun:host:port）",
+        "ko": "양쪽 장치의 STUN 서버 (선택, stun:host:port)",
+        "es": "Servidor STUN opcional para ambos (stun:host:puerto)",
+        "fr": "Serveur STUN facultatif pour les deux appareils (stun:hôte:port)",
+        "de": "Optionaler STUN-Server für beide Geräte (stun:host:port)"
+      }
+    },
+    {
+      "key": "preview_turn",
+      "type": "string",
+      "label": {
+        "zh-Hans": "TURN 地址（最多 3 个，用逗号分隔）",
+        "zh-Hant": "TURN 位址（最多 3 個，以逗號分隔）",
+        "en": "TURN URLs (up to 3, comma-separated)",
+        "ja": "TURN アドレス（カンマ区切りで最大 3 件）",
+        "ko": "TURN 주소 (쉼표로 구분, 최대 3개)",
+        "de": "TURN-Adressen (bis zu 3, durch Kommas getrennt)",
+        "fr": "Adresses TURN (maximum 3, séparées par des virgules)",
+        "es": "Direcciones TURN (hasta 3, separadas por comas)"
+      }
+    },
+    {
+      "key": "preview_turn_secret",
+      "type": "string",
+      "secret": true,
+      "label": {
+        "zh-Hans": "TURN REST 共享密钥（至少 16 个字符）",
+        "zh-Hant": "TURN REST 共用密鑰（至少 16 個字元）",
+        "en": "TURN REST shared secret (at least 16 characters)",
+        "ja": "TURN REST 共有シークレット（16 文字以上）",
+        "ko": "TURN REST 공유 키 (16자 이상)",
+        "de": "TURN REST-Schlüssel (mindestens 16 Zeichen)",
+        "fr": "Secret partagé TURN REST (16 caractères minimum)",
+        "es": "Secreto compartido TURN REST (mínimo 16 caracteres)"
+      }
+    }
+  ]
+}

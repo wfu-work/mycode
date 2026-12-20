@@ -38,7 +38,7 @@ test: ## Run all unit and headless UI tests
 test-race: ## Run all tests with race detector
 	@go test -race -count=1 ./...
 
-test-plugins: ## Run SDK & all 37 official plugin tests, packaging, and signing checks
+test-plugins: ## Run SDK & all official plugin tests, packaging, and signing checks
 	@./scripts/test-plugins.sh
 
 bench-performance: ## Run repeatable offline storage, diff, stream, and page benchmarks

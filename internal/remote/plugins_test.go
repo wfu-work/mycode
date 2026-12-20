@@ -165,6 +165,23 @@ func TestRemotePluginRESTAndPrePromptHookAndDesktopReload(t *testing.T) {
 	}); rec.Code != http.StatusForbidden {
 		t.Fatalf("remote MyPush config on install returned %d", rec.Code)
 	}
+	for _, req := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "mycode-remote-view/ui/view?view_id=settings:remote_view", nil},
+		{"PUT", "mycode-remote-view/config", map[string]any{"config": map[string]string{"preview_stun": "stun:example.test:3478"}}},
+		{"POST", "install", map[string]any{"config_plain": map[string]string{"preview_turn": "turn:example.test:3478", "preview_transport": "relay", "preview_turn_secret": "synthetic"}}},
+		{"POST", "install", map[string]any{"config_plain": map[string]string{"preview_stun": "stun:example.test:3478"}}},
+		{"POST", "mycode-remote-view/ui/event", map[string]any{"view_id": "settings:remote_view", "action_id": "scan"}},
+		{"POST", "install", map[string]any{"granted_permissions": []string{"ui.slot", "screen.capture"}}},
+		{"POST", "install", map[string]any{"granted_permissions": []string{"ui.slot", "screen.input"}}},
+	} {
+		rec := doReq(req.method, "/api/v1/plugins/"+req.path, req.body)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("remote capture administration %s returned %d", req.path, rec.Code)
+		}
+	}
 	// 1a. Remote install rejects local_path and unsigned archives.
 	rec := doReq(http.MethodPost, "/api/v1/plugins/install", map[string]any{
 		"local_path": "/etc/passwd",

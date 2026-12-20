@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/wfu/mycode/sdk/plugin-go/sdui"
+	"github.com/wfu/mycode/sdk/plugin-go/sidecar"
+
+	"mycode-plugin-remote-view/internal/capture"
+	"mycode-plugin-remote-view/internal/stream"
+)
+
+const pluginID = "mycode-remote-view"
+const viewID = "settings:remote_view"
+
+func server(in io.Reader, out io.Writer, panel *diagnostics) *sidecar.Server {
+	srv := sidecar.NewServer(in, out)
+	// Never expose the preview namespace via the generic plugin RPC bridge.
+	authorized := func() bool {
+		v := srv.InitInfo()
+		return v.PluginID == pluginID && slices.Contains(v.Permissions, string(sidecar.PermScreenCapture))
+	}
+	panel.share = &sharing{
+		trusted:      capture.Trusted,
+		requestInput: capture.RequestAccessibility,
+		snapshot:     capture.Snapshot,
+		press:        capture.Press,
+		permitted: func() bool {
+			return authorized() && slices.Contains(srv.InitInfo().Permissions, string(sidecar.PermScreenInput))
+		},
+		paired: func(ctx context.Context, id string) bool {
+			var list []device
+			return srv.Host().Call(ctx, "host.remote.view", map[string]bool{"input": true}, &list) == nil && slices.ContainsFunc(list, func(d device) bool { return d.ID == id })
+		},
+		network: func(ctx context.Context) (stream.Pair, error) {
+			cfg, err := srv.Host().ConfigGet(ctx, "")
+			if err != nil {
+				return stream.Pair{}, err
+			}
+			return stream.NewPair(cfg, grantTTL)
+		},
+		answer: func(ctx context.Context, w capture.Window, offer string, network stream.Network, monitor *stream.Monitor, control stream.Control, end func()) (string, error) {
+			return stream.Sender{Control: control, Source: capture.Stream, Network: network, Monitor: monitor}.Answer(ctx, w, offer, end)
+		},
+		devices: func(ctx context.Context) ([]device, error) {
+			var devices []device
+			err := srv.Host().Call(ctx, "host.remote.view", struct{}{}, &devices)
+			return devices, err
+		},
+	}
+	srv.OnShutdown(func() { panel.share.end(nil) })
+	srv.Handle("preview.signal", func(ctx context.Context, params json.RawMessage) (any, error) {
+		if !authorized() {
+			return nil, errView
+		}
+		return panel.share.signal(ctx, params)
+	})
+	srv.HandleUI(func(ctx context.Context, req sdui.ViewRequest) (*sdui.UIResponse, error) {
+		if req.Kind != "settings" || req.ViewID != viewID {
+			return nil, errView
+		}
+		return panel.handle(ctx, authorized(), "")
+	}, func(ctx context.Context, ev sdui.UIEvent) (*sdui.UIResponse, error) {
+		if ev.PluginID != pluginID || ev.ViewID != viewID || ev.ActionID == "" {
+			return nil, errView
+		}
+		return panel.handle(ctx, authorized(), ev.ActionID)
+	})
+	return srv
+}
+
+func main() {
+	panel := &diagnostics{
+		status: capture.Status, request: capture.RequestPermission,
+		list: func(ctx context.Context) ([]capture.Window, error) { return capture.Windows(ctx, false) },
+		probe: func(ctx context.Context, w capture.Window) (capture.Stats, error) {
+			return capture.Run(ctx, w, 3*time.Second, nil)
+		},
+	}
+	if err := server(os.Stdin, os.Stdout, panel).Serve(context.Background()); err != nil {
+		os.Exit(1)
+	}
+}

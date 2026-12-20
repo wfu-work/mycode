@@ -373,6 +373,14 @@ func (m *Manager) DispatchUIEvent(ctx context.Context, ev sdui.UIEvent) (*sdui.U
 	if !hasPermission(pl, plugin.PermUISlot) && !hasPermission(pl, plugin.PermUIPatch) {
 		return nil, fmt.Errorf("%w: plugin %q lacks UI permissions", plugin.ErrPermissionDenied, ev.PluginID)
 	}
+	// A running sidecar's plugin.init reflects the grants at startup. Check
+	// the current policy again before letting the local panel scan or capture.
+	if pl.ID == "mycode-remote-view" && (strings.HasPrefix(ev.ActionID, "enable-click:") || strings.HasPrefix(ev.ActionID, "request-input:")) && !hasPermission(pl, plugin.PermScreenInput) {
+		return nil, fmt.Errorf("%w: desktop screen input grant required", plugin.ErrPermissionDenied)
+	}
+	if pl.ID == "mycode-remote-view" && (m.role != plugin.RoleDesktop || !hasPermission(pl, plugin.PermScreenCapture)) {
+		return nil, fmt.Errorf("%w: desktop screen capture grant required", plugin.ErrPermissionDenied)
+	}
 
 	var resp *sdui.UIResponse
 	if h := m.getInProcess(pl.ID); h != nil {

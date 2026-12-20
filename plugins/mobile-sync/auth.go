@@ -52,11 +52,12 @@ type pairingTicket struct {
 }
 
 type deviceAuthStore struct {
-	onRemoved func(string)
-	mu        sync.RWMutex
-	path      string
-	devices   map[string]*PairedDevice
-	tickets   map[string]pairingTicket
+	onPreviewRemoved func(string)
+	onRemoved        func(string)
+	mu               sync.RWMutex
+	path             string
+	devices          map[string]*PairedDevice
+	tickets          map[string]pairingTicket
 }
 
 func newDeviceAuthStore(path string) (*deviceAuthStore, error) {
@@ -150,10 +151,10 @@ func (s *deviceAuthStore) ExchangePairingCode(code, deviceName, clientID string)
 		s.devices = prev
 		return PairedDevice{}, "", err
 	}
-	if s.onRemoved != nil {
+	if s.onRemoved != nil || s.onPreviewRemoved != nil {
 		for id := range prev {
 			if s.devices[id] == nil {
-				s.onRemoved(id)
+				s.removed(id)
 			}
 		}
 	}
@@ -213,9 +214,7 @@ func (s *deviceAuthStore) RevokeDevice(id string) (bool, error) {
 		s.devices = prev
 		return false, err
 	}
-	if s.onRemoved != nil {
-		s.onRemoved(id)
-	}
+	s.removed(id)
 	return true, nil
 }
 
@@ -284,4 +283,13 @@ func randomBase64(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func (s *deviceAuthStore) removed(id string) {
+	if s.onRemoved != nil {
+		s.onRemoved(id)
+	}
+	if s.onPreviewRemoved != nil {
+		s.onPreviewRemoved(id)
+	}
 }

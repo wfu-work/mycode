@@ -1022,6 +1022,20 @@ func (p *Process) handleReverse(ctx context.Context, method string, params json.
 		}
 		return map[string]any{"entries": entries}, nil
 
+	case "host.remote.view":
+		callback, ok := p.cfg.Callbacks.(interface {
+			RemoteView(context.Context, string, json.RawMessage) (json.RawMessage, error)
+		})
+		id := p.spec.PluginID
+		if !ok || !((id == "mycode-mobile-sync" && hasPerm(plugin.PermRemoteBridge)) || (id == "mycode-remote-view" && hasPerm(plugin.PermScreenCapture))) {
+			return nil, &RPCError{Code: CodePermissionDenied, Message: "remote view unavailable"}
+		}
+		result, err := callback.RemoteView(ctx, id, params)
+		if err != nil {
+			return nil, mapCallbackErr(err)
+		}
+		return result, nil
+
 	case "host.remote.endpoint":
 		if !hasPerm(plugin.PermRemoteBridge) {
 			return nil, &RPCError{Code: CodePermissionDenied, Message: "missing permission remote.bridge"}

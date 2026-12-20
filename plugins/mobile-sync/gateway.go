@@ -102,6 +102,7 @@ type mobileGateway struct {
 	oauthPending bool
 	openBrowser  func(string) error
 
+	preview       func(context.Context, previewRequest) (previewResult, error)
 	fetchEndpoint endpointFetcher
 	detectTS      tailscaleProbe
 }
@@ -380,6 +381,9 @@ func (g *mobileGateway) ensureBridgeAndHandler(ctx context.Context) (http.Handle
 	}
 
 	g.openPush(auth)
+	auth.mu.Lock()
+	auth.onPreviewRemoved = g.revokePreview
+	auth.mu.Unlock()
 	proxy := newLoopbackReverseProxy(upURL, ep.Token)
 	handler := g.buildHTTPHandler(auth, proxy)
 
@@ -547,7 +551,7 @@ func (g *mobileGateway) StartRelay(ctx context.Context) error {
 		HostName:             hostName,
 		HostKind:             "desktop",
 		HostVersion:          "1.0.4",
-		Handler:              dispatch.TunnelHandler(handler, relayURL),
+		Handler:              dispatch.TunnelHandler(previewTunnel(handler, relayURL), relayURL),
 		ExcludedPreviewPorts: excluded,
 		OnStatus: func(st relayclient.Status) {
 			g.mu.Lock()
@@ -1155,6 +1159,7 @@ func (g *mobileGateway) buildHTTPHandler(auth *deviceAuthStore, proxy *httputil.
 	})
 
 	mux.HandleFunc(mobilepush.Prefix, g.handlePush(auth))
+	g.previewRoutes(mux, auth)
 
 	mux.HandleFunc("POST /api/v1/devices/push-tokens", func(w http.ResponseWriter, r *http.Request) {
 		dev, err := auth.Authenticate(extractBearer(r))

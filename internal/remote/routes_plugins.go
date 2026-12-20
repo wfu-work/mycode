@@ -190,12 +190,20 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request, _ P
 	}
 	// Installation must not seed the host's MyPush destination remotely.
 	for key := range body.ConfigPlain {
+		if key == "preview_stun" || key == "preview_transport" || key == "preview_turn" || key == "preview_turn_secret" {
+			writeJSONError(w, http.StatusForbidden, "configure preview on the desktop")
+			return
+		}
 		if strings.HasPrefix(key, "mypush_") {
 			writeJSONError(w, http.StatusForbidden, "configure MyPush on the desktop")
 			return
 		}
 	}
 	for _, p := range body.GrantedPermissions {
+		if p == plugin.PermScreenCapture || p == plugin.PermScreenInput {
+			writeJSONError(w, http.StatusForbidden, "grant window access on the desktop")
+			return
+		}
 		if !plugin.ValidPermission(p) {
 			writeJSONError(w, http.StatusBadRequest, "invalid permission: "+string(p))
 			return
@@ -277,6 +285,10 @@ func (s *Server) handleUpdatePluginConfig(w http.ResponseWriter, r *http.Request
 	}
 	id := r.PathValue("id")
 	// Only the desktop owner may change the destination of the shared sender.
+	if id == "mycode-remote-view" {
+		writeJSONError(w, http.StatusForbidden, "configure preview on the desktop")
+		return
+	}
 	if id == "mycode-mobile-sync" {
 		writeJSONError(w, http.StatusForbidden, "configure mobile sync on the desktop")
 		return
@@ -494,6 +506,12 @@ func (s *Server) handlePluginUISlots(w http.ResponseWriter, r *http.Request, _ P
 }
 
 func (s *Server) handlePluginUIView(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	// The local diagnostic panel contains window titles. Paired devices
+	// must never receive that list via the generic SDUI bridge.
+	if strings.TrimSpace(r.PathValue("id")) == "mycode-remote-view" {
+		writeJSONError(w, http.StatusForbidden, "desktop only")
+		return
+	}
 	pm := s.pluginManager()
 	if pm == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")
@@ -595,6 +613,10 @@ func (s *Server) handlePluginUIView(w http.ResponseWriter, r *http.Request, _ Pa
 }
 
 func (s *Server) handlePluginUIEvent(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	if strings.TrimSpace(r.PathValue("id")) == "mycode-remote-view" {
+		writeJSONError(w, http.StatusForbidden, "desktop only")
+		return
+	}
 	pm := s.pluginManager()
 	if pm == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "plugin host unavailable")

@@ -97,6 +97,14 @@ func TestOpenAPIRoutesV1(t *testing.T) {
 			req := httptest.NewRequest(strings.ToUpper(method), route, nil)
 			rec := httptest.NewRecorder()
 			server.ServeHTTP(rec, req)
+			// Mobile Sync owns the preview routes and their HTTP auth.
+			// The headless workspace must not expose a second entry point.
+			if strings.HasPrefix(path, "/api/v1/remote-view/") {
+				if rec.Code != http.StatusNotFound {
+					t.Errorf("%s %s exposed on workspace", method, path)
+				}
+				continue
+			}
 			want := http.StatusUnauthorized
 			if path == "/api/v1/pair" {
 				want = http.StatusBadRequest

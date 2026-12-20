@@ -16,6 +16,23 @@ import (
 
 func buildServer(in io.Reader, out io.Writer, gw *mobileGateway) *sidecar.Server {
 	srv := sidecar.NewServer(in, out)
+	gw.preview = func(ctx context.Context, req previewRequest) (previewResult, error) {
+		var result previewResult
+		err := srv.Host().Call(ctx, "host.remote.view", req, &result)
+		return result, err
+	}
+	srv.Handle("preview.devices", func(_ context.Context, _ json.RawMessage) (any, error) {
+		gw.mu.RLock()
+		auth := gw.auth
+		gw.mu.RUnlock()
+		var devices []map[string]string
+		if auth != nil {
+			for _, d := range auth.ListDevices() {
+				devices = append(devices, map[string]string{"id": d.ID, "name": d.Name})
+			}
+		}
+		return devices, nil
+	})
 	if gw.fetchEndpoint == nil {
 		gw.fetchEndpoint = srv.Host().RemoteBridgeEndpoint
 	}

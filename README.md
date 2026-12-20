@@ -99,12 +99,14 @@ make test-plugins
 
 ## 🧩 插件平台与官方插件
 
-`plugins/` 内置 **37 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **32 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
+`plugins/` 内置 **39 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **32 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
 
 | 分类 | 插件 | 运行时 | 能力说明 |
 | :--- | :--- | :---: | :--- |
 | **安全守卫** | `tool-guard-wasm` | `wasm` (`fail_closed`) | 在 `pre_tool_use` / `pre_prompt` 拦截高危 Shell/Git/SQL 与密钥泄露 |
 | **工作流与设备扩展** | `step-usage`, `context-window`, `live-tasks`, `file-explorer`, `mcp-hub`, `prompt-library`, `quota-monitor`, `model-catalog`, `workspace-insights`, `scheduled-tasks`, `agent-bots`, `notify-bots`, `im-channels`, `linear-tracker`, `mobile-sync`, `ssh-remote`, `device-mirror`, `browser-use`, `computer-use-macos` | `sidecar` | 顶部状态栏 Token/速度/费用明细、上下文窗口拆解、实时任务监控、文件树、MCP 配置扫描、提示词库、配额与模型目录、仓库洞察、定时任务、IM/机器人渠道、`@issue:` 追踪、移动端同步、SSH 远程开发、设备镜像、浏览器与 macOS 电脑控制 |
+| **远程窗口** | [`remote-view`](plugins/remote-view/README.md) | `sidecar` | 配合 `mobile-sync` 向指定手机共享单个 Mac 窗口。支持 WebRTC 直连与 TURN 中继，默认只读，点击需单独授权 |
+| **工作流模板** | `workflow-templates` | `sidecar` | 浏览、编辑和导入多 Agent 工作流模板 |
 | **界面定制** | `ui-customize` | `sidecar` | 可视化界面定制中心：强调色主题、品牌文案、侧栏分区显隐/重命名与欢迎页快捷提示词定制 |
 | **Agent 生态** | 14 个 `agent-*` (`cursor`, `copilot`, `cline`, `opencode`, `hermes`, `grok`, `kimi`, `qwen`, `kiro`, `droid`, `dsh`, `ohmypi`, `codebuddy`, `mimocode`) + `agent-pi`, `agent-zcode` | `acp_spec` / `sidecar` | 按需安装长尾 AI Coding Agent |
 
@@ -140,7 +142,7 @@ mycode/
 │   ├── updater/            # GitHub Releases SemVer + SHA-256 原子自更新
 │   └── voice/              # 纯 Go 语音听写抽象与 macOS mycode-speech-helper 桥接
 ├── contracts/              # 工作区 OpenAPI、SSE、SDUI 与三端兼容性测试数据
-├── plugins/                # 37 个第一方官方插件源码
+├── plugins/                # 第一方官方插件源码
 ├── sdk/plugin-go/          # 零依赖 Go 插件开发 SDK 与合规测试套件
 ├── tools/                  # AST 架构边界检查 (archcheck) 与 .mcpkg 打包签名器 (pluginpack)
 ├── docs/                   # 中英文 Relay / Tailscale 配置文档
