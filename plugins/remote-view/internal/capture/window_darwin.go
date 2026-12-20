@@ -103,7 +103,58 @@ func Windows(ctx context.Context, own bool) ([]Window, error) {
 	return windows, err
 }
 
+// Display capture is a distinct local selection. A missing window never
+// falls back to a display, and a removed display never falls back to main.
+func eachDisplay(ctx context.Context, fn func(Window, objc.ID) bool) error {
+	c, err := content(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer c.Send(sel("release"))
+	list := c.Send(sel("displays"))
+	for i, n := 0, int(list.Send(sel("count"))); i < n; i++ {
+		d := list.Send(sel("objectAtIndex:"), i)
+		id := uint32(d.Send(sel("displayID")))
+		q := Window{Display: id, App: fmt.Sprintf("▣ %d · %d × %d", i+1, d.Send(sel("width")), d.Send(sel("height")))}
+		if id != 0 && fn(q, d) {
+			break
+		}
+	}
+	return nil
+}
+
+func Displays(ctx context.Context) ([]Window, error) {
+	if err := load(); err != nil {
+		return nil, err
+	}
+	defer pool()()
+	var list []Window
+	err := eachDisplay(ctx, func(w Window, _ objc.ID) bool { list = append(list, w); return false })
+	return list, err
+}
+
 func filterFor(ctx context.Context, target Window) (objc.ID, error) {
+	if !target.valid() {
+		return 0, ErrTarget
+	}
+	if target.Display != 0 {
+		var filter objc.ID
+		err := eachDisplay(ctx, func(w Window, id objc.ID) bool {
+			if w.Display != target.Display {
+				return false
+			}
+			empty := objc.ID(objc.GetClass("NSArray")).Send(sel("array"))
+			filter = objc.ID(objc.GetClass("SCContentFilter")).Send(sel("alloc")).Send(sel("initWithDisplay:excludingWindows:"), id, empty)
+			return true
+		})
+		if err != nil {
+			return 0, err
+		}
+		if filter == 0 {
+			return 0, ErrTarget
+		}
+		return filter, nil
+	}
 	var filter objc.ID
 	err := eachWindow(ctx, int(target.PID) == os.Getpid(), func(w Window, id objc.ID) bool {
 		if target.ID != w.ID || target.PID != w.PID {

@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"net"
@@ -103,7 +104,7 @@ func NewPair(config map[string]any, ttl time.Duration) (Pair, error) {
 		return Pair{}, ErrNetwork
 	}
 	secret := read("preview_turn_secret")
-	if len([]rune(secret)) < 16 || len(secret) > 512 || ttl <= 0 || ttl > 10*time.Minute {
+	if len([]rune(secret)) < 16 || len(secret) > 512 || ttl <= 0 || ttl > time.Hour {
 		return Pair{}, ErrNetwork
 	}
 	urls := strings.Split(read("preview_turn"), ",")
@@ -160,4 +161,66 @@ func relaySDP(raw string) bool {
 		}
 	}
 	return found
+}
+
+// ProbeRelay verifies that the configured server issues a real allocation.
+// No capture, signaling request, phone grant or SDP leaves this function.
+func ProbeRelay(ctx context.Context, n Network) error {
+	if n.TURN == nil {
+		return ErrNetwork
+	}
+	n.RelayOnly = true
+	cfg, err := n.Configuration()
+	if err != nil {
+		return err
+	}
+	pc, err := rtc.NewPeerConnection(cfg)
+	if err != nil {
+		return err
+	}
+	defer pc.Close()
+	if _, err = pc.CreateDataChannel("probe", nil); err != nil {
+		return err
+	}
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		return err
+	}
+	if err = gather(ctx, pc, offer, n); err != nil {
+		return err
+	}
+	if !relaySDP(pc.LocalDescription().SDP) {
+		return ErrNetwork
+	}
+	return nil
+}
+
+// Pion bundles the data and video transports. Once TURN is available,
+// allow time for alternative interfaces without blocking on a dead URL.
+func gather(ctx context.Context, pc *rtc.PeerConnection, desc rtc.SessionDescription, n Network) error {
+	complete := rtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(desc); err != nil {
+		return err
+	}
+	timeout := time.NewTimer(6 * time.Second)
+	defer timeout.Stop()
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout.C:
+			if n.TURN == nil || n.RelayOnly {
+				return context.DeadlineExceeded
+			}
+			return nil // Auto can still use direct candidates.
+		case <-complete:
+			return nil
+		case <-tick.C:
+			if n.TURN != nil && strings.Contains(pc.LocalDescription().SDP, " typ relay") {
+				return nil
+			}
+		}
+	}
 }

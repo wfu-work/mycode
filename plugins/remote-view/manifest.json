@@ -10,7 +10,7 @@
     "es": "Vista remota",
     "fr": "Aperçu distant"
   },
-  "version": "0.4.0",
+  "version": "0.6.0",
   "description": {
     "zh-Hans": "共享给一台已配对手机，默认只读。点击需另行授权。",
     "zh-Hant": "分享給一台已配對手機，預設唯讀。點擊需另行授權。",

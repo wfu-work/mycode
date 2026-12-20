@@ -48,10 +48,20 @@ func TestMonitorDescribesSelectedCandidates(t *testing.T) {
 		{rtc.ICECandidateTypeRelay, rtc.ICECandidateTypeHost, "relay"},
 	} {
 		monitor.selected(rtc.NewICECandidatePair(&rtc.ICECandidate{Typ: tc.local}, &rtc.ICECandidate{Typ: tc.remote}))
-		monitor.applied(true, capture.Profile(true, 2))
+		monitor.applied(capture.Profile(true, 2))
 		got := monitor.Status()
-		if got.Route != tc.route || got.Kbps != 750 || got.FPS != 10 || got.Height != 720 {
+		if got.Route != tc.route || got.Kbps != 750 || got.FPS != 10 || got.Height != 360 {
 			t.Fatal(got)
+		}
+	}
+}
+
+func TestJitterCanLowerResolutionWithoutLoss(t *testing.T) {
+	c := controller{ssrc: 42, small: true}
+	for i := uint32(1); i <= 2; i++ {
+		got, ok := c.report(rtcp.ReceptionReport{SSRC: 42, LastSequenceNumber: i, Jitter: 9001}, time.Unix(int64(i), 0))
+		if ok != (i == 2) || ok && (got.Height != 540 || got.Width() != 960) {
+			t.Fatal(got, ok)
 		}
 	}
 }

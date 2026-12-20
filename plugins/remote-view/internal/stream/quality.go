@@ -37,13 +37,10 @@ func (m *Monitor) selected(pair *rtc.ICECandidatePair) {
 		m.status.Route = "relay"
 	}
 }
-func (m *Monitor) applied(small bool, rate capture.Rate) {
+func (m *Monitor) applied(rate capture.Rate) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.status.Height = capture.Height
-	if small {
-		m.status.Height = 720
-	}
+	m.status.Height = rate.Height
 	m.status.Rate = rate
 }
 
@@ -66,10 +63,10 @@ func (c *controller) report(r rtcp.ReceptionReport, now time.Time) (capture.Rate
 	c.last = r.LastSequenceNumber
 	// FractionLost is an unsigned fixed point fraction with 8 fractional bits.
 	switch {
-	case r.FractionLost >= 13: // at least 5%
+	case r.FractionLost >= 13 || r.Jitter >= 9000: // 5% loss or 100 ms at 90 kHz
 		c.bad++
 		c.good = 0
-	case r.FractionLost <= 2: // below 1%
+	case r.FractionLost <= 2 && r.Jitter < 3600: // below 1%
 		c.good++
 		c.bad = 0
 	default:

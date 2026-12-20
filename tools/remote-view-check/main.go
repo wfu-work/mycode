@@ -20,6 +20,8 @@ import (
 	"mycode-plugin-remote-view/internal/capture"
 )
 
+var mousePair = flag.Bool("mouse-pair", false, "verify a window-relative mouse click on a new child fixture")
+var pairedCheck = flag.Bool("control-pair", false, "press only a test checkbox in a separate child process with existing permissions")
 var control = flag.Bool("control", false, "snapshot the local fixture and press only its test checkbox if already authorized")
 var relay = flag.Bool("relay", false, "force both peers through a private loopback TURN server with -viewer")
 var auto = flag.Bool("auto", false, "offer direct and local TURN paths together with -viewer")
@@ -30,6 +32,9 @@ var output = flag.String("out", "", "optional new file for received H.264")
 
 func main() {
 	flag.Parse()
+	if *mousePair && *pairedCheck || (*mousePair || *pairedCheck) && (*viewer || *control || *replay != "" || *output != "") {
+		log.Fatal("choose one isolated fixture check")
+	}
 	if *auto && *relay {
 		log.Fatal("choose -auto or -relay")
 	}
@@ -40,6 +45,13 @@ func main() {
 	defer cancel()
 	if *replay != "" {
 		if err := runCheck(ctx, func(track *rtc.TrackLocalStaticSample) (int, error) { return play(ctx, track, *replay) }); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *pairedCheck || *mousePair {
+		// The real sender is a headless sidecar, independent of the UI app.
+		if err := controlPair(ctx); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -87,6 +99,11 @@ func main() {
 }
 
 func check(ctx context.Context) error {
+	if *control && os.Getenv("MYCODE_CHECK_CHILD") == "1" {
+		// Avoid initializing a second ScreenCaptureKit client for the
+		// fixture. Its AppKit window number is already available locally.
+		return controlCheck(ctx, capture.Window{PID: int32(os.Getpid())})
+	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	var w capture.Window

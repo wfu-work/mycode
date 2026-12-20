@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
+	"strconv"
 	"time"
 
 	"github.com/ebitengine/purego/objc"
@@ -32,15 +35,42 @@ func installFixture(update func(func())) {
 			return ch
 		}
 		button.Send(sel("release"))
+		if os.Getenv("MYCODE_CHECK_CHILD") == "1" {
+			// Only bring this freshly created test fixture to the front.
+			app := objc.ID(objc.GetClass("NSApplication")).Send(sel("sharedApplication"))
+			app.Send(sel("setActivationPolicy:"), 0)
+			app.Send(sel("activateIgnoringOtherApps:"), true)
+			w.Send(sel("makeKeyAndOrderFront:"), objc.ID(0))
+		}
 		installed <- uint32(w.Send(sel("windowNumber")))
 		return
 	}
 	installed <- 0
 }
 func controlCheck(ctx context.Context, w capture.Window) error {
-	if int(w.PID) != os.Getpid() || w.ID != <-installed {
+	id := <-installed
+	if int(w.PID) != os.Getpid() || id == 0 || w.ID != 0 && w.ID != id {
 		return capture.ErrTarget
 	}
+	if os.Getenv("MYCODE_CHECK_CHILD") == "1" {
+		// Pass only the ID of the checkbox window installed by this process.
+		pipe := os.NewFile(3, "fixture")
+		if pipe == nil {
+			return capture.ErrTarget
+		}
+		if _, err := fmt.Fprintln(pipe, id); err != nil {
+			return err
+		}
+		pipe.Close()
+		return checkState(ctx)
+	}
+	if w.ID != id {
+		return capture.ErrTarget
+	}
+	return pressFixture(ctx, w, true)
+}
+
+func pressFixture(ctx context.Context, w capture.Window, local bool) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -59,10 +89,31 @@ func controlCheck(ctx context.Context, w capture.Window) error {
 		fmt.Println("SKIP AXPress (no Accessibility permission)")
 		return nil
 	}
-	if err = capture.Press(ctx, frame, 0.405, 0.5, func(send func() error) error { return send() }); err != nil {
+	commit := func(send func() error) error { return send() }
+	if *mousePair && !local {
+		// The parent cannot inspect the child's checkbox directly. The
+		// child must independently observe its value changing before exit.
+		_, err = capture.Perform(ctx, frame, 0.405, 0.5, capture.Action{Kind: "tap"}, commit)
 		return err
 	}
-	limit, cancel := context.WithTimeout(ctx, time.Second)
+	if err = capture.Press(ctx, frame, 0.405, 0.5, commit); err != nil {
+		if err != capture.ErrSuspended {
+			return err
+		}
+		fmt.Println("AXPress returned an uncertain result; checking the fixture without retrying")
+	}
+	if !local {
+		return nil
+	}
+	return checkState(ctx)
+}
+
+func checkState(ctx context.Context) error {
+	budget := time.Second
+	if os.Getenv("MYCODE_CHECK_CHILD") == "1" {
+		budget = 12 * time.Second
+	}
+	limit, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -74,7 +125,7 @@ func controlCheck(ctx context.Context, w capture.Window) error {
 			select {
 			case ok := <-checked():
 				if ok {
-					fmt.Println("AXPress verified on the fixture checkbox")
+					fmt.Println("Input verified on the fixture checkbox")
 					return nil
 				}
 			case <-limit.Done():
@@ -82,4 +133,52 @@ func controlCheck(ctx context.Context, w capture.Window) error {
 			}
 		}
 	}
+}
+
+// Only a new child of this executable can supply the test window. No external
+// PID, title, coordinates or window ID are accepted from the command line.
+func controlPair(ctx context.Context) error {
+	if ok, err := capture.Status(); err != nil {
+		return err
+	} else if !ok {
+		return capture.ErrPermission
+	}
+	if !capture.Trusted() {
+		return fmt.Errorf("accessibility permission required")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	defer w.Close()
+	child := exec.CommandContext(ctx, exe, "-control")
+	child.ExtraFiles = []*os.File{w}
+	child.Env = append(os.Environ(), "MYCODE_CHECK_CHILD=1")
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	if err = child.Start(); err != nil {
+		return err
+	}
+	w.Close()
+	scan := bufio.NewScanner(r)
+	if !scan.Scan() {
+		_ = child.Wait()
+		return capture.ErrTarget
+	}
+	id, err := strconv.ParseUint(scan.Text(), 10, 32)
+	if err == nil && id != 0 {
+		err = pressFixture(ctx, capture.Window{ID: uint32(id), PID: int32(child.Process.Pid)}, false)
+	} else {
+		err = capture.ErrTarget
+	}
+	if err != nil {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+		return err
+	}
+	return child.Wait()
 }

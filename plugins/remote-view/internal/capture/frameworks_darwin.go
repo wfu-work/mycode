@@ -19,18 +19,19 @@ type cmTime struct {
 }
 
 var mac struct {
-	preflight    func() bool
-	request      func() bool
-	release      func(ref)
-	dict         func(ref, *ref, *ref, int, ref, ref) ref
-	number       func(ref, int, *int32) ref
-	pixelBuffer  func(ref) ref
-	attachments  func(ref, bool) objc.ID
-	description  func(ref) ref
-	blockBuffer  func(ref) ref
-	dataLength   func(ref) ref
-	copyData     func(ref, ref, ref, *byte) int32
-	parameterSet func(ref, ref, **byte, *ref, *ref, *int32) int32
+	preflight     func() bool
+	request       func() bool
+	release       func(ref)
+	dict          func(ref, *ref, *ref, int, ref, ref) ref
+	number        func(ref, int, *int32) ref
+	pixelBuffer   func(ref) ref
+	width, height func(ref) uintptr
+	attachments   func(ref, bool) objc.ID
+	description   func(ref) ref
+	blockBuffer   func(ref) ref
+	dataLength    func(ref) ref
+	copyData      func(ref, ref, ref, *byte) int32
+	parameterSet  func(ref, ref, **byte, *ref, *ref, *int32) int32
 
 	create     func(ref, int32, int32, uint32, ref, ref, ref, ref, ref, *ref) int32
 	set        func(ref, ref, ref) int32
@@ -44,7 +45,7 @@ var mac struct {
 var sel = objc.RegisterName
 
 var load = sync.OnceValue(func() error {
-	for _, name := range []string{"Foundation", "CoreGraphics", "CoreMedia", "VideoToolbox", "ScreenCaptureKit"} {
+	for _, name := range []string{"Foundation", "CoreGraphics", "CoreVideo", "CoreMedia", "VideoToolbox", "ScreenCaptureKit"} {
 		if _, err := purego.Dlopen("/System/Library/Frameworks/"+name+".framework/"+name, purego.RTLD_NOW|purego.RTLD_GLOBAL); err != nil {
 			return fmt.Errorf("%w (%s)", ErrUnsupported, name)
 		}
@@ -56,12 +57,13 @@ var load = sync.OnceValue(func() error {
 
 	var copyRef func(*ref, ref, uintptr) ref
 	for name, dst := range map[string]any{
-		"memcpy":                                             &copyRef,
-		"CGRequestScreenCaptureAccess":                       &mac.request,
-		"CGPreflightScreenCaptureAccess":                     &mac.preflight,
-		"CFRelease":                                          &mac.release,
-		"CFDictionaryCreate":                                 &mac.dict,
-		"CFNumberCreate":                                     &mac.number,
+		"memcpy":                         &copyRef,
+		"CGRequestScreenCaptureAccess":   &mac.request,
+		"CGPreflightScreenCaptureAccess": &mac.preflight,
+		"CFRelease":                      &mac.release,
+		"CFDictionaryCreate":             &mac.dict,
+		"CFNumberCreate":                 &mac.number,
+		"CVPixelBufferGetWidth":          &mac.width, "CVPixelBufferGetHeight": &mac.height,
 		"CMSampleBufferGetImageBuffer":                       &mac.pixelBuffer,
 		"CMSampleBufferGetSampleAttachmentsArray":            &mac.attachments,
 		"CMSampleBufferGetFormatDescription":                 &mac.description,

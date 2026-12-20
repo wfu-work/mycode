@@ -30,6 +30,7 @@ func server(in io.Reader, out io.Writer, panel *diagnostics) *sidecar.Server {
 		requestInput: capture.RequestAccessibility,
 		snapshot:     capture.Snapshot,
 		press:        capture.Press,
+		perform:      capture.Perform,
 		permitted: func() bool {
 			return authorized() && slices.Contains(srv.InitInfo().Permissions, string(sidecar.PermScreenInput))
 		},
@@ -37,12 +38,12 @@ func server(in io.Reader, out io.Writer, panel *diagnostics) *sidecar.Server {
 			var list []device
 			return srv.Host().Call(ctx, "host.remote.view", map[string]bool{"input": true}, &list) == nil && slices.ContainsFunc(list, func(d device) bool { return d.ID == id })
 		},
-		network: func(ctx context.Context) (stream.Pair, error) {
+		network: func(ctx context.Context, ttl time.Duration) (stream.Pair, error) {
 			cfg, err := srv.Host().ConfigGet(ctx, "")
 			if err != nil {
 				return stream.Pair{}, err
 			}
-			return stream.NewPair(cfg, grantTTL)
+			return stream.NewPair(cfg, ttl)
 		},
 		answer: func(ctx context.Context, w capture.Window, offer string, network stream.Network, monitor *stream.Monitor, control stream.Control, end func()) (string, error) {
 			return stream.Sender{Control: control, Source: capture.Stream, Network: network, Monitor: monitor}.Answer(ctx, w, offer, end)
@@ -76,7 +77,7 @@ func server(in io.Reader, out io.Writer, panel *diagnostics) *sidecar.Server {
 
 func main() {
 	panel := &diagnostics{
-		status: capture.Status, request: capture.RequestPermission,
+		displays: capture.Displays, status: capture.Status, request: capture.RequestPermission,
 		list: func(ctx context.Context) ([]capture.Window, error) { return capture.Windows(ctx, false) },
 		probe: func(ctx context.Context, w capture.Window) (capture.Stats, error) {
 			return capture.Run(ctx, w, 3*time.Second, nil)

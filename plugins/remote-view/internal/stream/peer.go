@@ -139,7 +139,7 @@ func (s Sender) Answer(ctx context.Context, w capture.Window, raw string, ended 
 		// Pion runs this handler serially on the channel reader. Bound both
 		// input and queued output. An uncertain delivery is never retried.
 		ch.OnMessage(func(msg rtc.DataChannelMessage) {
-			if ctx.Err() != nil || !msg.IsString || len(msg.Data) > 1024 || ch.BufferedAmount() > 2<<20 {
+			if ctx.Err() != nil || !msg.IsString || len(msg.Data) > 4096 || ch.BufferedAmount() > 2<<20 {
 				_ = ch.Close()
 				return
 			}
@@ -195,20 +195,8 @@ func (s Sender) Answer(ctx context.Context, w capture.Window, raw string, ended 
 	if err != nil {
 		return "", err
 	}
-	gathered := rtc.GatheringCompletePromise(pc)
-	if err = pc.SetLocalDescription(answer); err != nil {
+	if err = gather(ctx, pc, answer, s.Network); err != nil {
 		return "", err
-	}
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case <-time.After(6 * time.Second):
-		// Auto mode can still use already gathered direct candidates when
-		// a configured TURN server does not respond.
-		if s.Network.TURN == nil || s.Network.RelayOnly {
-			return "", context.DeadlineExceeded
-		}
-	case <-gathered:
 	}
 	result := pc.LocalDescription().SDP
 	if s.Network.RelayOnly && !relaySDP(result) {
@@ -270,7 +258,7 @@ func (s Sender) Answer(ctx context.Context, w capture.Window, raw string, ended 
 		}()
 		packetizer := rtp.NewPacketizer(1180, 0, 0, &codecs.H264Payloader{}, rtp.NewRandomSequencer(), 90000)
 		var last time.Time
-		_ = s.Source(ctx, w, capture.StreamOptions{HD720: small, Keyframe: key, Rates: rates, Applied: func(rate capture.Rate) { s.Monitor.applied(small, rate) }}, func(f capture.Sample) error {
+		_ = s.Source(ctx, w, capture.StreamOptions{HD720: small, Keyframe: key, Rates: rates, Applied: s.Monitor.applied}, func(f capture.Sample) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}

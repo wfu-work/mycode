@@ -42,7 +42,7 @@ func controlFixture(t *testing.T) *fixture {
 		}
 		return commit(func() error { f.sent++; return nil })
 	}
-	f.allow(capture.Window{PID: 7, ID: 42, App: "Demo", Title: "Test"}, device{ID: "a", Name: "Phone"}, stream.Pair{})
+	f.allow(capture.Window{PID: 7, ID: 42, App: "Demo", Title: "Test"}, device{ID: "a", Name: "Phone"}, stream.Pair{}, singleUse)
 	t.Cleanup(func() { f.end(nil) })
 	f.mu.Lock()
 	f.g = f.current
@@ -57,7 +57,7 @@ func (f *fixture) request(t *testing.T, c command) result {
 	if err != nil {
 		t.Fatal(err)
 	}
-	header, picture := f.control(f.g, raw)
+	header, picture := f.control(f.g, "s", raw)
 	r := header.(result)
 	if r.Bytes != len(picture) || r.ID != c.ID {
 		t.Fatalf("receipt %+v", r)
@@ -141,7 +141,7 @@ func TestFailClosed(t *testing.T) {
 			case "revoked":
 				f.panel("disable-click")
 			case "replacement":
-				f.allow(f.g.window, f.g.device, stream.Pair{})
+				f.allow(f.g.window, f.g.device, stream.Pair{}, singleUse)
 			case "late":
 				f.before = func() { f.panel("disable-click"); f.panel("enable-click:" + f.g.toggle) }
 			case "lateUnpair":
@@ -158,7 +158,7 @@ func TestFailClosed(t *testing.T) {
 				c.Op = "drag"
 			case "spoof":
 				data, _ := json.Marshal(c)
-				h, _ := f.control(f.g, append(data[:len(data)-1], []byte(`,"pid":7}`)...))
+				h, _ := f.control(f.g, "s", append(data[:len(data)-1], []byte(`,"pid":7}`)...))
 				if h.(result).Op != "denied" || f.sent != 0 {
 					t.Fatal("accepted routing override")
 				}
@@ -168,5 +168,160 @@ func TestFailClosed(t *testing.T) {
 				t.Fatal("unsafe dispatch", reason)
 			}
 		})
+	}
+}
+
+func TestDetailedRefusalsAndDispatchUncertainty(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		reason string
+	}{
+		{capture.ErrCovered, "covered"}, {capture.ErrChanged, "changed"}, {capture.ErrControl, "control"}, {capture.ErrFocus, "focus"},
+		{capture.ErrPermission, "permission"}, {capture.ErrTarget, "target"}, {context.DeadlineExceeded, "expired"}, {capture.ErrSuspended, ""},
+	} {
+		t.Run(tc.err.Error(), func(t *testing.T) {
+			f := controlFixture(t)
+			f.panel("enable-click:" + f.g.toggle)
+			c := f.arm(t)
+			c.Details = true
+			f.press = func(_ context.Context, _ *capture.Frame, _, _ float64, commit func(func() error) error) error {
+				if tc.err == capture.ErrCovered || tc.err == capture.ErrChanged || tc.err == capture.ErrSuspended {
+					return commit(func() error { return tc.err })
+				}
+				return tc.err
+			}
+			got := f.request(t, c)
+			op := "denied"
+			if tc.err == capture.ErrSuspended {
+				op = "unknown"
+			}
+			if got.Op != op || got.Reason != tc.reason {
+				t.Fatal(got)
+			}
+			if f.request(t, command{Op: "receipt", ID: c.ID}).Op != "unknown" {
+				t.Fatal("invented a successful receipt")
+			}
+			if f.request(t, c).Op != "denied" {
+				t.Fatal("reused lease")
+			}
+		})
+	}
+	f := controlFixture(t)
+	r := f.request(t, command{Op: "arm", ID: "legacy"})
+	data, _ := json.Marshal(r)
+	if string(data) != `{"op":"denied","id":"legacy"}` {
+		t.Fatalf("strict v1 decoder: %s", data)
+	}
+}
+
+func TestReconnectRejectsOldChannelAndCanQueryReceipt(t *testing.T) {
+	f := controlFixture(t)
+	f.g.resumable = true
+	f.panel("enable-click:" + f.g.toggle)
+	c := f.arm(t)
+	if f.request(t, c).Op != "ack" {
+		t.Fatal("dispatch failed")
+	}
+	f.disconnected(f.g, "s")
+	if f.g.session != "" || f.g.lease != nil {
+		t.Fatal("left stale state")
+	}
+	var active stream.Control
+	f.answer = func(_ context.Context, _ capture.Window, _ string, _ stream.Network, _ *stream.Monitor, control stream.Control, _ func()) (string, error) {
+		active = control
+		return "sdp", nil
+	}
+	if f.handle(signal{Op: "open", Device: "a", Source: f.g.source}).Status != 200 {
+		t.Fatal("could not reopen")
+	}
+	if f.request(t, command{Op: "status"}).Allowed {
+		t.Fatal("old channel allowed")
+	}
+	for _, id := range []string{c.ID, "different", c.ID} {
+		data, _ := json.Marshal(command{Op: "receipt", ID: id})
+		header, picture := active(data)
+		if (header.(result).Op == "ack") != (id == c.ID) || len(picture) > 0 || f.sent != 1 || f.frames != 2 {
+			t.Fatal("unexpected receipt", header)
+		}
+	}
+	f.panel("disable-click")
+	header, _ := active([]byte(`{"op":"receipt","id":"unique"}`))
+	if header.(result).Op != "denied" {
+		t.Fatal("receipt after revocation")
+	}
+}
+
+func TestDisconnectDuringPressCancelsDispatch(t *testing.T) {
+	f := controlFixture(t)
+	f.g.resumable = true
+	f.panel("enable-click:" + f.g.toggle)
+	c := f.arm(t)
+	f.before = func() { f.disconnected(f.g, "s") }
+	if f.request(t, c).Op != "denied" || f.sent != 0 || f.g.lease != nil {
+		t.Fatal("stale press escaped")
+	}
+}
+
+func TestExtendedInputOptInAndRevocation(t *testing.T) {
+	f := controlFixture(t)
+	f.perform = func(_ context.Context, _ *capture.Frame, _, _ float64, a capture.Action, commit func(func() error) error) (string, error) {
+		if a.Kind != "clipboardRead" {
+			t.Fatal("wrong dispatch", a.Kind)
+		}
+		return "fixture", commit(func() error { f.sent++; return nil })
+	}
+	f.panel("enable-click:" + f.g.toggle)
+	f.panel("enable-click:extended:" + f.g.toggle)
+	query := command{Op: "status", InputV2: true}
+	if r := f.request(t, query); !r.Extended || r.Clipboard {
+		t.Fatal(r)
+	}
+	if r := f.request(t, command{Op: "status"}); r.Extended || r.Clipboard || !r.Allowed {
+		t.Fatal("legacy status changed", r)
+	}
+	c := f.arm(t)
+	c.Action = &capture.Action{Kind: "clipboardRead"}
+	c.InputV2 = true
+	if r := f.request(t, c); r.Op != "denied" || f.sent != 0 {
+		t.Fatal("read without local grant", r)
+	}
+	f.panel("enable-click:clipboard:" + f.g.toggle)
+	if r := f.request(t, c); r.Op != "denied" {
+		t.Fatal("consumed lease accepted")
+	}
+	f.mu.Lock()
+	f.g.lastArm = time.Time{}
+	f.mu.Unlock()
+	c = f.arm(t)
+	c.Action = &capture.Action{Kind: "clipboardRead"}
+	c.InputV2 = true
+	if r := f.request(t, c); r.Op != "ack" || r.Text != "fixture" || r.Bytes != 0 {
+		t.Fatal("manual clipboard read failed")
+	}
+	if r := f.request(t, command{Op: "receipt", ID: c.ID}); r.Text != "" || r.Op != "ack" || f.sent != 1 {
+		t.Fatal("receipt leaked content or replayed")
+	}
+	f.panel("disable-click")
+	if r := f.request(t, query); r.Allowed || r.Extended || r.Clipboard {
+		t.Fatal("revocation incomplete")
+	}
+	f.panel("enable-click:" + f.g.toggle)
+	if r := f.request(t, query); !r.Allowed || r.Extended || r.Clipboard {
+		t.Fatal("privileges persisted")
+	}
+}
+
+func TestRejectUnnegotiatedAction(t *testing.T) {
+	f := controlFixture(t)
+	f.perform = func(context.Context, *capture.Frame, float64, float64, capture.Action, func(func() error) error) (string, error) {
+		t.Fatal("unexpected input")
+		return "", nil
+	}
+	f.panel("enable-click:" + f.g.toggle)
+	f.panel("enable-click:extended:" + f.g.toggle)
+	c := f.arm(t)
+	c.Action = &capture.Action{Kind: "tap"}
+	if r := f.request(t, c); r.Op != "denied" {
+		t.Fatal(r)
 	}
 }

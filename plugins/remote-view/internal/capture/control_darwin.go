@@ -16,21 +16,23 @@ import (
 // Load independently of the viewer. A missing input API must never prevent
 // read-only sharing or cause a system authorization prompt.
 var ax struct {
-	trusted     func() bool
-	prompt      func(ref) bool
-	promptKey   ref
-	system      func() ref
-	app         func(int32) ref
-	hit         func(ref, float32, float32, *ref) int32
-	pid         func(ref, *int32) int32
-	attribute   func(ref, objc.ID, *ref) int32
-	timeout     func(ref, float32) int32
-	action      func(ref, objc.ID) int32
-	value       func(ref, uint32, *point) bool
-	equal       func(ref, ref) bool
-	retain      func(ref) ref
-	autorelease func(ref) ref
-	list        func(uint32, uint32) objc.ID
+	trusted       func() bool
+	prompt        func(ref) bool
+	promptKey     ref
+	system        func() ref
+	app           func(int32) ref
+	hit           func(ref, float32, float32, *ref) int32
+	pid           func(ref, *int32) int32
+	attribute     func(ref, objc.ID, *ref) int32
+	timeout       func(ref, float32) int32
+	action        func(ref, objc.ID) int32
+	value         func(ref, uint32, *point) bool
+	equal         func(ref, ref) bool
+	retain        func(ref) ref
+	autorelease   func(ref) ref
+	list          func(uint32, uint32) objc.ID
+	displays      func(uint32, *uint32, *uint32) int32
+	displayBounds func(uint32) rect
 }
 var inputAPI = sync.OnceValue(func() bool {
 	if load() != nil {
@@ -48,6 +50,7 @@ var inputAPI = sync.OnceValue(func() bool {
 		"AXUIElementPerformAction": &ax.action, "AXUIElementSetMessagingTimeout": &ax.timeout,
 		"AXValueGetValue": &ax.value, "CFEqual": &ax.equal, "CFRetain": &ax.retain, "CFAutorelease": &ax.autorelease,
 		"CGWindowListCopyWindowInfo": &ax.list,
+		"CGGetActiveDisplayList":     &ax.displays, "CGDisplayBounds": &ax.displayBounds,
 	} {
 		fn, err := purego.Dlsym(purego.RTLD_DEFAULT, name)
 		if err != nil {
@@ -86,6 +89,27 @@ func ns(s string) objc.ID {
 func get(d objc.ID, k string) objc.ID    { return d.Send(sel("objectForKey:"), ns(k)) }
 func number(d objc.ID, k string) float64 { return objc.Send[float64](get(d, k), sel("doubleValue")) }
 
+func systemBackdrop(d objc.ID, b rect) bool {
+	if number(d, "kCGWindowLayer") != 20 || stringValue(get(d, "kCGWindowName")) != "Dock" {
+		return false
+	}
+	proc := objc.ID(objc.GetClass("NSRunningApplication")).Send(sel("runningApplicationWithProcessIdentifier:"), int32(number(d, "kCGWindowOwnerPID")))
+	if proc == 0 {
+		return false
+	}
+	var ids [32]uint32
+	var n uint32
+	if ax.displays(uint32(len(ids)), &ids[0], &n) != 0 || n > uint32(len(ids)) {
+		return false
+	}
+	displays := make([]rect, n)
+	for i, id := range ids[:n] {
+		displays[i] = ax.displayBounds(id)
+	}
+	return dockBackdrop(int(number(d, "kCGWindowLayer")), stringValue(get(d, "kCGWindowName")),
+		stringValue(proc.Send(sel("bundleIdentifier"))), stringValue(proc.Send(sel("executableURL")).Send(sel("path"))), b, displays)
+}
+
 // The on-screen list is front-to-back. Never activate, raise, or switch to
 // another window. Reject even transient overlays at the selected location.
 func placement(w Window, hit *point) (rect, error) {
@@ -107,11 +131,22 @@ func placement(w Window, hit *point) (rect, error) {
 			}
 			return bounds, nil
 		}
-		if hit != nil && bounds.contains(*hit) {
-			break
+		if hit != nil && bounds.contains(*hit) && !systemBackdrop(d, bounds) {
+			return rect{}, ErrCovered
 		}
 	}
 	return rect{}, ErrTarget
+}
+
+func snapshotBounds(w Window) (rect, error) {
+	if w.Display == 0 {
+		return placement(w, nil)
+	}
+	b := ax.displayBounds(w.Display)
+	if b.W < 32 || b.H < 32 {
+		return rect{}, ErrTarget
+	}
+	return b, nil
 }
 
 func Snapshot(ctx context.Context, w Window) (*Frame, error) {
@@ -119,7 +154,7 @@ func Snapshot(ctx context.Context, w Window) (*Frame, error) {
 		return nil, ErrUnsupported
 	}
 	defer pool()()
-	before, err := placement(w, nil)
+	before, err := snapshotBounds(w)
 	if err != nil {
 		return nil, err
 	}
@@ -167,9 +202,9 @@ func Snapshot(ctx context.Context, w Window) (*Frame, error) {
 		return nil, ErrTarget
 	}
 	defer mac.release(cg)
-	after, err := placement(w, nil)
+	after, err := snapshotBounds(w)
 	if err != nil || before != after {
-		return nil, ErrTarget
+		return nil, ErrChanged
 	}
 	rep := objc.ID(objc.GetClass("NSBitmapImageRep")).Send(sel("alloc")).Send(sel("initWithCGImage:"), cg)
 	defer rep.Send(sel("release"))
@@ -214,14 +249,44 @@ func standardWindow(win ref, b rect) bool {
 // Perform only a public accessibility action on the exact element hit.
 // There is no synthetic global mouse fallback for ambiguous/custom surfaces.
 func Press(ctx context.Context, f *Frame, u, v float64, commit func(func() error) error) error {
+	return perform(ctx, f, u, v, Action{}, nil, commit)
+}
+
+func Perform(ctx context.Context, f *Frame, u, v float64, a Action, commit func(func() error) error) (string, error) {
+	if !a.Valid() {
+		return "", ErrControl
+	}
+	var response string
+	err := perform(ctx, f, u, v, a, &response, commit)
+	if err != nil {
+		return "", err
+	}
+	return response, nil
+}
+
+func perform(ctx context.Context, f *Frame, u, v float64, a Action, out *string, commit func(func() error) error) error {
 	if !InRange(u, v) || !Trusted() {
 		return ErrPermission
 	}
 	defer pool()()
 	p := f.bounds.at(u, v)
 	w := f.window
+	bounds := f.bounds
+	if w.Display != 0 {
+		var err error
+		if w, err = displayTarget(p); err != nil {
+			return err
+		}
+		if bounds, err = placement(w, &p); err != nil {
+			return err
+		}
+	}
+	end := p
+	if a.Kind == "drag" {
+		end = f.bounds.at(*a.X, *a.Y)
+	}
 	if int(w.PID) == os.Getppid() {
-		return ErrTarget
+		return ErrControl
 	} // The authorizing desktop host.
 	process := objc.ID(objc.GetClass("NSRunningApplication")).Send(sel("runningApplicationWithProcessIdentifier:"), w.PID)
 	if process == 0 {
@@ -229,7 +294,7 @@ func Press(ctx context.Context, f *Frame, u, v float64, commit func(func() error
 	}
 	switch stringValue(process.Send(sel("bundleIdentifier"))) {
 	case "com.apple.systempreferences", "com.apple.Passwords", "com.apple.keychainaccess", "com.apple.SecurityAgent", "com.apple.loginwindow", "com.apple.UserNotificationCenter", "com.apple.CoreServicesUIAgent":
-		return ErrTarget
+		return ErrControl
 	}
 	sys, app := ax.system(), ax.app(w.PID)
 	if sys != 0 {
@@ -239,7 +304,14 @@ func Press(ctx context.Context, f *Frame, u, v float64, commit func(func() error
 		defer mac.release(app)
 	}
 	if sys == 0 || app == 0 || ax.timeout(sys, 0.4) != 0 || !flag(app, "AXFrontmost", true) {
-		return ErrTarget
+		return ErrFocus
+	}
+	// Distinguish a covered point from a control with no supported role.
+	// The final placement check is still required after the pairing call.
+	if b, err := placement(w, &p); err != nil {
+		return err
+	} else if b != bounds {
+		return ErrChanged
 	}
 	hit := func() ref {
 		var e ref
@@ -252,29 +324,44 @@ func Press(ctx context.Context, f *Frame, u, v float64, commit func(func() error
 	element := hit()
 	var pid int32
 	if element == 0 || ax.pid(element, &pid) != 0 || pid != w.PID || ax.timeout(element, 0.4) != 0 {
-		return ErrTarget
+		return ErrControl
 	}
 	win, top, focus := attribute(element, "AXWindow"), attribute(element, "AXTopLevelUIElement"), attribute(app, "AXFocusedWindow")
-	if win == 0 || top == 0 || focus == 0 || !ax.equal(top, win) || !ax.equal(focus, win) || !standardWindow(win, f.bounds) {
-		return ErrTarget
+	if win == 0 || top == 0 || focus == 0 || !ax.equal(top, win) || !ax.equal(focus, win) || !standardWindow(win, bounds) {
+		return ErrFocus
 	}
-	if !matches(element, "AXRole", "AXButton") && !matches(element, "AXRole", "AXCheckBox") && !matches(element, "AXRole", "AXRadioButton") && !matches(element, "AXRole", "AXLink") {
-		return ErrTarget
+	if a.Kind == "" && !matches(element, "AXRole", "AXButton") && !matches(element, "AXRole", "AXCheckBox") && !matches(element, "AXRole", "AXRadioButton") && !matches(element, "AXRole", "AXLink") {
+		return ErrControl
 	}
-	if sub := attribute(element, "AXSubrole"); sub != 0 && !ax.equal(sub, ref(ns("AXUnknown"))) {
-		return ErrTarget
+	if matches(element, "AXSubrole", "AXSecureTextField") || (a.keyboard() && !focusedEditor(app, element)) {
+		return ErrControl
 	}
-	fresh, err := Snapshot(ctx, w)
-	if err != nil || !f.unchanged(fresh, u, v) {
-		return ErrTarget
+	if sub := attribute(element, "AXSubrole"); a.Kind == "" && sub != 0 && !ax.equal(sub, ref(ns("AXUnknown"))) {
+		return ErrControl
+	}
+	fresh, err := Snapshot(ctx, f.window)
+	if err != nil || !f.unchanged(fresh, u, v) || a.Kind == "drag" && !f.unchanged(fresh, *a.X, *a.Y) {
+		return ErrChanged
 	}
 	again := hit()
 	if again == 0 || !ax.equal(again, element) || !flag(app, "AXFrontmost", true) || !flag(element, "AXEnabled", true) || ctx.Err() != nil {
-		return ErrTarget
+		return ErrChanged
 	}
+	sameHit := func() bool { e := hit(); return e != 0 && ax.equal(element, e) }
 	return commit(func() error {
-		if b, err := placement(w, &p); err != nil || b != f.bounds || ctx.Err() != nil {
-			return ErrTarget
+		b, err := placement(w, &p)
+		if err != nil {
+			return err
+		}
+		if b != bounds || ctx.Err() != nil || !Trusted() || !flag(app, "AXFrontmost", true) ||
+			!flag(element, "AXEnabled", true) || !sameHit() || ctx.Err() != nil {
+			return ErrChanged
+		}
+		if a.Kind != "" {
+			if a.keyboard() && !focusedEditor(app, element) {
+				return ErrFocus
+			}
+			return postAction(ctx, w, bounds, p, end, a, out)
 		}
 		if ax.action(element, ns("AXPress")) != 0 {
 			return ErrSuspended

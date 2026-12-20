@@ -17,8 +17,6 @@ import (
 // Use the same sender and receive-only offer as the phone path. Keep both
 // endpoints on loopback and restrict the input to our own counter window.
 func viewCheck(parent context.Context, w capture.Window, out io.Writer) error {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
 	start := time.Now()
 	codec := rtc.RTPCodecCapability{MimeType: rtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e028"}
 	var pair stream.Pair
@@ -38,7 +36,10 @@ func viewCheck(parent context.Context, w capture.Window, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer client.Close()
+	defer client.GracefulClose()
+	// Stop the sender before taking down the viewer and local TURN server.
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	frames := make(chan time.Time, 512)
 	failed := make(chan error, 1)
 	var ssrc uint32
@@ -138,7 +139,7 @@ func viewCheck(parent context.Context, w capture.Window, out io.Writer) error {
 		case id := <-readyTrack:
 			ssrc = id
 		case rate := <-updates:
-			fmt.Println("applied", rate.Kbps, "kbps", rate.FPS, "fps")
+			fmt.Println("applied", rate.Height, "p", rate.Kbps, "kbps", rate.FPS, "fps")
 			if rate.FPS == 10 {
 				low = true
 			}

@@ -1,10 +1,14 @@
 package stream
 
 import (
+	"context"
+	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pion/turn/v5"
 	rtc "github.com/pion/webrtc/v4"
 )
 
@@ -78,5 +82,51 @@ func TestForcedRelayRequiresExclusivelyRelayCandidates(t *testing.T) {
 	const direct = "a=candidate:2 1 udp 2130706431 192.0.2.2 40000 typ host\r\n"
 	if !relaySDP(relay) || relaySDP(direct) || relaySDP(relay+direct) || relaySDP("a=candidate:bad") || relaySDP("") {
 		t.Fatal("relay policy")
+	}
+}
+
+func TestTURNLifetimeMatchesLocalTrustLimit(t *testing.T) {
+	cfg := map[string]any{"preview_transport": "relay", "preview_turn": "turn:host.test:3478", "preview_turn_secret": "synthetic-test-secret"}
+	for _, duration := range []time.Duration{0, 10 * time.Minute, 30 * time.Minute, time.Hour, time.Hour + time.Second} {
+		_, err := NewPair(cfg, duration)
+		if (err == nil) != (duration > 0 && duration <= time.Hour) {
+			t.Fatalf("duration %v: %v", duration, err)
+		}
+	}
+}
+
+func TestProbeRequiresRealAllocation(t *testing.T) {
+	if err := ProbeRelay(t.Context(), Network{}); !errors.Is(err, ErrNetwork) {
+		t.Fatal("direct is not a successful probe")
+	}
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	const key = "probe-test-key-synthetic"
+	server, err := turn.NewServer(turn.ServerConfig{Realm: "test.invalid", AuthHandler: turn.LongTermTURNRESTAuthHandler(key, nil),
+		PacketConnConfigs: []turn.PacketConnConfig{{
+			PacketConn: conn, PermissionHandler: func(net.Addr, net.IP) bool { return false },
+			RelayAddressGenerator: &turn.RelayAddressGeneratorStatic{RelayAddress: net.IPv4(192, 0, 2, 44), Address: "127.0.0.1"},
+		}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	for _, secret := range []string{key, "different-test-secret"} {
+		pair, err := NewPair(map[string]any{"preview_transport": "auto", "preview_turn": "turn:" + conn.LocalAddr().String() + "?transport=udp", "preview_turn_secret": secret}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		err = ProbeRelay(ctx, pair.Sender)
+		cancel()
+		if (err == nil) != (secret == key) {
+			t.Fatalf("unexpected probe result %v", err)
+		}
+		if pair.Sender.RelayOnly {
+			t.Fatal("probe mutated connection policy")
+		}
 	}
 }

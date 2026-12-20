@@ -39,7 +39,7 @@
         "operationId": "closeRemoteView",
         "parameters": [{"name": "session", "in": "path", "required": true, "schema": {"type": "string"}}],
         "responses": {
-          "200": {"description": "Both the session and local grant have ended"},
+          "200": {"description": "The peer and its click lease are closed. A locally trusted grant remains available to the same pairing until expiry or revocation."},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -532,6 +532,13 @@
             "type": "object", "required": ["source_id", "app"],
             "properties": {"source_id": {"type": "string"}, "app": {"type": "string"}, "stun": {"type": "string"}, "control": {"type": "string", "enum": ["mycode.click.v1"]},
               "turn": {"$ref": "#/components/schemas/RemoteViewTURN"},
+              "resumable": {"type": "boolean", "default": false, "description": "The same paired phone may open a fresh peer for this source until local expiry or revocation."},
+              "choices": {"type": "array", "minItems": 2, "maxItems": 6, "description": "Local selection for a resumable grant. Close the previous session before switching.", "items": {
+                "type": "object", "required": ["source_id", "app"], "additionalProperties": false,
+                "properties": {"source_id": {"type": "string", "minLength": 1, "maxLength": 128}, "app": {"type": "string"}}
+              }},
+              "input_v2": {"type": "boolean", "default": false, "description": "Opt in on the data channel to query extended input capabilities. Local grants are still required."},
+              "click_details": {"type": "boolean", "default": false, "description": "The click channel accepts details and receipt queries. Does not confer input permission."},
               "relay_only": {"type": "boolean", "default": false, "description": "Requires TURN on both peers. Reject direct fallback."}
             },
             "if": {"required": ["relay_only"], "properties": {"relay_only": {"const": true}}},
@@ -552,7 +559,7 @@
         "type": "object",
         "properties": {
           "route": {"type": "string", "enum": ["direct", "relay"]},
-          "height": {"type": "integer", "enum": [720, 1080]},
+          "height": {"type": "integer", "enum": [360, 540, 720, 1080]},
           "target_kbps": {"type": "integer", "minimum": 1},
           "fps_limit": {"type": "integer", "minimum": 1, "maximum": 30}
         }

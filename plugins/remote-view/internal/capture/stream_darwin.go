@@ -65,8 +65,13 @@ func receiveScreen(self objc.ID, _ objc.SEL, _ objc.ID, sample ref, kind int64) 
 	switch status.Send(sel("integerValue")) {
 	case 0, 4: // complete, started
 		if pixel := mac.pixelBuffer(sample); pixel != 0 {
-
 			s.suspended.Store(false)
+			// Never enqueue stale raw frames during resize or network backpressure.
+			// Already encoded dependent frames stay in order.
+			if int(mac.height(pixel)) != s.rate.Height || int(mac.width(pixel)) != s.rate.Width() || len(s.frames) >= 2 {
+				s.dropped.Add(1)
+				return
+			}
 			s.submit(pixel, time.Now())
 		}
 	case 1: // unchanged
@@ -150,9 +155,9 @@ func run(ctx context.Context, target Window, duration time.Duration, sink func(S
 	if err != nil {
 		return stats, err
 	}
-	defer mac.release(enc)
-	defer mac.invalidate(enc)
 	s.encoder = enc
+	// The active encoder may be replaced at a resolution boundary.
+	defer func() { mac.invalidate(enc); mac.release(enc) }()
 	observer := objc.ID(mac.observer).Send(sel("new"))
 	defer observer.Send(sel("release"))
 	stream, err := newStream(filter, observer, stats.Width, stats.Height)
@@ -174,6 +179,7 @@ func run(ctx context.Context, target Window, duration time.Duration, sink func(S
 	// Fence the output callback before invalidating the session. Even a late
 	// frame queued by ScreenCaptureKit cannot call a released encoder.
 	s.mu.Lock()
+	enc = s.encoder
 	s.encoder = 0
 	s.mu.Unlock()
 	stop, done := context.WithTimeout(context.Background(), 2*time.Second)
@@ -234,22 +240,17 @@ func (s *session) collect(ctx context.Context, d time.Duration, stats *Stats, si
 			}
 			next = rate
 			requests = nil
-			pending = updateInterval(stream, stats.Width, stats.Height, rate.FPS)
+			pending = updateInterval(stream, rate.Width(), rate.Height, rate.FPS)
 		case err := <-pending:
 			if err != nil {
 				return err
 			}
 			pending = nil
 			requests = opts.Rates
-			s.mu.Lock()
-			err = setRate(s.encoder, next)
-			if err == nil {
-				s.rate = next
-			}
-			s.mu.Unlock()
-			if err != nil {
+			if err = s.changeProfile(next); err != nil {
 				return err
 			}
+			stats.Width, stats.Height = next.Width(), next.Height
 			if opts.Applied != nil {
 				opts.Applied(next)
 			}
@@ -317,4 +318,30 @@ func updateInterval(stream objc.ID, width, height, fps int) <-chan error {
 	defer cb.Release()
 	stream.Send(sel("updateConfiguration:completionHandler:"), cfg, cb)
 	return done
+}
+
+// Only collect changes encoders. Drain the old callbacks before admitting
+// the new encoder's opening IDR and parameter sets on the same RTP track.
+func (s *session) changeProfile(next Rate) error {
+	if next.Height == s.rate.Height {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := setRate(s.encoder, next); err != nil {
+			return err
+		}
+		s.rate = next
+		return nil
+	}
+	replacement, err := createEncoder(next.Width(), next.Height, next)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	old := s.encoder
+	err = osStatus("drain before resize", mac.finish(old, cmTime{}))
+	s.encoder, s.rate = replacement, next
+	s.mu.Unlock()
+	mac.invalidate(old)
+	mac.release(old)
+	return err
 }

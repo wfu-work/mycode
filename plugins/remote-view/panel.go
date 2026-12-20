@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,16 +20,22 @@ import (
 var errView = errors.New("invalid diagnostic action or view")
 
 type diagnostics struct {
-	mu       sync.Mutex
-	share    *sharing
-	phones   map[string]device
-	selected capture.Window
-	status   func() (bool, error)
-	request  func()
-	list     func(context.Context) ([]capture.Window, error)
-	probe    func(context.Context, capture.Window) (capture.Stats, error)
-	choices  map[string]capture.Window
-	expiry   time.Time
+	selectedGroup []capture.Window
+	group         []capture.Window
+	groupKeys     map[string]int
+	displays      func(context.Context) ([]capture.Window, error)
+	mu            sync.Mutex
+	share         *sharing
+	phones        map[string]device
+	phone         device
+	policies      map[string]grantPolicy
+	selected      capture.Window
+	status        func() (bool, error)
+	request       func()
+	list          func(context.Context) ([]capture.Window, error)
+	probe         func(context.Context, capture.Window) (capture.Stats, error)
+	choices       map[string]capture.Window
+	expiry        time.Time
 }
 
 func (d *diagnostics) handle(ctx context.Context, granted bool, action string) (*sdui.UIResponse, error) {
@@ -38,6 +46,8 @@ func (d *diagnostics) handle(ctx context.Context, granted bool, action string) (
 		return panelView("busy", nil), nil
 	}
 	defer d.mu.Unlock()
+	policy, confirmed := d.policies[action]
+	d.policies = nil
 	if !granted {
 		d.choices = nil
 		d.phones = nil
@@ -69,11 +79,48 @@ func (d *diagnostics) handle(ctx context.Context, granted bool, action string) (
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	switch action {
+	case "network-check":
+		if d.share == nil || d.share.network == nil {
+			return panelView("networkError", nil), nil
+		}
+		profile, err := d.share.network(ctx, time.Minute)
+		if err != nil || profile.Sender.TURN == nil {
+			return panelView("networkError", nil), nil
+		}
+		if stream.ProbeRelay(ctx, profile.Sender) != nil {
+			return panelView("probeFailed", nil), nil
+		}
+		return panelView("probeOK", nil), nil
+	case "group":
+		d.choices = nil
+		d.phones = nil
+		d.selectedGroup = nil
+		d.group = nil
+		if d.displays != nil {
+			displays, _ := d.displays(ctx)
+			d.group = append(d.group, displays...)
+		}
+		windows, err := d.list(ctx)
+		if err != nil {
+			return panelView("failed", nil), nil
+		}
+		d.group = append(d.group, windows...)
+		if len(d.group) == 0 {
+			return panelView("empty", nil), nil
+		}
+		d.expiry = time.Now().Add(time.Minute)
+		return d.groupPanel(), nil
 	case "", "grant", "refresh":
+		d.selectedGroup = nil
+		d.groupKeys = nil
+		d.group = nil
 		d.choices = nil
 		d.phones = nil
 		return panelView("", nil), nil
 	case "scan", "share":
+		d.selectedGroup = nil
+		d.groupKeys = nil
+		d.group = nil
 		d.choices = nil
 		d.phones = nil
 		windows, err := d.list(ctx)
@@ -99,16 +146,38 @@ func (d *diagnostics) handle(ctx context.Context, granted bool, action string) (
 		}
 		return panelView("", nil, sdui.CardL("windows", i18n.Labels["choose"], nil, nil, "", rows...)), nil
 	default:
+		if i, ok := d.groupKeys[action]; ok && d.share != nil && time.Now().Before(d.expiry) {
+			if i < 0 && len(d.selectedGroup) > 0 {
+				d.groupKeys = nil
+				return d.pickDevice(ctx, d.selectedGroup[0]), nil
+			}
+			if i >= 0 && i < len(d.group) {
+				w := d.group[i]
+				if at := slices.Index(d.selectedGroup, w); at >= 0 {
+					d.selectedGroup = slices.Delete(d.selectedGroup, at, at+1)
+				} else if len(d.selectedGroup) < 6 {
+					d.selectedGroup = append(d.selectedGroup, w)
+				}
+				return d.groupPanel(), nil
+			}
+		}
 		if phone, found := d.phones[action]; found && d.share != nil && time.Now().Before(d.expiry) {
 			d.phones = nil
+			return d.chooseDuration(phone), nil
+		}
+		if confirmed && d.share != nil && time.Now().Before(d.expiry) {
+			phones, err := d.share.devices(ctx)
+			if err != nil || !slices.Contains(phones, d.phone) {
+				return panelView("noPhone", nil), nil
+			}
 			var profile stream.Pair
 			if d.share.network != nil {
-				profile, err = d.share.network(ctx)
+				profile, err = d.share.network(ctx, policy.duration)
 				if err != nil {
 					return panelView("networkError", nil), nil
 				}
 			}
-			d.share.allow(d.selected, phone, profile)
+			d.share.allow(d.selected, d.phone, profile, policy, d.selectedGroup[min(1, len(d.selectedGroup)):]...)
 			return d.share.panel(), nil
 		}
 		w, found := d.choices[action]
@@ -146,10 +215,18 @@ func panelView(state string, stats *capture.Stats, extra ...sdui.UINode) *sdui.U
 	}
 	var items []sdui.UINode
 	if state != "" {
-		items = append(items, sdui.TextL("status", l[state], 13, "medium", false, sdui.ToneWarning))
+		tone := sdui.ToneWarning
+		if state == "probeOK" {
+			tone = sdui.ToneSuccess
+		}
+		items = append(items, sdui.TextL("status", l[state], 13, "medium", false, tone))
 	}
 	if len(actions) > 0 {
 		items = append(items, sdui.Row("actions", 8, "start", "center", actions...))
+	}
+	if len(actions) > 0 && state != "permission" {
+		items = append(items, sdui.ListItemL("group", l["group"], l["groupHelp"], nil, sdui.ToneAccent, "group", nil),
+			sdui.ListItemL("network-check", l["probe"], l["probeHelp"], nil, sdui.ToneAccent, "network-check", nil))
 	}
 	nodes := []sdui.UINode{sdui.CardL("rv", l["title"], l["hint"], "1080p · H.264", sdui.ToneAccent, items...)}
 	if stats != nil {
@@ -160,5 +237,33 @@ func panelView(state string, stats *capture.Stats, extra ...sdui.UINode) *sdui.U
 			sdui.KeyValueL("size", l["size"], fmt.Sprintf("%.1f KiB", float64(stats.Bytes)/1024), true, sdui.ToneNeutral, false)))
 	}
 	root := sdui.Column("remote-view", 14, append(nodes, extra...)...)
+	return &sdui.UIResponse{Root: &root}
+}
+
+func (d *diagnostics) groupPanel() *sdui.UIResponse {
+	l := i18n.Labels
+	d.groupKeys = map[string]int{}
+	rows := []sdui.UINode{}
+	buttons := []sdui.UINode{sdui.ButtonL("cancel", l["cancel"], "secondary", "refresh")}
+	if len(d.selectedGroup) > 0 {
+		token := rand.Text()
+		d.groupKeys[token] = -1
+		buttons = append(buttons, sdui.ButtonL("next", l["next"], "primary", token))
+	}
+	rows = append(rows, sdui.Row("buttons", 8, "start", "center", buttons...))
+	for i, w := range d.group[:min(len(d.group), 64)] {
+		key := rand.Text()
+		d.groupKeys[key] = i
+		mark := "○"
+		if n := slices.Index(d.selectedGroup, w); n >= 0 {
+			mark = fmt.Sprintf("✓ %d", n+1)
+		}
+		var desc any = w.Title
+		if w.Display != 0 {
+			desc = l["displayWarn"]
+		}
+		rows = append(rows, sdui.ListItemL(fmt.Sprintf("source%d", i), w.App, desc, mark, sdui.ToneAccent, key, nil))
+	}
+	root := sdui.CardL("targets", l["group"], l["groupHelp"], fmt.Sprintf("%d / 6", len(d.selectedGroup)), sdui.ToneAccent, rows...)
 	return &sdui.UIResponse{Root: &root}
 }

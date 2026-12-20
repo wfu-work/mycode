@@ -43,5 +43,13 @@ func localTURN() (stream.Pair, func(), error) {
 		conn.Close()
 		return stream.Pair{}, nil, err
 	}
-	return pair, func() { _ = srv.Close() }, nil
+	return pair, func() {
+		// Peer shutdown releases allocations asynchronously. Let the local
+		// server process those releases before closing its UDP listener.
+		deadline := time.Now().Add(time.Second)
+		for srv.AllocationCount() > 0 && time.Now().Before(deadline) {
+			<-time.After(10 * time.Millisecond)
+		}
+		_ = srv.Close()
+	}, nil
 }
