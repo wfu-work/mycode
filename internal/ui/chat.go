@@ -1074,8 +1074,6 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 							components.StatusPill(pal.SurfaceMuted, pal.TextMuted, nil, true, a.t("status.syncing"))
 						} else if t.hasPendingRecovery() {
 							components.StatusPill(pal.WarningBg, pal.Warning, icons.alertCircle, false, a.t("status.interrupted"))
-						} else {
-							components.StatusPill(pal.SuccessBg, pal.Success, icons.check, false, a.t("status.ready"))
 						}
 					}
 				})

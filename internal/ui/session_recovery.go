@@ -438,7 +438,7 @@ func (a *App) resumeInterruptedTurnInternal(pane *ChatPane, tab *ChatTab, th *Th
 }
 
 // DismissInterruptedRecovery clears the interrupted recovery checkpoint for msg
-// and restores the thread badge to Ready.
+// and removes the interruption indicator from the thread header.
 func (a *App) DismissInterruptedRecovery(th *Thread, msg *Message) {
 	if th == nil || msg == nil || msg.recovery == nil {
 		return

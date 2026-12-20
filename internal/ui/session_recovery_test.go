@@ -236,8 +236,8 @@ func TestSessionRecoveryLayer2PromptCardContinueRetryDismiss(t *testing.T) {
 				if th.hasPendingRecovery() {
 					t.Fatal("expected pending recovery cleared after dismiss")
 				}
-				if !tester.HasText(app.t("status.ready")) {
-					t.Fatalf("expected status pill to return to %q after dismiss", app.t("status.ready"))
+				if tester.HasText(app.t("status.interrupted")) || tester.HasText(app.t("status.ready")) {
+					t.Fatal("expected no thread status pill after dismissing the interruption")
 				}
 			}
 		})
