@@ -374,7 +374,7 @@ func (a *App) renderMentionMenu(pal components.Palette, pane *ChatPane, tab *Cha
 				items := st.items
 				if loading && len(items) == 0 && len(builtins) == 0 {
 					ui.Row().Style(style.Padding(6, 8), style.Gap(6), style.Align(style.Center)).Children(func() {
-						ui.Spinner().Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+						components.Spinner(11.5, pal.TextMuted)
 						ui.Text(a.t("chat.mentionsSearching")).Style(style.FontSize(11.5), style.TextColor(pal.TextMuted))
 					})
 					return

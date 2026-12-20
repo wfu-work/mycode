@@ -243,7 +243,7 @@ func (a *App) renderPluginDetailPage(pal components.Palette, st *pluginCenterSta
 			components.Badge(pal.SurfaceHover, pal.TextSecondary, pluginRuntimeLabel(mf.Runtime))
 			if installed != nil {
 				stBg, stFg := pluginStateColors(pal, installed.State)
-				components.Badge(stBg, stFg, string(installed.State))
+				components.Badge(stBg, stFg, a.pluginStateLabel(installed.State))
 			} else if verified {
 				components.Badge(pal.SuccessBg, pal.Success, a.t("plugins.verified"))
 			}
@@ -1087,5 +1087,26 @@ func pluginStateColors(pal components.Palette, st plugin.PluginState) (bg, fg s.
 		return pal.WarningBg, pal.Warning
 	default:
 		return pal.SurfaceHover, pal.TextMuted
+	}
+}
+
+func (a *App) pluginStateLabel(st plugin.PluginState) string {
+	switch st {
+	case plugin.StateRunning:
+		return a.t("plugins.stateRunning")
+	case plugin.StateSleeping:
+		return a.t("plugins.stateSleeping")
+	case plugin.StateStarting:
+		return a.t("plugins.stateStarting")
+	case plugin.StateDisabled:
+		return a.t("plugins.stateDisabled")
+	case plugin.StateDraining:
+		return a.t("plugins.stateDraining")
+	case plugin.StateCrashloop:
+		return a.t("plugins.stateCrashloop")
+	case plugin.StateError:
+		return a.t("plugins.stateError")
+	default:
+		return string(st)
 	}
 }

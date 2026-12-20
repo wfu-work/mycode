@@ -292,7 +292,7 @@ func (a *App) renderInstalledPluginListRowWithUpdate(pal components.Palette, st 
 							components.Badge(tp.blueBg, tp.blueFg, a.tf("plugins.updateBadge", map[string]any{"version": upd.Catalog.Manifest.Version}))
 						}
 						components.Badge(pal.SurfaceHover, pal.TextSecondary, pluginRuntimeLabel(pl.Manifest.Runtime))
-						components.Badge(stateBg, stateFg, string(pl.State))
+						components.Badge(stateBg, stateFg, a.pluginStateLabel(pl.State))
 						if pl.Verified {
 							components.Badge(pal.SuccessBg, pal.Success, a.t("plugins.verified"))
 						}
@@ -407,7 +407,7 @@ func (a *App) renderInstalledPluginCardWithUpdate(pal components.Palette, st *pl
 		// Row 2: Semantic Status & Footprint Pills
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			components.Badge(pal.SurfaceHover, pal.TextSecondary, pluginRuntimeLabel(pl.Manifest.Runtime))
-			components.Badge(stateBg, stateFg, string(pl.State))
+			components.Badge(stateBg, stateFg, a.pluginStateLabel(pl.State))
 			components.Badge(pal.SurfaceHover, pal.TextMuted, a.t(catKey))
 			if pl.Verified {
 				components.Badge(pal.SuccessBg, pal.Success, a.t("plugins.verified"))

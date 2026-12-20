@@ -835,7 +835,7 @@ func (a *App) renderOverviewPluginsSubmenu(pal components.Palette, exts overview
 			renderBody := func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0)).Children(func() {
 					if item.Running {
-						ui.Spinner().Style(s.FontSize(10.5), s.TextColor(pal.TextMuted), s.NoShrink(true))
+						components.Spinner(11, pal.TextMuted)
 					} else if item.CallCount > 0 {
 						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(components.RadiusPill), s.Background(pal.Success), s.NoShrink(true))
 					} else if icon != nil {
@@ -1079,7 +1079,7 @@ func (a *App) renderOverviewSubagentsSection(pal components.Palette, items []ove
 			row.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(0)).Children(func() {
 					if it.running {
-						ui.Spinner().Style(s.FontSize(11), s.TextColor(pal.Success), s.NoShrink(true))
+						components.Spinner(11.5, pal.Success)
 					} else {
 						ui.Icon(icons.check).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.NoShrink(true))
 					}

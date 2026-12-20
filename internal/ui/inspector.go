@@ -163,7 +163,7 @@ func (a *App) renderPluginInspectorBody(pal components.Palette, panel *sdui.Insp
 					_ = a.sig.locale.Get()
 					if vs.Loading.Get() && vs.Root.Get() == nil {
 						ui.Row().Style(s.Padding(20, 0), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							ui.Spinner().Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+							components.Spinner(12.5, pal.TextMuted)
 							ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 						})
 						return

@@ -616,7 +616,7 @@ func (a *App) renderAgentQuotaRefreshButton(pal components.Palette, model modelO
 		})
 	btn.Children(func() {
 		if refreshing {
-			ui.Spinner().Style(s.FontSize(11.5), s.TextColor(pal.TextMuted))
+			components.Spinner(12, pal.TextMuted)
 		} else {
 			ui.Icon(icons.refresh).Style(s.FontSize(12), components.IconHoverAttr(icons.refresh))
 		}

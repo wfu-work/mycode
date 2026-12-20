@@ -743,7 +743,7 @@ func (a *App) renderEmptyThreadCanvas(pal components.Palette, pane *ChatPane, ta
 
 						if t.WorktreeCreating {
 							ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Padding(2, 0, 0, 0)).Children(func() {
-								ui.Spinner().Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+								components.Spinner(11.5, pal.TextMuted)
 								ui.Text(a.tf("chat.emptyCreating", map[string]any{"branch": t.Branch})).
 									Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.Opacity(components.LivePulseOpacity()))
 							})

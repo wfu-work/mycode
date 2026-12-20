@@ -298,7 +298,7 @@ func (a *App) renderEmbeddedWorkflowTemplatesPlugin(pal components.Palette, entr
 			_ = a.sig.locale.Get()
 			if vs.Loading.Get() && vs.Root.Get() == nil {
 				ui.Row().Style(s.Padding(24, 0), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Spinner().Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+					components.Spinner(12.5, pal.TextMuted)
 					ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 				})
 				return

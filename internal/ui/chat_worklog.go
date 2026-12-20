@@ -1083,7 +1083,7 @@ func (a *App) renderHookGroupItems(pal components.Palette, pane *ChatPane, t *Th
 					ui.Text(a.t("chat.toolStopped")).Style(style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 				}
 				if info.running {
-					ui.Spinner().Style(style.FontSize(11), style.TextColor(pal.TextMuted), style.NoShrink(true))
+					components.Spinner(11, pal.TextMuted)
 				}
 				components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
 			})
@@ -1383,7 +1383,7 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 				if meta := a.localizedToolMeta(item.Meta); meta != "" {
 					ui.Text(meta).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true))
 				}
-				ui.Spinner().Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+				components.Spinner(11, pal.TextMuted)
 			} else if item.ExitCode != nil {
 				code := *item.ExitCode
 				codeCol := pal.TextMuted

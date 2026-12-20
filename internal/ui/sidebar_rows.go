@@ -802,7 +802,7 @@ func (a *App) renderSessionRow(pal components.Palette, keyPrefix string, th *Thr
 			ui.Dynamic(func() {
 				ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 					if th.watchStatus() == StatusRunning {
-						ui.Spinner().Style(s.FontSize(13), s.TextColor(pal.IconMuted))
+						components.Spinner(13, pal.IconMuted)
 					} else if strings.TrimSpace(th.SidebarGroup) != "" {
 						ic := resolveNamedPluginIcon(th.SidebarGroup)
 						if ic == nil {

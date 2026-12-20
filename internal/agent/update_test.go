@@ -379,3 +379,166 @@ func TestCLIUpdaterRunUpdateCancellation(t *testing.T) {
 		t.Fatalf("timed out waiting for canceled update process to terminate")
 	}
 }
+
+func TestResolveUpdatePlanPrefersSiblingPackageManager(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink/posix permissions test is unix-only")
+	}
+	root := t.TempDir()
+	nvmBin := filepath.Join(root, ".nvm", "versions", "node", "v26.13.1", "bin")
+	pkgBin := filepath.Join(root, ".nvm", "versions", "node", "v26.13.1", "lib", "node_modules", "@anthropic-ai", "claude-code", "bin")
+	if err := os.MkdirAll(nvmBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(pkgBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	targetExe := filepath.Join(pkgBin, "claude.exe")
+	if err := os.WriteFile(targetExe, []byte("#!/bin/sh\necho 2.1.346\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claudeSym := filepath.Join(nvmBin, "claude")
+	if err := os.Symlink("../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", claudeSym); err != nil {
+		t.Fatal(err)
+	}
+	siblingNPM := filepath.Join(nvmBin, "npm")
+	if err := os.WriteFile(siblingNPM, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Even when global lookPath points to root-owned /usr/local/bin/npm,
+	// ResolveUpdatePlan must bind to the nvm sibling npm right beside claude.
+	systemLook := func(name string) (string, error) {
+		if name == "npm" {
+			return "/usr/local/bin/npm", nil
+		}
+		return "", errors.New("not found")
+	}
+	plan, err := ResolveUpdatePlan(ProviderClaude, claudeSym, DetectInstallMethod(claudeSym), systemLook)
+	if err != nil {
+		t.Fatalf("ResolveUpdatePlan: %v", err)
+	}
+	if plan.Command != siblingNPM {
+		t.Fatalf("expected sibling npm %q, got %q", siblingNPM, plan.Command)
+	}
+	if plan.DisplayCommand != "npm install -g @anthropic-ai/claude-code@latest" {
+		t.Fatalf("unexpected DisplayCommand: %q", plan.DisplayCommand)
+	}
+
+	// Also verify resolving directly from the target inside lib/node_modules finds <prefix>/bin/npm.
+	if got := findSiblingExecutable(targetExe, "npm"); got != siblingNPM {
+		t.Fatalf("findSiblingExecutable(targetExe) = %q, want %q", got, siblingNPM)
+	}
+}
+
+func TestBuildUpdateCommandEnvPrependsCommandDirToPATH(t *testing.T) {
+	nvmBin := "/Users/dev/.nvm/versions/node/v26.13.1/bin"
+	if runtime.GOOS == "windows" {
+		nvmBin = `C:\Users\dev\.nvm\v26.13.1`
+	}
+	base := []string{
+		"HOME=/Users/dev",
+		"PATH=/usr/local/bin" + string(os.PathListSeparator) + "/usr/bin" + string(os.PathListSeparator) + nvmBin,
+		"CI=0",
+	}
+	env := buildUpdateCommandEnv(base, UpdatePlan{
+		Command: filepath.Join(nvmBin, "npm"),
+		Env:     []string{"EXTRA_FLAG=1"},
+	})
+
+	pathCount := 0
+	var gotPATH, gotCI, gotExtra string
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		switch {
+		case strings.EqualFold(k, "PATH"):
+			pathCount++
+			gotPATH = v
+		case k == "CI":
+			gotCI = v
+		case k == "EXTRA_FLAG":
+			gotExtra = v
+		}
+	}
+	if pathCount != 1 {
+		t.Fatalf("expected single PATH entry, got %d in %v", pathCount, env)
+	}
+	parts := filepath.SplitList(gotPATH)
+	if len(parts) == 0 || parts[0] != nvmBin {
+		t.Fatalf("expected %q first in PATH, got %v", nvmBin, parts)
+	}
+	if gotCI != "1" || gotExtra != "1" {
+		t.Fatalf("expected CI=1 and EXTRA_FLAG=1, got CI=%q EXTRA_FLAG=%q", gotCI, gotExtra)
+	}
+}
+
+func TestRunUpdateUsesSiblingNodeInPATH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test is unix-only")
+	}
+	root := t.TempDir()
+	nvmBin := filepath.Join(root, "nvm-bin")
+	if err := os.MkdirAll(nvmBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeNode := filepath.Join(nvmBin, "fake-node-probe")
+	if err := os.WriteFile(fakeNode, []byte("#!/bin/sh\necho SIBLING_NODE_OK\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeNPM := filepath.Join(nvmBin, "npm")
+	if err := os.WriteFile(fakeNPM, []byte("#!/bin/sh\ncommand -v fake-node-probe\nfake-node-probe\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	u := NewCLIUpdater()
+	var lines []string
+	err := u.RunUpdate(context.Background(), UpdatePlan{
+		Command:        fakeNPM,
+		DisplayCommand: "npm install -g @anthropic-ai/claude-code@latest",
+	}, func(line string) {
+		lines = append(lines, line)
+	})
+	if err != nil {
+		t.Fatalf("RunUpdate: %v (lines=%v)", err, lines)
+	}
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, fakeNode) || !strings.Contains(joined, "SIBLING_NODE_OK") {
+		t.Fatalf("expected sibling dir prepended to PATH so %q is resolved, got:\n%s", fakeNode, joined)
+	}
+}
+
+func TestSummarizeUpdateErrorEACCESAndStackFiltering(t *testing.T) {
+	plan := UpdatePlan{DisplayCommand: "npm install -g @anthropic-ai/claude-code@latest"}
+	eaccesLines := []string{
+		"npm error code EACCES",
+		"npm error syscall mkdir",
+		"npm error path /usr/local/lib/node_modules/@anthropic-ai",
+		"npm error errno -13",
+		"npm error Error: EACCES: permission denied, mkdir '/usr/local/lib/node_modules/@anthropic-ai'",
+		"npm error     at async /usr/local/lib/node_modules/npm/node_modules/@npmcli/arborist/lib/arborist/reify.js:576:20",
+		"npm error     at async Promise.allSettled (index 0)",
+		"npm error A complete log of this run can be found in: /Users/wfu/.npm/_logs/debug.log",
+	}
+	summary := summarizeUpdateError(eaccesLines, plan)
+	if !strings.Contains(summary, "permission denied (EACCES)") || !strings.Contains(summary, "/usr/local/lib/node_modules/@anthropic-ai") {
+		t.Fatalf("expected actionable EACCES summary with path, got: %q", summary)
+	}
+	if strings.Contains(summary, "reify.js") {
+		t.Fatalf("EACCES summary must not leak arborist stack frames: %q", summary)
+	}
+
+	netLines := []string{
+		"npm error code E404",
+		"npm error 404 Not Found - GET https://registry.npmjs.org/@anthropic-ai%2fclaude-code",
+		"npm error     at async fetch (/usr/local/lib/node_modules/npm/index.js:10:5)",
+		"npm error A complete log of this run can be found in: /tmp/debug.log",
+	}
+	netSummary := summarizeUpdateError(netLines, plan)
+	if !strings.Contains(netSummary, "E404") || !strings.Contains(netSummary, "404 Not Found") || strings.Contains(netSummary, "index.js") {
+		t.Fatalf("unexpected non-EACCES npm summary: %q", netSummary)
+	}
+}

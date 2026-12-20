@@ -332,7 +332,7 @@ func (a *App) renderUpdateModal(pal components.Palette) {
 			switch a.Update.Phase {
 			case UpdateChecking, UpdateIdle:
 				ui.Row().Style(s.Width(s.Fill), s.Padding(14, 4), s.Gap(12), s.Align(s.Center)).Children(func() {
-					ui.Spinner().Style(s.FontSize(16), s.TextColor(pal.TextSecondary))
+					components.Spinner(16, pal.TextSecondary)
 					ui.Column().Style(s.Gap(3)).Children(func() {
 						ui.Text(a.t("update.checking")).Style(s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text))
 						ui.Text(curVer).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(11), s.TextColor(pal.TextMuted))

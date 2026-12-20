@@ -331,7 +331,7 @@ func (a *App) renderPluginTab(pal components.Palette, pane *ChatPane, tab *ChatT
 							root := vs.Root.Get()
 							if loading && root == nil {
 								ui.Row().Style(s.Padding(24, 0), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-									ui.Spinner().Style(s.FontSize(13), s.TextColor(pal.TextMuted))
+									components.Spinner(13.5, pal.TextMuted)
 									ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 								})
 								return

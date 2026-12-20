@@ -1,7 +1,9 @@
 package components
 
 import (
+	"math"
 	"sync"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -121,7 +123,7 @@ func StatusPill[T ui.StringValue](bg, fg s.Color, icon *ui.SVG, spinning bool, l
 		StatusMorphTransition,
 	).Children(func() {
 		if spinning {
-			ui.Spinner().Style(s.FontSize(11), s.TextColor(fg))
+			Spinner(11.5, fg)
 		} else if icon != nil {
 			ui.Icon(icon).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(12), s.TextColor(fg))
 		}
@@ -143,6 +145,43 @@ func Badge(bg, fg s.Color, label string) {
 	).Children(func() {
 		ui.Text(label).Style(s.FontSize(11), s.FontWeight(WeightMedium), s.FontFeatures(TabularNums), s.TextColor(fg), s.SingleLine(true))
 	})
+}
+
+// Spinner renders a crisp, slender rotating circular arc matching MyCode mobile's
+// MyCodeSpinner / CircularProgressIndicator (replacing AppKit's 12-spoke pinwheel).
+// It animates via Painter.AnimationFrameRate(60) only while visible, incurring
+// zero layout churn and zero idle CPU usage when unmounted.
+func Spinner(size float32, fg s.Color) ui.Element {
+	if size <= 0 {
+		size = 12
+	}
+	stroke := max(float32(1.15), min(float32(1.65), size*0.105))
+	return ui.Box().
+		Role(ui.RoleProgress).
+		Range(0, 1, -1).
+		Style(s.Width(size), s.Height(size), s.NoShrink(true)).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			const turnMs = 760.0 // Matches mobile MyCodeSpinner 0.76s/rev cadence.
+			center := r.Center()
+			diameter := min(r.W, r.H)
+			radius := max(float32(1), (diameter-stroke)/2-0.25)
+
+			nowMs := float64(p.Now().UnixNano()) / float64(time.Millisecond)
+			deg := float32(math.Mod(nowMs, turnMs) / turnMs * 360.0)
+			if p.ReduceMotion() {
+				// Step calmly at 6fps under ReduceMotion so active work stays legible.
+				step := math.Floor(math.Mod(nowMs, 1200.0) / 200.0)
+				deg = float32(step * 60.0)
+				p.AnimationFrameRate(6)
+			} else {
+				p.AnimationFrameRate(60)
+			}
+
+			arc := new(ui.Path).Circle(center.X, center.Y, radius).Trim(0.08, 0.78).Cap(ui.RoundCap)
+			p.Transform(ui.Rotation(deg-90).Around(center.X, center.Y), func() {
+				p.StrokePath(arc, stroke, fg)
+			})
+		})
 }
 
 // ProgressRing draws a clockwise percentage meter, leaving room for a centered label.

@@ -461,3 +461,27 @@ func TestGroupedSettingsNoticeAndSteppers(t *testing.T) {
 	}
 	checkCleanSignals(t, tester)
 }
+
+func TestCircularSpinnerAnimationAndBounds(t *testing.T) {
+	pal := NewPalette(false)
+	var spinEl ui.Element
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(UITheme(pal))
+		ui.Row().Style(s.Padding(12), s.Gap(8), s.Align(s.Center)).Children(func() {
+			spinEl = Spinner(13.5, pal.IconMuted).Label("Loading thread")
+			StatusPill(pal.SurfaceMuted, pal.TextMuted, nil, true, "Running")
+		})
+	}, 320, 120)
+
+	tester.Frame()
+	bounds := spinEl.Bounds()
+	if bounds.W != 13.5 || bounds.H != 13.5 {
+		t.Fatalf("expected 13.5x13.5 spinner bounds, got %.1fx%.1f", bounds.W, bounds.H)
+	}
+	// Advance across multiple frames to verify continuous circular arc painting without signal churn.
+	tester.Advance(100 * time.Millisecond)
+	tester.Advance(380 * time.Millisecond)
+	tester.Advance(760 * time.Millisecond)
+	checkCleanSignals(t, tester)
+}

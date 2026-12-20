@@ -220,7 +220,7 @@ func (a *App) renderSettingsAgents(pal components.Palette, q string) bool {
 					}
 					checkBtn.Children(func() {
 						if checkingAny {
-							ui.Spinner().Style(s.FontSize(11.5), s.TextColor(pal.TextMuted))
+							components.Spinner(12, pal.TextMuted)
 							ui.Text(a.t("settings.agents.checking")).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextSecondary), s.SingleLine(true))
 						} else {
 							ui.Icon(icons.refresh).Style(s.FontSize(12.5), s.TextColor(pal.TextMuted))
@@ -420,7 +420,7 @@ func (a *App) renderAgentInlineVersionMeta(pal components.Palette, entry *AgentU
 
 	switch entry.Phase {
 	case AgentUpdateChecking:
-		ui.Spinner().Style(s.FontSize(10), s.TextColor(pal.TextMuted))
+		components.Spinner(11, pal.TextMuted)
 		ui.Text(a.t("settings.agents.checking")).Style(s.FontSize(11), s.TextColor(pal.TextMuted), s.SingleLine(true))
 
 	case AgentUpdateAvailable:
@@ -435,7 +435,7 @@ func (a *App) renderAgentInlineVersionMeta(pal components.Palette, entry *AgentU
 		}
 
 	case AgentUpdateUpdating:
-		ui.Spinner().Style(s.FontSize(10), s.TextColor(pal.TextSecondary))
+		components.Spinner(11, pal.TextSecondary)
 		ui.Text(a.t("settings.agents.updating")).Style(s.FontSize(11), s.TextColor(pal.TextSecondary), s.SingleLine(true))
 
 	case AgentUpdateUpdated:
@@ -655,7 +655,7 @@ func (a *App) renderAgentInlineInstallMeta(pal components.Palette, entry *AgentU
 	}
 	switch phase {
 	case AgentUpdateInstalling:
-		ui.Spinner().Style(s.FontSize(10), s.TextColor(pal.TextSecondary))
+		components.Spinner(11, pal.TextSecondary)
 		ui.Text(a.t("settings.agents.installing")).Style(s.FontSize(11), s.TextColor(pal.TextSecondary), s.SingleLine(true))
 	case AgentUpdateError:
 		ui.Icon(icons.alertCircle).Style(s.FontSize(11), s.TextColor(pal.Danger))

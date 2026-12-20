@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"mycode/internal/components"
 	contractsdui "mycode/internal/contract/sdui"
 
 	s "github.com/egoist/mygo/style"
@@ -462,7 +463,7 @@ func renderImageNode(opts RenderOptions, node contractsdui.UINode, key string) {
 					}
 					ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
 						if errMsg == "" && src != "" {
-							ui.Spinner().Style(s.FontSize(14), s.TextColor(pal.TextMuted))
+							components.Spinner(14, pal.TextMuted)
 						}
 						ui.Text(placeholder).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 					})
@@ -748,7 +749,7 @@ func renderPhoneFramedImage(
 								}
 								ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Padding(16), s.Gap(8)).Children(func() {
 									if errMsg == "" && src != "" {
-										ui.Spinner().Style(s.FontSize(14), s.TextColor(pal.TextMuted))
+										components.Spinner(14, pal.TextMuted)
 									}
 									ui.Text(placeholder).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted))
 								})

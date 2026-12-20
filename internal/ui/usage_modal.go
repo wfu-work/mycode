@@ -826,7 +826,7 @@ func (a *App) renderUsageModalRightPane(pal components.Palette, dark bool, dataR
 					})
 					refBtn.Children(func() {
 						if rep.IsUpdating {
-							ui.Spinner().Style(s.FontSize(13), s.TextColor(pal.TextMuted))
+							components.Spinner(13.5, pal.TextMuted)
 						} else {
 							ui.Icon(icons.refresh).Style(s.FontSize(14), s.TextColor(pal.TextSecondary))
 						}

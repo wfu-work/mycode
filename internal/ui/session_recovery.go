@@ -464,7 +464,7 @@ func (a *App) renderRecoveryCard(pal components.Palette, pane *ChatPane, tab *Ch
 	components.NoticeCard(pal, "rec-card-"+m.ID, components.NoticeWarning, func() {
 		if m.reconciling {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Spinner().Style(s.FontSize(12), s.TextColor(pal.Warning), s.NoShrink(true))
+				components.Spinner(12.5, pal.Warning)
 				ui.Text(a.t("recovery.checkingUpstream")).Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.TextSecondary))
 			})
 			return

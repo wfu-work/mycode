@@ -979,7 +979,7 @@ func (a *App) renderLocalServicePopover(pal components.Palette) {
 					btn.Children(func() {
 						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
 							if isBusy {
-								ui.Spinner().Style(s.FontSize(11), s.TextColor(pal.TextSecondary))
+								components.Spinner(11.5, pal.TextSecondary)
 							} else {
 								ui.Box().Style(s.Width(6.5), s.Height(6.5), s.Radius(components.RadiusPill), s.Background(pal.Success), s.NoShrink(true))
 							}

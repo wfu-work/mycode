@@ -1060,16 +1060,9 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 					case StatusWaiting:
 						components.StatusPill(pal.WarningBg, pal.Warning, icons.hand, false, a.t("status.waiting"))
 					case StatusRunning:
-						components.StatusPill(pal.SurfaceMuted, pal.TextMuted, nil, true, func() string {
-							a.trackChat(&t.outputRev)
-							if t.background != nil && t.background.reconnecting.Load() {
-								return a.t("status.reconnecting")
-							}
-							if compact {
-								return a.t("status.running")
-							}
-							return a.tf("status.runningElapsed", map[string]any{"elapsed": t.Elapsed})
-						})
+						if t.background != nil && t.background.reconnecting.Load() {
+							components.StatusPill(pal.SurfaceMuted, pal.TextMuted, nil, true, a.t("status.reconnecting"))
+						}
 					default:
 						if t.isReconciling() {
 							components.StatusPill(pal.SurfaceMuted, pal.TextMuted, nil, true, a.t("status.syncing"))

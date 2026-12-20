@@ -105,7 +105,7 @@ func (a *App) renderPRPanelBody(pal components.Palette) {
 				ui.Text(slug).Style(s.FontSize(12), s.TextColor(pal.TextSecondary), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				components.GhostButton(pal, "#"+num, icons.external, pal.Link, false).Key("pr-open").OnClick(func() { a.openExternalURL(p.url) })
 				if entry != nil && entry.cancel != nil {
-					ui.Spinner().Style(s.FontSize(14), s.TextColor(pal.TextMuted))
+					components.Spinner(14, pal.TextMuted)
 				} else {
 					components.IconButton(pal, a.t("pr.refresh"), icons.refresh, false).Key("pr-refresh").OnClick(func() { a.refreshPR(p.url); a.markDiff() })
 				}
@@ -250,7 +250,7 @@ func (a *App) renderPRWorkflow(pal components.Palette, p *prPanel, id string, op
 	}
 	switch {
 	case p.cancel != nil:
-		ui.Spinner().Style(s.FontSize(13), s.TextColor(pal.TextMuted))
+		components.Spinner(13.5, pal.TextMuted)
 	case p.notice != "":
 		ui.Text(a.t(p.notice)).Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(pal.TextSecondary))
 	case p.log != "":

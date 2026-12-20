@@ -322,7 +322,7 @@ func (a *App) renderRightDevicePanel(pal components.Palette, tab *RightPanelTab)
 				)
 			})
 			if ds.Scanning {
-				ui.Spinner().Style(s.FontSize(13), s.TextColor(pal.TextMuted))
+				components.Spinner(13.5, pal.TextMuted)
 			} else {
 				components.IconButton(pal, a.t("diff.refresh"), icons.refresh, false).
 					Key("rp-dev-refresh-" + tab.ID).

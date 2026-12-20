@@ -399,7 +399,7 @@ func ActionMorphButton(pal Palette, spec ActionMorphSpec) ui.Element {
 	}
 	btn.Children(func() {
 		if spec.State == ActionPending {
-			ui.Spinner().Style(s.FontSize(12), s.TextColor(fg), s.NoShrink(true))
+			Spinner(12, fg)
 		} else if icon != nil {
 			ui.Icon(icon).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(13), s.TextColor(fg), s.NoShrink(true), IconHoverAttr(icon))
 		}

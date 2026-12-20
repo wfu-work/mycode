@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -345,14 +346,242 @@ func ResolveUpdatePlan(provider Provider, binPath string, method InstallMethod, 
 	return resolveUpdatePlanWithRegistry(DefaultRegistry(), provider, binPath, method, lookPath)
 }
 
+// findSiblingExecutable looks for an executable named pm in the same toolchain
+// bin directory as binPath (for example, resolving ~/.nvm/.../bin/npm next to
+// ~/.nvm/.../bin/claude instead of picking an unrelated /usr/local/bin/npm).
+func findSiblingExecutable(binPath, pm string) string {
+	binPath = strings.TrimSpace(binPath)
+	pm = strings.TrimSpace(pm)
+	if binPath == "" || pm == "" {
+		return ""
+	}
+	var candidateDirs []string
+	seen := make(map[string]bool)
+	addDir := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" || dir == "." {
+			return
+		}
+		clean := filepath.Clean(dir)
+		key := clean
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(clean)
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		candidateDirs = append(candidateDirs, clean)
+	}
+
+	addNodePrefixBin := func(p string) {
+		norm := strings.ReplaceAll(p, `\`, "/")
+		if idx := strings.Index(strings.ToLower(norm), "/lib/node_modules/"); idx > 0 {
+			addDir(filepath.Join(filepath.FromSlash(norm[:idx]), "bin"))
+		}
+	}
+
+	addDir(filepath.Dir(binPath))
+	addNodePrefixBin(binPath)
+	if resolved, err := filepath.EvalSymlinks(binPath); err == nil && resolved != "" {
+		addDir(filepath.Dir(resolved))
+		addNodePrefixBin(resolved)
+	}
+
+	for _, dir := range candidateDirs {
+		if found := executableInDir(dir, pm); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+func executableInDir(dir, name string) string {
+	candidates := []string{name}
+	if runtime.GOOS == "windows" {
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext == "" {
+			candidates = []string{name + ".exe", name + ".cmd", name + ".bat", name}
+		}
+	}
+	for _, cand := range candidates {
+		full := filepath.Join(dir, cand)
+		info, err := os.Stat(full)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0 {
+			continue
+		}
+		return full
+	}
+	return ""
+}
+
+func setEnvKey(env []string, key, value string) []string {
+	caseInsensitive := runtime.GOOS == "windows"
+	matchKey := func(k string) bool {
+		if caseInsensitive {
+			return strings.EqualFold(k, key)
+		}
+		return k == key
+	}
+	out := make([]string, 0, len(env)+1)
+	replaced := false
+	for _, kv := range env {
+		if k, _, ok := strings.Cut(kv, "="); ok && matchKey(k) {
+			if !replaced {
+				out = append(out, k+"="+value)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, kv)
+	}
+	if !replaced {
+		out = append(out, key+"="+value)
+	}
+	return out
+}
+
+func prependDirToEnvPATH(env []string, dir string) []string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || !filepath.IsAbs(dir) {
+		return env
+	}
+	caseInsensitive := runtime.GOOS == "windows"
+	pathKey := "PATH"
+	current := ""
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && ((caseInsensitive && strings.EqualFold(k, "PATH")) || (!caseInsensitive && k == "PATH")) {
+			pathKey = k
+			current = v
+		}
+	}
+	merged := mergePATHList(dir, current, nil, os.PathListSeparator, caseInsensitive)
+	return setEnvKey(env, pathKey, merged)
+}
+
+// buildUpdateCommandEnv constructs the child environment for plan, applying
+// non-interactive defaults, plan.Env overrides, and prepending plan.Command's
+// directory to PATH so script shebangs (e.g. `#!/usr/bin/env node` inside nvm's
+// npm) bind to the same runtime installation instead of a system /usr/local/bin.
+func buildUpdateCommandEnv(baseEnv []string, plan UpdatePlan) []string {
+	env := append([]string(nil), baseEnv...)
+	env = setEnvKey(env, "CI", "1")
+	env = setEnvKey(env, "NO_COLOR", "1")
+	for _, kv := range plan.Env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			env = setEnvKey(env, k, v)
+		}
+	}
+	if filepath.IsAbs(plan.Command) {
+		env = prependDirToEnvPATH(env, filepath.Dir(plan.Command))
+	}
+	return env
+}
+
+// summarizeUpdateError extracts a clear, actionable failure summary from CLI
+// updater logs, recognizing npm EACCES/EPERM errors and skipping noisy stack frames.
+func summarizeUpdateError(lines []string, plan UpdatePlan) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	var (
+		hasPermErr bool
+		permPath   string
+		npmCode    string
+		npmMsg     string
+		filtered   []string
+	)
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		low := strings.ToLower(line)
+		if strings.Contains(low, "eacces") || strings.Contains(low, "eperm") || strings.Contains(low, "permission denied") {
+			hasPermErr = true
+		}
+		if idx := strings.Index(low, "npm error path "); idx >= 0 {
+			p := strings.TrimSpace(line[idx+len("npm error path "):])
+			if p != "" {
+				permPath = p
+			}
+		} else if idx := strings.Index(low, "npm err! path "); idx >= 0 {
+			p := strings.TrimSpace(line[idx+len("npm err! path "):])
+			if p != "" {
+				permPath = p
+			}
+		}
+		if npmCode == "" {
+			if idx := strings.Index(low, "npm error code "); idx >= 0 {
+				npmCode = strings.TrimSpace(line[idx+len("npm error code "):])
+			} else if idx := strings.Index(low, "npm err! code "); idx >= 0 {
+				npmCode = strings.TrimSpace(line[idx+len("npm err! code "):])
+			}
+		}
+		// Normalize npm error/err! prefix once so arbitrary indentation before stack frames is handled.
+		if strings.HasPrefix(low, "npm error") || strings.HasPrefix(low, "npm err!") {
+			prefixLen := len("npm error")
+			if strings.HasPrefix(low, "npm err!") {
+				prefixLen = len("npm err!")
+			}
+			body := strings.TrimSpace(line[prefixLen:])
+			bodyLow := strings.ToLower(body)
+			if body == "" ||
+				strings.HasPrefix(bodyLow, "at ") ||
+				strings.Contains(bodyLow, "a complete log of this run") {
+				continue
+			}
+			if npmMsg == "" &&
+				!strings.HasPrefix(bodyLow, "code ") &&
+				!strings.HasPrefix(bodyLow, "syscall ") &&
+				!strings.HasPrefix(bodyLow, "errno ") &&
+				!strings.HasPrefix(bodyLow, "path ") &&
+				!strings.HasPrefix(bodyLow, "dest ") {
+				npmMsg = body
+			}
+		} else if strings.HasPrefix(low, "npm notice") || strings.Contains(low, "a complete log of this run") {
+			continue
+		}
+		filtered = append(filtered, line)
+	}
+	if hasPermErr {
+		target := "global package directory"
+		if permPath != "" {
+			target = permPath
+		}
+		cmdHint := strings.TrimSpace(plan.DisplayCommand)
+		if cmdHint != "" {
+			return fmt.Sprintf("permission denied (EACCES) writing %s — run `%s` with elevated privileges in terminal or use a user-writable prefix (e.g. nvm)", target, cmdHint)
+		}
+		return fmt.Sprintf("permission denied (EACCES) writing %s — run the upgrade in terminal with elevated privileges or use a user-writable prefix (e.g. nvm)", target)
+	}
+	if npmCode != "" && npmMsg != "" {
+		return fmt.Sprintf("npm %s: %s", npmCode, npmMsg)
+	}
+	if npmMsg != "" {
+		return npmMsg
+	}
+	if len(filtered) > 0 {
+		return summarizeStderr(filtered)
+	}
+	return summarizeStderr(lines)
+}
+
 func resolveUpdatePlanWithRegistry(reg *ProviderRegistry, provider Provider, binPath string, method InstallMethod, lookPath func(string) (string, error)) (UpdatePlan, error) {
 	if lookPath == nil {
 		lookPath = ResolveCLI
 	}
 	makePkgPlan := func(pm string, args ...string) (UpdatePlan, bool) {
-		p, err := lookPath(pm)
-		if err != nil || p == "" {
-			return UpdatePlan{}, false
+		p := findSiblingExecutable(binPath, pm)
+		if p == "" {
+			var err error
+			p, err = lookPath(pm)
+			if err != nil || p == "" {
+				return UpdatePlan{}, false
+			}
 		}
 		return UpdatePlan{
 			Provider:       provider,
@@ -571,6 +800,9 @@ func (u *CLIUpdater) ProbeInstalledVersion(ctx context.Context, provider Provide
 	}
 	cmd := exec.CommandContext(probeCtx, execBin, execArgs...)
 	cmd.Stdin = bytes.NewReader(nil)
+	if filepath.IsAbs(execBin) {
+		cmd.Env = prependDirToEnvPATH(os.Environ(), filepath.Dir(execBin))
+	}
 	process.HideConsoleWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	ver := ExtractVersion(string(out))
@@ -797,10 +1029,7 @@ func (u *CLIUpdater) RunUpdate(ctx context.Context, plan UpdatePlan, onLog func(
 
 	cmd := newAgentProcess(exec.Command(plan.Command, plan.Args...))
 	cmd.Stdin = bytes.NewReader(nil)
-	cmd.Env = append(os.Environ(), "CI=1", "NO_COLOR=1")
-	if len(plan.Env) > 0 {
-		cmd.Env = append(cmd.Env, plan.Env...)
-	}
+	cmd.Env = buildUpdateCommandEnv(os.Environ(), plan)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -866,7 +1095,7 @@ func (u *CLIUpdater) RunUpdate(ctx context.Context, plan UpdatePlan, onLog func(
 				return
 			}
 			logMu.Lock()
-			if len(tailLines) >= 20 {
+			if len(tailLines) >= 60 {
 				tailLines = append(tailLines[1:], line)
 			} else {
 				tailLines = append(tailLines, line)
@@ -899,7 +1128,7 @@ func (u *CLIUpdater) RunUpdate(ctx context.Context, plan UpdatePlan, onLog func(
 	}
 	if waitErr != nil {
 		logMu.Lock()
-		summary := summarizeStderr(tailLines)
+		summary := summarizeUpdateError(tailLines, plan)
 		logMu.Unlock()
 		if summary != "" {
 			return fmt.Errorf("%s (%w)", summary, waitErr)

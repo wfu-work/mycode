@@ -411,7 +411,7 @@ func (a *App) renderPluginSettingsEntryBody(pal components.Palette, entry *plugi
 								components.Badge(pal.SurfaceHover, pal.TextMuted, "v"+v)
 							}
 							stBg, stFg := pluginStateColors(pal, entry.Installed.State)
-							components.Badge(stBg, stFg, string(entry.Installed.State))
+							components.Badge(stBg, stFg, a.pluginStateLabel(entry.Installed.State))
 						}
 					})
 					ui.Text(subtitle).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
@@ -458,7 +458,7 @@ func (a *App) renderPluginSettingsEntryBody(pal components.Palette, entry *plugi
 				_ = a.sig.locale.Get()
 				if vs.Loading.Get() && vs.Root.Get() == nil {
 					ui.Row().Style(s.Padding(20, 0), s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Spinner().Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+						components.Spinner(12.5, pal.TextMuted)
 						ui.Text(a.t("plugins.loadingView")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 					})
 					return
