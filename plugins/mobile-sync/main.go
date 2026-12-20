@@ -25,13 +25,10 @@ func buildServer(in io.Reader, out io.Writer, gw *mobileGateway) *sidecar.Server
 		gw.mu.RLock()
 		auth := gw.auth
 		gw.mu.RUnlock()
-		var devices []map[string]string
-		if auth != nil {
-			for _, d := range auth.ListDevices() {
-				devices = append(devices, map[string]string{"id": d.ID, "name": d.Name})
-			}
+		if auth == nil {
+			return nil, nil
 		}
-		return devices, nil
+		return auth.previewDevices(), nil
 	})
 	if gw.fetchEndpoint == nil {
 		gw.fetchEndpoint = srv.Host().RemoteBridgeEndpoint

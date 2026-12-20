@@ -18,7 +18,7 @@ import (
 
 type desktopFixture struct {
 	*sharing
-	panelUI *diagnostics
+	panelUI *settingsPanel
 	saved   []byte
 	windows []capture.Window
 	locked  atomic.Bool
@@ -42,12 +42,14 @@ func newDesktop(t *testing.T, saved []byte) *desktopFixture {
 	}
 	yes := func() bool { return true }
 	f.sharing = &sharing{desktop: d, permitted: yes, trusted: yes, unlocked: func() bool { return !f.locked.Load() },
-		devices: func(context.Context) ([]device, error) { return []device{{"phone", "Demo"}, {"other", "Demo"}}, nil },
+		devices: func(context.Context) ([]device, error) {
+			return []device{{true, "phone", "Demo"}, {true, "other", "Demo"}, {false, "console", "Demo"}}, nil
+		},
 		answer: func(context.Context, capture.Window, string, stream.Network, *stream.Monitor, stream.Control, func()) (string, error) {
 			return "answer", nil
 		},
 	}
-	f.panelUI = &diagnostics{share: f.sharing, list: d.list, displays: d.displays, status: func() (bool, error) { return true, nil }}
+	f.panelUI = &settingsPanel{share: f.sharing, list: d.list, displays: d.displays, status: func() (bool, error) { return true, nil }}
 	t.Cleanup(f.disconnectLocal)
 	return f
 }
@@ -83,7 +85,7 @@ func (f *desktopFixture) show(t *testing.T, key string) *sdui.UIResponse {
 func (f *desktopFixture) choose(t *testing.T, op string) string {
 	t.Helper()
 	for k, a := range f.panelUI.commands {
-		if a.op == op && (a.phone.ID == "" || a.phone.ID == "phone") && (a.appKey == "" || a.appKey == "com.example.1") {
+		if a.op == op && (a.appKey == "" || a.appKey == "com.example.1") {
 			f.show(t, k)
 			return k
 		}
@@ -121,37 +123,51 @@ func (f *desktopFixture) open(t *testing.T, id string) string {
 	return rep.Body.(map[string]string)["session_id"]
 }
 
-func TestDesktopTrustIsLocalPersistentAndDeviceBound(t *testing.T) {
+func TestPairedPhoneStartsWithoutDesktopUI(t *testing.T) {
 	f := newDesktop(t, nil)
-	untrusted := func(f *desktopFixture, id string) {
-		t.Helper()
-		b, _ := json.Marshal(f.send(t, signal{Op: "sources", Device: id}).Body)
-		if string(b) != `{"sources":[]}` {
-			t.Fatalf("unexpected untrusted response: %s", b)
+	for _, id := range []string{"console", "unknown"} {
+		if r := f.send(t, signal{Op: "sources", Device: id}); r.Body.(map[string]any)["reason"] != "unpaired" {
+			t.Fatal("unpaired catalog", r)
 		}
 	}
-	untrusted(f, "phone")
+	v := f.catalog(t)
+	if len(v.Items) != 10 || v.Control != stream.Channel || !v.Resumable || f.current != nil || f.saved != nil {
+		t.Fatal("directory must not start a peer or save a grant")
+	}
+	id := v.Items[9].ID
+	for _, op := range []string{"thumbnail", "open"} {
+		if r := f.send(t, signal{Op: op, Device: "other", Source: id}); r.Status == 200 {
+			t.Fatal("cross-device source", r)
+		}
+	}
+	session := f.open(t, id)
+	if f.current.input == nil || f.current.window != f.windows[8] || f.current.device.Name != "Demo" {
+		t.Fatal("phone selection or control failed")
+	}
+	if r := f.send(t, signal{Op: "sources", Device: "other"}); r.Body.(map[string]any)["reason"] != "busy" {
+		t.Fatal("another phone could browse")
+	}
+	f.send(t, signal{Op: "close", Session: session})
+	f.open(t, v.Items[1].ID)
+	if f.current.window != f.windows[0] {
+		t.Fatal("could not switch window")
+	}
+	if f.send(t, signal{Op: "revoke"}).Status != 200 || f.current != nil || f.send(t, signal{Op: "open", Source: id}).Status == 200 {
+		t.Fatal("revoke failed")
+	}
+}
+
+func TestMigratePolicyWithoutPhoneList(t *testing.T) {
+	f := newDesktop(t, []byte(`{"paused":true,"phones":{"other":{"name":"Old","control":true}},"excluded":{"com.example.1":"Sample"}}`))
+	if r := f.send(t, signal{Op: "sources"}); r.Body.(map[string]any)["reason"] != "paused" {
+		t.Fatal("ignored stored pause")
+	}
 	f.show(t, "")
-	f.choose(t, "manage")
-	key := f.choose(t, "view")
+	key := f.choose(t, "toggle")
 	checkPanel(t, f.show(t, key), i18n.Labels["stale"]["en"])
-	f = newDesktop(t, f.saved)
-	d := f.catalog(t)
-	if len(d.Items) != 9 || d.Items[0].Display || d.Control != "" || !d.Resumable {
-		t.Fatalf("unexpected view rights: %+v", d)
+	if strings.Contains(string(f.saved), "phones") || len(newDesktop(t, f.saved).catalog(t).Items) != 8 {
+		t.Fatal("lost exclusion or retained obsolete grants")
 	}
-	f.open(t, d.Items[8].ID)
-	if f.current.input != nil {
-		t.Fatal("read-only access granted input")
-	}
-	untrusted(f, "other")
-	if f.send(t, signal{Op: "thumbnail", Device: "other", Source: d.Items[0].ID}).Status == 200 {
-		t.Fatal("cross-device thumbnail")
-	}
-	if f.send(t, signal{Op: "revoke"}).Status != 200 || f.current != nil {
-		t.Fatal("device revocation did not close peer")
-	}
-	untrusted(newDesktop(t, f.saved), "phone")
 }
 
 const trustedDesktop = `{"phones":{"phone":{"name":"Demo","control":true,"display":true}}}`
@@ -173,7 +189,7 @@ func TestDesktopExclusionsAndWindowReplacement(t *testing.T) {
 	}
 	f.open(t, v.Items[0].ID)
 	grant := f.current
-	if grant.input == nil || !grant.extended || grant.clipboard {
+	if grant.input == nil || grant.clipboard {
 		t.Fatal("wrong input policy")
 	}
 	f.show(t, "")
@@ -190,8 +206,8 @@ func TestDesktopExclusionsAndWindowReplacement(t *testing.T) {
 		t.Fatalf("wrong exclusions: %+v", items)
 	}
 	f.choose(t, "unblock")
-	if len(f.catalog(t).Items) != 9 {
-		t.Fatal("unblock silently enabled full display")
+	if len(f.catalog(t).Items) != 10 {
+		t.Fatal("last exclusion did not restore phone display selection")
 	}
 }
 
@@ -202,7 +218,7 @@ func TestDesktopRevokeDuringThumbnail(t *testing.T) {
 		t.Fatal(r)
 	}
 	f.desktop.thumbnail = func(context.Context, capture.Window) ([]byte, error) {
-		f.removeDevice(t.Context(), "phone")
+		f.removeDevice("phone")
 		return []byte("secret"), nil
 	}
 	if r := f.send(t, req); r.Status != 410 {
@@ -215,7 +231,7 @@ func TestDesktopLivenessAndIdempotentClose(t *testing.T) {
 	id := f.catalog(t).Items[1].ID
 	session := f.open(t, id)
 	g := f.current
-	if _, ok := g.ctx.Deadline(); ok || !g.until.IsZero() || !g.rekeyAt.IsZero() {
+	if _, ok := g.ctx.Deadline(); ok || !g.rekeyAt.IsZero() {
 		t.Fatal("unexpected time limit for direct video")
 	}
 	if f.send(t, signal{Op: "renew", Session: session, Device: "other"}).Status == 200 {
@@ -227,7 +243,7 @@ func TestDesktopLivenessAndIdempotentClose(t *testing.T) {
 	if f.send(t, signal{Op: "open", Source: id}).Status != 409 {
 		t.Fatal("second simultaneous peer")
 	}
-	f.disconnected(g, session)
+	f.end(g)
 	next := f.open(t, id)
 	if f.send(t, signal{Op: "close", Session: session, Device: "other"}).Status == 200 {
 		t.Fatal("other device closed a session")
@@ -288,7 +304,7 @@ func TestDesktopCredentialRotation(t *testing.T) {
 	f.open(t, id)
 }
 
-func TestDesktopFailClosedAndLegacyFallback(t *testing.T) {
+func TestDesktopFailClosed(t *testing.T) {
 	f := newDesktop(t, []byte(trustedDesktop))
 	f.open(t, f.catalog(t).Items[0].ID)
 	f.show(t, "")
@@ -304,13 +320,10 @@ func TestDesktopFailClosedAndLegacyFallback(t *testing.T) {
 	if f.current != nil || f.send(t, signal{Op: "open", Source: id}).Status == 200 {
 		t.Fatal("continued after failing to save")
 	}
-	f = newDesktop(t, []byte("{"))
-	if r := f.send(t, signal{Op: "sources"}); len(r.Body.(map[string]any)["sources"].([]source)) != 0 {
-		t.Fatal("corrupt policy exposed sources")
-	}
-	f.allow(f.windows[0], device{"phone", "Demo"}, stream.Pair{}, singleUse)
-	legacy := f.send(t, signal{Op: "sources"}).Body.(map[string]any)["sources"].([]source)
-	if len(legacy) != 1 || legacy[0].Resumable || legacy[0].App != "App 1" {
-		t.Fatal("legacy temporary share unavailable")
+	for _, bad := range []string{"{", "null", "[]"} {
+		f = newDesktop(t, []byte(bad))
+		if r := f.send(t, signal{Op: "sources"}); len(r.Body.(map[string]any)["sources"].([]source)) != 0 {
+			t.Fatal("corrupt policy exposed sources")
+		}
 	}
 }

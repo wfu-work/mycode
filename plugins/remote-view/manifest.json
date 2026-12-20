@@ -10,16 +10,16 @@
     "fr": "Bureau à distance",
     "es": "Escritorio remoto"
   },
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": {
-    "zh-Hans": "选择一台已配对的手机设置权限。默认仅同步会话。",
-    "zh-Hant": "選擇已配對的手機設定權限。預設僅同步對話。",
-    "en": "Choose a paired phone to set access. New pairings only sync conversations.",
-    "ja": "ペアリング済みのスマホを選択して権限を設定します。初期設定は同期のみです。",
-    "ko": "페어링된 휴대폰의 권한을 선택하세요. 기본값은 대화 동기화입니다.",
-    "de": "Zugriff pro gekoppeltem Gerät festlegen. Standardmäßig werden nur Chats synchronisiert.",
-    "fr": "Choisissez les droits de chaque téléphone associé. Par défaut, seules les conversations sont synchronisées.",
-    "es": "Elige los permisos de cada teléfono vinculado. Al principio solo sincroniza conversaciones."
+    "zh-Hans": "已配对的手机可直接选窗口、查看画面和发起点击。",
+    "zh-Hant": "已配對的手機可直接選擇視窗、查看畫面和發起點按。",
+    "en": "Paired phones can select, view and control windows directly.",
+    "ja": "ペアリング済みのスマホからウインドウを選択して表示・操作できます。",
+    "ko": "페어링된 휴대폰에서 바로 창을 선택하고 제어할 수 있습니다.",
+    "de": "Gekoppelte Smartphones können Fenster direkt auswählen, ansehen und steuern.",
+    "fr": "Les téléphones associés peuvent choisir, afficher et contrôler les fenêtres.",
+    "es": "Los teléfonos vinculados pueden elegir, ver y controlar ventanas."
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
@@ -47,7 +47,7 @@
       },
       "icon": "monitor",
       "priority": 39,
-      "keywords": "remote view macOS screen capture H.264 screen recording 远程预览 录屏 窗口采集 TURN STUN P2P 中继 远程桌面 信任 remote desktop trust"
+      "keywords": "remote desktop macOS screen capture recording TURN STUN P2P 远程桌面 远程预览 手机 点击 录屏 中继"
     }
   ],
   "config_schema": [

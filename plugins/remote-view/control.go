@@ -47,7 +47,7 @@ func (s *sharing) valid(g *grant, scope context.Context) bool {
 	if s.current != g || g.session == "" || scope == nil || scope != g.input || scope.Err() != nil {
 		return false
 	}
-	if !s.permitted() || !s.trusted() {
+	if !s.canInput() {
 		g.revokeInput()
 		return false
 	}
@@ -94,7 +94,7 @@ func (s *sharing) control(g *grant, session string, raw []byte) (any, []byte) {
 	allowed := session != "" && g.session == session && s.valid(g, scope)
 	window := g.window
 	if c.Op == "status" {
-		status := result{Op: "status", Allowed: allowed, Extended: c.InputV2 && allowed && g.extended, Clipboard: c.InputV2 && allowed && g.clipboard}
+		status := result{Op: "status", Allowed: allowed, Extended: c.InputV2 && allowed, Clipboard: c.InputV2 && allowed && g.clipboard}
 		s.mu.Unlock()
 		return status, nil
 	}
@@ -128,11 +128,11 @@ func (s *sharing) control(g *grant, session string, raw []byte) (any, []byte) {
 			return denied, nil
 		}
 		g.lease = nil // Consume before any potentially blocking work, including errors.
-		if c.Op == "cancel" || c.ID == "" || g.used[c.ID] || c.U == nil || c.V == nil || !capture.InRange(*c.U, *c.V) || !time.Now().Before(l.until) {
+		if c.Op == "cancel" || c.ID == "" || c.ID == g.lastSent || g.used[c.ID] || c.U == nil || c.V == nil || !capture.InRange(*c.U, *c.V) || !time.Now().Before(l.until) {
 			s.mu.Unlock()
 			return denied, nil
 		}
-		if c.Action != nil && (s.perform == nil || !c.InputV2 || !g.extended || !c.Action.Valid() || c.Action.Clipboard() && !g.clipboard) {
+		if c.Action != nil && (s.perform == nil || !c.InputV2 || !c.Action.Valid() || c.Action.Clipboard() && !g.clipboard) {
 			s.mu.Unlock()
 			return c.rejection("permission"), nil
 		}

@@ -19,9 +19,8 @@ func TestWebRTCReconnectAfterLostReceipt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	f := controlFixture(t)
-	f.allow(f.g.window, f.g.device, stream.Pair{}, grantPolicy{30 * time.Minute, true})
-	g := f.current
-	f.panel("enable-click:" + g.toggle)
+	f.end(f.g)
+	g := f.g
 	dispatched := make(chan struct{})
 	snapshot := f.snapshot
 	f.snapshot = func(ctx context.Context, w capture.Window) (*capture.Frame, error) {
@@ -93,7 +92,7 @@ func TestWebRTCReconnectAfterLostReceipt(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
-		reply := f.handle(signal{Op: "open", Device: g.device.ID, Source: g.source, SDP: pc.LocalDescription().SDP})
+		reply := f.send(t, signal{Op: "open", Device: g.device.ID, Source: g.source, SDP: pc.LocalDescription().SDP})
 		if reply.Status != 200 {
 			t.Fatalf("open failed: %d", reply.Status)
 		}
@@ -141,11 +140,11 @@ func TestWebRTCReconnectAfterLostReceipt(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if f.handle(signal{Op: "close", Device: "a", Session: id}).Status != 200 {
+	if f.handle(signal{Op: "close", Device: g.device.ID, Session: id}).Status != 200 {
 		t.Fatal("close")
 	}
 	newID, next, replies := open()
-	if id == newID || f.handle(signal{Op: "close", Device: "a", Session: id}).Status != 403 {
+	if id == newID || f.handle(signal{Op: "close", Device: g.device.ID, Session: id}).Status != 200 || f.current.session != newID {
 		t.Fatal("stale session")
 	}
 	for _, tc := range []struct{ request, op string }{{`{"op":"receipt","id":"tap","details":true}`, "ack"}, {click, "denied"}} {

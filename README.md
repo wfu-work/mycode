@@ -105,7 +105,7 @@ make test-plugins
 | :--- | :--- | :---: | :--- |
 | **安全守卫** | `tool-guard-wasm` | `wasm` (`fail_closed`) | 在 `pre_tool_use` / `pre_prompt` 拦截高危 Shell/Git/SQL 与密钥泄露 |
 | **工作流与设备扩展** | `step-usage`, `context-window`, `live-tasks`, `file-explorer`, `mcp-hub`, `prompt-library`, `quota-monitor`, `model-catalog`, `workspace-insights`, `scheduled-tasks`, `agent-bots`, `notify-bots`, `im-channels`, `linear-tracker`, `mobile-sync`, `ssh-remote`, `device-mirror`, `browser-use`, `computer-use-macos` | `sidecar` | 顶部状态栏 Token/速度/费用明细、上下文窗口拆解、实时任务监控、文件树、MCP 配置扫描、提示词库、配额与模型目录、仓库洞察、定时任务、IM/机器人渠道、`@issue:` 追踪、移动端同步、SSH 远程开发、设备镜像、浏览器与 macOS 电脑控制 |
-| **远程桌面** | [`remote-view`](plugins/remote-view/README.md) | `sidecar` | 配合 `mobile-sync` 按设备授权。受信任手机可选窗口或整屏，支持直连、TURN 中继及原有临时共享 |
+| **远程桌面** | [`remote-view`](plugins/remote-view/README.md) | `sidecar` | 已配对的手机直接选窗、查看或点击。支持整屏、应用排除、直连和 TURN 中继 |
 | **工作流模板** | `workflow-templates` | `sidecar` | 浏览、编辑和导入多 Agent 工作流模板 |
 | **界面定制** | `ui-customize` | `sidecar` | 可视化界面定制中心：强调色主题、品牌文案、侧栏分区显隐/重命名与欢迎页快捷提示词定制 |
 | **Agent 生态** | 14 个 `agent-*` (`cursor`, `copilot`, `cline`, `opencode`, `hermes`, `grok`, `kimi`, `qwen`, `kiro`, `droid`, `dsh`, `ohmypi`, `codebuddy`, `mimocode`) + `agent-pi`, `agent-zcode` | `acp_spec` / `sidecar` | 按需安装长尾 AI Coding Agent |

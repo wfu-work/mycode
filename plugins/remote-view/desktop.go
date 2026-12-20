@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,17 +13,11 @@ import (
 	"mycode-plugin-remote-view/internal/stream"
 )
 
-// The policy is set exclusively by the local settings view. Pairing, a
-// connection, or matching a device name never grants screen access.
-type deviceAccess struct {
-	Name    string `json:"name"`
-	Control bool   `json:"control"`
-	Display bool   `json:"display"`
-}
+// Old "phones" entries are ignored. Keep the user's pause and exclusions
+// across upgrades, and drop obsolete per-phone choices on the next save.
 type accessPolicy struct {
-	Paused   bool                    `json:"paused"`
-	Phones   map[string]deviceAccess `json:"phones"`
-	Excluded map[string]string       `json:"excluded"`
+	Paused   bool              `json:"paused"`
+	Excluded map[string]string `json:"excluded"`
 }
 
 type desktopAccess struct {
@@ -37,6 +31,8 @@ type desktopAccess struct {
 	slots             chan struct{}
 	// Protected by sharing.mu. Published policies are immutable.
 	closedDevice, closedSession string
+	closedSource, lastSent      string
+	generation                  uint64
 	policy                      *accessPolicy
 	catalogs                    map[string]*directory
 }
@@ -74,14 +70,10 @@ func (s *sharing) policy(ctx context.Context) (*accessPolicy, error) {
 	if err != nil {
 		return nil, err
 	}
-	p = &accessPolicy{}
-	if len(b) > 0 {
-		if err = json.Unmarshal(b, p); err != nil {
-			return nil, err
-		}
-	}
-	if p.Phones == nil {
-		p.Phones = map[string]deviceAccess{}
+	if len(b) == 0 {
+		p = &accessPolicy{}
+	} else if err = json.Unmarshal(b, &p); err != nil || p == nil {
+		return nil, errView
 	}
 	if p.Excluded == nil {
 		p.Excluded = map[string]string{}
@@ -103,11 +95,9 @@ func (s *sharing) savePolicy(ctx context.Context, previous, next *accessPolicy) 
 		return errView
 	}
 	// Immediately fail closed, even if storage becomes unavailable.
-	d.policy = &accessPolicy{Paused: true, Phones: previous.Phones, Excluded: previous.Excluded}
+	d.policy = &accessPolicy{Paused: true, Excluded: previous.Excluded}
 	d.catalogs = map[string]*directory{}
-	if s.current != nil && s.current.desktop {
-		s.stopLocked()
-	}
+	s.stopLocked()
 	s.mu.Unlock()
 	b, err := json.Marshal(next)
 	if err == nil {
@@ -129,9 +119,9 @@ func appKey(w capture.Window) string {
 	}
 	return w.App
 }
-func (p *accessPolicy) accepts(a deviceAccess, w capture.Window) bool {
+func (p *accessPolicy) accepts(w capture.Window) bool {
 	if w.Display != 0 {
-		return a.Display && len(p.Excluded) == 0
+		return len(p.Excluded) == 0
 	}
 	_, excluded := p.Excluded[appKey(w)]
 	return w.PID > 0 && w.ID != 0 && !excluded
@@ -143,47 +133,48 @@ func desktopError(status int, reason string) reply {
 func emptyDirectory(reason string) reply {
 	return reply{200, map[string]any{"sources": []source{}, "reason": reason}}
 }
-func (s *sharing) desktopRequest(ctx context.Context, r signal) (reply, bool) {
-	d := s.desktop
-	if d == nil {
-		return reply{}, false
-	}
+func (s *sharing) desktopRequest(ctx context.Context, r signal) reply {
 	s.mu.Lock()
 	s.expireLocked()
-	g := s.current
-	temporary := g != nil && !g.desktop
+	generation := s.desktop.generation
 	s.mu.Unlock()
-	if temporary || (r.Op != "sources" && r.Op != "thumbnail" && r.Op != "open") {
-		return reply{}, false
+	unavailable := func(reason string) reply {
+		if r.Op == "sources" {
+			return emptyDirectory(reason)
+		}
+		return desktopError(410, reason)
 	}
 	p, err := s.policy(ctx)
 	if err != nil {
-		return reply{}, false
+		return unavailable("unavailable")
 	}
-	a, ok := p.Phones[r.Device]
-	if !ok || p.Paused {
-		return reply{}, false
+	if p.Paused {
+		return unavailable("paused")
 	}
 	if !s.available() {
-		if r.Op != "sources" {
-			return desktopError(410, "locked"), true
-		}
-		return emptyDirectory("locked"), true
+		return unavailable("locked")
 	}
-	switch r.Op {
-	case "sources":
-		return s.directory(ctx, r.Device, p, a), true
-	case "thumbnail":
-		return s.picture(ctx, r, p), true
-	default:
-		if err := s.prepareDesktop(ctx, r, p, a); err != nil {
-			if errors.Is(err, errBusy) {
-				return desktopError(409, "busy"), true
-			}
-			return desktopError(410, "expired"), true
-		}
-		return s.handle(r), true
+	// Mobile Sync authenticates every request. Thumbnails also require an
+	// unguessable ID in the requesting phone's current directory.
+	if r.Op == "thumbnail" {
+		return s.picture(ctx, r, p)
 	}
+	list, err := s.devices(ctx)
+	i := slices.IndexFunc(list, func(d device) bool { return d.Mobile && d.ID == r.Device })
+	if err != nil || i < 0 {
+		return unavailable("unpaired")
+	}
+	if r.Op == "sources" {
+		return s.directory(ctx, r.Device, p, generation)
+	}
+	g, err := s.prepareDesktop(ctx, r, p, list[i])
+	if errors.Is(err, errBusy) {
+		return desktopError(409, "busy")
+	}
+	if err != nil {
+		return unavailable("expired")
+	}
+	return s.connect(g, r.SDP)
 }
 
 type identity struct {
@@ -193,7 +184,7 @@ type identity struct {
 }
 
 func identityOf(w capture.Window) identity { return identity{w.ID, w.Display, w.PID, appKey(w)} }
-func (s *sharing) visible(ctx context.Context, p *accessPolicy, a deviceAccess) ([]capture.Window, error) {
+func (s *sharing) visible(ctx context.Context, p *accessPolicy) ([]capture.Window, error) {
 	d := s.desktop
 	windows, err := d.list(ctx)
 	if err != nil {
@@ -202,21 +193,21 @@ func (s *sharing) visible(ctx context.Context, p *accessPolicy, a deviceAccess) 
 	var result []capture.Window
 	// Excluding an app also disables full display capture. Never reveal it
 	// through the background of another source or a display thumbnail.
-	if a.Display && len(p.Excluded) == 0 {
+	if len(p.Excluded) == 0 {
 		displays, e := d.displays(ctx)
 		if e == nil {
 			result = append(result, displays...)
 		}
 	}
 	for _, w := range windows {
-		if p.accepts(a, w) {
+		if p.accepts(w) {
 			result = append(result, w)
 		}
 	}
 	return result, nil
 }
 
-func (s *sharing) directory(ctx context.Context, id string, p *accessPolicy, a deviceAccess) reply {
+func (s *sharing) directory(ctx context.Context, id string, p *accessPolicy, generation uint64) reply {
 	d := s.desktop
 	s.mu.Lock()
 	if s.current != nil && s.current.device.ID != id {
@@ -225,7 +216,7 @@ func (s *sharing) directory(ctx context.Context, id string, p *accessPolicy, a d
 	}
 	prev := d.catalogs[id]
 	s.mu.Unlock()
-	windows, err := s.visible(ctx, p, a)
+	windows, err := s.visible(ctx, p)
 	if err != nil {
 		return emptyDirectory("unavailable")
 	}
@@ -244,7 +235,7 @@ func (s *sharing) directory(ctx context.Context, id string, p *accessPolicy, a d
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if d.policy != p || d.catalogs[id] != prev || (s.current != nil && (!s.current.desktop || s.current.device.ID != id)) {
+	if ctx.Err() != nil || d.generation != generation || d.policy != p || d.catalogs[id] != prev || (s.current != nil && s.current.device.ID != id) {
 		return emptyDirectory("busy")
 	}
 	keys := map[identity]string{}
@@ -255,7 +246,7 @@ func (s *sharing) directory(ctx context.Context, id string, p *accessPolicy, a d
 	}
 	dir := &directory{entries: map[string]capture.Window{}, profile: network, issued: issued}
 	v := desktopSource{Desktop: true, Items: []desktopItem{}, source: source{Resumable: true, Network: network.Viewer}}
-	if a.Control && s.permitted != nil && s.permitted() && s.trusted() {
+	if s.canInput() {
 		v.Control, v.InputV2, v.Details = stream.Channel, true, true
 	}
 	for _, w := range windows {
@@ -283,7 +274,7 @@ func (s *sharing) picture(ctx context.Context, r signal, p *accessPolicy) reply 
 	dir := d.catalogs[r.Device]
 	var w capture.Window
 	var ok bool
-	if dir != nil && p == d.policy {
+	if dir != nil && p == d.policy && (s.current == nil || s.current.device.ID == r.Device) {
 		w, ok = dir.entries[r.Source]
 	}
 	s.mu.Unlock()
@@ -299,7 +290,7 @@ func (s *sharing) picture(ctx context.Context, r signal, p *accessPolicy) reply 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	latest := d.catalogs[r.Device]
-	if d.policy != p || latest == nil || latest.entries[r.Source] != w {
+	if (s.current != nil && s.current.device.ID != r.Device) || d.policy != p || latest == nil || latest.entries[r.Source] != w {
 		return desktopError(410, "expired")
 	}
 	return reply{200, map[string][]byte{"jpeg": data}}
@@ -307,7 +298,7 @@ func (s *sharing) picture(ctx context.Context, r signal, p *accessPolicy) reply 
 
 var errBusy = errors.New("another viewer is connected")
 
-func (s *sharing) prepareDesktop(ctx context.Context, r signal, p *accessPolicy, a deviceAccess) error {
+func (s *sharing) prepareDesktop(ctx context.Context, r signal, p *accessPolicy, phone device) (*grant, error) {
 	d := s.desktop
 	s.mu.Lock()
 	dir := d.catalogs[r.Device]
@@ -318,13 +309,13 @@ func (s *sharing) prepareDesktop(ctx context.Context, r signal, p *accessPolicy,
 	}
 	s.mu.Unlock()
 	if !ok || time.Since(dir.issued) > 10*time.Minute {
-		return errView
+		return nil, errView
 	}
 	// Re-enumerate before opening; no fallback to a different PID, display,
 	// similarly titled window or new device with the same name.
-	windows, err := s.visible(ctx, p, a)
+	windows, err := s.visible(ctx, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var found bool
 	for _, item := range windows {
@@ -335,62 +326,57 @@ func (s *sharing) prepareDesktop(ctx context.Context, r signal, p *accessPolicy,
 		}
 	}
 	if !found || !s.available() || ctx.Err() != nil {
-		return errView
+		return nil, errView
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireLocked()
 	if s.current != nil {
-		return errBusy
+		return nil, errBusy
 	}
 	if d.policy != p || d.catalogs[r.Device] != dir {
-		return errView
+		return nil, errView
 	}
-	g := &grant{desktop: true, started: time.Now(), toggle: rand.Text(), used: map[string]bool{}, device: device{r.Device, a.Name}, window: w, source: r.Source, network: dir.profile}
+	g := &grant{used: map[string]bool{}, device: phone, window: w, source: r.Source, network: dir.profile,
+		session: rand.Text(), monitor: new(stream.Monitor), renewBy: time.Now().Add(20 * time.Second)}
+	if d.closedDevice == r.Device && d.closedSource == r.Source {
+		g.lastSent = d.lastSent
+	}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	// Reconnect with fresh ICE credentials before TURN expires. Direct
 	// sessions have no wall-clock deadline. All peers still need heartbeats.
 	if dir.profile.Viewer.TURN != nil {
 		g.rekeyAt = dir.issued.Add(50 * time.Minute)
 	}
-	if a.Control && s.permitted != nil && s.permitted() && s.trusted() {
+	if s.canInput() {
 		g.input, g.disable = context.WithCancel(g.ctx)
-		g.extended = true
 	}
 	s.current = g
 	s.watch(g)
-	return nil
+	return g, nil
 }
 
 func (s *sharing) disconnectLocal() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.desktop != nil {
-		clear(s.desktop.catalogs)
-	}
+	d := s.desktop
+	d.generation++
+	clear(d.catalogs)
 	s.stopLocked()
 }
-func (s *sharing) removeDevice(ctx context.Context, id string) {
+
+func (s *sharing) removeDevice(id string) {
 	s.mu.Lock()
-	delete(s.desktop.catalogs, id)
+	defer s.mu.Unlock()
+	d := s.desktop
+	d.generation++
+	delete(d.catalogs, id)
 	if s.current != nil && s.current.device.ID == id {
 		s.stopLocked()
 	}
-	if s.desktop.closedDevice == id {
-		s.desktop.closedDevice, s.desktop.closedSession = "", ""
+	if d.closedDevice == id {
+		d.closedDevice, d.closedSession, d.closedSource, d.lastSent = "", "", "", ""
 	}
-	s.mu.Unlock()
-	p, err := s.policy(ctx)
-	if err != nil {
-		return
-	}
-	if _, ok := p.Phones[id]; !ok {
-		return
-	}
-	next := *p
-	next.Phones = maps.Clone(p.Phones)
-	delete(next.Phones, id)
-	_ = s.savePolicy(ctx, p, &next)
 }
 
 // Read the latest state after serializing notifications. A late close
@@ -401,7 +387,7 @@ func (s *sharing) reportDesktop() {
 	defer d.noticeMu.Unlock()
 	s.mu.Lock()
 	body := ""
-	if g := s.current; g != nil && g.desktop && g.session != "" {
+	if g := s.current; g != nil {
 		body = g.device.Name + " · " + g.window.App
 	}
 	s.mu.Unlock()

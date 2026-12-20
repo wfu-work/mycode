@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -10,6 +11,42 @@ import (
 	"strings"
 	"time"
 )
+
+// Mobile apps persist a UUID (iOS and older Android) or a 32-byte hex
+// installation ID (Android). This is a client compatibility filter, not
+// authentication. Always check the paired bearer and protected transport.
+func (d PairedDevice) mobileClient() bool {
+	id := d.ClientID
+	switch len(id) {
+	case 36:
+		if id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
+			return false
+		}
+		id = strings.ReplaceAll(id, "-", "")
+		if len(id) != 32 {
+			return false
+		}
+	case 64:
+	default:
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
+// Expose neither client identifiers nor credentials through the broker.
+// The marker distinguishes this filtered list from older all-client lists.
+func (s *deviceAuthStore) previewDevices() []map[string]any {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var devices []map[string]any
+	for _, d := range s.devices {
+		if d.mobileClient() {
+			devices = append(devices, map[string]any{"id": d.ID, "name": d.Name, "mobile": true})
+		}
+	}
+	return devices
+}
 
 type previewRequest struct {
 	Op      string `json:"op"`
@@ -79,6 +116,10 @@ func (g *mobileGateway) previewRoutes(mux *http.ServeMux, auth *deviceAuthStore)
 			dev, err := auth.Authenticate(token)
 			if err != nil {
 				writeJSONErr(w, 401, "unauthorized")
+				return
+			}
+			if !dev.mobileClient() {
+				writeJSONErr(w, 403, "mobile pairing required")
 				return
 			}
 			if !protectedSignal(r) {

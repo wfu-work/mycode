@@ -16,9 +16,17 @@ func TestPreviewRequiresPairedIdentityAndProtectedTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, token, err := auth.ExchangePairingCode(auth.CreatePairingCode(time.Minute), "fixture", "test-client")
+	d, token, err := auth.ExchangePairingCode(auth.CreatePairingCode(time.Minute), "fixture", "2d470edd-7d86-4883-88dd-2979b721853b")
 	if err != nil {
 		t.Fatal(err)
+	}
+	_, console, err := auth.ExchangePairingCode(auth.CreatePairingCode(time.Minute), "iPhone", "mycode-console-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	phones := auth.previewDevices()
+	if len(phones) != 1 || phones[0]["mobile"] != true || phones[0]["id"] != d.ID || len(phones[0]) != 3 {
+		t.Fatal("wrong broker pairing scope")
 	}
 	gw := newMobileGateway(nil)
 	calls := make(chan previewRequest, 4)
@@ -33,6 +41,7 @@ func TestPreviewRequiresPairedIdentityAndProtectedTransport(t *testing.T) {
 		method, route, token, body, tunnel string
 		code                               int
 	}{
+		{"GET", "sources", console, "", "https", 403},
 		{"GET", "sources", "invalid", "", "https", 401},
 		{"GET", "sources?token=" + token, token, "", "https", 401},
 		{"GET", "sources", token, "", "http", 403},
@@ -66,7 +75,7 @@ func TestPreviewRequiresPairedIdentityAndProtectedTransport(t *testing.T) {
 			t.Fatal("forwarded denied request")
 		}
 	}
-	_, _, err = auth.ExchangePairingCode(auth.CreatePairingCode(time.Minute), "new phone", "test-client")
+	_, _, err = auth.ExchangePairingCode(auth.CreatePairingCode(time.Minute), "new phone", "2d470edd-7d86-4883-88dd-2979b721853b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,5 +124,17 @@ func TestPreviewOpenAPIRoutesV1(t *testing.T) {
 	}
 	if routes != 5 {
 		t.Fatalf("expected 5 preview routes, got %d", routes)
+	}
+}
+
+func TestPreviewMobilePairingFormats(t *testing.T) {
+	for id, want := range map[string]bool{
+		"": false, "mycode-console": false, "mycode-console-example": false,
+		"A41BC96A-8132-407A-92E1-1358358DDBA2": true, strings.Repeat("7f", 32): true,
+		strings.Repeat("X", 64): false, strings.Repeat("-", 36): false,
+	} {
+		if (PairedDevice{ClientID: id, Name: "MyCode Server Console"}).mobileClient() != want {
+			t.Errorf("client id %q", id)
+		}
 	}
 }

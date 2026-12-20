@@ -18,7 +18,7 @@ import (
 const pluginID = "mycode-remote-view"
 const viewID = "settings:remote_view"
 
-func server(in io.Reader, out io.Writer, panel *diagnostics) *sidecar.Server {
+func server(in io.Reader, out io.Writer, panel *settingsPanel) *sidecar.Server {
 	srv := sidecar.NewServer(in, out)
 	// Never expose the preview namespace via the generic plugin RPC bridge.
 	authorized := func() bool {
@@ -36,7 +36,7 @@ func server(in io.Reader, out io.Writer, panel *diagnostics) *sidecar.Server {
 		},
 		paired: func(ctx context.Context, id string) bool {
 			var list []device
-			return srv.Host().Call(ctx, "host.remote.view", map[string]bool{"input": true}, &list) == nil && slices.ContainsFunc(list, func(d device) bool { return d.ID == id })
+			return srv.Host().Call(ctx, "host.remote.view", map[string]bool{"input": true}, &list) == nil && slices.ContainsFunc(list, func(d device) bool { return d.Mobile && d.ID == id })
 		},
 		network: func(ctx context.Context, ttl time.Duration) (stream.Pair, error) {
 			cfg, err := srv.Host().ConfigGet(ctx, "")
@@ -93,12 +93,9 @@ func server(in io.Reader, out io.Writer, panel *diagnostics) *sidecar.Server {
 }
 
 func main() {
-	panel := &diagnostics{
+	panel := &settingsPanel{
 		displays: capture.Displays, status: capture.Status, request: capture.RequestPermission,
 		list: func(ctx context.Context) ([]capture.Window, error) { return capture.Windows(ctx, false) },
-		probe: func(ctx context.Context, w capture.Window) (capture.Stats, error) {
-			return capture.Run(ctx, w, 3*time.Second, nil)
-		},
 	}
 	if err := server(os.Stdin, os.Stdout, panel).Serve(context.Background()); err != nil {
 		os.Exit(1)

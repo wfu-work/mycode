@@ -6,9 +6,9 @@
     "/api/v1/remote-view/sources": {
       "get": {
         "operationId": "remoteViewSources",
-        "description": "HTTPS only. Temporary sharing lists only local selections. Trusted devices may also receive a desktop catalog of authorized app names, titles and opaque device-scoped IDs.",
+        "description": "HTTPS only. Paired mobile clients receive a catalog of shareable windows and displays with opaque device-scoped IDs. The phone selects a source before streaming.",
         "responses": {
-          "200": {"description": "Zero or one source, read-only by default", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemoteViewSources"}}}},
+          "200": {"description": "Mobile desktop catalog or an empty list with a reason", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemoteViewSources"}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -16,7 +16,7 @@
     "/api/v1/remote-view/thumbnails/{source}": {
       "get": {
         "operationId": "remoteViewThumbnail",
-        "description": "HTTPS only. Captures one thumbnail for an authorized source of this trusted pairing.",
+        "description": "HTTPS only. Captures one thumbnail for an authorized source of this mobile pairing.",
         "parameters": [{"name": "source", "in": "path", "required": true, "schema": {"type":"string", "maxLength":128}}],
         "responses": {
           "200": {"description":"A transient preview", "content":{"application/json":{"schema":{"type":"object","required":["jpeg"],"properties":{"jpeg":{"type":"string","contentEncoding":"base64","contentMediaType":"image/jpeg"}}}}}},
@@ -27,7 +27,7 @@
     "/api/v1/remote-view/sessions": {
       "post": {
         "operationId": "openRemoteView",
-        "description": "One receive-only H.264 video offer including ICE candidates. If advertised, the client may add one reliable ordered mycode.click.v1 data channel. Local permission is still required for every click. The entire HTTP request body is limited to 128 KiB.",
+        "description": "One receive-only H.264 video offer including ICE candidates. If advertised, the client may add one reliable ordered mycode.click.v1 data channel. Input requires host and OS permissions, a fresh frame and confirmation on the phone. The entire HTTP request body is limited to 128 KiB.",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemoteViewOffer"}}}},
         "responses": {
           "200": {"description": "Send-only SDP answer with ICE candidates", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemoteViewAnswer"}}}},
@@ -40,7 +40,7 @@
         "operationId": "renewRemoteView",
         "parameters": [{"name": "session", "in": "path", "required": true, "schema": {"type": "string"}}],
         "responses": {
-          "200": {"description": "Renewed within the grant. Reports selected ICE path and encoder targets when available.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemoteViewStatus"}}}},
+          "200": {"description": "Heartbeat accepted. Reports selected ICE path and encoder targets when available.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemoteViewStatus"}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -50,7 +50,7 @@
         "operationId": "closeRemoteView",
         "parameters": [{"name": "session", "in": "path", "required": true, "schema": {"type": "string"}}],
         "responses": {
-          "200": {"description": "The peer and its click lease are closed. A locally trusted grant remains available to the same pairing until expiry or revocation."},
+          "200": {"description": "The peer and its click lease are closed. A paired phone can start a new session while access is available."},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -539,7 +539,7 @@
       "RemoteViewSources": {
         "type": "object", "required": ["sources"],
         "properties": {
-          "reason": {"type":"string","enum":["locked","busy","unavailable","network"]},
+          "reason": {"type":"string","enum":["locked","busy","unavailable","network","paused","unpaired"]},
           "desktop": {
             "type":"object", "required":["desktop","source_id","app","choices","resumable"],
             "properties":{
@@ -551,7 +551,7 @@
               }}}
             }
           },
-          "sources": {"type": "array", "maxItems": 1, "items": {
+          "sources": {"description": "Empty in desktop mode. Older hosts may send a temporary selection.", "type": "array", "maxItems": 1, "items": {
             "type": "object", "required": ["source_id", "app"],
             "properties": {"source_id": {"type": "string"}, "app": {"type": "string"}, "stun": {"type": "string"}, "control": {"type": "string", "enum": ["mycode.click.v1"]},
               "turn": {"$ref": "#/components/schemas/RemoteViewTURN"},

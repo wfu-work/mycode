@@ -6,7 +6,6 @@ import (
 	"io"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/wfu/mycode/sdk/plugin-go/plugintest"
 	"github.com/wfu/mycode/sdk/plugin-go/sdui"
@@ -41,7 +40,7 @@ func TestSettingsContract(t *testing.T) {
 		}
 	}
 	h := plugintest.StartPipeHarness(t, pluginID, func(in io.Reader, out io.Writer) *sidecar.Server {
-		return server(in, out, &diagnostics{status: func() (bool, error) { t.Error("permission check escaped grant gate"); return false, nil }})
+		return server(in, out, &settingsPanel{status: func() (bool, error) { t.Error("permission check escaped grant gate"); return false, nil }})
 	})
 	r := plugintest.RunUICompliance(t, h, sdui.ViewRequest{Kind: "settings", ViewID: viewID})
 	checkPanel(t, r, i18n.Labels["denied"]["en"])
@@ -57,134 +56,107 @@ func TestSettingsContract(t *testing.T) {
 	}
 }
 
-func TestLocalSelectionScope(t *testing.T) {
-	var allowed bool
-	var probes, scans, requests int
-	w := capture.Window{PID: 12, ID: 34, App: "Editor", Title: "private document"}
-	d := diagnostics{
-		status:  func() (bool, error) { return allowed, nil },
-		request: func() { requests++; allowed = true },
-		list:    func(context.Context) ([]capture.Window, error) { scans++; return []capture.Window{w}, nil },
-		probe: func(ctx context.Context, got capture.Window) (capture.Stats, error) {
-			probes++
-			if got != w {
-				t.Errorf("wrong window %+v", got)
-			}
-			if probes == 2 {
-				return capture.Stats{}, capture.ErrSuspended
-			}
-			return capture.Stats{FirstFrameMS: 123, Frames: 50}, nil
-		},
+func TestNoDesktopPickerOrTimedGrants(t *testing.T) {
+	f := newDesktop(t, []byte(trustedDesktop))
+	f.panelUI.list = func(context.Context) ([]capture.Window, error) {
+		t.Fatal("enumerated windows on home screen")
+		return nil, nil
 	}
-	run := func(action, want string) string {
-		t.Helper()
-		r, err := d.handle(t.Context(), true, action)
-		if err != nil {
-			t.Fatal(err)
+	for action, want := range map[string]string{"": "ready", "group": "stale", "scan": "stale", "share": "stale", "share:45-1": "stale", "enable-click:old": "stale", "trust60": "stale", "network-check": "networkError"} {
+		body := checkPanel(t, f.show(t, action), i18n.Labels[want]["en"])
+		for _, text := range []string{"Demo", "private window", "10 min", "60 min", "Share window", "选择手机", `"选择窗口"`, "仅同步会话", "选择授权时长", "整屏与多窗口"} {
+			if strings.Contains(body, text) {
+				t.Fatalf("unexpected %q in %s", text, action)
+			}
 		}
-		return checkPanel(t, r, want)
 	}
-	run("", i18n.Labels["permission"]["en"])
-	run("scan", i18n.Labels["permission"]["en"])
-	if scans+requests+probes != 0 {
-		t.Fatal("implicit capture/access request")
+	if f.current != nil {
+		t.Fatal("settings started a stream")
 	}
-	run("grant", i18n.Labels["scan"]["en"])
-	run("", i18n.Labels["scan"]["en"])
-	if requests != 1 || scans+probes != 0 {
-		t.Fatal("grant must not scan")
-	}
-	const selectID = "test:12-34"
-	stale := i18n.Labels["stale"]["en"]
-	run(selectID, stale)
-	run("scan", w.Title)
-	run("test:12-35", stale)
-	d.expiry = time.Now().Add(-time.Second)
-	run(selectID, stale)
-	run("scan", w.Title)
-	if r, err := d.handle(t.Context(), false, selectID); err != nil || r == nil {
-		t.Fatal("grant revoked")
-	}
-	run(selectID, stale)
-	run("scan", selectID)
-	if text := run(selectID, "123 ms"); strings.Contains(text, w.Title) {
-		t.Fatal("result leaked title")
-	}
-	run(selectID, stale)
-	run("scan", selectID)
-	run(selectID, i18n.Labels["paused"]["en"])
-	if probes != 2 {
-		t.Fatalf("unexpected capture count %d", probes)
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	run("scan", i18n.Labels["busy"]["en"])
 }
 
-func TestGroupPickerBoundsAndLocalConsent(t *testing.T) {
-	phone := device{ID: "a", Name: "test"}
-	windows := make([]capture.Window, 70)
-	for i := range windows {
-		windows[i] = capture.Window{ID: uint32(i + 1), PID: 7, App: "Editor"}
+func TestSystemPermissionAndReadOnlyFallback(t *testing.T) {
+	f := newDesktop(t, nil)
+	prompts := 0
+	f.panelUI.status = func() (bool, error) { return prompts > 0, nil }
+	f.panelUI.request = func() { prompts++ }
+	checkPanel(t, f.show(t, ""), i18n.Labels["permission"]["en"])
+	checkPanel(t, f.show(t, "grant"), i18n.Labels["ready"]["en"])
+	f.permitted = func() bool { return false }
+	checkPanel(t, f.show(t, ""), i18n.Labels["inputGrant"]["en"])
+	if f.catalog(t).Control != "" {
+		t.Fatal("offered input without permission")
 	}
-	d := diagnostics{
-		share:  &sharing{devices: func(context.Context) ([]device, error) { return []device{phone}, nil }},
-		status: func() (bool, error) { return true, nil },
-		displays: func(context.Context) ([]capture.Window, error) {
-			return []capture.Window{{Display: 7, App: "Display"}}, nil
-		},
-		list: func(context.Context) ([]capture.Window, error) { return windows, nil },
+	f.permitted = func() bool { return true }
+	f.sharing.trusted = func() bool { return false }
+	f.requestInput = func() { prompts++ }
+	checkPanel(t, f.show(t, "request-input:stale"), i18n.Labels["stale"]["en"])
+	v := f.catalog(t)
+	if prompts != 1 || v.Control != "" {
+		t.Fatal("automatic permission prompt or control")
 	}
-	defer d.share.end(nil)
-	show := func(action, label string) {
-		t.Helper()
-		panel, err := d.handle(t.Context(), true, action)
-		if err != nil {
-			t.Fatal(err)
-		}
-		checkPanel(t, panel, i18n.Labels[label]["en"])
+	session := f.open(t, v.Items[2].ID)
+	if f.current.input != nil {
+		t.Fatal("expected read only")
 	}
-	find := func(n int) string {
-		t.Helper()
-		for k, i := range d.groupKeys {
-			if i == n {
-				return k
+	checkPanel(t, f.show(t, ""), i18n.Labels["accessibility"]["en"])
+	f.choose(t, "request-input")
+	if prompts != 2 {
+		t.Fatal("missing local permission prompt")
+	}
+	f.sharing.trusted = func() bool { return true }
+	f.send(t, signal{Op: "close", Session: session})
+	f.open(t, f.catalog(t).Items[2].ID)
+	if f.current.input == nil {
+		t.Fatal("did not enable input after reconnect")
+	}
+	checkPanel(t, f.show(t, ""), i18n.Labels["live"]["en"])
+	f.show(t, "stop")
+	if f.current != nil {
+		t.Fatal("did not stop from title bar")
+	}
+}
+
+func TestSyncUnavailableAndStaleClipboardAction(t *testing.T) {
+	f := newDesktop(t, nil)
+	v := f.catalog(t)
+	session := f.open(t, v.Items[1].ID)
+	f.show(t, "")
+	f.send(t, signal{Op: "close", Session: session})
+	f.open(t, v.Items[2].ID)
+	f.choose(t, "clipboard")
+	if f.current.clipboard {
+		t.Fatal("enabled on wrong peer")
+	}
+	f.disconnectLocal()
+	f.devices = func(context.Context) ([]device, error) { return []device{{ID: "old"}}, nil }
+	checkPanel(t, f.show(t, ""), i18n.Labels["upgrade"]["en"])
+	f.devices = func(context.Context) ([]device, error) { return nil, io.EOF }
+	checkPanel(t, f.show(t, ""), i18n.Labels["noPhone"]["en"])
+	if r := f.send(t, signal{Op: "sources"}); r.Body.(map[string]any)["reason"] != "unpaired" {
+		t.Fatal("sync failure allowed access")
+	}
+}
+
+func TestClipboardSwitchResetsForNewPeer(t *testing.T) {
+	f := newDesktop(t, nil)
+	src := f.catalog(t).Items[1].ID
+	first := f.open(t, src)
+	rev := func(want bool) int {
+		for _, node := range f.show(t, "").Root.Children {
+			if node.ID == "clipboard" && node.Props["checked"] == want {
+				return node.Props["value_rev"].(int)
 			}
 		}
-		t.Fatalf("missing action %d", n)
-		return ""
+		t.Fatal("missing clipboard state")
+		return 0
 	}
-	show("group", "displayWarn")
-	if len(d.groupKeys) != 64 {
-		t.Fatal("unbounded source list")
+	off := rev(false)
+	f.choose(t, "clipboard")
+	on := rev(true)
+	f.send(t, signal{Op: "close", Session: first})
+	f.open(t, src)
+	if next := rev(false); next <= on || on <= off {
+		t.Fatal("viewer could retain the old switch value")
 	}
-	old := find(0)
-	show(old, "displayWarn")
-	show(old, "stale")
-	for i := 1; i <= 6; i++ {
-		show(find(i), "group")
-	}
-	if len(d.selectedGroup) != 6 {
-		t.Fatal("wrong selection limit")
-	}
-	show(find(-1), "pick")
-	for key := range d.phones {
-		show(key, "displayWarn")
-		break
-	}
-	if len(d.policies) != 3 {
-		t.Fatal("expected timed options only")
-	}
-	for key, policy := range d.policies {
-		if !policy.resumable {
-			t.Fatal("multi-source allowed for single-use grant")
-		}
-		show(key, "allowed")
-		break
-	}
-	if sources := d.share.handle(signal{Op: "sources", Device: "a"}).Body.(map[string]any)["sources"].([]source); len(sources) != 1 || len(sources[0].Choices) != 6 {
-		t.Fatal("wrong shared sources")
-	}
-	show("stop", "group")
-	show("network-check", "networkError")
 }
