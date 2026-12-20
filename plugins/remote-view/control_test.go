@@ -361,3 +361,66 @@ func TestConfirmedMouseTapAfterAccessibilityGranted(t *testing.T) {
 		t.Fatal("replayed tap", r)
 	}
 }
+
+func liveArm() command {
+	u, v := .640625, .4
+	return command{Op: "arm", ID: "live", InputV2: true, Details: true, U: &u, V: &v}
+}
+
+func TestLiveTapGeometryDispatchAndReplay(t *testing.T) {
+	f := controlFixture(t)
+	r := f.request(t, liveArm())
+	if r.Op != "frame" || r.Lease == "" || r.Bytes != 0 || r.Width != 64 || r.Height != 64 || f.sent != 0 || time.Until(f.g.lease.until) > 2*time.Second {
+		t.Fatal(r)
+	}
+	f.perform = func(_ context.Context, _ *capture.Frame, u, v float64, a capture.Action, commit func(func() error) error) (string, error) {
+		if a.Kind != "tap" || u != .75 || v != .4 {
+			t.Fatal(a, u, v)
+		}
+		return "", commit(func() error { f.sent++; return nil })
+	}
+	c := liveArm()
+	c.Op, c.ID, c.Lease, *c.U, c.Action = "click", "one", r.Lease, .75, &capture.Action{Kind: "tap"}
+	if got := f.request(t, c); got.Op != "ack" || got.Bytes != 0 || f.sent != 1 || f.frames != 1 {
+		t.Fatal(got, f.sent, f.frames)
+	}
+	if got := f.request(t, c); got.Op != "denied" || f.sent != 1 {
+		t.Fatal(got)
+	}
+	if got := f.request(t, command{Op: "receipt", ID: c.ID}); got.Op != "ack" || f.sent != 1 {
+		t.Fatal(got)
+	}
+	f.g.lastArm = time.Now().Add(-500 * time.Millisecond)
+	c.Lease = f.request(t, liveArm()).Lease
+	if c.Lease == "" || f.request(t, c).Op != "denied" || f.sent != 1 {
+		t.Fatal("duplicate id dispatched on new lease")
+	}
+}
+
+func TestLiveTapRejectsInvalidOrRevokedInput(t *testing.T) {
+	for _, change := range []func(*command){
+		func(c *command) { c.InputV2 = false }, func(c *command) { c.U = nil },
+		func(c *command) { *c.V = 1 }, func(c *command) { *c.U = -.01 },
+	} {
+		f := controlFixture(t)
+		c := liveArm()
+		change(&c)
+		if r := f.request(t, c); r.Op != "denied" || f.frames != 0 {
+			t.Fatal(r)
+		}
+	}
+	for _, revoke := range []func(*fixture){
+		func(f *fixture) { f.paired = false }, func(f *fixture) { f.permission = false },
+		func(f *fixture) { f.trusted = false }, func(f *fixture) { f.g.lease.until = time.Now() },
+		func(f *fixture) { f.before = func() { f.paired = false } },
+	} {
+		f := controlFixture(t)
+		c := liveArm()
+		c.Lease = f.request(t, c).Lease
+		c.Op, c.ID, *c.U = "click", "one", .75
+		revoke(f)
+		if r := f.request(t, c); r.Op != "denied" || f.sent != 0 {
+			t.Fatal(r)
+		}
+	}
+}

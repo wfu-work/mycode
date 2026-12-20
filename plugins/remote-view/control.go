@@ -35,11 +35,14 @@ type result struct {
 	Allowed   bool   `json:"allowed,omitempty"`
 	Lease     string `json:"lease,omitempty"`
 	Bytes     int    `json:"bytes,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
 }
 type lease struct {
 	token string
 	frame *capture.Frame
 	until time.Time
+	live  bool
 }
 
 // Called under sharing.mu after expiring the session. Only missing macOS
@@ -127,6 +130,7 @@ func (s *sharing) control(g *grant, session string, raw []byte) (any, []byte) {
 		return denied, nil
 	}
 	l := g.lease
+	live := c.U != nil || c.V != nil
 	switch c.Op {
 	case "receipt":
 		// Never re-dispatch. Only the last successful dispatch is retained
@@ -138,7 +142,17 @@ func (s *sharing) control(g *grant, session string, raw []byte) (any, []byte) {
 		}
 		return result{Op: "unknown", ID: c.ID}, nil
 	case "arm":
-		if c.ID == "" || time.Since(g.lastArm) < time.Second || l != nil && time.Now().Before(l.until) {
+		// An input_v2 client supplying a live video point needs only the
+		// window dimensions. Older viewers expect a JPEG and a longer lease.
+		interval := time.Second
+		if live {
+			if !c.InputV2 || c.U == nil || c.V == nil || !capture.InRange(*c.U, *c.V) {
+				s.mu.Unlock()
+				return c.rejection("target"), nil
+			}
+			interval = 120 * time.Millisecond
+		}
+		if c.ID == "" || time.Since(g.lastArm) < interval || l != nil && time.Now().Before(l.until) {
 			s.mu.Unlock()
 			return c.rejection("busy"), nil
 		}
@@ -192,9 +206,19 @@ func (s *sharing) control(g *grant, session string, raw []byte) (any, []byte) {
 		if err != nil {
 			return c.rejection(refusal(err)), nil
 		}
-		pic, err := frame.JPEG()
-		if err != nil {
-			return c.rejection("target"), nil
+		reply := result{Op: "frame", ID: c.ID, Lease: rand.Text()}
+		var pic []byte
+		ttl := 10 * time.Second
+		if live {
+			size := frame.Pixels.Bounds().Size()
+			reply.Width, reply.Height = size.X, size.Y
+			ttl = 2 * time.Second
+		} else {
+			pic, err = frame.JPEG()
+			if err != nil {
+				return c.rejection("target"), nil
+			}
+			reply.Bytes = len(pic)
 		}
 		if !authorized() {
 			return denied, nil
@@ -204,9 +228,8 @@ func (s *sharing) control(g *grant, session string, raw []byte) (any, []byte) {
 		if !s.valid(g, scope) || ctx.Err() != nil {
 			return denied, nil
 		}
-		l = &lease{rand.Text(), frame, time.Now().Add(10 * time.Second)}
-		g.lease = l
-		return result{Op: "frame", ID: c.ID, Lease: l.token, Bytes: len(pic)}, pic
+		g.lease = &lease{token: reply.Lease, frame: frame, until: time.Now().Add(ttl), live: live}
+		return reply, pic
 	}
 	// Resolve the hit outside the lock. Serialize only the final bounded
 	// dispatch with local stop/revoke, checking the original grant again.
@@ -245,7 +268,7 @@ func (s *sharing) control(g *grant, session string, raw []byte) (any, []byte) {
 	// A fresh snapshot is a receipt, never a new input lease. A window
 	// that closed on press still gets a dispatch acknowledgement.
 	ack := result{Op: "ack", ID: c.ID, Text: text}
-	if text != "" {
+	if l.live || text != "" {
 		return ack, nil
 	}
 	if f, e := s.snapshot(ctx, window); e == nil && ctx.Err() == nil {
