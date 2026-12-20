@@ -599,6 +599,8 @@ func pluginVisualStyle(pluginID string, rt plugin.RuntimeKind) (*ui.SVG, s.Color
 		return icons.calendarClock, tp.indigoBg, tp.indigoFg
 	case strings.Contains(id, "live-task") || strings.Contains(id, "task"):
 		return icons.activity, tp.indigoBg, tp.indigoFg
+	case id == desktopPluginID:
+		return icons.screenCast, tp.cyanBg, tp.cyanFg
 	case strings.Contains(id, "computer"):
 		return icons.monitor, tp.amberBg, tp.amberFg
 	case strings.Contains(id, "ssh"):

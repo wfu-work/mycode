@@ -103,6 +103,7 @@ type iconSet struct {
 	server        *ui.SVG
 	radioSync     *ui.SVG
 	monitor       *ui.SVG
+	screenCast    *ui.SVG
 	clock         *ui.SVG
 	calendarClock *ui.SVG
 	paperPlane    *ui.SVG
@@ -263,6 +264,7 @@ func loadIcons() iconSet {
 		bot:           svgIcon24(`<path d="M12 3.6v3.0M9.6 3.6h4.8"/><rect x="4.0" y="6.6" width="16.0" height="12.6" rx="3.4"/><path d="M2.2 11.4v3.2M21.8 11.4v3.2"/><circle cx="9.2" cy="12.9" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.9" r="1.2" fill="currentColor" stroke="none"/>`),
 		server:        svgIcon24(`<rect x="3.2" y="3.8" width="17.6" height="6.8" rx="2.0"/><rect x="3.2" y="13.4" width="17.6" height="6.8" rx="2.0"/><circle cx="6.8" cy="7.2" r="1.0" fill="currentColor" stroke="none"/><circle cx="6.8" cy="16.8" r="1.0" fill="currentColor" stroke="none"/><path d="M10.4 7.2h6.8M10.4 16.8h6.8"/>`),
 		radioSync:     svgIcon24(`<circle cx="12" cy="12" r="2.0" fill="currentColor" stroke="none"/><path d="M8.3 8.3a5.2 5.2 0 0 0 0 7.4M15.7 8.3a5.2 5.2 0 0 1 0 7.4"/><path d="M5.3 5.3a9.5 9.5 0 0 0 0 13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4"/>`),
+		screenCast:    svgIcon24(`<path d="M2.8,8 V6.6 A2.4,2.4 0 0,1 5.2,4.2 H18.8 A2.4,2.4 0 0,1 21.2,6.6 V17.4 A2.4,2.4 0 0,1 18.8,19.8 H15 M2.8,11.4 A8.4,8.4 0 0,1 11.2,19.8 M2.8,15.4 A4.4,4.4 0 0,1 7.2,19.8"/><circle cx="3.3" cy="19.3" r="1.25" fill="currentColor" stroke="none"/>`),
 		monitor:       svgIcon24(`<rect x="3.0" y="4.0" width="18.0" height="12.4" rx="2.4"/><path d="M8.4 20.0h7.2M12 16.4v3.6"/>`),
 		clock:         svgIcon24(`<circle cx="12" cy="12" r="8.6"/><path d="M12 7.2v5.0l3.4 2.0"/>`),
 		calendarClock: svgIcon24(`<path d="M8.0 3.0v3.0M16.0 3.0v3.0"/><path d="M20.2 10.6V6.8a2.2 2.2 0 0 0-2.2-2.2H6.0a2.2 2.2 0 0 0-2.2 2.2v11.0a2.2 2.2 0 0 0 2.2 2.2h4.2"/><path d="M3.8 9.2h16.4"/><circle cx="16.4" cy="16.4" r="4.4"/><path d="M16.4 14.3v2.1l1.5 1.0"/>`),

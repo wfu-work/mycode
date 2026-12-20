@@ -849,3 +849,30 @@ func renderTopButton(key string, left, w, h float32) {
 		s.BorderColor(phoneButtonRim),
 	)
 }
+
+// Compact leading artwork for switches. Only small inline images are
+// accepted here, never a plugin-supplied filesystem path or URL.
+func renderSwitchIcon(opts RenderOptions, key, label, src string) {
+	pal := opts.Palette
+	ui.Box().Key(key+"-icon").Style(s.Width(32), s.Height(32), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		var slot *ImageSlot
+		if strings.HasPrefix(src, "data:image/png;base64,") && len(src) <= 48<<10 {
+			slot = opts.State.ImageSlot(key + "-icon")
+			slot.syncSource(src, src, 64, opts.RunOnUI)
+		}
+		ui.Dynamic(func() {
+			if slot != nil && slot.Src.Get() != nil {
+				ui.Image(func() ui.ImageSource { return slot.Src.Get() }).Fit(ui.Contain).Style(s.Width(32), s.Height(32))
+				return
+			}
+			initial := ""
+			for _, r := range strings.TrimSpace(label) {
+				initial = string(r)
+				break
+			}
+			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(7), s.Background(pal.SurfaceMuted), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(initial).Style(s.FontSize(13), s.TextColor(pal.TextSecondary))
+			})
+		})
+	})
+}

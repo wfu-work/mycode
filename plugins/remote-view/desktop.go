@@ -246,7 +246,9 @@ func (s *sharing) directory(ctx context.Context, id string, p *accessPolicy, gen
 	}
 	dir := &directory{entries: map[string]capture.Window{}, profile: network, issued: issued}
 	v := desktopSource{Desktop: true, Items: []desktopItem{}, source: source{Resumable: true, Network: network.Viewer}}
-	if s.canInput() {
+	// Negotiate the channel up front. Status remains read-only until the OS
+	// grants Accessibility, so an existing viewer can start without reconnecting.
+	if s.permitted != nil && s.permitted() {
 		v.Control, v.InputV2, v.Details = stream.Channel, true, true
 	}
 	for _, w := range windows {
@@ -348,10 +350,9 @@ func (s *sharing) prepareDesktop(ctx context.Context, r signal, p *accessPolicy,
 	if dir.profile.Viewer.TURN != nil {
 		g.rekeyAt = dir.issued.Add(50 * time.Minute)
 	}
-	if s.canInput() {
-		g.input, g.disable = context.WithCancel(g.ctx)
-	}
 	s.current = g
+	g.awaitingAX = true
+	s.refreshInput(g)
 	s.watch(g)
 	return g, nil
 }

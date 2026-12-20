@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"hash/fnv"
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +24,9 @@ type settingsPanel struct {
 	mu             sync.Mutex
 	commands       map[string]accessAction
 	clipboardRev   int
+	icon           func(string, int32) string
+	iconCache      map[string]string
+	exclusionRev   int
 	share          *sharing
 	status         func() (bool, error)
 	request        func()
@@ -84,12 +89,15 @@ func (d *settingsPanel) handle(ctx context.Context, granted bool, action string)
 	case action == "" || action == "refresh" || action == "grant" || action == "stop":
 	case action == "network-check":
 		notice = d.probeRelay(ctx)
+	case action == "request-input:settings":
+		if s.permitted() && !s.trusted() {
+			notice = "inputOpened"
+			if s.requestInput == nil || s.requestInput(ctx) != nil {
+				notice = "inputOpenFailed"
+			}
+		}
 	case !local:
 		return panelView("stale"), nil
-	case a.op == "request-input":
-		if s.permitted() && !s.trusted() {
-			s.requestInput()
-		}
 	case a.op == "clipboard":
 		if !s.toggleClipboard(a.session) {
 			return panelView("stale"), nil
@@ -163,13 +171,13 @@ func (d *settingsPanel) home(ctx context.Context, p *accessPolicy, notice string
 	} else {
 		phones, err := s.devices(ctx)
 		paired := slices.ContainsFunc(phones, func(v device) bool { return v.Mobile && v.ID != "" })
-		input := s.canInput()
+		var input bool
 		s.mu.Lock()
 		s.expireLocked()
 		g := s.current
 		if g != nil {
 			title, hint = "live", "liveHelp"
-			input = input && g.input != nil
+			input = s.refreshInput(g)
 			rows = append(rows, sdui.KeyValueL("peer", g.device.Name, g.window.App, false, sdui.ToneNeutral, false))
 			if route := g.monitor.Status().Route; route != "" {
 				rows = append(rows, sdui.KeyValueL("route", l["route"], l[route], false, sdui.ToneNeutral, false))
@@ -184,10 +192,13 @@ func (d *settingsPanel) home(ctx context.Context, p *accessPolicy, notice string
 				clip.Props["subtitle"] = l["clipboardHelp"]
 				rows = append(rows, clip)
 			}
-		} else if err != nil || !paired {
-			title, hint, badge, tone = "waiting", "noPhone", "off", sdui.ToneNeutral
-			if len(phones) > 0 && !paired {
-				hint = "upgrade"
+		} else {
+			input = s.canInput()
+			if err != nil || !paired {
+				title, hint, badge, tone = "waiting", "noPhone", "off", sdui.ToneNeutral
+				if len(phones) > 0 && !paired {
+					hint = "upgrade"
+				}
 			}
 		}
 		s.mu.Unlock()
@@ -196,7 +207,11 @@ func (d *settingsPanel) home(ctx context.Context, p *accessPolicy, notice string
 			if !s.permitted() {
 				rows = append(rows, sdui.TextL("permission", l["inputGrant"], 13, "regular", false, sdui.ToneWarning))
 			} else if !s.trusted() {
-				rows = append(rows, sdui.ListItemL("accessibility", l["requestInput"], l["accessibility"], nil, sdui.ToneAccent, d.action(p, accessAction{op: "request-input"}), nil))
+				rows = append(rows,
+					sdui.TextL("accessibility", l["accessibility"], 13, "regular", false, sdui.ToneNeutral),
+					sdui.Row("accessibility-actions", 8, "start", "center",
+						sdui.ButtonL("accessibility-settings", l["requestInput"], "primary", "request-input:settings"),
+						sdui.ButtonL("input-refresh", l["refresh"], "secondary", "refresh")))
 			} else {
 				rows = append(rows, sdui.TextL("reconnect", l["reconnect"], 13, "regular", false, sdui.ToneWarning))
 			}
@@ -210,22 +225,33 @@ func (d *settingsPanel) home(ctx context.Context, p *accessPolicy, notice string
 	rows = append(rows, sdui.Row("actions", 8, "start", "center", buttons...))
 	if notice != "" {
 		t := sdui.ToneWarning
-		if notice == "probeOK" {
+		if notice == "inputOpened" {
+			t = sdui.ToneNeutral
+		} else if notice == "probeOK" {
 			t = sdui.ToneSuccess
 		}
 		rows = append(rows, sdui.TextL("notice", l[notice], 13, "regular", false, t))
 	}
 	if len(p.Excluded) > 0 {
-		rows = append(rows, sdui.TextL("exclusion-notice", l["blockHelp"], 12, "regular", true, sdui.ToneNeutral))
+		rows = append(rows, sdui.TextL("exclusion-notice", l["activeExclusions"], 12, "regular", true, sdui.ToneNeutral))
 	}
 	root := sdui.CardL("desktop", l[title], l[hint], l[badge], tone, rows...)
 	return &sdui.UIResponse{Root: &root}
 }
 
+func appRowID(key string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(key))
+	return "app-" + strconv.FormatUint(h.Sum64(), 16)
+}
+
 func (d *settingsPanel) exclusions(ctx context.Context, p *accessPolicy) *sdui.UIResponse {
 	l := i18n.Labels
-	rows := []sdui.UINode{sdui.ButtonL("back", l["back"], "secondary", "refresh")}
+	rows := []sdui.UINode{sdui.Row("navigation", 8, "start", "center",
+		sdui.ButtonL("back", l["back"], "secondary", "refresh"),
+		sdui.ButtonL("reload", l["reload"], "secondary", d.action(p, accessAction{op: "exclude"})))}
 	apps := maps.Clone(p.Excluded)
+	running := map[string]capture.Window{}
 	windows, err := d.list(ctx)
 	if err != nil {
 		rows = append(rows, sdui.TextL("failed", l["failed"], 13, "regular", false, sdui.ToneWarning))
@@ -233,18 +259,75 @@ func (d *settingsPanel) exclusions(ctx context.Context, p *accessPolicy) *sdui.U
 	for _, w := range windows {
 		if key := appKey(w); key != "" {
 			apps[key] = w.App
+			running[key] = w
 		}
 	}
-	for i, key := range slices.Sorted(maps.Keys(apps)) {
-		op, tone := "block", sdui.ToneNeutral
-		if _, blocked := p.Excluded[key]; blocked {
-			op, tone = "unblock", sdui.ToneAccent
+	names := map[string]int{}
+	for _, name := range apps {
+		names[name]++
+	}
+	keys := slices.Collect(maps.Keys(apps))
+	slices.SortFunc(keys, func(a, b string) int {
+		_, left := p.Excluded[a]
+		_, right := p.Excluded[b]
+		if left != right {
+			if left {
+				return -1
+			}
+			return 1
 		}
+		if cmp := strings.Compare(strings.ToLower(apps[a]), strings.ToLower(apps[b])); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a, b)
+	})
+	if len(keys) == 0 && err == nil {
+		rows = append(rows, sdui.TextL("empty", l["noApps"], 13, "regular", true, sdui.ToneNeutral))
+	}
+	icons := make(map[string]string)
+	d.exclusionRev++
+	for i, key := range keys {
+		_, blocked := p.Excluded[key]
+		op, section := "block", "visibleApps"
+		if blocked {
+			op, section = "unblock", "hiddenApps"
+		}
+		if i == 0 || i == len(p.Excluded) {
+			rows = append(rows, sdui.TextL(section, l[section], 12, "medium", true, sdui.ToneNeutral))
+		}
+		id := appRowID(key)
 		token := d.action(p, accessAction{op: op, appKey: key, appName: apps[key]})
-		rows = append(rows, sdui.ListItemL("app-"+strconv.Itoa(i), apps[key], key, l[op], tone, token, nil))
+		row := sdui.SwitchL(id, id, literalAppName(apps[key], key), blocked, token)
+		row.Props["value_rev"] = d.exclusionRev
+		if names[apps[key]] > 1 {
+			row.Props["subtitle"] = key
+		}
+		if blocked {
+			row.Props["state_label"] = l["hidden"]
+		}
+		icon := d.iconCache[key]
+		if icon == "" && d.icon != nil && ctx.Err() == nil {
+			w := running[key]
+			bundle := w.Bundle
+			if w.PID == 0 {
+				bundle = key
+			}
+			icon = d.icon(bundle, w.PID)
+		}
+		icons[key] = icon
+		row.Props["icon_src"] = icon
+		rows = append(rows, row)
 	}
-	root := sdui.CardL("exclusions", l["exclude"], l["blockHelp"], strconv.Itoa(len(p.Excluded)), sdui.ToneNeutral, rows...)
+	d.iconCache = icons
+	root := sdui.CardL("exclusions", l["exclude"], l["blockHelp"], strconv.Itoa(len(p.Excluded))+" / "+strconv.Itoa(len(keys)), sdui.ToneNeutral, rows...)
 	return &sdui.UIResponse{Root: &root}
+}
+
+func literalAppName(name, key string) string {
+	if strings.TrimSpace(name) == "" {
+		return key
+	}
+	return name
 }
 
 func panelView(state string) *sdui.UIResponse {

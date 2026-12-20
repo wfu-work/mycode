@@ -1578,7 +1578,7 @@ func (a *App) renderDesktopIndicator(pal components.Palette) {
 			return
 		}
 		label := a.t("remoteDesktop.stop")
-		components.IconButton(pal, label, icons.monitor, true).Key("remote-desktop-stop").
+		components.IconButton(pal, label, icons.screenCast, true).Key("remote-desktop-stop").
 			Style(s.TextColor(pal.Danger)).Tooltip(label + " · " + peer).OnClick(func() {
 			a.dispatchPluginUIEvent(nil, desktopPluginID, "settings:remote_view", "stop", "", nil)
 		})

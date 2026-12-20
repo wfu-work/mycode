@@ -460,3 +460,37 @@ func TestRenderPhoneFramedImageVisualAndPointer(t *testing.T) {
 		saveTestPNG(t, filepath.Join(shotDir, "phone-frame-landscape.png"), testerLand.Image())
 	}
 }
+
+func TestSwitchInlineIconAndLocalAction(t *testing.T) {
+	icon := "data:image/png;base64," + base64.StdEncoding.EncodeToString(encodeTestPNG(t, 64, 64, color.RGBA{B: 255, A: 255}))
+	for _, src := range []string{icon, "file:///tmp/not-an-icon.png", "https://example.invalid/image.png", ""} {
+		pal := components.NewPalette(false)
+		state := NewViewState("settings", "demo", "panel")
+		action := ""
+		opts := RenderOptions{Palette: pal, Locale: "en", ScopeKey: "settings", PluginID: "demo", ViewID: "panel", State: state,
+			OnAction: func(id string, _ map[string]any) { action = id }}
+		root := &contractsdui.UINode{ID: "row", Kind: contractsdui.NodeSwitch, ActionID: "restore", Props: map[string]any{
+			"label": "Test application", "icon_src": src, "state_label": "Hidden", "checked": true,
+		}}
+		tester := ui.NewTester(func() {
+			ui.Current().SetTheme(components.UITheme(pal))
+			ui.Column().Style(s.Width(s.Fill)).Children(func() { RenderNode(opts, root) })
+		}, 360, 64)
+		tester.Frame()
+		if src == icon {
+			if len(state.imgSlots) != 1 {
+				t.Fatal("missing switch icon")
+			}
+			for _, slot := range state.imgSlots {
+				if slot.Src.Peek() == nil {
+					t.Fatal("icon failed to decode")
+				}
+			}
+		} else if len(state.imgSlots) != 0 {
+			t.Fatal("unexpected external image load")
+		}
+		if err := tester.Click("Test application"); err != nil || action != "restore" {
+			t.Fatalf("switch action failed: %q %v", action, err)
+		}
+	}
+}

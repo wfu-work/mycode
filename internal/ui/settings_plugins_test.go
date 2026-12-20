@@ -374,7 +374,7 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 		icons.scale:       "settings:licenses",
 	}
 
-	// All 15 official plugins appearing in Settings -> Plugin Settings.
+	// Official plugins appearing in Settings -> Plugin Settings.
 	pluginSettingsCases := []struct {
 		entry pluginSettingsEntry
 		want  *ui.SVG
@@ -389,6 +389,7 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 		{pluginSettingsEntry{PluginID: "mycode-model-catalog", IconName: "sparkles"}, icons.sparkles},
 		{pluginSettingsEntry{PluginID: "mycode-browser-use", IconName: "globe"}, icons.globe},
 		{pluginSettingsEntry{PluginID: "mycode-computer-use-macos", IconName: "monitor"}, icons.monitor},
+		{pluginSettingsEntry{PluginID: "mycode-remote-view", IconName: "screen-cast"}, icons.screenCast},
 		{pluginSettingsEntry{PluginID: "mycode-notify-bots", IconName: "bell"}, icons.megaphone},
 		{pluginSettingsEntry{PluginID: "mycode-im-channels", IconName: "paper-plane"}, icons.paperPlane},
 		{pluginSettingsEntry{PluginID: "mycode-scheduled-tasks", IconName: "calendar-clock"}, icons.calendarClock},
@@ -411,6 +412,12 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 		seen[got] = tc.entry.PluginID
 	}
 
+	// Hosts may still have the previous manifest's generic monitor hint.
+	if resolvePluginSettingsIcon(pluginSettingsEntry{PluginID: "mycode-remote-view", IconName: "monitor"}) != icons.screenCast ||
+		resolveNamedPluginIcon("screen-cast") != icons.screenCast {
+		t.Fatal("remote desktop icon must remain distinct across versions")
+	}
+
 	// Verify all non-ACP official plugins also have distinct icons in Plugin Center.
 	centerSeen := map[*ui.SVG]string{}
 	nonACPPlugins := []struct {
@@ -427,6 +434,7 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 		{"mycode-model-catalog", plugin.RuntimeSidecar, icons.sparkles},
 		{"mycode-browser-use", plugin.RuntimeSidecar, icons.globe},
 		{"mycode-computer-use-macos", plugin.RuntimeSidecar, icons.monitor},
+		{"mycode-remote-view", plugin.RuntimeSidecar, icons.screenCast},
 		{"mycode-notify-bots", plugin.RuntimeSidecar, icons.megaphone},
 		{"mycode-im-channels", plugin.RuntimeSidecar, icons.paperPlane},
 		{"mycode-scheduled-tasks", plugin.RuntimeSidecar, icons.calendarClock},
@@ -464,6 +472,7 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 		}{{"light", false}, {"dark", true}} {
 			pal := components.NewPalette(tc.dark)
 			view := func() {
+				ui.Current().SetTheme(components.UITheme(pal))
 				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(pal.SurfaceMuted), style.Padding(24), style.Gap(14)).Children(func() {
 					ui.Text("Plugin Icon Visual Sheet").Style(style.FontSize(15), style.TextColor(pal.Text))
 					for _, row := range []struct {
@@ -471,6 +480,8 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 						label string
 						rt    plugin.RuntimeKind
 					}{
+						{"mycode-computer-use-macos", "电脑控制", plugin.RuntimeSidecar},
+						{"mycode-remote-view", "远程桌面", plugin.RuntimeSidecar},
 						{"mycode-notify-bots", "通知机器人 (megaphone)", plugin.RuntimeSidecar},
 						{"mycode-live-tasks", "实时任务监控 (activity)", plugin.RuntimeSidecar},
 						{"mycode-linear-tracker", "工单追踪 (kanban)", plugin.RuntimeSidecar},
@@ -495,7 +506,7 @@ func TestSettingsAndOfficialPluginIconsAreDistinct(t *testing.T) {
 					}
 				})
 			}
-			tester := ui.NewTester(view, 420, 480)
+			tester := ui.NewTester(view, 420, 600)
 			tester.Frame()
 			savePNG(t, filepath.Join(dir, "plugin-icons-sheet-"+tc.name+".png"), tester.Image())
 		}

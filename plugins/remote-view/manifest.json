@@ -10,7 +10,7 @@
     "fr": "Bureau à distance",
     "es": "Escritorio remoto"
   },
-  "version": "0.8.0",
+  "version": "0.8.2",
   "description": {
     "zh-Hans": "已配对的手机可直接选窗口、查看画面和发起点击。",
     "zh-Hant": "已配對的手機可直接選擇視窗、查看畫面和發起點按。",
@@ -45,7 +45,7 @@
         "fr": "Bureau à distance",
         "es": "Escritorio remoto"
       },
-      "icon": "monitor",
+      "icon": "screen-cast",
       "priority": 39,
       "keywords": "remote desktop macOS screen capture recording TURN STUN P2P 远程桌面 远程预览 手机 点击 录屏 中继"
     }

@@ -136,6 +136,8 @@ func resolvePluginSettingsVisual(entry pluginSettingsEntry) (*ui.SVG, s.Color, s
 	// Keep official plugin icons consistent with their dedicated visual identities
 	// so no two Settings sidebar entries share an identical icon.
 	switch strings.ToLower(strings.TrimSpace(entry.PluginID)) {
+	case desktopPluginID:
+		return icons.screenCast, bg, fg
 	case "mycode-mobile-sync":
 		return icons.radioSync, bg, fg
 	case "mycode-prompt-library":
@@ -171,6 +173,8 @@ func resolvePluginSettingsVisual(entry pluginSettingsEntry) (*ui.SVG, s.Color, s
 	switch strings.ToLower(strings.TrimSpace(entry.IconName)) {
 	case "sync", "radio", "relay":
 		return icons.radioSync, bg, fg
+	case "screen-cast":
+		return icons.screenCast, bg, fg
 	case "monitor", "desktop", "computer":
 		return icons.monitor, bg, fg
 	case "server", "ssh", "host":

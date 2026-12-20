@@ -42,6 +42,7 @@ type source struct {
 type grant struct {
 	rekeyAt         time.Time
 	clipboard       bool
+	awaitingAX      bool
 	input           context.Context
 	disable         context.CancelFunc
 	lease           *lease
@@ -71,7 +72,7 @@ type sharing struct {
 	unlocked     func() bool
 	permitted    func() bool
 	trusted      func() bool
-	requestInput func()
+	requestInput func(context.Context) error
 	paired       func(context.Context, string) bool
 	snapshot     func(context.Context, capture.Window) (*capture.Frame, error)
 	perform      func(context.Context, *capture.Frame, float64, float64, capture.Action, func(func() error) error) (string, error)

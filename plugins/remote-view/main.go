@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"slices"
 	"time"
 
@@ -26,11 +27,16 @@ func server(in io.Reader, out io.Writer, panel *settingsPanel) *sidecar.Server {
 		return v.PluginID == pluginID && slices.Contains(v.Permissions, string(sidecar.PermScreenCapture))
 	}
 	panel.share = &sharing{
-		trusted:      capture.Trusted,
-		requestInput: capture.RequestAccessibility,
-		snapshot:     capture.Snapshot,
-		press:        capture.Press,
-		perform:      capture.Perform,
+		trusted: capture.Trusted,
+		requestInput: func(ctx context.Context) error {
+			// The AX prompt is asynchronous and macOS may suppress repeats.
+			// Always take the local user to the actual permission switch.
+			capture.RequestAccessibility()
+			return exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Run()
+		},
+		snapshot: capture.Snapshot,
+		press:    capture.Press,
+		perform:  capture.Perform,
 		permitted: func() bool {
 			return authorized() && slices.Contains(srv.InitInfo().Permissions, string(sidecar.PermScreenInput))
 		},
@@ -94,7 +100,7 @@ func server(in io.Reader, out io.Writer, panel *settingsPanel) *sidecar.Server {
 
 func main() {
 	panel := &settingsPanel{
-		displays: capture.Displays, status: capture.Status, request: capture.RequestPermission,
+		icon: capture.AppIcon, displays: capture.Displays, status: capture.Status, request: capture.RequestPermission,
 		list: func(ctx context.Context) ([]capture.Window, error) { return capture.Windows(ctx, false) },
 	}
 	if err := server(os.Stdin, os.Stdout, panel).Serve(context.Background()); err != nil {

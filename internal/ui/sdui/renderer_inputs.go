@@ -687,6 +687,9 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 		bindKey := bindKeyFor(node, key)
 		valSig := opts.State.BoolSignal(bindKey, propBool(node.Props, "checked", false))
 		ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(12), s.Padding(4, 0)).Children(func() {
+			if _, withIcon := node.Props["icon_src"]; withIcon {
+				renderSwitchIcon(opts, key, label, propString(node.Props, "icon_src", opts.Locale))
+			}
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				if label != "" {
 					ui.Text(label).Style(s.FontSize(13), s.TextColor(pal.Text))
@@ -695,6 +698,10 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 					ui.Text(subtitle).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 				}
 			})
+			if status := propString(node.Props, "state_label", opts.Locale); status != "" {
+				bg, fg := toneColors(pal, contractsdui.ToneNeutral)
+				components.Badge(bg, fg, status)
+			}
 			components.Switch(pal, key+"-sw", valSig, label, func(bool) {
 				if node.ActionID != "" {
 					fireAction(opts, node.ActionID)

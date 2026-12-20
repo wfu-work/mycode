@@ -302,3 +302,62 @@ func TestRejectUnnegotiatedAction(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestInputRecoveryDoesNotRestoreSensitiveState(t *testing.T) {
+	f := controlFixture(t)
+	if !f.toggleClipboard(f.g.session) {
+		t.Fatal("missing clipboard")
+	}
+	pending := f.arm(t)
+	f.trusted = false
+	status := command{Op: "status", InputV2: true}
+	if f.request(t, status).Allowed {
+		t.Fatal("still allowed")
+	}
+	f.trusted = true
+	if r := f.request(t, status); !r.Extended || r.Clipboard {
+		t.Fatal(r)
+	}
+	if f.request(t, pending).Op != "denied" || f.sent != 0 {
+		t.Fatal("restored stale click")
+	}
+	f.mu.Lock()
+	f.g.lastArm = time.Time{}
+	f.mu.Unlock()
+	f.paired = false
+	if f.request(t, command{Op: "arm", ID: "again"}).Op != "denied" || f.request(t, status).Allowed {
+		t.Fatal("status restored revoked pairing")
+	}
+}
+
+func TestConfirmedMouseTapAfterAccessibilityGranted(t *testing.T) {
+	f := controlFixture(t)
+	f.trusted = false
+	if f.request(t, command{Op: "status", InputV2: true}).Allowed {
+		t.Fatal("expected read-only access")
+	}
+	f.trusted = true
+	f.show(t, "refresh")
+	if !f.request(t, command{Op: "status", InputV2: true}).Extended {
+		t.Fatal("missing extended control after granting accessibility")
+	}
+	f.perform = func(_ context.Context, _ *capture.Frame, u, v float64, a capture.Action, commit func(func() error) error) (string, error) {
+		if a.Kind != "tap" || u != .25 || v != .75 {
+			t.Fatalf("unexpected selection %v %.2f %.2f", a.Kind, u, v)
+		}
+		return "", commit(func() error { f.sent++; return nil })
+	}
+	c := f.arm(t)
+	if f.sent != 0 {
+		t.Fatal("arming sent a click")
+	}
+	c.InputV2 = true
+	c.Action = &capture.Action{Kind: "tap"}
+	*c.U, *c.V = .25, .75
+	if r := f.request(t, c); r.Op != "ack" || r.Bytes == 0 || f.sent != 1 {
+		t.Fatal("tap missing or not acknowledged", r)
+	}
+	if r := f.request(t, c); r.Op != "denied" || f.sent != 1 {
+		t.Fatal("replayed tap", r)
+	}
+}

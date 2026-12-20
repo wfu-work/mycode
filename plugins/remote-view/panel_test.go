@@ -89,10 +89,10 @@ func TestSystemPermissionAndReadOnlyFallback(t *testing.T) {
 	}
 	f.permitted = func() bool { return true }
 	f.sharing.trusted = func() bool { return false }
-	f.requestInput = func() { prompts++ }
+	f.requestInput = func(context.Context) error { prompts++; return nil }
 	checkPanel(t, f.show(t, "request-input:stale"), i18n.Labels["stale"]["en"])
 	v := f.catalog(t)
-	if prompts != 1 || v.Control != "" {
+	if prompts != 1 || v.Control == "" {
 		t.Fatal("automatic permission prompt or control")
 	}
 	session := f.open(t, v.Items[2].ID)
@@ -100,11 +100,15 @@ func TestSystemPermissionAndReadOnlyFallback(t *testing.T) {
 		t.Fatal("expected read only")
 	}
 	checkPanel(t, f.show(t, ""), i18n.Labels["accessibility"]["en"])
-	f.choose(t, "request-input")
+	checkPanel(t, f.show(t, "request-input:settings"), i18n.Labels["inputOpened"]["en"])
 	if prompts != 2 {
 		t.Fatal("missing local permission prompt")
 	}
 	f.sharing.trusted = func() bool { return true }
+	status, _ := f.control(f.current, session, []byte(`{"op":"status","input_v2":true}`))
+	if !status.(result).Allowed || !status.(result).Extended {
+		t.Fatal("did not enable input on existing peer")
+	}
 	f.send(t, signal{Op: "close", Session: session})
 	f.open(t, f.catalog(t).Items[2].ID)
 	if f.current.input == nil {
@@ -158,5 +162,62 @@ func TestClipboardSwitchResetsForNewPeer(t *testing.T) {
 	f.open(t, src)
 	if next := rev(false); next <= on || on <= off {
 		t.Fatal("viewer could retain the old switch value")
+	}
+}
+
+func TestAccessibilitySettingsFailureAndGrantGate(t *testing.T) {
+	f := newDesktop(t, nil)
+	f.sharing.trusted = func() bool { return false }
+	requests := 0
+	f.requestInput = func(context.Context) error { requests++; return context.Canceled }
+	checkPanel(t, f.show(t, ""), "request-input:settings")
+	checkPanel(t, f.show(t, "request-input:settings"), i18n.Labels["inputOpenFailed"]["en"])
+	f.permitted = func() bool { return false }
+	checkPanel(t, f.show(t, "request-input:settings"), i18n.Labels["inputGrant"]["en"])
+	if requests != 1 {
+		t.Fatal("unexpected permission request", requests)
+	}
+}
+
+func TestLocalAppRowsDeduplicateAndRetainExclusions(t *testing.T) {
+	f := newDesktop(t, nil)
+	f.windows = f.windows[:3]
+	f.windows[1].App = f.windows[0].App
+	f.windows[2].Bundle = f.windows[0].Bundle
+	f.windows[2].App = f.windows[0].App
+	calls := 0
+	f.panelUI.icon = func(bundle string, pid int32) string {
+		calls++
+		return "data:image/png;base64,localIcon"
+	}
+	f.show(t, "")
+	f.choose(t, "exclude")
+	if calls != 2 {
+		t.Fatalf("queried icons %d times", calls)
+	}
+	f.choose(t, "block")
+	var reload string
+	for k, a := range f.panelUI.commands {
+		if a.op == "exclude" {
+			reload = k
+		}
+	}
+	body := checkPanel(t, f.show(t, reload), "1 / 2")
+	if calls != 2 || strings.Count(body, "localIcon") != 2 || !strings.Contains(body, "com.example.2") ||
+		!strings.Contains(body, "state_label") || strings.Contains(body, "private window") {
+		t.Fatal("app grouping, disambiguation or icon cache failed")
+	}
+	if strings.Contains(string(f.saved), "localIcon") {
+		t.Fatal("saved local icon in policy")
+	}
+	b, _ := json.Marshal(f.catalog(t))
+	if strings.Contains(string(b), "localIcon") || strings.Contains(string(b), "com.example.") {
+		t.Fatal("leaked app metadata")
+	}
+	f.windows = nil
+	f.choose(t, "unblock")
+	checkPanel(t, f.show(t, reload), i18n.Labels["stale"]["en"])
+	if strings.Contains(string(f.saved), "com.example.1") {
+		t.Fatal("could not restore closed app")
 	}
 }

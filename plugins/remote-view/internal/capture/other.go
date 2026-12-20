@@ -29,3 +29,5 @@ func Perform(context.Context, *Frame, float64, float64, Action, func(func() erro
 
 func Unlocked() bool                                    { return false }
 func Thumbnail(context.Context, Window) ([]byte, error) { return nil, ErrUnsupported }
+
+func AppIcon(string, int32) string { return "" }

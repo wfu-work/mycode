@@ -42,16 +42,37 @@ type lease struct {
 	until time.Time
 }
 
+// Called under sharing.mu after expiring the session. Only missing macOS
+// Accessibility access can be restored in place. A pairing failure or lost
+// plugin permission requires a new session, never a fresh lease on this one.
+func (s *sharing) refreshInput(g *grant) bool {
+	if s.current != g || g.session == "" {
+		return false
+	}
+	if s.permitted == nil || !s.permitted() {
+		g.awaitingAX = false
+		if g.input != nil {
+			g.revokeInput()
+		}
+		return false
+	}
+	if s.trusted == nil || !s.trusted() {
+		if g.input != nil {
+			g.revokeInput()
+			g.awaitingAX = true
+		}
+		return false
+	}
+	if g.awaitingAX {
+		g.awaitingAX = false
+		g.input, g.disable = context.WithCancel(g.ctx)
+	}
+	return g.input != nil && g.input.Err() == nil
+}
+
 func (s *sharing) valid(g *grant, scope context.Context) bool {
 	s.expireLocked()
-	if s.current != g || g.session == "" || scope == nil || scope != g.input || scope.Err() != nil {
-		return false
-	}
-	if !s.canInput() {
-		g.revokeInput()
-		return false
-	}
-	return true
+	return scope != nil && scope == g.input && scope.Err() == nil && s.refreshInput(g)
 }
 
 // v1 Android decodes channel messages strictly. Only add fields on opt-in.
@@ -90,14 +111,16 @@ func (s *sharing) control(g *grant, session string, raw []byte) (any, []byte) {
 		return result{Op: "denied"}, nil
 	}
 	s.mu.Lock()
-	scope := g.input
-	allowed := session != "" && g.session == session && s.valid(g, scope)
-	window := g.window
 	if c.Op == "status" {
+		s.expireLocked()
+		allowed := session != "" && g.session == session && s.refreshInput(g)
 		status := result{Op: "status", Allowed: allowed, Extended: c.InputV2 && allowed, Clipboard: c.InputV2 && allowed && g.clipboard}
 		s.mu.Unlock()
 		return status, nil
 	}
+	scope := g.input
+	allowed := session != "" && g.session == session && s.valid(g, scope)
+	window := g.window
 	denied := c.rejection("permission")
 	if !allowed {
 		s.mu.Unlock()

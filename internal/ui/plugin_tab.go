@@ -69,6 +69,8 @@ func resolveNamedPluginIcon(name string) *ui.SVG {
 		return icons.listChecks
 	case "sync", "radio", "relay":
 		return icons.radioSync
+	case "screen-cast":
+		return icons.screenCast
 	case "monitor", "desktop", "computer":
 		return icons.monitor
 	case "server", "ssh", "host":
