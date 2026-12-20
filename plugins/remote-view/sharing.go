@@ -49,6 +49,8 @@ type source struct {
 const grantTTL = 10 * time.Minute
 
 type grant struct {
+	desktop             bool
+	started, rekeyAt    time.Time
 	extended, clipboard bool
 	windows             map[string]capture.Window
 	choices             []choice
@@ -81,6 +83,8 @@ func (g *grant) revokeInput() {
 }
 
 type sharing struct {
+	desktop      *desktopAccess
+	unlocked     func() bool
 	permitted    func() bool
 	trusted      func() bool
 	requestInput func()
@@ -121,6 +125,10 @@ func (s *sharing) allow(w capture.Window, d device, network stream.Pair, policy 
 	g.network = network
 	g.cancel = cancel
 	s.current = g
+	s.watch(g)
+}
+func (s *sharing) watch(g *grant) {
+	ctx := g.ctx
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -143,12 +151,19 @@ func (s *sharing) expireLocked() {
 		return
 	}
 	now := time.Now()
-	if !now.Before(g.until) || g.ctx.Err() != nil {
+	if (!g.until.IsZero() && !now.Before(g.until)) || g.ctx.Err() != nil || !s.available() {
 		s.stopLocked()
 		return
 	}
 	if g.lease != nil && !now.Before(g.lease.until) {
 		g.lease = nil
+	}
+	// Retire expiring TURN allocations between input operations. A direct
+	// connection in automatic mode can keep running without a new offer.
+	if !g.rekeyAt.IsZero() && !now.Before(g.rekeyAt) && g.lease == nil &&
+		(g.monitor == nil || g.monitor.Status().Route != "direct") {
+		s.stopLocked()
+		return
 	}
 	if g.session != "" && !now.Before(g.renewBy) {
 		s.detachLocked(g)
@@ -190,6 +205,12 @@ func (s *sharing) stopLocked() {
 		s.current = nil
 		g.lease = nil
 		g.cancel()
+		if g.desktop {
+			s.desktop.closedDevice, s.desktop.closedSession = g.device.ID, g.session
+			if s.desktop.notify != nil {
+				go s.reportDesktop()
+			}
+		}
 	}
 }
 func (s *sharing) end(g *grant) {
@@ -204,10 +225,16 @@ func (s *sharing) handle(r signal) reply {
 	s.mu.Lock()
 	s.expireLocked()
 	g := s.current
+	// An authenticated DELETE can arrive after WebRTC's close callback
+	// and even after a new peer opens. Never detach the new peer for it.
+	if d := s.desktop; r.Op == "close" && d != nil && r.Session != "" && r.Session == d.closedSession && r.Device == d.closedDevice {
+		s.mu.Unlock()
+		return reply{200, struct{}{}}
+	}
 	ok := g != nil && r.Device != "" && r.Device == g.device.ID
 	if r.Op == "sources" {
 		sources := []source{}
-		if ok {
+		if ok && !g.desktop {
 			v := source{ID: g.source, Choices: g.choices, App: g.window.App, Network: g.network.Viewer, Resumable: g.resumable}
 			if s.permitted != nil && s.permitted() {
 				v.Control = stream.Channel
@@ -254,6 +281,9 @@ func (s *sharing) handle(r signal) reply {
 			}
 			return reply{status, map[string]string{"error": "connection failed"}}
 		}
+		if g.desktop && s.desktop.notify != nil {
+			go s.reportDesktop()
+		}
 		return reply{200, map[string]string{"session_id": session, "sdp": answer}}
 	}
 	defer s.mu.Unlock()
@@ -265,6 +295,9 @@ func (s *sharing) handle(r signal) reply {
 	if g.session != "" && r.Session == g.session {
 		switch r.Op {
 		case "renew":
+			if g.desktop && s.desktop.notify != nil && time.Until(g.renewBy) < 13*time.Second {
+				go s.reportDesktop()
+			}
 			g.renewBy = time.Now().Add(15 * time.Second)
 			return reply{200, g.monitor.Status()}
 		case "close":
@@ -280,7 +313,7 @@ func (s *sharing) panel(actions ...string) *sdui.UIResponse {
 	defer s.mu.Unlock()
 	s.expireLocked()
 	g := s.current
-	if g == nil {
+	if g == nil || g.desktop {
 		return nil
 	}
 	l := i18n.Labels
@@ -394,6 +427,13 @@ func (s *sharing) signal(ctx context.Context, params json.RawMessage) (any, erro
 	var req signal
 	if json.Unmarshal(params, &req) != nil || req.Device == "" {
 		return nil, errView
+	}
+	if req.Op == "revoke" && s.desktop != nil {
+		s.removeDevice(ctx, req.Device)
+		return reply{200, struct{}{}}, nil
+	}
+	if v, ok := s.desktopRequest(ctx, req); ok {
+		return v, nil
 	}
 	return s.handle(req), nil
 }

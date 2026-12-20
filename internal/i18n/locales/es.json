@@ -1,4 +1,6 @@
 {
+  "remoteDesktop.stop": "Dejar de compartir el escritorio",
+  "remoteDesktop.connected": "Escritorio remoto conectado",
   "settings.mypush.enabled": "Activar MyPush para Android",
   "settings.mypush.hint": "Usa una aplicación sin webhooks y vincula el móvil en Notificaciones.",
   "settings.mypush.url": "Servidor MyPush (HTTPS)",

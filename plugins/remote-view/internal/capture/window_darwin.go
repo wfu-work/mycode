@@ -85,7 +85,7 @@ func eachWindow(ctx context.Context, own bool, fn func(Window, objc.ID) bool) er
 		if pid <= 0 || (own && int(pid) != os.Getpid()) || w.Send(sel("windowLayer")) != 0 || !objc.Send[bool](w, sel("isOnScreen")) {
 			continue
 		}
-		entry := Window{ID: uint32(w.Send(sel("windowID"))), PID: pid, App: stringValue(app.Send(sel("applicationName"))), Title: stringValue(w.Send(sel("title")))}
+		entry := Window{Bundle: stringValue(app.Send(sel("bundleIdentifier"))), ID: uint32(w.Send(sel("windowID"))), PID: pid, App: stringValue(app.Send(sel("applicationName"))), Title: stringValue(w.Send(sel("title")))}
 		if entry.ID != 0 && fn(entry, w) {
 			break
 		}
@@ -157,7 +157,7 @@ func filterFor(ctx context.Context, target Window) (objc.ID, error) {
 	}
 	var filter objc.ID
 	err := eachWindow(ctx, int(target.PID) == os.Getpid(), func(w Window, id objc.ID) bool {
-		if target.ID != w.ID || target.PID != w.PID {
+		if target.ID != w.ID || target.PID != w.PID || (target.Bundle != "" && w.Bundle != target.Bundle) {
 			return false
 		}
 		filter = objc.ID(objc.GetClass("SCContentFilter")).Send(sel("alloc")).Send(sel("initWithDesktopIndependentWindow:"), id)

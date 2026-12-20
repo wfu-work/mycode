@@ -1044,3 +1044,23 @@ func TestTopBarPluginPopoverOutsideClickStaleHoverAndThreadSwitchDismissal(t *te
 		t.Fatalf("expected switching thread to close open top-bar plugin popover")
 	}
 }
+
+func TestDesktopIndicatorFollowsRemoteViewOnly(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		app, tester := newHeadlessApp(dark, "zh-Hans")
+		label := app.t("remoteDesktop.stop")
+		for _, tc := range []struct {
+			plugin, peer string
+			shown        bool
+		}{
+			{"other", "Demo", false}, {"mycode-remote-view", "Demo", true},
+			{"mycode-remote-view", "Demo", true}, {"other", "", true}, {"mycode-remote-view", "", false},
+		} {
+			app.HandleDesktopNotice(tc.plugin, "remote-desktop", tc.peer, sdui.ToneAccent)
+			tester.Frame()
+			if _, ok := tester.Find(label); ok != tc.shown {
+				t.Fatalf("dark=%v notice=%+v shown=%v", dark, tc, ok)
+			}
+		}
+	}
+}

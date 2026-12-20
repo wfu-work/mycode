@@ -6,9 +6,20 @@
     "/api/v1/remote-view/sources": {
       "get": {
         "operationId": "remoteViewSources",
-        "description": "HTTPS only. Returns only the window authorized locally for this pairing. Never returns the window title, PID, or a host window list.",
+        "description": "HTTPS only. Temporary sharing lists only local selections. Trusted devices may also receive a desktop catalog of authorized app names, titles and opaque device-scoped IDs.",
         "responses": {
           "200": {"description": "Zero or one source, read-only by default", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RemoteViewSources"}}}},
+          "default": {"$ref": "#/components/responses/Error"}
+        }
+      }
+    },
+    "/api/v1/remote-view/thumbnails/{source}": {
+      "get": {
+        "operationId": "remoteViewThumbnail",
+        "description": "HTTPS only. Captures one thumbnail for an authorized source of this trusted pairing.",
+        "parameters": [{"name": "source", "in": "path", "required": true, "schema": {"type":"string", "maxLength":128}}],
+        "responses": {
+          "200": {"description":"A transient preview", "content":{"application/json":{"schema":{"type":"object","required":["jpeg"],"properties":{"jpeg":{"type":"string","contentEncoding":"base64","contentMediaType":"image/jpeg"}}}}}},
           "default": {"$ref": "#/components/responses/Error"}
         }
       }
@@ -528,6 +539,18 @@
       "RemoteViewSources": {
         "type": "object", "required": ["sources"],
         "properties": {
+          "reason": {"type":"string","enum":["locked","busy","unavailable","network"]},
+          "desktop": {
+            "type":"object", "required":["desktop","source_id","app","choices","resumable"],
+            "properties":{
+              "desktop":{"const":true},"source_id":{"const":""},"app":{"const":""},"resumable":{"const":true},
+              "turn":{"$ref":"#/components/schemas/RemoteViewTURN"},"relay_only":{"type":"boolean"},"stun":{"type":"string"},
+              "control":{"type":"string"},"input_v2":{"type":"boolean"},"click_details":{"type":"boolean"},
+              "choices":{"type":"array","items":{"type":"object","required":["source_id","app"],"properties":{
+                "source_id":{"type":"string"},"app":{"type":"string"},"title":{"type":"string"},"display":{"type":"boolean"}
+              }}}
+            }
+          },
           "sources": {"type": "array", "maxItems": 1, "items": {
             "type": "object", "required": ["source_id", "app"],
             "properties": {"source_id": {"type": "string"}, "app": {"type": "string"}, "stun": {"type": "string"}, "control": {"type": "string", "enum": ["mycode.click.v1"]},

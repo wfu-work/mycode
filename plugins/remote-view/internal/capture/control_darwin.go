@@ -150,6 +150,16 @@ func snapshotBounds(w Window) (rect, error) {
 }
 
 func Snapshot(ctx context.Context, w Window) (*Frame, error) {
+	return snapshot(ctx, w, 1600)
+}
+func Thumbnail(ctx context.Context, w Window) ([]byte, error) {
+	f, err := snapshot(ctx, w, 320)
+	if err != nil {
+		return nil, err
+	}
+	return f.JPEG()
+}
+func snapshot(ctx context.Context, w Window, limit float64) (*Frame, error) {
 	if !inputAPI() {
 		return nil, ErrUnsupported
 	}
@@ -163,7 +173,7 @@ func Snapshot(ctx context.Context, w Window) (*Frame, error) {
 		return nil, err
 	}
 	defer filter.Send(sel("release"))
-	scale := min(2.0, 1600/max(before.W, before.H))
+	scale := min(2.0, limit/max(before.W, before.H))
 	width, height := int(math.Round(before.W*scale)), int(math.Round(before.H*scale))
 	if min(width, height) < 32 {
 		return nil, ErrTarget

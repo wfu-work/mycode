@@ -1,25 +1,25 @@
 {
   "id": "mycode-remote-view",
   "name": {
-    "zh-Hans": "远程预览",
-    "zh-Hant": "遠端預覽",
-    "en": "Remote View",
-    "ja": "リモートプレビュー",
-    "ko": "원격 미리보기",
-    "de": "Fernansicht",
-    "es": "Vista remota",
-    "fr": "Aperçu distant"
+    "zh-Hans": "远程桌面",
+    "zh-Hant": "遠端桌面",
+    "en": "Remote Desktop",
+    "ja": "リモートデスクトップ",
+    "ko": "원격 데스크톱",
+    "de": "Remotedesktop",
+    "fr": "Bureau à distance",
+    "es": "Escritorio remoto"
   },
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": {
-    "zh-Hans": "共享给一台已配对手机，默认只读。点击需另行授权。",
-    "zh-Hant": "分享給一台已配對手機，預設唯讀。點擊需另行授權。",
-    "en": "Share with one paired phone. Viewing is read-only until you allow clicks.",
-    "ja": "ペアリング済みの端末 1 台に共有します。クリックには別途許可が必要です。",
-    "ko": "페어링된 휴대전화 한 대와 공유합니다. 클릭은 별도로 허용해야 합니다.",
-    "de": "Ein gekoppeltes Telefon kann zusehen. Klicks separat erlauben.",
-    "es": "Comparte con un teléfono vinculado. Los clics requieren permiso aparte.",
-    "fr": "Partage avec un seul téléphone jumelé. Les clics nécessitent une autorisation distincte."
+    "zh-Hans": "选择一台已配对的手机设置权限。默认仅同步会话。",
+    "zh-Hant": "選擇已配對的手機設定權限。預設僅同步對話。",
+    "en": "Choose a paired phone to set access. New pairings only sync conversations.",
+    "ja": "ペアリング済みのスマホを選択して権限を設定します。初期設定は同期のみです。",
+    "ko": "페어링된 휴대폰의 권한을 선택하세요. 기본값은 대화 동기화입니다.",
+    "de": "Zugriff pro gekoppeltem Gerät festlegen. Standardmäßig werden nur Chats synchronisiert.",
+    "fr": "Choisissez les droits de chaque téléphone associé. Par défaut, seules les conversations sont synchronisées.",
+    "es": "Elige los permisos de cada teléfono vinculado. Al principio solo sincroniza conversaciones."
   },
   "author": "MyCode Official",
   "runtime": "sidecar",
@@ -28,24 +28,26 @@
   "permissions": [
     "ui.slot",
     "screen.capture",
-    "screen.input"
+    "screen.input",
+    "kv.storage",
+    "notify.send"
   ],
   "settings_tabs": [
     {
       "id": "remote_view",
       "title": {
-        "zh-Hans": "远程预览",
-        "zh-Hant": "遠端預覽",
-        "en": "Remote View",
-        "ja": "リモートプレビュー",
-        "ko": "원격 미리보기",
-        "de": "Fernansicht",
-        "es": "Vista remota",
-        "fr": "Aperçu distant"
+        "zh-Hans": "远程桌面",
+        "zh-Hant": "遠端桌面",
+        "en": "Remote Desktop",
+        "ja": "リモートデスクトップ",
+        "ko": "원격 데스크톱",
+        "de": "Remotedesktop",
+        "fr": "Bureau à distance",
+        "es": "Escritorio remoto"
       },
       "icon": "monitor",
       "priority": 39,
-      "keywords": "remote view macOS screen capture H.264 screen recording 远程预览 录屏 窗口采集 TURN STUN P2P 中继"
+      "keywords": "remote view macOS screen capture H.264 screen recording 远程预览 录屏 窗口采集 TURN STUN P2P 中继 远程桌面 信任 remote desktop trust"
     }
   ],
   "config_schema": [

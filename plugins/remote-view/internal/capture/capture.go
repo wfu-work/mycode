@@ -28,7 +28,7 @@ var (
 )
 
 type Window struct {
-	// Nonzero only for a display explicitly selected on the Mac.
+	Bundle  string `json:"-"`
 	Display uint32 `json:"display_id,omitempty"`
 	ID      uint32 `json:"window_id"`
 	PID     int32  `json:"pid"`
@@ -109,6 +109,6 @@ func Stream(ctx context.Context, w Window, opts StreamOptions, sink func(Sample)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err := run(ctx, w, time.Hour, sink, opts)
+	_, err := run(ctx, w, 0, sink, opts)
 	return err
 }

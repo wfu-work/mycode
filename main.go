@@ -434,6 +434,7 @@ func main() {
 				SessionProvider:      app.SessionSnapshot,
 				LiveSessionsProvider: app.LiveSessionsSnapshot,
 				RemoteBridgeProvider: app.EnsureLocalCoreBridge,
+				OnNotify:             app.HandleDesktopNotice,
 				TaskDispatcher:       app.DispatchScheduledTask,
 			}); err != nil {
 				log.Printf("plugin host disabled: %v", err)

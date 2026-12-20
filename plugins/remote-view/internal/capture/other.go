@@ -26,3 +26,6 @@ func Displays(context.Context) ([]Window, error) { return nil, ErrUnsupported }
 func Perform(context.Context, *Frame, float64, float64, Action, func(func() error) error) (string, error) {
 	return "", ErrUnsupported
 }
+
+func Unlocked() bool                                    { return false }
+func Thumbnail(context.Context, Window) ([]byte, error) { return nil, ErrUnsupported }

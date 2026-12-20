@@ -39,6 +39,9 @@ func TestPreviewRequiresPairedIdentityAndProtectedTransport(t *testing.T) {
 		{"GET", "sources", token, "", "", 403},
 		{"POST", "sessions", token, `{"device":"evil","source_id":"one","sdp":"a"}`, "https", 400},
 		{"GET", "sources", token, "", "https", 200},
+		{"GET", "thumbnails/example", token, "", "https", 200},
+		{"GET", "thumbnails/example", token, "", "http", 403},
+		{"GET", "thumbnails/example", "invalid", "", "https", 401},
 		{"POST", "sessions", token, `{"source_id":"one","sdp":"a"}`, "https", 200},
 	} {
 		r := httptest.NewRequest(tc.method, "http://gateway/api/v1/remote-view/"+tc.route, strings.NewReader(tc.body))
@@ -56,7 +59,7 @@ func TestPreviewRequiresPairedIdentityAndProtectedTransport(t *testing.T) {
 		}
 		if tc.code == 200 {
 			req := <-calls
-			if req.Device != d.ID || tc.method == "POST" && (req.Source != "one" || req.SDP != "a") {
+			if req.Device != d.ID || tc.route == "thumbnails/example" && (req.Op != "thumbnail" || req.Source != "example") || tc.method == "POST" && (req.Source != "one" || req.SDP != "a") {
 				t.Fatalf("bad binding %+v", req)
 			}
 		} else if len(calls) != 0 {
@@ -110,7 +113,7 @@ func TestPreviewOpenAPIRoutesV1(t *testing.T) {
 			}
 		}
 	}
-	if routes != 4 {
-		t.Fatalf("expected 4 preview routes, got %d", routes)
+	if routes != 5 {
+		t.Fatalf("expected 5 preview routes, got %d", routes)
 	}
 }

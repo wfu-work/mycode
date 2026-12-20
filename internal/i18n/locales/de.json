@@ -1,4 +1,6 @@
 {
+  "remoteDesktop.stop": "Desktopfreigabe beenden",
+  "remoteDesktop.connected": "Remotedesktop verbunden",
   "settings.mypush.enabled": "MyPush für Android aktivieren",
   "settings.mypush.hint": "Eigene App ohne Webhooks nutzen. In den Benachrichtigungen des Telefons koppeln.",
   "settings.mypush.url": "MyPush-Server (HTTPS)",

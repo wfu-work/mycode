@@ -1,4 +1,6 @@
 {
+  "remoteDesktop.stop": "デスクトップ共有を停止",
+  "remoteDesktop.connected": "リモートデスクトップに接続しました",
   "settings.mypush.enabled": "Android で MyPush を有効化",
   "settings.mypush.hint": "Webhook のない専用アプリを作成し、スマホの通知設定で登録します。",
   "settings.mypush.url": "MyPush サーバー（HTTPS）",

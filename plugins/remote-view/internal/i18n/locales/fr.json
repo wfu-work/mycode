@@ -1,6 +1,6 @@
 {
-  "title": "Fenêtre distante",
-  "hint": "Partage avec un seul téléphone jumelé. Les clics nécessitent une autorisation distincte.",
+  "title": "Bureau à distance",
+  "hint": "Choisissez les droits de chaque téléphone associé. Par défaut, seules les conversations sont synchronisées.",
   "unsupported": "Nécessite macOS 14.4 ou ultérieur.",
   "denied": "Autorisez la capture d’écran pour cette extension sur ce Mac.",
   "permission": "Autorisez l’enregistrement de l’écran dans Confidentialité et sécurité, puis redémarrez MyCode.",
@@ -59,5 +59,21 @@
   "probe": "Tester le relais TURN",
   "probeHelp": "Demander une adresse temporaire sans partager de vidéo.",
   "probeOK": "Adresse de relais TURN attribuée.",
-  "probeFailed": "Échec. Vérifiez la clé, les ports et la connexion."
+  "probeFailed": "Échec. Vérifiez la clé, les ports et la connexion.",
+  "master": "Autoriser les téléphones approuvés",
+  "persistent": "Accès valable jusqu’à révocation. Fermer la vue arrête le flux.",
+  "syncOnly": "Synchronisation seule",
+  "viewAll": "Voir les fenêtres partageables",
+  "controlAll": "Voir et contrôler les fenêtres",
+  "display": "Autoriser les écrans entiers",
+  "exclude": "Applications exclues",
+  "blockHelp": "Une exclusion désactive les écrans entiers sur tous les téléphones approuvés.",
+  "block": "Exclure",
+  "unblock": "Autoriser à nouveau",
+  "on": "Activé",
+  "off": "Désactivé",
+  "advanced": "Partage temporaire et diagnostic",
+  "revoke": "Révoquer",
+  "back": "Retour",
+  "storeError": "Droits indisponibles. Vérifiez l’autorisation de stockage."
 }

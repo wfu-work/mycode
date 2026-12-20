@@ -1,4 +1,6 @@
 {
+  "remoteDesktop.stop": "停止远程桌面共享",
+  "remoteDesktop.connected": "远程桌面已连接",
   "settings.mypush.enabled": "启用 Android MyPush 推送",
   "settings.mypush.hint": "使用未配置 Webhook 的独立应用，在手机通知设置中绑定。",
   "settings.mypush.url": "MyPush 服务地址（HTTPS）",

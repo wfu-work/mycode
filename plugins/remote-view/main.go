@@ -54,6 +54,23 @@ func server(in io.Reader, out io.Writer, panel *diagnostics) *sidecar.Server {
 			return devices, err
 		},
 	}
+	panel.share.unlocked = capture.Unlocked
+	panel.share.desktop = &desktopAccess{
+		list: panel.list, displays: panel.displays, thumbnail: capture.Thumbnail, slots: make(chan struct{}, 2),
+		read: func(ctx context.Context) ([]byte, error) {
+			data, _, _, err := srv.Host().KVGet(ctx, "desktop", "policy")
+			return data, err
+		},
+		write: func(ctx context.Context, data []byte) error {
+			_, err := srv.Host().KVPut(ctx, "desktop", "policy", data, nil, 0)
+			return err
+		},
+		notify: func(body string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = srv.Host().Notify(ctx, "remote-desktop", body, sdui.ToneAccent)
+		},
+	}
 	srv.OnShutdown(func() { panel.share.end(nil) })
 	srv.Handle("preview.signal", func(ctx context.Context, params json.RawMessage) (any, error) {
 		if !authorized() {

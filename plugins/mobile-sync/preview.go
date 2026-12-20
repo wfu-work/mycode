@@ -63,6 +63,7 @@ func (g *mobileGateway) previewRoutes(mux *http.ServeMux, auth *deviceAuthStore)
 	const base = "/api/v1/remote-view/"
 	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	for path, op := range map[string]string{
+		"GET " + base + "thumbnails/{source}":       "thumbnail",
 		"GET " + base + "sources":                   "sources",
 		"POST " + base + "sessions":                 "open",
 		"POST " + base + "sessions/{session}/renew": "renew",
@@ -89,6 +90,13 @@ func (g *mobileGateway) previewRoutes(mux *http.ServeMux, auth *deviceAuthStore)
 				return
 			}
 			req := previewRequest{Op: op, Device: dev.ID, Session: r.PathValue("session")}
+			if op == "thumbnail" {
+				req.Source = r.PathValue("source")
+				if len(req.Source) > 128 || req.Source == "" {
+					writeJSONErr(w, 400, "invalid source")
+					return
+				}
+			}
 			if op == "open" {
 				var b struct {
 					Source string `json:"source_id"`

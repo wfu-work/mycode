@@ -139,7 +139,7 @@ func (s *deviceAuthStore) ExchangePairingCode(code, deviceName, clientID string)
 		}
 	}
 	dev := &PairedDevice{
-		ID:         "dev-" + randomHex(4),
+		ID:         "dev-" + randomHex(16),
 		ClientID:   cid,
 		Name:       name,
 		TokenHash:  sha256Hex(rawToken),

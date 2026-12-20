@@ -1,4 +1,6 @@
 {
+  "remoteDesktop.stop": "데스크톱 공유 중지",
+  "remoteDesktop.connected": "원격 데스크톱 연결됨",
   "settings.mypush.enabled": "Android MyPush 켜기",
   "settings.mypush.hint": "웹훅 없는 전용 앱을 만들고 휴대폰 알림 설정에서 연결하세요.",
   "settings.mypush.url": "MyPush 서버 (HTTPS)",

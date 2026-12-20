@@ -19,6 +19,7 @@ type cmTime struct {
 }
 
 var mac struct {
+	sessionInfo   func() objc.ID
 	preflight     func() bool
 	request       func() bool
 	release       func(ref)
@@ -58,6 +59,7 @@ var load = sync.OnceValue(func() error {
 	var copyRef func(*ref, ref, uintptr) ref
 	for name, dst := range map[string]any{
 		"memcpy":                         &copyRef,
+		"CGSessionCopyCurrentDictionary": &mac.sessionInfo,
 		"CGRequestScreenCaptureAccess":   &mac.request,
 		"CGPreflightScreenCaptureAccess": &mac.preflight,
 		"CFRelease":                      &mac.release,
@@ -128,4 +130,17 @@ func RequestPermission() {
 	if err := load(); err == nil && !mac.preflight() {
 		mac.request()
 	}
+}
+
+func Unlocked() bool {
+	if load() != nil {
+		return false
+	}
+	defer pool()()
+	info := mac.sessionInfo()
+	if info == 0 {
+		return false
+	}
+	defer mac.release(ref(info))
+	return !objc.Send[bool](get(info, "CGSSessionScreenIsLocked"), sel("boolValue")) && objc.Send[bool](get(info, "kCGSSessionOnConsoleKey"), sel("boolValue"))
 }

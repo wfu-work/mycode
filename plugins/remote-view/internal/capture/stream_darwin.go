@@ -222,8 +222,12 @@ func (s *session) collect(ctx context.Context, d time.Duration, stats *Stats, si
 	var pending <-chan error
 	var next Rate
 	requests := opts.Rates
-	timer := time.NewTimer(d)
-	defer timer.Stop()
+	var deadline <-chan time.Time
+	if d > 0 {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		deadline = timer.C
+	}
 	guard := time.NewTicker(time.Second)
 	defer guard.Stop()
 	for {
@@ -264,10 +268,10 @@ func (s *session) collect(ctx context.Context, d time.Duration, stats *Stats, si
 			if s.suspended.Load() && time.Since(s.start) > time.Second {
 				return ErrSuspended
 			}
-			if s.external && !mac.preflight() {
+			if s.external && (!mac.preflight() || !Unlocked()) {
 				return ErrPermission
 			}
-		case <-timer.C:
+		case <-deadline:
 			return nil
 		case e := <-s.errors:
 			return e

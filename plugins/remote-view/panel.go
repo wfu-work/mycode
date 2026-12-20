@@ -20,6 +20,8 @@ import (
 var errView = errors.New("invalid diagnostic action or view")
 
 type diagnostics struct {
+	commands      map[string]accessAction
+	actionExpiry  time.Time
 	selectedGroup []capture.Window
 	group         []capture.Window
 	groupKeys     map[string]int
@@ -40,12 +42,14 @@ type diagnostics struct {
 
 func (d *diagnostics) handle(ctx context.Context, granted bool, action string) (*sdui.UIResponse, error) {
 	if d.share != nil && (!granted || action == "stop") {
-		d.share.end(nil)
+		d.share.disconnectLocal()
 	}
 	if !d.mu.TryLock() {
 		return panelView("busy", nil), nil
 	}
 	defer d.mu.Unlock()
+	cmd, local := d.commands[action]
+	d.commands = nil
 	policy, confirmed := d.policies[action]
 	d.policies = nil
 	if !granted {
@@ -78,6 +82,13 @@ func (d *diagnostics) handle(ctx context.Context, granted bool, action string) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
+	if d.share != nil && d.share.desktop != nil && (local || action == "" || action == "refresh" || action == "grant") {
+		d.groupKeys = nil
+		d.phones = nil
+		d.choices = nil
+		d.selectedGroup = nil
+		return d.accessPanel(ctx, cmd), nil
+	}
 	switch action {
 	case "network-check":
 		if d.share == nil || d.share.network == nil {
@@ -211,7 +222,7 @@ func panelView(state string, stats *capture.Stats, extra ...sdui.UINode) *sdui.U
 	case "permission":
 		actions = append(actions, sdui.ButtonL("grant", l["grant"], "primary", "grant"), sdui.ButtonL("refresh", l["refresh"], "secondary", "refresh"))
 	default:
-		actions = append(actions, sdui.ButtonL("share", l["share"], "primary", "share"), sdui.ButtonL("scan", l["scan"], "secondary", "scan"))
+		actions = append(actions, sdui.ButtonL("back", l["back"], "secondary", "refresh"), sdui.ButtonL("share", l["share"], "primary", "share"), sdui.ButtonL("scan", l["scan"], "secondary", "scan"))
 	}
 	var items []sdui.UINode
 	if state != "" {

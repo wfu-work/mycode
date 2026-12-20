@@ -31,6 +31,8 @@ type pluginPopoverState struct {
 }
 
 type pluginUIState struct {
+	desktopPeer            *ui.Signal[string]
+	desktopTimer           *time.Timer
 	bundle                 *sdui.UIManifestBundle
 	patches                *uisdui.PatchEngine
 	installed              []plugin.InstalledPlugin
@@ -61,7 +63,7 @@ type pluginUIState struct {
 	topBarStripBoundsSig   *ui.Signal[ui.Rect]
 	popoverInFlight        bool
 	popoverQueued          bool
-	activeInspectorKey     string // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
+	activeInspectorKey     string          // "" = built-in Changes panel, else "plugin:<pluginID>:<panelID>"
 	activeSettingsKey      string          // "" = built-in Settings section, else "plugin:<pluginID>:<tabID>" or "plugin-cfg:<pluginID>"
 	settingsScroll         *ui.ScrollState // Active Settings scroll container for plugin sub-page scroll-to-top
 	settingsGroupCollapsed bool            // Collapsible state for the Settings "Plugin Settings" nav group
@@ -692,6 +694,10 @@ func (a *App) startPluginPopoverTicker() {
 }
 
 func (a *App) stopPluginTimers() {
+	if t := a.pluginUI.desktopTimer; t != nil {
+		t.Stop()
+		a.pluginUI.desktopTimer = nil
+	}
 	a.stopPluginPopoverHoverTimer()
 	a.stopPluginPopoverTicker()
 	if a.pluginUI.topBarRefreshTimer != nil {
@@ -1511,4 +1517,70 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 	for _, c := range matching {
 		renderItem(c)
 	}
+}
+
+const desktopPluginID = "mycode-remote-view"
+
+// HandleDesktopNotice refreshes a mounted settings panel on a peer transition.
+// The notification never carries a window title, access token or input data.
+func (a *App) HandleDesktopNotice(pluginID, title, body string, _ sdui.Tone) {
+	if pluginID != desktopPluginID || title != "remote-desktop" {
+		return
+	}
+	a.postOnUI(func() {
+		// Also expire the indicator if the sidecar exits without a final notice.
+		if t := a.pluginUI.desktopTimer; t != nil {
+			t.Stop()
+			a.pluginUI.desktopTimer = nil
+		}
+		if body != "" && a.Win != nil {
+			var timer *time.Timer
+			timer = time.AfterFunc(25*time.Second, func() {
+				a.postOnUI(func() {
+					if a.pluginUI.desktopTimer == timer {
+						a.pluginUI.desktopTimer = nil
+						a.updateDesktopPeer("")
+					}
+				})
+			})
+			a.pluginUI.desktopTimer = timer
+		}
+		a.updateDesktopPeer(body)
+	})
+}
+
+func (a *App) desktopPeer() *ui.Signal[string] {
+	if a.pluginUI.desktopPeer == nil {
+		a.pluginUI.desktopPeer = ui.NewSignal("")
+	}
+	return a.pluginUI.desktopPeer
+}
+
+func (a *App) updateDesktopPeer(body string) {
+	peer := a.desktopPeer()
+	if peer.Peek() == body {
+		return
+	}
+	peer.Set(body)
+	if body != "" {
+		a.toast(a.t("remoteDesktop.connected") + " · " + body)
+	}
+	for key, vs := range a.pluginUI.views {
+		if vs != nil && vs.PluginID == desktopPluginID && vs.ViewID == "settings:remote_view" {
+			a.reloadPluginView(key)
+		}
+	}
+}
+
+func (a *App) renderDesktopIndicator(pal components.Palette) {
+	ui.DynamicOn(a.desktopPeer().Get, func(peer string) {
+		if peer == "" {
+			return
+		}
+		label := a.t("remoteDesktop.stop")
+		components.IconButton(pal, label, icons.monitor, true).Key("remote-desktop-stop").
+			Style(s.TextColor(pal.Danger)).Tooltip(label + " · " + peer).OnClick(func() {
+			a.dispatchPluginUIEvent(nil, desktopPluginID, "settings:remote_view", "stop", "", nil)
+		})
+	})
 }

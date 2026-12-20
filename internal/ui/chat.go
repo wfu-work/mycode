@@ -553,6 +553,7 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 					})
 			}
 			if topRight {
+				a.renderDesktopIndicator(pal)
 				a.renderPluginSlotInline(pal, sdui.SlotTopBarRightActions, "topbar-right", a.ActiveThreadID)
 
 				// Keep the header uncluttered when the top-right pane is narrow.
