@@ -167,6 +167,10 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 		repo = a.Repos[tab.NewRepoIdx%len(a.Repos)]
 		mainBranch = toCoreRepo(repo).DefaultBranch(a.DefaultBaseBranch)
 	}
+	currentBranch := mainBranch
+	if s := a.checkouts[checkoutDir(repo.Path)]; !repo.NonGit && s != nil && s.err == nil && !s.checked.IsZero() {
+		currentBranch = s.list.Current
+	}
 	a.rememberModelSelection(model.Provider, modelID, effort, !repo.IsDemo)
 	a.rememberModeSelection(model.Provider, mode, !repo.IsDemo)
 	reply := &Message{
@@ -177,7 +181,7 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 		ID:           id,
 		RepoID:       repo.ID,
 		Title:        title,
-		Branch:       mainBranch,
+		Branch:       currentBranch,
 		BaseBranch:   mainBranch,
 		WorktreePath: repo.Path,
 		Workspace:    workspace,
@@ -213,7 +217,7 @@ func (a *App) createThreadInTab(pane *ChatPane, tab *ChatTab) {
 		} else {
 			reply.Text = a.tf("reply.openedInMainRepo", map[string]any{
 				"repo":   repo.Name,
-				"branch": mainBranch,
+				"branch": currentBranch,
 				"model":  displayLabel,
 			})
 		}

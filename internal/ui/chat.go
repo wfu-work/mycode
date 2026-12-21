@@ -919,7 +919,6 @@ func (a *App) renderActivePaneHeader(pal components.Palette, pane *ChatPane, tab
 }
 
 func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab *ChatTab, t *Thread) {
-	c := ui.Current()
 	compact := len(a.Panes) > 1 || a.isRightPanelVisible()
 	warning := a.watchOverlap(t, "")
 	scrollSt := tab.chatScroll()
@@ -981,75 +980,7 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 							ui.Text(a.t("chat.quickChatPill")).Style(style.FontSize(11), style.TextColor(pal.TextSecondary), style.SingleLine(true))
 						})
 				} else {
-					repo := a.repoByID(t.RepoID)
-					isNonGit := repo != nil && repo.NonGit
-					branchKey := "branch-" + t.ID
-					branchCopied := a.isCopied(branchKey)
-					pillAttrs := []style.Attr{
-						style.Padding(3, 8),
-						style.Gap(5),
-						style.Radius(components.RadiusPill),
-						style.Align(style.Center),
-						style.Cursor(style.CursorPointer),
-						style.Shrink(1),
-						style.MinWidth(0),
-						components.StatusMorphTransition,
-						components.PressScale(0.97),
-					}
-					if branchCopied {
-						pillAttrs = append(pillAttrs, style.Background(pal.SuccessBg))
-					} else {
-						pillAttrs = append(pillAttrs, style.Background(pal.SurfaceMuted), style.Hover(style.Background(pal.SurfaceHover)))
-					}
-					copyText := t.Branch
-					ariaLbl := "Copy branch " + t.Branch
-					if isNonGit {
-						copyText = t.WorktreePath
-						ariaLbl = "Copy path " + t.WorktreePath
-					}
-					branchPill := ui.ButtonBase().Key("copy-branch-" + t.ID).
-						Style(pillAttrs...).
-						Label(ariaLbl)
-					if compact {
-						branchPill.Tooltip(warning.Get)
-					}
-					branchPill.Children(func() {
-						ic := icons.branch
-						if isNonGit {
-							ic = icons.folder
-						}
-						fg := pal.IconMuted
-						lbl := t.Branch
-						if isNonGit {
-							if repo.isMultiRepo() {
-								lbl = repo.Name + " · " + a.tf("sidebar.multiRepoBadge", map[string]any{"count": len(repo.SubRepos)})
-							} else if strings.TrimSpace(repo.Name) != "" {
-								lbl = repo.Name
-							} else {
-								lbl = a.t("blank.folderPill")
-							}
-						} else if lbl == "" && repo != nil {
-							ic = icons.folder
-							lbl = repo.Name
-						}
-						if branchCopied {
-							ic = icons.check
-							fg = pal.Success
-							lbl = a.t("common.copied")
-						}
-						ui.DynamicOn(func() bool { return compact && !branchCopied && warning.Get() != "" }, func(warn bool) {
-							icon, color := ic, fg
-							if warn {
-								icon, color = icons.alertCircle, pal.Warning
-							}
-							ui.Icon(icon).Style(style.FontSize(12.5), style.TextColor(color)).ContentTransition(ui.ContentTransition{})
-							ui.Text(lbl).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(color), style.SingleLine(true))
-						})
-					})
-					branchPill.OnClick(func() {
-						c.WriteClipboard(copyText)
-						a.markCopied(branchKey)
-					})
+					a.renderCheckoutPills(pal, pane, tab, t, compact, warning)
 				}
 
 				ui.Dynamic(func() {

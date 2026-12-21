@@ -137,8 +137,7 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 				}
 				if info.IsGit && info.BaseBranch != "" {
 					for _, th := range a.Threads {
-						if th != nil && th.RepoID == repo.ID && !th.IsDemo && th.isMainRepo() && th.Branch != info.BaseBranch {
-							th.Branch = info.BaseBranch
+						if th != nil && th.RepoID == repo.ID && !th.IsDemo && th.isMainRepo() && th.BaseBranch != info.BaseBranch {
 							th.BaseBranch = info.BaseBranch
 							bumpSig(th.sessionRev)
 							metaChanged = true
@@ -169,6 +168,17 @@ func (a *App) syncRealRepoAsync(repo Repo) {
 				a.SaveSettings()
 			}
 			if err == nil {
+				// The upstream default can differ from the checked-out branch.
+				if info.IsGit {
+					for _, th := range a.Threads {
+						if th != nil && th.RepoID == repo.ID && !th.IsDemo && th.isMainRepo() {
+							for _, target := range a.branchTargets(th) {
+								a.readCheckout(target)
+							}
+							break
+						}
+					}
+				}
 				a.discoverPRs(repo.ID)
 			}
 		})

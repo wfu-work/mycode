@@ -134,6 +134,8 @@ type ChatTab struct {
 	showTraySig      *ui.Signal[bool]
 	viewModeSig      *ui.Signal[int]
 	editorPickerOpen *ui.Signal[bool]
+	branchPickerOpen *ui.Signal[bool]
+	branchQuery      *ui.Signal[string]
 	sessionLinkOpen  *ui.Signal[bool]
 	sessionLinkDraft *ui.Signal[string]
 }

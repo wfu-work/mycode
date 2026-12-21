@@ -126,6 +126,7 @@ type AppDiffReviewState struct {
 	mdPreviewOverride map[string]bool
 	review            reviewPanelState
 	prs               prState
+	checkouts         map[string]*checkoutBranches
 	overlaps          overlapState
 	diffRefreshWG     sync.WaitGroup
 	handoff           *handoffForm

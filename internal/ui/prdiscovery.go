@@ -51,6 +51,11 @@ func (a *App) setCheckoutBranch(key, branch string) (found, changed bool) {
 		found = true
 		if th.Branch != branch {
 			th.Branch = branch
+			// CI polling also observes external checkouts while the window stays active.
+			dir := checkoutDir(th.WorktreePath)
+			if state := a.checkouts[dir]; state != nil && state.list.Current != branch {
+				a.readCheckout(branchTarget{dir: dir, state: state})
+			}
 			changed = true
 		}
 	}

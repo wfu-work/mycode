@@ -970,6 +970,9 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 		if active && !wasActive {
 			c.Post(func() {
 				a.clearAutoUnreadVisibleThreads()
+				if a.Win != nil {
+					a.refreshVisibleBranches()
+				}
 			})
 		}
 	})
