@@ -794,6 +794,9 @@ func (a *App) markdownLinkOptions(base *markdown.Options, pane *ChatPane, th *Th
 		// has restored the previous thread and focus has moved to another pane.
 		opts.Block = func(d *parser.Document, i int) bool {
 			defer a.bindRenderMarkdownContext(pane, th, base)()
+			if base == &a.MarkdownOpts && a.renderVisualizationParagraph(d, i, pane, th) {
+				return true
+			}
 			return block(d, i)
 		}
 	}

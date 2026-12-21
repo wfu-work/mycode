@@ -57,6 +57,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("PUT /api/v1/threads/{id}/unread", s.requireAuth(s.handleUpdateThread))
 	mux.HandleFunc("DELETE /api/v1/threads/{id}", s.requireAuth(s.handleDeleteThread))
 	mux.HandleFunc("GET /api/v1/threads/{id}/messages/{message}/images/{image}", s.requireAuth(s.handleMessageImage))
+	mux.HandleFunc("GET /api/v1/threads/{id}/messages/{message}/visualizations/{visualization}", s.requireAuth(s.handleVisualization))
 	mux.HandleFunc("GET /api/v1/threads/{id}/messages/{message}/files/{file}", s.requireAuth(s.handleMessageFile))
 	mux.HandleFunc("GET /api/v1/threads/{id}/diff", s.requireAuth(s.handleGetThreadDiff))
 	mux.HandleFunc("POST /api/v1/threads/{id}/messages", s.requireAuth(s.handleSendMessage))

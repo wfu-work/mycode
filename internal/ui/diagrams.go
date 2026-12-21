@@ -76,6 +76,9 @@ func (c *diagramCacheStore) getOrBuild(key diagramCacheKey, build func() *diagra
 		return existing
 	}
 	entry := build()
+	if entry == nil { // Never cache an unavailable or canceled preview.
+		return nil
+	}
 	// Budget the source, generated SVG text and RGBA bitmap payload. Opaque
 	// native paths and Go object overhead are also bounded by the entry cap.
 	size := int64(len(key.src) + len(entry.svgText))
