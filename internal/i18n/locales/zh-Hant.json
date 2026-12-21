@@ -1262,6 +1262,8 @@
   "settings.remote.tailscaleDetected": "已偵測到 {url}，同一 Tailscale 帳號下的手機可在任何網路直連。",
   "settings.remote.tailscaleStatusReady": "已就緒",
   "settings.remote.tailscaleStatusMissing": "未偵測到",
+  "chat.assetArchived": "已封存",
+  "chat.assetLive": "工作區檔案",
   "chat.visualization": "互動預覽",
   "chat.openVisualization": "在瀏覽器中開啟",
   "chat.visualizationLoading": "正在載入預覽…",

@@ -255,7 +255,7 @@ func messageImages(thread core.Thread, message core.Message) []messageImage {
 }
 
 func (s *Server) handleMessageImage(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
-	thread, err := s.engine.ThreadByID(r.PathValue("id"))
+	thread, err := s.resourceThread(r, r.PathValue("id"))
 	if err == nil {
 		for _, message := range thread.Messages {
 			if message.ID != r.PathValue("message") {

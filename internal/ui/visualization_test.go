@@ -5,6 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"mycode/internal/config"
+	"mycode/internal/core"
 )
 
 func TestVisualizationInAssistantMarkdown(t *testing.T) {
@@ -36,6 +40,9 @@ func TestVisualizationInAssistantMarkdown(t *testing.T) {
 				t.Fatal(err)
 			}
 			tester.Frame()
+			if !tester.HasText(app.t("chat.assetLive")) {
+				t.Fatal("missing workspace source indicator")
+			}
 			var opened string
 			app.openURLFunc = func(path string) {
 				data, err := os.ReadFile(path)
@@ -52,6 +59,32 @@ func TestVisualizationInAssistantMarkdown(t *testing.T) {
 			}
 			if th.Messages[1].Text != source {
 				t.Fatal("changed transcript")
+			}
+			// Reload the same transcript after the original file has disappeared.
+			profile := filepath.Join(t.TempDir(), "prefs.json")
+			w := core.NewWorkspaceWriter(profile, 0)
+			saved := config.SavedMessage{ID: "reply", Text: source, FinishedAt: time.Now()}
+			prefs := config.DefaultPreferences()
+			prefs.Threads = []config.SavedThread{{ID: th.ID, WorktreePath: th.WorktreePath, Messages: []config.SavedMessage{saved}}}
+			if err := w.Commit(prefs, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(th.WorktreePath, "private/chart.html")); err != nil {
+				t.Fatal(err)
+			}
+			app.PrefsPath = profile
+			defer func() { app.PrefsPath = "" }()
+			th.Messages = nil
+			app.Sync()
+			tester.Frame()
+			th.Messages = []*Message{{ID: "reply", Text: source, finishedAt: saved.FinishedAt}}
+			app.Sync()
+			tester.Frame()
+			if !tester.HasText(app.t("chat.assetArchived")) {
+				t.Fatalf("archive not restored: %q", tester.Texts())
 			}
 			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
 				savePNG(t, filepath.Join(dir, "visualization-"+tc.locale+".png"), tester.Image())

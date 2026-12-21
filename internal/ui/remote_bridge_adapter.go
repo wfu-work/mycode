@@ -279,6 +279,18 @@ func (d *desktopRemoteAdapter) prepareRemotePrompt(ctx context.Context, threadID
 	return text, chips, false, nil
 }
 
+func (d *desktopRemoteAdapter) Sessions() core.SessionService { return d.app.sessionService() }
+func (d *desktopRemoteAdapter) Repos() (repos []core.Repo) {
+	_ = d.app.runOnUISync(context.Background(), false, func() {
+		for _, r := range d.app.Repos {
+			if !r.IsDemo {
+				repos = append(repos, core.Repo{Path: r.Path})
+			}
+		}
+	})
+	return
+}
+
 func (d *desktopRemoteAdapter) Snapshot() core.Snapshot {
 	var snap core.Snapshot
 	_ = d.app.runOnUISync(context.Background(), false, func() {

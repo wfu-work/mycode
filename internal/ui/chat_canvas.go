@@ -969,7 +969,7 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 			ui.Dynamic(func() {
 				if text := preceding.Get(); text != "" {
 					defer a.bindRenderThread(t)()
-					markdown.View(formatMarkdownLinks(text, t.WorktreePath, false), a.markdownLinkOptions(&a.MarkdownOpts, pane, t)).
+					markdown.View(formatMarkdownLinks(text, t.WorktreePath, false), a.messageMarkdownOptions(&a.MarkdownOpts, pane, t, m.ID)).
 						Style(style.FontWeight(components.WeightRegular))
 				}
 			})
@@ -1032,7 +1032,7 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 		})
 		body := markdown.Stream(func() string {
 			return a.formatMessageDisplayMarkdown(m, tail.Get(), t.WorktreePath, !doneSig.Get())
-		}, doneSig, a.markdownLinkOptions(&a.MarkdownOpts, pane, t))
+		}, doneSig, a.messageMarkdownOptions(&a.MarkdownOpts, pane, t, m.ID))
 		body.Style(style.FontWeight(components.WeightRegular)).Hidden(func() bool { return strings.TrimSpace(tail.Get()) == "" })
 
 		inlineQuestion := ui.NewMemo(func() bool {
@@ -1062,7 +1062,7 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 				if t != nil {
 					wt = t.WorktreePath
 				}
-				markdown.View(formatMarkdownLinks(afterText, wt, false), a.markdownLinkOptions(&a.MarkdownOpts, pane, t)).Style(style.FontWeight(components.WeightRegular))
+				markdown.View(formatMarkdownLinks(afterText, wt, false), a.messageMarkdownOptions(&a.MarkdownOpts, pane, t, m.ID)).Style(style.FontWeight(components.WeightRegular))
 			}
 			ui.Dynamic(func() {
 				_ = textSig.Get()

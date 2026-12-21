@@ -770,6 +770,10 @@ func (a *App) writeClipboardText(s string) {
 // A link click can occur after another pane has become active. Keep the
 // originating thread with the retained Markdown view for relative file links.
 func (a *App) markdownLinkOptions(base *markdown.Options, pane *ChatPane, th *Thread) *markdown.Options {
+	return a.messageMarkdownOptions(base, pane, th, "")
+}
+
+func (a *App) messageMarkdownOptions(base *markdown.Options, pane *ChatPane, th *Thread, messageID string) *markdown.Options {
 	// Markdown options own a mutable image cache. Copy the chat configuration
 	// into a fresh instance so each view can retain its own link callbacks.
 	opts := &markdown.Options{
@@ -794,7 +798,7 @@ func (a *App) markdownLinkOptions(base *markdown.Options, pane *ChatPane, th *Th
 		// has restored the previous thread and focus has moved to another pane.
 		opts.Block = func(d *parser.Document, i int) bool {
 			defer a.bindRenderMarkdownContext(pane, th, base)()
-			if base == &a.MarkdownOpts && a.renderVisualizationParagraph(d, i, pane, th) {
+			if base == &a.MarkdownOpts && a.renderVisualizationParagraph(d, i, pane, th, messageID) {
 				return true
 			}
 			return block(d, i)

@@ -122,6 +122,22 @@ func TestSubmissionReplaySurvivesRestartAndLaunchFailure(t *testing.T) {
 		}
 	}
 	defer eng.Close()
+	_, other, err := auth.ExchangePairingCode(auth.CreatePairingCode(time.Minute), "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		token string
+		code  int
+	}{{token, 200}, {other, 404}, {"", 401}} {
+		req := httptest.NewRequest("GET", "/api/v1/submissions/message/same", nil)
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != tc.code || w.Code == 200 && (!bytes.Contains(w.Body.Bytes(), []byte("start_failed")) || bytes.Contains(w.Body.Bytes(), []byte("plain text"))) {
+			t.Fatalf("receipt %d: %s", w.Code, w.Body.String())
+		}
+	}
 	if w := post("", []byte(`{"request_id":"same","prompt":"different"}`)); w.Code != 409 || !bytes.Contains(w.Body.Bytes(), []byte("request_conflict")) {
 		t.Errorf("conflict: %d %s", w.Code, w.Body.String())
 	}

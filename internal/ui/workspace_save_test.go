@@ -10,6 +10,8 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/core"
 	"mycode/internal/storage"
+
+	"github.com/egoist/mygo"
 )
 
 func TestStaleDesktopCannotReplaceNewStandaloneHistory(t *testing.T) {
@@ -184,5 +186,89 @@ func TestStaleDesktopRefusesLocalLaunch(t *testing.T) {
 	}
 	if len(runner) != 0 || th.RunHandle != nil || th.Status != StatusReady || msg.outcome != agent.TurnFailed || msg.lastError != a.t("reply.turnNotSaved") {
 		t.Fatalf("launches=%d status=%v outcome=%q error=%q", len(runner), th.Status, msg.outcome, msg.lastError)
+	}
+}
+
+func TestIncrementalWorkspacePreservesNeighborsAndOrder(t *testing.T) {
+	t.Setenv("MYCODE_HOME", t.TempDir())
+	path, err := config.DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp()
+	a.DisableLiveTerminal()
+	a.PrefsPath = path
+	defer a.Close()
+	a.Threads = nil
+	for _, id := range []string{"a", "b", "c"} {
+		a.Threads = append(a.Threads, &Thread{ID: id, Status: StatusReady, Workspace: WorkspaceQuick, Messages: []*Message{{ID: "user", IsUser: true, Text: id}}})
+	}
+	a.savePreferences()
+	a.SetFontSize(config.DefaultFontSize + 1)
+	b := a.Threads[1]
+	b.Messages[0].Text = "updated"
+	a.saveReply(b, b.Messages[0])
+	check := func(ids string) {
+		p, err := storage.Load(path)
+		if err != nil || len(p.Threads) != len(ids) || p.FontSize != a.FontSize {
+			t.Fatalf("load: %v %+v", err, p.Threads)
+		}
+		for i, th := range p.Threads {
+			want := string(ids[i])
+			if th.ID != want {
+				t.Fatal("order", th.ID, want)
+			}
+			if want == "b" {
+				want = "updated"
+			}
+			if len(th.Messages) != 1 || th.Messages[0].Text != want {
+				t.Fatalf("message %s: %+v", th.ID, th.Messages)
+			}
+		}
+	}
+	check("abc")
+	a.Threads[0], a.Threads[2] = a.Threads[2], a.Threads[0]
+	a.SetFontSize(config.DefaultFontSize)
+	check("cba")
+	a.Threads = a.Threads[1:]
+	a.saveReply(b, b.Messages[0])
+	check("ba")
+}
+
+func TestCoalescedDeltaCarriesUncommittedIndex(t *testing.T) {
+	t.Setenv("MYCODE_HOME", t.TempDir())
+	path, err := config.DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp()
+	a.DisableLiveTerminal()
+	a.PrefsPath = path
+	defer a.Close()
+	a.Threads = nil
+	for _, id := range []string{"a", "b", "c"} {
+		a.Threads = append(a.Threads, &Thread{ID: id, Status: StatusReady, Workspace: WorkspaceQuick, Messages: []*Message{{ID: "user", IsUser: true, Text: id}}})
+	}
+	a.Win = new(mygo.Window)
+	started, release := make(chan struct{}), make(chan struct{})
+	a.enqueuePersist(func() { close(started); <-release })
+	<-started
+	a.savePreferences()
+	a.Threads[0].Messages[0].Text = "first edit"
+	a.saveReply(a.Threads[0], a.Threads[0].Messages[0])
+	a.Threads[1].Messages[0].Text = "second edit"
+	a.saveReply(a.Threads[1], a.Threads[1].Messages[0])
+	a.SetFontSize(config.DefaultFontSize + 1)
+	close(release)
+	a.persistWG.Wait()
+	a.Win = nil
+	p, err := storage.Load(path)
+	if err != nil || len(p.Threads) != 3 || p.FontSize != a.FontSize {
+		t.Fatalf("index: %+v %v", p.Threads, err)
+	}
+	for i, want := range []string{"first edit", "second edit", "c"} {
+		if len(p.Threads[i].Messages) != 1 || p.Threads[i].Messages[0].Text != want {
+			t.Fatalf("thread %d: %+v", i, p.Threads[i])
+		}
 	}
 }

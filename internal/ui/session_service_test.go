@@ -46,6 +46,17 @@ func TestSessionServiceBothHosts(t *testing.T) {
 	}
 	defer e.Close()
 	desktop := &desktopRemoteAdapter{app: a}
+	for _, service := range []core.SessionService{desktop.Sessions(), e.Sessions()} {
+		for _, id := range []string{"m-0", "m-10", "m-19"} {
+			th, err := service.MessageByID(t.Context(), "older", id)
+			if err != nil || len(th.Messages) != 1 || th.Messages[0].ID != id || th.Messages[0].Text != "visible text" {
+				t.Fatalf("lookup %q: %v %+v", id, err, th)
+			}
+		}
+		if _, err := service.MessageByID(t.Context(), "visible", "m-0"); !errors.Is(err, core.ErrThreadNotFound) {
+			t.Fatal("cross-session lookup", err)
+		}
+	}
 	standalone, err := e.SessionSnapshotContext(t.Context(), "older")
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +83,12 @@ func TestSessionServiceBothHosts(t *testing.T) {
 	if th.history == nil {
 		t.Fatal("plugin read pinned cold history in the UI")
 	}
+	th.Files = []*DiffFile{newDiffFile("f", "f", "M", "a\n", "b\n")}
+	detail, err := desktop.Sessions().Detail(t.Context(), th.ID, 1, "", true)
+	if err != nil || len(detail.Diffs) != 1 || !detail.Diffs[0].Truncated || detail.Diffs[0].TotalLines == 0 || len(detail.Diffs[0].Lines) != 0 {
+		t.Fatalf("diff metadata: %+v %v", detail.Diffs, err)
+	}
+	th.Files = nil
 	pane := a.Panes[0]
 	pane.ActiveTab = pane.threadTabIndex("older")
 	a.focusPane(pane)

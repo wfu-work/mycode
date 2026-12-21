@@ -440,7 +440,7 @@ func (e *Engine) persistLocked() error {
 		e.prefs.Threads = append(e.prefs.Threads, index)
 	}
 	if e.workspaceWriter == nil {
-		e.workspaceWriter = storage.NewWriter(e.prefsPath, e.prefs.WorkspaceRevision)
+		e.workspaceWriter = NewWorkspaceWriter(e.prefsPath, e.prefs.WorkspaceRevision)
 	}
 	err := e.workspaceWriter.Commit(e.prefs, e.pendingTranscripts)
 	e.persistErr = err

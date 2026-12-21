@@ -106,3 +106,21 @@ func TestSessionServiceUnavailableHistory(t *testing.T) {
 		t.Fatal("read mutated the session")
 	}
 }
+
+func TestResourceUsesLiveAttachmentWithoutLoadingPrefix(t *testing.T) {
+	e := &Engine{threads: []*Thread{{ID: "session", WorktreePath: "/work", History: &config.DeferredHistory{Count: 9999}, Messages: []Message{
+		{ID: "same", Text: "older"}, {ID: "same", Text: "latest", Role: "user", ImageFiles: []string{"image.png"}},
+	}}}}
+	got, err := e.Sessions().MessageByID(t.Context(), "session", "same")
+	if err != nil || len(got.Messages) != 1 || got.Messages[0].Text != "latest" || len(got.Messages[0].ImageFiles) != 1 {
+		t.Fatalf("resource %+v %v", got, err)
+	}
+	got.Messages[0].ImageFiles[0] = "edited"
+	if e.threads[0].Messages[1].ImageFiles[0] != "image.png" {
+		t.Fatal("shared attachment state")
+	}
+	header, err := e.Sessions().MessageByID(t.Context(), "session", "")
+	if err != nil || len(header.Messages) > 0 || header.WorktreePath != "/work" {
+		t.Fatal("header read", err)
+	}
+}

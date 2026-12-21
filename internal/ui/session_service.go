@@ -35,12 +35,20 @@ func (a *App) captureSessionLocked(q core.SessionQuery) core.SessionCapture {
 		}
 		return ""
 	})
+	if q.View == core.SessionResource {
+		thCopy := core.Thread{ID: th.ID, WorktreePath: th.WorktreePath}
+		if page.End > page.Start {
+			thCopy.Messages = []core.Message{projectUIMessageToCore(th, th.Messages[page.Start], threadProjectOptions{forRemote: true})}
+		}
+		return core.CaptureSession(thCopy, a.PrefsPath, page, 0)
+	}
 	ct := a.projectUIThreadToCore(th, threadProjectOptions{
-		page:             &page,
-		includeMessages:  true,
-		includeActiveRun: q.View == core.SessionTask,
-		includeDiffLines: q.View == core.SessionDetail,
-		forRemote:        q.View == core.SessionDetail,
+		page:              &page,
+		includeMessages:   true,
+		includeActiveRun:  q.View == core.SessionTask,
+		includeDiffLines:  q.View == core.SessionDetail && !q.OmitDiffLines,
+		includeDiffTotals: q.View == core.SessionDetail,
+		forRemote:         q.View == core.SessionDetail,
 	})
 	if q.View == core.SessionDetail && page.End == len(th.Messages) && th.RunHandle == nil && len(th.tasks) == 0 {
 		ct.NextPrompt = th.nextPrompt

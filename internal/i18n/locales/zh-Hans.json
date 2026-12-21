@@ -1270,6 +1270,8 @@
   "settings.remote.tailscaleDetected": "已检测到 {url}，同一 Tailscale 账号下的手机可在任意网络直连。",
   "settings.remote.tailscaleStatusReady": "已就绪",
   "settings.remote.tailscaleStatusMissing": "未检测到",
+  "chat.assetArchived": "已归档",
+  "chat.assetLive": "工作区文件",
   "chat.visualization": "交互预览",
   "chat.openVisualization": "在浏览器中打开",
   "chat.visualizationLoading": "正在加载预览…",

@@ -22,7 +22,7 @@
       "command": "read demo.txt", "created_at": "2026-01-01T00:00:00Z"
     }],
     "pending_questions": [{"id": "q1", "thread_id": "t1", "message_id": "m1", "created_at": "2026-01-01T00:00:00Z"}],
-    "event_seq": 42, "stream_id": "stream-a", "submission_ids": true
+    "event_seq": 42, "stream_id": "stream-a", "submission_ids": true, "submission_scope": "fixture-profile"
   },
   "create": {"request_id": "create-1", "workspace_mode": "quick", "provider": "codex", "prompt": "", "title": "Review", "model_id": ""},
   "send": {"request_id": "send-1", "text": "Review changes", "quoted_files": ["demo.txt"]},
@@ -36,6 +36,7 @@
   "handoff": {"preview_id": "preview-1", "request_id": "handoff-1", "kind": "continue", "target_provider": "claude", "instructions": "Add tests"},
   "submission": {"request_id": "handoff-1", "thread_id": "t2", "run_id": "m2", "state": "start_failed", "replayed": true},
   "changed": {"error": "Review the updated preview", "code": "handoff_changed"},
+  "asset_message": {"id": "asset-1", "role": "assistant", "text": "visualize {\"path\":\"demo.html\"}", "assets": [{"kind": "visualization", "markup": "visualize {\"path\":\"demo.html\"}", "id": "c97623a67214ab2008448268302408c3ae87cf5f790baa4f61831a2dc60307ba", "title": "Chart"}]},
   "decision": {"decision": "approved"},
   "thread_with_prompt": {
     "id": "t1", "repo_id": "r1", "repo_name": "demo", "title": "Review", "snippet": "Reviewed",

@@ -42,6 +42,7 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 
 	mux.HandleFunc("GET /api/v1/capabilities", s.requireAuth(s.handleCapabilities))
 	mux.HandleFunc("GET /api/v1/snapshot", s.requireAuth(s.handleSnapshot))
+	mux.HandleFunc("GET /api/v1/submissions/{action}/{request}", s.requireAuth(s.handleSubmissionStatus))
 	mux.HandleFunc("GET /api/v1/models", s.requireAuth(s.handleModels))
 	mux.HandleFunc("GET /api/v1/quotas", s.requireAuth(s.handleGetQuotas))
 	mux.HandleFunc("GET /api/v1/events", s.requireAuth(s.handleEventsSSE))
@@ -203,12 +204,13 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request, dev PairedDevice) {
 	if r.URL.Query().Get("refresh") == "1" {
 		s.engine.RefreshAllThreadDiffs(r.Context())
 	}
 	snap := s.engine.Snapshot()
 	snap.SubmissionIDs = true
+	snap.SubmissionScope = core.SubmissionScope(r.Context(), s.engine, dev.ID)
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -375,7 +377,9 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request, _ Paire
 	before := strings.TrimSpace(query.Get("before"))
 	var th core.Thread
 	var err error
-	if paged, ok := s.engine.(core.ThreadPageBackend); ok {
+	if h, ok := s.engine.(sessionReader); ok {
+		th, err = h.Sessions().Detail(r.Context(), id, tail, before, query.Get("include_diff_lines") == "0")
+	} else if paged, ok := s.engine.(core.ThreadPageBackend); ok {
 		th, err = paged.ThreadPage(r.Context(), id, tail, before)
 	} else {
 		th, err = s.engine.ThreadByID(id)
@@ -418,13 +422,17 @@ func stripThreadDiffLines(th *core.Thread) {
 }
 
 func (s *Server) writeThreadDetail(w http.ResponseWriter, status int, th core.Thread, prompt *core.NextPrompt) {
-	repoPaths := s.registeredRepoPaths()
+	repoPaths := sync.OnceValue(s.registeredRepoPaths)
 	for i := range th.Messages {
 		message := &th.Messages[i]
+		addVisualizationAssets(th, message)
 		for _, image := range messageImages(th, *message) {
 			message.Images = append(message.Images, image.MessageImage)
 		}
-		for _, file := range messageFiles(th, *message, repoPaths) {
+		if !strings.Contains(message.Text, "[") && !strings.Contains(strings.ToLower(message.Text), "file://") {
+			continue
+		}
+		for _, file := range messageFiles(th, *message, repoPaths()) {
 			message.Files = append(message.Files, file.MessageFile)
 		}
 	}
@@ -880,5 +888,22 @@ func serveWithGracefulShutdown(ctx context.Context, srv *http.Server, serve func
 		return nil
 	case err := <-errCh:
 		return err
+	}
+}
+
+func (s *Server) handleSubmissionStatus(w http.ResponseWriter, r *http.Request, dev PairedDevice) {
+	w.Header().Set("Cache-Control", "no-store")
+	receipt, found, err := s.submissions.Lookup(r.Context(), s.engine, dev.ID, r.PathValue("action"), r.PathValue("request"))
+	switch {
+	case errors.Is(err, core.ErrSubmissionPending):
+		writeWorkspaceError(w, http.StatusConflict, err)
+	case errors.Is(err, core.ErrRequestID):
+		writeWorkspaceError(w, http.StatusBadRequest, err)
+	case err != nil:
+		writeJSONError(w, http.StatusInternalServerError, "submission lookup unavailable")
+	case !found:
+		writeJSONError(w, http.StatusNotFound, "submission not found")
+	default:
+		writeJSON(w, http.StatusOK, receipt)
 	}
 }

@@ -279,3 +279,42 @@ func replaySubmission(h WorkspaceBackend, v storage.Receipt, request string, mes
 	result.attach(v, request, true)
 	return result, nil
 }
+
+// SubmissionScope lets a paired client partition its journal across profile
+// switches without transmitting a local path. Ephemeral hosts cannot reconcile
+// across a process restart.
+func SubmissionScope(ctx context.Context, h WorkspaceBackend, device string) string {
+	host, ok := h.(SubmissionHost)
+	if !ok {
+		return ""
+	}
+	path, err := host.SubmissionPath(ctx)
+	if err != nil || path == "" {
+		return ""
+	}
+	scope, _ := digest([]string{device, path})
+	return scope
+}
+
+func (s *Submissions) Lookup(ctx context.Context, h WorkspaceBackend, device, op, request string) (Submission, bool, error) {
+	if (op != "message" && op != "create" && op != "handoff") || request == "" || len(request) > 128 || strings.TrimSpace(request) != request || strings.ContainsAny(request, "\r\n\x00") {
+		return Submission{}, false, ErrRequestID
+	}
+	var path string
+	var err error
+	if host, ok := h.(SubmissionHost); ok {
+		path, err = host.SubmissionPath(ctx)
+		if err != nil {
+			return Submission{}, false, err
+		}
+	}
+	key, _ := digest([]string{device, op, request})
+	v, ok, err := s.receipts.Lookup(ctx, path, key)
+	if err != nil || !ok {
+		return Submission{}, false, err
+	}
+	if v.State == "creating" || v.State == "pending" || v.State == "recorded" {
+		return Submission{}, false, ErrSubmissionPending
+	}
+	return Submission{RequestID: request, ThreadID: v.ThreadID, RunID: v.RunID, State: v.State, Replayed: true}, true, nil
+}

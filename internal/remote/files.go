@@ -367,6 +367,15 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 	return files
 }
 
+type sessionReader interface{ Sessions() core.SessionService }
+
+func (s *Server) resourceThread(r *http.Request, id string) (core.Thread, error) {
+	if h, ok := s.engine.(sessionReader); ok {
+		return h.Sessions().MessageByID(r.Context(), id, r.PathValue("message"))
+	}
+	return s.engine.ThreadByID(id)
+}
+
 func (s *Server) registeredRepoPaths() (paths []string) {
 	if s.engine == nil {
 		return nil
@@ -376,9 +385,14 @@ func (s *Server) registeredRepoPaths() (paths []string) {
 			paths = nil
 		}
 	}()
-	snap := s.engine.Snapshot()
-	paths = make([]string, 0, len(snap.Repos))
-	for _, repo := range snap.Repos {
+	var repos []core.Repo
+	if h, ok := s.engine.(interface{ Repos() []core.Repo }); ok {
+		repos = h.Repos()
+	} else {
+		repos = s.engine.Snapshot().Repos
+	}
+	paths = make([]string, 0, len(repos))
+	for _, repo := range repos {
 		if p := strings.TrimSpace(repo.Path); p != "" {
 			paths = append(paths, p)
 		}
@@ -387,7 +401,7 @@ func (s *Server) registeredRepoPaths() (paths []string) {
 }
 
 func (s *Server) handleMessageFile(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
-	thread, err := s.engine.ThreadByID(r.PathValue("id"))
+	thread, err := s.resourceThread(r, r.PathValue("id"))
 	if err == nil {
 		repoPaths := s.registeredRepoPaths()
 		for _, message := range thread.Messages {
@@ -416,7 +430,7 @@ func (s *Server) handleDownloadWorkspaceFile(w http.ResponseWriter, r *http.Requ
 	}
 	var worktreePath string
 	if tid := strings.TrimSpace(r.URL.Query().Get("thread_id")); tid != "" {
-		if th, err := s.engine.ThreadByID(tid); err == nil {
+		if th, err := s.resourceThread(r, tid); err == nil {
 			worktreePath = th.WorktreePath
 		}
 	}

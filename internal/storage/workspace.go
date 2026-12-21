@@ -40,6 +40,7 @@ const schemaVersion = 3
 
 // Each owner keeps one Writer. Commits are serialized.
 type Writer struct {
+	Artifacts  func(string) []ArtifactSource
 	path       string
 	readerKey  string
 	closed     bool
@@ -385,6 +386,16 @@ func (w *Writer) Commit(p config.Preferences, changed Transcripts) error {
 // CommitEdits applies non-overlapping row edits and suffix replacements
 // together with the complete session index in the same transaction.
 func (w *Writer) CommitEdits(p config.Preferences, changed Transcripts, patches MessagePatches) error {
+	return w.commit(p, changed, patches, false)
+}
+
+// CommitDelta updates existing headers without changing membership or order.
+// New, reordered and removed sessions must use a full index checkpoint.
+func (w *Writer) CommitDelta(p config.Preferences, changed Transcripts, patches MessagePatches) error {
+	return w.commit(p, changed, patches, true)
+}
+
+func (w *Writer) commit(p config.Preferences, changed Transcripts, patches MessagePatches, delta bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.path == "" {
@@ -395,7 +406,7 @@ func (w *Writer) CommitEdits(p config.Preferences, changed Transcripts, patches 
 		if err != nil {
 			return err
 		}
-		if _, err = db.Exec(receiptSchema); err != nil {
+		if _, err = db.Exec(receiptSchema + artifactSchema); err != nil {
 			db.Close()
 			return err
 		}
@@ -426,7 +437,7 @@ func (w *Writer) CommitEdits(p config.Preferences, changed Transcripts, patches 
 			w.cacheBytes = 0
 		}
 	}()
-	if err = w.writeSessions(tx, w.path, p.Threads, changed, patches); err != nil {
+	if err = w.writeSessions(tx, w.path, p.Threads, changed, patches, delta); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(checkpointReceipts); err != nil {
@@ -449,28 +460,34 @@ func (w *Writer) CommitEdits(p config.Preferences, changed Transcripts, patches 
 	return nil
 }
 
-func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedThread, changed Transcripts, patches MessagePatches) error {
+func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedThread, changed Transcripts, patches MessagePatches, delta bool) error {
 	active := make(map[string]bool, len(threads))
 	previous := map[string]bool{}
-	rows, err := tx.Query("SELECT id FROM sessions")
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
+	if !delta {
+		rows, err := tx.Query("SELECT id FROM sessions")
+		if err != nil {
 			return err
 		}
-		previous[id] = true
+		for rows.Next() {
+			var id string
+			if err = rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			previous[id] = true
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return err
+		}
 	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	setMeta, err := tx.Prepare(`INSERT INTO sessions(id,ordinal,metadata) VALUES(?,?,?)
+	query := `INSERT INTO sessions(id,ordinal,metadata) VALUES(?,?,?)
  ON CONFLICT(id) DO UPDATE SET ordinal=excluded.ordinal,metadata=excluded.metadata
- WHERE ordinal IS NOT excluded.ordinal OR metadata IS NOT excluded.metadata`)
+ WHERE ordinal IS NOT excluded.ordinal OR metadata IS NOT excluded.metadata`
+	if delta {
+		query = `UPDATE sessions SET metadata=? WHERE id=?`
+	}
+	setMeta, err := tx.Prepare(query)
 	if err != nil {
 		return err
 	}
@@ -496,8 +513,19 @@ func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedTh
 		if err != nil {
 			return err
 		}
-		if _, err = setMeta.Exec(th.ID, n, meta); err != nil {
+		var result sql.Result
+		if delta {
+			result, err = setMeta.Exec(meta, th.ID)
+		} else {
+			result, err = setMeta.Exec(th.ID, n, meta)
+		}
+		if err != nil {
 			return err
+		}
+		if delta {
+			if count, err := result.RowsAffected(); err != nil || count != 1 {
+				return fmt.Errorf("cannot update missing session %q", th.ID)
+			}
 		}
 		if update {
 			if err := w.writeMessages(tx, th.ID, limit, msgs); err != nil {
@@ -509,10 +537,22 @@ func (w *Writer) writeSessions(tx *sql.Tx, path string, threads []config.SavedTh
 				return err
 			}
 		}
+		if update || len(patches[th.ID]) > 0 {
+			if err := w.archiveArtifacts(tx, th, msgs, patches[th.ID]); err != nil {
+				return err
+			}
+		}
 	}
 	for id := range patches {
 		if !active[id] {
 			return fmt.Errorf("patch for unknown session %q", id)
+		}
+	}
+	if delta {
+		for id := range changed {
+			if !active[id] {
+				return fmt.Errorf("unknown edited session %q", id)
+			}
 		}
 	}
 	for id := range previous {

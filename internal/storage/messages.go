@@ -417,3 +417,27 @@ func ReadPage(ctx context.Context, path, id string, end, limit int, before strin
 	rows, err := readRange[config.SavedMessage](ctx, tx, id, start, end)
 	return rows, start, err
 }
+
+// ReadMessage selects the newest matching ordinal strictly inside the deferred
+// prefix. A stale persisted tail must never shadow or resurrect a live edit.
+func ReadMessage(ctx context.Context, path, id, message string, end int) (config.SavedMessage, bool, error) {
+	var row config.SavedMessage
+	if end <= 0 || message == "" || !validID(path, id) {
+		return row, false, nil
+	}
+	db, release, err := acquireReadDB(path)
+	if err != nil {
+		return row, false, err
+	}
+	defer release()
+	var data []byte
+	err = db.QueryRowContext(ctx, "SELECT payload FROM session_messages WHERE session_id=? AND message_id=? AND ordinal<? ORDER BY ordinal DESC LIMIT 1", id, message, end).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, err
+	}
+	err = json.Unmarshal(data, &row)
+	return row, err == nil && row.ID == message, err
+}

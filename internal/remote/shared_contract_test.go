@@ -41,8 +41,8 @@ func TestWorkspaceContractV1(t *testing.T) {
 		"models": &[]core.ModelOption{}, "snapshot": &core.Snapshot{}, "create": &core.CreateThreadInput{},
 		"upload": &core.SendMessageInput{}, "handoff_request": &core.HandoffPreviewInput{},
 		"handoff_preview": &core.HandoffPreview{}, "handoff": &core.HandoffInput{},
-		"submission": &core.Submission{},
-		"send":       &core.SendMessageInput{}, "thread": &core.Thread{},
+		"submission": &core.Submission{}, "asset_message": &core.Message{},
+		"send": &core.SendMessageInput{}, "thread": &core.Thread{},
 		"diff": &struct {
 			Files []core.DiffFile `json:"files"`
 		}{},
@@ -132,6 +132,11 @@ func TestSubmissionContractCoverage(t *testing.T) {
 		}
 	}
 	readV1Contract(t, "openapi.json", &spec)
+	for _, route := range []string{"/api/v1/threads/{id}/messages/{message}/images/{image}", "/api/v1/threads/{id}/messages/{message}/visualizations/{visualization}", "/api/v1/threads/{id}/messages/{message}/files/{file}", "/api/v1/submissions/{action}/{request}"} {
+		if spec.Paths[route]["get"] == nil {
+			t.Errorf("missing GET %s", route)
+		}
+	}
 	for endpoint, model := range map[string]string{
 		"": "CreateThread", "/{id}/messages": "SendMessage",
 		"/{id}/messages/attachments": "SendAttachmentMessage",
@@ -157,7 +162,7 @@ func TestSubmissionContractCoverage(t *testing.T) {
 	for name, wire := range map[string]any{
 		"HandoffPreviewInput": core.HandoffPreviewInput{}, "HandoffInput": core.HandoffInput{},
 		"HandoffPreview": core.HandoffPreview{}, "HandoffAgentOption": core.HandoffAgentOption{},
-		"Submission": core.Submission{}, "AttachmentUpload": core.AttachmentUpload{},
+		"MessageImage": core.MessageImage{}, "MessageFile": core.MessageFile{}, "MessageAsset": core.MessageAsset{}, "Submission": core.Submission{}, "AttachmentUpload": core.AttachmentUpload{},
 	} {
 		typ := reflect.TypeOf(wire)
 		for f := range typ.NumField() {

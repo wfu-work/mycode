@@ -41,15 +41,18 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, _ *http.Request, dev 
 			"models":             models,
 			"handoff":            handoff,
 			"handoff_preview_id": handoff,
+			"message_assets":     true,
 			"submission_ids":     true,
+			"submission_status":  true,
 			"stream_id":          s.engine != nil && s.engine.Bus() != nil,
 			"thread_pagination":  true,
 			"diff_pagination":    true,
 			"event_replay":       s.engine != nil && s.engine.Bus() != nil,
 		},
 		"limits": map[string]int{
-			"max_thread_tail":     maxThreadTail,
-			"max_diff_page_lines": core.MaxDiffPageLines,
+			"max_visualization_bytes": 1 << 20,
+			"max_thread_tail":         maxThreadTail,
+			"max_diff_page_lines":     core.MaxDiffPageLines,
 		},
 	})
 }

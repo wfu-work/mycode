@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"sync"
 )
@@ -114,4 +116,25 @@ func (r *Receipts) Finish(path, key string, v Receipt) error {
 		return errors.New("submission reservation lost")
 	}
 	return err
+}
+
+// Lookup never claims a key or starts a runner.
+func (r *Receipts) Lookup(ctx context.Context, path, key string) (Receipt, bool, error) {
+	if path == "" {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		v, ok := r.memory[key]
+		return v, ok, nil
+	}
+	db, release, err := acquireReadDB(path)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	defer release()
+	var v Receipt
+	err = db.QueryRowContext(ctx, "SELECT thread_id,run_id,state FROM submission_receipts WHERE request_key=?", key).Scan(&v.ThreadID, &v.RunID, &v.State)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Receipt{}, false, nil
+	}
+	return v, err == nil, err
 }

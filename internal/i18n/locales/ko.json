@@ -1262,6 +1262,8 @@
   "settings.remote.tailscaleDetected": "{url} 감지됨. 같은 Tailscale 계정의 휴대폰에서 어떤 네트워크에서도 연결할 수 있습니다.",
   "settings.remote.tailscaleStatusReady": "감지됨",
   "settings.remote.tailscaleStatusMissing": "감지 안 됨",
+  "chat.assetArchived": "보관됨",
+  "chat.assetLive": "작업공간 파일",
   "chat.visualization": "대화형 미리보기",
   "chat.openVisualization": "브라우저에서 열기",
   "chat.visualizationLoading": "미리보기 불러오는 중…",

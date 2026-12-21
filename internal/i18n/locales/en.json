@@ -1270,6 +1270,8 @@
   "settings.remote.tailscaleDetected": "Detected at {url}. Phones on the same tailnet can connect from any network.",
   "settings.remote.tailscaleStatusReady": "Detected",
   "settings.remote.tailscaleStatusMissing": "Not detected",
+  "chat.assetArchived": "Archived",
+  "chat.assetLive": "Workspace file",
   "chat.visualization": "Interactive preview",
   "chat.openVisualization": "Open in browser",
   "chat.visualizationLoading": "Loading preview…",

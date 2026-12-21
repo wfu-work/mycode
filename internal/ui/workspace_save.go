@@ -15,6 +15,8 @@ import (
 // and the deferred prefix offset must travel together, even if a tab opens
 // while a tail-only write is waiting for disk.
 type transcriptVersion struct {
+	index     *workspaceIndex
+	header    config.SavedThread
 	messages  []config.SavedMessage
 	patches   map[int]config.SavedMessage
 	history   *config.DeferredHistory
@@ -23,7 +25,19 @@ type transcriptVersion struct {
 
 type transcriptBatch map[string]*transcriptVersion
 
+// The UI owns the thread identities. The worker only touches the immutable
+// headers and its own committed flag. A coalesced delta can therefore carry
+// the initial full checkpoint even if the job creating it never ran.
+type workspaceIndex struct {
+	collapsed, savedCollapsed map[string]bool
+	threads                   []*Thread
+	active                    map[string]bool
+	headers                   []config.SavedThread
+	committed                 bool
+}
+
 type workspaceSaver struct {
+	index *workspaceIndex
 	*storage.Writer
 	// The UI and writer share only the pending pointers. Never hold mu
 	// during projection, fingerprinting, disk I/O or callbacks.
@@ -35,7 +49,7 @@ type workspaceSaver struct {
 }
 
 func newWorkspaceSaver(path string, revision int64) *workspaceSaver {
-	return &workspaceSaver{Writer: storage.NewWriter(path, revision), saved: make(map[string]projectionIndex)}
+	return &workspaceSaver{Writer: core.NewWorkspaceWriter(path, revision), saved: make(map[string]projectionIndex)}
 }
 
 func historyOffset(h *config.DeferredHistory) int {
@@ -64,12 +78,19 @@ func (s *workspaceSaver) stage(index []config.SavedThread, edits storage.Transcr
 }
 
 func (s *workspaceSaver) stageEdits(index []config.SavedThread, edits storage.Transcripts, patches storage.MessagePatches) transcriptBatch {
+	return s.stageIndex(index, edits, patches, false)
+}
+
+func (s *workspaceSaver) stageIndex(index []config.SavedThread, edits storage.Transcripts, patches storage.MessagePatches, delta bool) transcriptBatch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(edits) == 0 && len(s.pending) == 0 {
 		return nil
 	}
 	batch := make(transcriptBatch, len(edits)+len(s.pending))
+	if delta {
+		maps.Copy(batch, s.pending)
+	}
 	for i := range index {
 		th := &index[i]
 		if msgs, ok := edits[th.ID]; ok {
@@ -87,7 +108,7 @@ func (s *workspaceSaver) stageEdits(index []config.SavedThread, edits storage.Tr
 					points[pos] = msg
 				}
 			}
-			batch[th.ID] = &transcriptVersion{messages: msgs, history: th.History, patches: points}
+			batch[th.ID] = &transcriptVersion{index: s.index, header: *th, messages: msgs, history: th.History, patches: points}
 		} else if prev := s.pending[th.ID]; prev != nil {
 			batch[th.ID] = prev
 		}
@@ -98,6 +119,29 @@ func (s *workspaceSaver) stageEdits(index []config.SavedThread, edits storage.Tr
 }
 
 func (s *workspaceSaver) flush(p config.Preferences, batch transcriptBatch) error {
+	return s.flushIndex(p, batch, nil, false)
+}
+
+func (s *workspaceSaver) flushIndex(p config.Preferences, batch transcriptBatch, index *workspaceIndex, delta bool) error {
+	if index != nil && !index.committed {
+		// A previous full save may have failed or been coalesced.
+		p.Threads = slices.Clone(index.headers)
+		if delta {
+			for i, h := range p.Threads {
+				if v := batch[h.ID]; v != nil && v.index == index && !v.committed {
+					p.Threads[i] = v.header
+				}
+			}
+		}
+		delta = false
+	} else if delta {
+		p.Threads = make([]config.SavedThread, 0, len(batch))
+		for _, v := range batch {
+			if !v.committed {
+				p.Threads = append(p.Threads, v.header)
+			}
+		}
+	}
 	var snapshot storage.Transcripts
 	var patches storage.MessagePatches
 	if len(batch) > 0 {
@@ -116,7 +160,11 @@ func (s *workspaceSaver) flush(p config.Preferences, batch transcriptBatch) erro
 			}
 		}
 	}
-	err := s.saveEdits(p, snapshot, patches)
+	err := s.saveIndex(p, snapshot, patches, delta)
+	if err == nil && index != nil {
+		index.committed = true
+		index.headers = nil
+	}
 	if err == nil && len(batch) > 0 {
 		s.mu.Lock()
 		for id, v := range batch {
@@ -199,6 +247,10 @@ func (s *workspaceSaver) save(p config.Preferences, snapshot storage.Transcripts
 }
 
 func (s *workspaceSaver) saveEdits(p config.Preferences, snapshot storage.Transcripts, patches storage.MessagePatches) error {
+	return s.saveIndex(p, snapshot, patches, false)
+}
+
+func (s *workspaceSaver) saveIndex(p config.Preferences, snapshot storage.Transcripts, patches storage.MessagePatches, delta bool) error {
 	changed := make(storage.Transcripts, len(snapshot))
 	for i := range p.Threads {
 		th := &p.Threads[i]
@@ -224,7 +276,11 @@ func (s *workspaceSaver) saveEdits(p config.Preferences, snapshot storage.Transc
 		changed[th.ID] = msgs
 	}
 	diskRows, diskPatches := s.archiveImages(changed, patches)
-	err := s.CommitEdits(p, diskRows, diskPatches)
+	commit := s.CommitEdits
+	if delta {
+		commit = s.CommitDelta
+	}
+	err := commit(p, diskRows, diskPatches)
 	if err != nil {
 		return err
 	}
@@ -251,6 +307,9 @@ func (s *workspaceSaver) saveEdits(p config.Preferences, snapshot storage.Transc
 				base.rows[j] = s.digest.stamp(&msg)
 			}
 		}
+	}
+	if delta {
+		return nil
 	}
 	for id := range s.saved {
 		if !active[id] {

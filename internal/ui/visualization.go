@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"mycode/internal/components"
+	"mycode/internal/core"
 	"mycode/internal/visualization"
 
 	"github.com/egoist/mygo"
@@ -20,7 +21,7 @@ import (
 
 // Operate on prose blocks, not the saved transcript. This also keeps tool
 // offsets, copied Markdown, fenced examples and user prompts unchanged.
-func (a *App) renderVisualizationParagraph(d *parser.Document, i int, pane *ChatPane, th *Thread) bool {
+func (a *App) renderVisualizationParagraph(d *parser.Document, i int, pane *ChatPane, th *Thread, messageID string) bool {
 	if th == nil {
 		return false
 	}
@@ -29,7 +30,7 @@ func (a *App) renderVisualizationParagraph(d *parser.Document, i int, pane *Chat
 		return false
 	}
 	lines := strings.Split(strings.TrimSuffix(d.Lines(i), "\n"), "\n")
-	key := fmt.Sprintf("viz-%s-%d", th.ID, i)
+	key := fmt.Sprintf("viz-%s-%s-%d", th.ID, messageID, i)
 	if pane != nil {
 		key += "-" + pane.ID
 		if tab := pane.currentTab(); tab != nil {
@@ -50,7 +51,7 @@ func (a *App) renderVisualizationParagraph(d *parser.Document, i int, pane *Chat
 			if ref, ok := refs[n]; ok {
 				prose(n)
 				if ref.Path != "" {
-					a.renderVisualization(fmt.Sprintf("%s-%d", key, n), th, ref)
+					a.renderVisualization(fmt.Sprintf("%s-%d", key, n), th, messageID, ref)
 				}
 				start = n + 1
 			}
@@ -61,12 +62,13 @@ func (a *App) renderVisualizationParagraph(d *parser.Document, i int, pane *Chat
 }
 
 type visualizationPreview struct {
+	archived bool
 	document string
 	snapshot *diagramCacheEntry
 }
 
-func (a *App) loadVisualization(ctx context.Context, root string, ref visualization.Reference, dark, capture bool) *visualizationPreview {
-	fragment, err := visualization.Read(root, ref)
+func (a *App) loadVisualization(ctx context.Context, profile, thread, message, root string, ref visualization.Reference, dark, capture bool) *visualizationPreview {
+	fragment, archived, err := core.VisualizationSource(ctx, profile, thread, message, root, ref)
 	if err != nil {
 		return &visualizationPreview{}
 	}
@@ -84,10 +86,10 @@ func (a *App) loadVisualization(ctx context.Context, root string, ref visualizat
 		}
 		return visualizationSnapshot(ctx, doc, ref.Mode == "wide")
 	})
-	return &visualizationPreview{document: doc, snapshot: snapshot}
+	return &visualizationPreview{document: doc, snapshot: snapshot, archived: archived}
 }
 
-func (a *App) renderVisualization(key string, th *Thread, ref visualization.Reference) {
+func (a *App) renderVisualization(key string, th *Thread, messageID string, ref visualization.Reference) {
 	pal := components.AdaptivePalette()
 	retry := ui.NewSignal(0)
 	components.Card(pal).Key(key).Style(s.Overflow(s.Clip)).Children(func() {
@@ -97,12 +99,12 @@ func (a *App) renderVisualization(key string, th *Thread, ref visualization.Refe
 			ctx, cancel := context.WithCancel(context.Background())
 			ui.OnCleanup(cancel)
 			result := ui.NewSignal[*visualizationPreview](nil)
-			root := th.WorktreePath
+			profile, thread, root := a.PrefsPath, th.ID, th.WorktreePath
 			if a.Win == nil {
-				result.Set(a.loadVisualization(ctx, root, ref, dark, false))
+				result.Set(a.loadVisualization(ctx, profile, thread, messageID, root, ref, dark, false))
 			} else {
 				go func() {
-					p := a.loadVisualization(ctx, root, ref, dark, true)
+					p := a.loadVisualization(ctx, profile, thread, messageID, root, ref, dark, true)
 					if ctx.Err() != nil {
 						return
 					}
@@ -125,6 +127,11 @@ func (a *App) renderVisualization(key string, th *Thread, ref visualization.Refe
 					ui.Icon(icons.globe).Style(s.FontSize(15), s.TextColor(pal.TextSecondary), s.NoShrink(true))
 					ui.Text(title).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text))
 					if p != nil && p.document != "" {
+						label := "chat.assetLive"
+						if p.archived {
+							label = "chat.assetArchived"
+						}
+						ui.Text(a.t(label)).Style(s.FontSize(11), s.SingleLine(true), s.TextColor(pal.TextSecondary))
 						components.GhostButton(pal, a.t("chat.openVisualization"), icons.external, pal.Link, false).Key(key + "-open").OnClick(open)
 					} else if p != nil {
 						components.GhostButton(pal, a.t("image.retry"), icons.refresh, pal.Link, false).Key(key + "-retry").OnClick(func() { retry.Set(retry.Peek() + 1) })

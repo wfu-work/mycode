@@ -297,13 +297,14 @@ func (a *App) LiveSessionsSnapshot(ctx context.Context) (*plugin.LiveSessionsSna
 }
 
 type threadProjectOptions struct {
-	page             *core.MessagePage
-	repoNameByID     map[string]string
-	includeActiveRun bool
-	includeMessages  bool
-	includeDiffLines bool
-	forRemote        bool
-	forPersist       bool
+	page              *core.MessagePage
+	repoNameByID      map[string]string
+	includeActiveRun  bool
+	includeMessages   bool
+	includeDiffLines  bool
+	includeDiffTotals bool
+	forRemote         bool
+	forPersist        bool
 }
 
 func cloneScalar[T any](v *T) *T {
@@ -510,14 +511,14 @@ func projectUIMessageToCore(th *Thread, m *Message, opts threadProjectOptions) c
 	return cm
 }
 
-func projectUIDiffsToCore(files []*DiffFile, includeLines bool) []core.DiffFile {
+func projectUIDiffsToCore(files []*DiffFile, includeLines, includeTotals bool) []core.DiffFile {
 	out := make([]core.DiffFile, 0, len(files))
 	for i, f := range files {
 		if f == nil {
 			continue
 		}
 		id := fmt.Sprintf("df-%d", i+1)
-		if !includeLines {
+		if !includeLines && !includeTotals {
 			out = append(out, core.DiffFile{
 				ID:         id,
 				Name:       f.Name,
@@ -544,13 +545,17 @@ func projectUIDiffsToCore(files []*DiffFile, includeLines bool) []core.DiffFile 
 				newText = f.InlineDiff.New.String()
 			}
 		}
-		df := core.BuildDiffFile(id, git.FileChange{
+		limit := core.MaxDiffLinesPerFile
+		if !includeLines {
+			limit = 0
+		}
+		df := core.BuildDiffFileRange(id, git.FileChange{
 			Name:       f.Name,
 			Path:       f.Path,
 			ChangeKind: f.ChangeKind,
 			OldContent: oldText,
 			NewContent: newText,
-		})
+		}, 0, limit)
 		if df.Added == 0 && df.Deleted == 0 {
 			df.Added = f.Added
 			df.Deleted = f.Deleted
@@ -726,7 +731,7 @@ func (a *App) projectUIThreadToCore(th *Thread, opts threadProjectOptions) core.
 			updatedAt = time.Now().UTC()
 		}
 		ct.UpdatedAt = updatedAt
-		ct.Diffs = projectUIDiffsToCore(th.Files, opts.includeDiffLines)
+		ct.Diffs = projectUIDiffsToCore(th.Files, opts.includeDiffLines, opts.includeDiffTotals)
 	}
 	if opts.forPersist && opts.includeMessages && len(th.Queue) > 0 {
 		projectUIQueue(&ct, th.Queue)

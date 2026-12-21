@@ -145,8 +145,20 @@ type MessageFile struct {
 	Featured  bool   `json:"featured,omitempty"`
 }
 
+// MessageAsset is positioned by its exact Markdown line within assistant prose.
+type MessageAsset struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Markup  string `json:"markup"`
+	Title   string `json:"title,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	Version string `json:"version,omitempty"`
+	Bytes   int    `json:"bytes,omitempty"`
+}
+
 // Message represents one user or assistant turn in a thread transcript.
 type Message struct {
+	Assets           []MessageAsset                `json:"assets,omitempty"`
 	ImageAttachments []config.SavedImageAttachment `json:"-"` // User images only, never tool output.
 
 	Submission        *Submission               `json:"submission,omitempty"`
@@ -216,7 +228,8 @@ type DiffFile struct {
 
 // Thread is a live or persisted agent conversation attached to a worktree or repo.
 type Thread struct {
-	NextPrompt *NextPrompt `json:"-"`
+	ProfilePath string      `json:"-"` // host-local profile captured with resource reads
+	NextPrompt  *NextPrompt `json:"-"`
 	// Live engine only. Appends move the queue off the previous last message.
 	checkpointPrefix int
 	Submission       *Submission             `json:"submission,omitempty"`
@@ -356,15 +369,16 @@ type PendingQuestion struct {
 }
 
 type Snapshot struct {
-	Questions     []PendingQuestion `json:"pending_questions"`
-	SubmissionIDs bool              `json:"submission_ids,omitempty"`
-	StreamID      string            `json:"stream_id,omitempty"`
-	Host          HostInfo          `json:"host"`
-	Repos         []Repo            `json:"repos"`
-	Agents        []AgentInfo       `json:"agents"`
-	Threads       []Thread          `json:"threads"`
-	Approvals     []Approval        `json:"approvals"`
-	EventSeq      uint64            `json:"event_seq"`
+	Questions       []PendingQuestion `json:"pending_questions"`
+	SubmissionIDs   bool              `json:"submission_ids,omitempty"`
+	SubmissionScope string            `json:"submission_scope,omitempty"`
+	StreamID        string            `json:"stream_id,omitempty"`
+	Host            HostInfo          `json:"host"`
+	Repos           []Repo            `json:"repos"`
+	Agents          []AgentInfo       `json:"agents"`
+	Threads         []Thread          `json:"threads"`
+	Approvals       []Approval        `json:"approvals"`
+	EventSeq        uint64            `json:"event_seq"`
 }
 
 // Event is a sequenced incremental update published over SSE.

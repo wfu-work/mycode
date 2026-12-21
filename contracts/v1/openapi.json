@@ -471,6 +471,194 @@
         }
       }
     },
+    "/api/v1/threads/{id}/messages/{message}/images/{image}": {
+      "get": {
+        "operationId": "getMessageImage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "image",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped message resource",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/threads/{id}/messages/{message}/visualizations/{visualization}": {
+      "get": {
+        "operationId": "getMessageVisualization",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "visualization",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "theme",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped message resource",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/threads/{id}/messages/{message}/files/{file}": {
+      "get": {
+        "operationId": "getMessageFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "message",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped message resource",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/submissions/{action}/{request}": {
+      "get": {
+        "operationId": "getSubmissionStatus",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "message",
+                "create",
+                "handoff"
+              ]
+            }
+          },
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped submission receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Submission"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "workspaceCapabilities",
@@ -830,6 +1018,7 @@
         "required": ["host", "repos", "agents", "threads", "approvals", "event_seq"],
         "properties": {
           "stream_id": {"type": "string"},
+          "submission_scope": {"type":"string"},
           "submission_ids": {"type": "boolean"},
           "host": {"$ref": "#/components/schemas/Host"},
           "repos": {"type": ["array", "null"], "items": {"$ref": "#/components/schemas/Repo"}},
@@ -967,11 +1156,35 @@
           "retry_of": {"type": "string"}
         }
       },
+      "MessageImage": {
+        "type": "object", "required": ["id", "alt"],
+        "properties": {
+          "id": {"type":"string"}, "alt": {"type":"string"}, "url": {"type":"string"}, "markdown": {"type":"string"}
+        }
+      },
+      "MessageFile": {
+        "type": "object", "required": ["id", "name", "size"],
+        "properties": {
+          "id": {"type":"string"}, "name": {"type":"string"}, "size": {"type":"integer"},
+          "mime_type": {"type":"string"}, "ext": {"type":"string"}, "markdown": {"type":"string"},
+          "mod_time_ms": {"type":"integer"}, "featured": {"type":"boolean"}
+        }
+      },
+      "MessageAsset": {
+        "type": "object", "required": ["kind","id","markup"],
+        "properties": {
+          "kind": {"type":"string"}, "id": {"type":"string"}, "markup": {"type":"string"},
+          "title": {"type":"string"}, "mode": {"type":"string"}, "version": {"type":"string"}, "bytes": {"type":"integer"}
+        }
+      },
       "Message": {
         "type": "object",
         "required": ["id", "role", "text"],
         "properties": {
           "submission": {"$ref": "#/components/schemas/Submission"},
+          "images": {"type":"array","items":{"$ref":"#/components/schemas/MessageImage"}},
+          "files": {"type":"array","items":{"$ref":"#/components/schemas/MessageFile"}},
+          "assets": {"type":"array","items":{"$ref":"#/components/schemas/MessageAsset"}},
           "handoff_from": {"type": "string"},
           "handoff_to": {"type": "string"},
           "id": {"type": "string"},
@@ -1193,6 +1406,8 @@
             "properties": {
               "handoff": {"type": "boolean"},
               "handoff_preview_id": {"type": "boolean"},
+              "message_assets": {"type":"boolean"},
+              "submission_status": {"type":"boolean"},
               "submission_ids": {"type": "boolean"},
               "stream_id": {"type": "boolean"},
               "workflows": {"type": "boolean"},
@@ -1215,6 +1430,7 @@
             "type": "object",
             "required": ["max_thread_tail", "max_diff_page_lines"],
             "properties": {
+              "max_visualization_bytes": {"type":"integer"},
               "max_thread_tail": {"type": "integer", "minimum": 0},
               "max_diff_page_lines": {"type": "integer", "minimum": 0}
             }

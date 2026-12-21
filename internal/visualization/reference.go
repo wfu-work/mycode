@@ -123,3 +123,31 @@ func Read(worktree string, ref Reference) (string, error) {
 	}
 	return string(data), nil
 }
+
+// Block keeps the exact source line available to native renderers that split
+// a message around tools and questions. Code examples do not become assets.
+type Block struct {
+	Reference
+	Markup string
+}
+
+func Blocks(text string) []Block {
+	if !strings.Contains(text, "visualize") {
+		return nil
+	}
+	doc := parser.Parse(text)
+	var blocks []Block
+	for i := 0; i < doc.Len(); i++ {
+		refs := ParagraphReferences(doc, i)
+		if len(refs) == 0 {
+			continue
+		}
+		for n := 0; n < doc.LineCount(i); n++ {
+			if ref := refs[n]; ref.Path != "" {
+				line, _ := doc.Line(i, n)
+				blocks = append(blocks, Block{ref, strings.TrimSpace(line)})
+			}
+		}
+	}
+	return blocks
+}

@@ -1262,6 +1262,8 @@
   "settings.remote.tailscaleDetected": "{url} を検出しました。同じ Tailscale アカウントのスマートフォンからどのネットワークでも接続できます。",
   "settings.remote.tailscaleStatusReady": "検出済み",
   "settings.remote.tailscaleStatusMissing": "未検出",
+  "chat.assetArchived": "保存済み",
+  "chat.assetLive": "作業ファイル",
   "chat.visualization": "インタラクティブプレビュー",
   "chat.openVisualization": "ブラウザで開く",
   "chat.visualizationLoading": "プレビューを読み込み中…",

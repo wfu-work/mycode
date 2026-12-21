@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -188,23 +189,37 @@ func (a *App) saveWorkspace(changed []*Thread, tailOnly bool, onSaved func(error
 		tailOnly = false
 	}
 	writer := a.workspaceWriter
+	index := writer.index
+	delta := tailOnly && index != nil && len(changed) < len(a.Threads) && maps.Equal(index.collapsed, a.WorktreeCardCollapsed) && slices.Equal(index.threads, a.Threads)
+	if delta {
+		for _, th := range changed {
+			if th == nil || !index.active[th.ID] {
+				delta = false
+				break
+			}
+		}
+	}
+	project := a.Threads
+	if delta {
+		project = changed
+	}
 	var (
-		savedThreads = make([]config.SavedThread, 0, len(a.Threads))
+		savedThreads = make([]config.SavedThread, 0, len(project))
 		edits        = make(map[*Thread]bool, len(changed))
 		changes      = make(storage.Transcripts, len(changed))
 		patches      storage.MessagePatches
-		activeIDs    = make(map[string]bool, len(a.Threads))
+		activeIDs    = make(map[string]bool, len(project))
 	)
 	for _, th := range changed {
 		edits[th] = true
 	}
 	reg := a.providerRegistry()
-	for _, th := range a.Threads {
+	for _, th := range project {
 		if th.IsDemo {
 			continue
 		}
 		activeIDs[th.ID] = true
-		if len(a.WorktreeCardCollapsed) > 0 && !th.isQuickChat() {
+		if !delta && len(a.WorktreeCardCollapsed) > 0 && !th.isQuickChat() {
 			key := worktreeGroupKey(th)
 			if a.WorktreeCardCollapsed[key] {
 				if sidebar.CollapsedWorktrees == nil {
@@ -252,6 +267,16 @@ func (a *App) saveWorkspace(changed []*Thread, tailOnly bool, onSaved func(error
 		savedThreads = append(savedThreads, core.ExportSavedThread(&ct, reg))
 	}
 
+	if delta {
+		activeIDs = index.active
+		sidebar.CollapsedWorktrees = index.savedCollapsed
+	} else {
+		index = &workspaceIndex{
+			threads: slices.Clone(a.Threads), active: activeIDs, headers: savedThreads,
+			collapsed: maps.Clone(a.WorktreeCardCollapsed), savedCollapsed: sidebar.CollapsedWorktrees,
+		}
+		writer.index = index
+	}
 	indexPrefs := a.currentPreferencesSnapshot()
 	indexPrefs.Threads = savedThreads
 	indexPrefs.ChatLayout = a.savePaneLayout(a.chatLayout, activeIDs)
@@ -259,9 +284,9 @@ func (a *App) saveWorkspace(changed []*Thread, tailOnly bool, onSaved func(error
 	indexPrefs.SkippedVersion = a.SkippedVersion
 	indexPrefs.PluginMigrationDismissed = a.PluginMigrationDismissed
 
-	batch := writer.stageEdits(savedThreads, changes, patches)
+	batch := writer.stageIndex(savedThreads, changes, patches, delta)
 	a.queuePersistence(persistJob{replaceable: onSaved == nil, run: func() {
-		err := writer.flush(indexPrefs, batch)
+		err := writer.flushIndex(indexPrefs, batch, index, delta)
 		if err != nil {
 			log.Printf("workspace save: %v", err)
 			if eng := a.engineIfInit(); eng != nil {
@@ -427,7 +452,7 @@ func (a *App) currentPreferencesSnapshot() config.Preferences {
 // residency when closing the main window, persisting the choice immediately.
 func (a *App) SetKeepInMenuBar(on bool) {
 	a.KeepInMenuBar = on
-	a.SaveSettings()
+	a.saveWorkspace(nil, true, nil)
 	if a.OnKeepInMenuBarChange != nil {
 		a.OnKeepInMenuBarChange(on)
 	}
@@ -700,7 +725,7 @@ func (a *App) tf(key string, args map[string]any) string {
 
 func (a *App) toggleLocale() {
 	a.SetLocale(i18n.NextLocale(a.lang()))
-	a.SaveSettings()
+	a.saveWorkspace(nil, true, nil)
 }
 
 // ToggleSidebar returns to the workspace and toggles its sidebar.
@@ -757,7 +782,7 @@ func (a *App) SetFontSize(size int) {
 		return
 	}
 	a.FontSize = clamped
-	a.SaveSettings()
+	a.saveWorkspace(nil, true, nil)
 	a.markSettings()
 }
 
@@ -778,7 +803,7 @@ func (a *App) SetUIFont(family string) {
 		return
 	}
 	a.UIFont = trimmed
-	a.SaveSettings()
+	a.saveWorkspace(nil, true, nil)
 	a.Sync()
 }
 
@@ -791,7 +816,7 @@ func (a *App) SetMonoFont(family string) {
 	}
 	a.MonoFont = trimmed
 	a.syncTerminalFonts()
-	a.SaveSettings()
+	a.saveWorkspace(nil, true, nil)
 	a.Sync()
 }
 

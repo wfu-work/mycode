@@ -1262,6 +1262,8 @@
   "settings.remote.tailscaleDetected": "Détecté sur {url}. Les téléphones du même tailnet peuvent se connecter depuis n’importe quel réseau.",
   "settings.remote.tailscaleStatusReady": "Détecté",
   "settings.remote.tailscaleStatusMissing": "Introuvable",
+  "chat.assetArchived": "Archivé",
+  "chat.assetLive": "Fichier local",
   "chat.visualization": "Aperçu interactif",
   "chat.openVisualization": "Ouvrir dans le navigateur",
   "chat.visualizationLoading": "Chargement de l’aperçu…",
