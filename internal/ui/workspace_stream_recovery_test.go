@@ -40,6 +40,17 @@ func newStreamTestHost(t *testing.T, desktop bool) *streamTestHost {
 		app.SetRegistry(reg)
 		st, _ := provider.DetectCLI(t.Context(), nil)
 		app.CLIStatus = map[agent.Provider]agent.CLIStatus{agent.ProviderCodex: st}
+		// Keep quota reads local and exercise a non-default display preference.
+		app.quota.tracked = map[Provider]bool{ProviderCodex: true}
+		app.quota.topBarWindowsSet = true
+		app.quota.topBarWindows = []string{quotaPeriod5h}
+		app.quota.topBarMetric = quotaMetricUsed
+		app.quota.entries = map[Provider]*quotaEntry{
+			ProviderCodex: {cliPath: st.Path, checkedAt: time.Now(), reading: agent.Quota{Windows: []agent.QuotaWindow{
+				{Minutes: 10080, UsedPercent: 32},
+				{Minutes: 300, UsedPercent: 83},
+			}}},
+		}
 		t.Cleanup(app.Close)
 		backend = &desktopRemoteAdapter{app: app}
 	} else {

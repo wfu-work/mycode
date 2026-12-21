@@ -207,7 +207,13 @@ func (d *desktopRemoteAdapter) buildAccountQuotasLocked() core.AccountQuotasSnap
 		}
 		providers = append(providers, item)
 	}
-	return core.AccountQuotasSnapshot{Providers: providers}
+	return core.AccountQuotasSnapshot{
+		Providers: providers,
+		TopBar: &core.QuotaTopBar{
+			Periods: append([]string{}, a.effectiveQuotaTopBarWindows()...),
+			Metric:  a.effectiveQuotaTopBarMetric(),
+		},
+	}
 }
 
 func (d *desktopRemoteAdapter) withRealThread(ctx context.Context, write bool, id string, fn func(th *Thread) error) error {

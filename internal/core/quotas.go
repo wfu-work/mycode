@@ -18,6 +18,14 @@ const engineQuotaCacheTTL = 15 * time.Minute
 // exposing MyCode's built-in Account Usage telemetry to mobile clients.
 type AccountQuotasSnapshot struct {
 	Providers []AccountQuotaProvider `json:"providers"`
+	TopBar    *QuotaTopBar           `json:"top_bar,omitempty"`
+}
+
+// QuotaTopBar lets a companion choose the same periods and metric for its
+// own active session. Omitted by hosts without display preferences.
+type QuotaTopBar struct {
+	Periods []string `json:"periods"`
+	Metric  string   `json:"metric"`
 }
 
 // AccountQuotaProvider describes one tracked agent provider's live quota state.

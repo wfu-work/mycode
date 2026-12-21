@@ -724,3 +724,24 @@ func TestAgentQuotaInlineRefreshButton(t *testing.T) {
 		})
 	}
 }
+
+func TestMobileQuotaTopBarPreferences(t *testing.T) {
+	a, v := newHeadlessApp(false, "zh-Hans")
+	t.Cleanup(a.Close)
+	v.Frame()
+	adapter := &desktopRemoteAdapter{app: a}
+	initial := adapter.buildAccountQuotasLocked().TopBar
+	if initial == nil || len(initial.Periods) != 1 || initial.Periods[0] != "weekly" || initial.Metric != "remaining" {
+		t.Fatalf("unexpected default: %+v", initial)
+	}
+	a.toggleQuotaTopBarWindow(quotaPeriodWeekly)
+	if periods := adapter.buildAccountQuotasLocked().TopBar.Periods; periods == nil || len(periods) != 0 {
+		t.Fatal("explicit empty selection lost")
+	}
+	a.toggleQuotaTopBarWindow(quotaPeriod5h)
+	a.setQuotaTopBarMetric(quotaMetricUsed)
+	current := adapter.buildAccountQuotasLocked().TopBar
+	if len(current.Periods) != 1 || current.Periods[0] != "5h" || current.Metric != "used" || initial.Periods[0] != "weekly" {
+		t.Fatalf("snapshot mismatch: %+v", current)
+	}
+}

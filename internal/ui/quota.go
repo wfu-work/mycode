@@ -109,6 +109,7 @@ func (a *App) toggleQuotaTopBarWindow(period string) {
 	}
 	a.quota.topBarWindows = next
 	a.quota.topBarWindowsSet = true
+	a.events().Publish("quotas.updated", nil)
 	a.SaveSettings()
 	a.markSettings()
 	a.markTabs()
@@ -124,6 +125,7 @@ func (a *App) setQuotaTopBarMetric(metric string) {
 		return
 	}
 	a.quota.topBarMetric = norm
+	a.events().Publish("quotas.updated", nil)
 	a.SaveSettings()
 	a.markSettings()
 	a.markTabs()
