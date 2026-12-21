@@ -229,7 +229,12 @@ func ExportWorkspaceRow(m *Message) config.SavedMessage {
 		reasoningDur = m.ReasoningDuration
 		reasoningSteps = slices.Clone(m.ReasoningSteps)
 	}
+	var images []config.SavedImageAttachment
+	if m.Role == "user" {
+		images = slices.Clone(m.ImageAttachments)
+	}
 	return config.SavedMessage{
+		ImageAttachments:  images,
 		Execution:         m.Execution,
 		StartedAt:         m.StartedAt.UTC(),
 		ID:                m.ID,
@@ -340,7 +345,7 @@ func HydrateSavedMessage(sm config.SavedMessage) Message {
 			})
 		}
 	}
-	return Message{
+	msg := Message{
 		ID:                sm.ID,
 		Execution:         sm.Execution,
 		StartedAt:         sm.StartedAt,
@@ -368,6 +373,17 @@ func HydrateSavedMessage(sm config.SavedMessage) Message {
 		Recovery:          cloneSavedTurnRecovery(sm.Recovery),
 		TimelineRecorded:  sm.TimelineRecorded,
 	}
+	if sm.IsUser && len(sm.ImageAttachments) > 0 {
+		for _, image := range sm.ImageAttachments {
+			msg.AddImageAttachment(image)
+		}
+		names := make([]string, 0, len(msg.ImageAttachments))
+		for _, image := range msg.ImageAttachments {
+			names = append(names, image.Name)
+		}
+		msg.AttachedSummary = strings.Join(names, " · ")
+	}
+	return msg
 }
 
 // HydrateSavedThread restores one canonical core.Thread from a persisted config.SavedThread.

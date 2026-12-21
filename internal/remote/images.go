@@ -172,8 +172,12 @@ func messageImages(thread core.Thread, message core.Message) []messageImage {
 			}
 		}
 	}
-	for _, path := range message.ImageFiles {
-		appendLocal(path, "", "", message.Role == "user")
+	for i, path := range message.ImageFiles {
+		var name string
+		if i < len(message.ImageAttachments) && message.ImageAttachments[i].Path == path {
+			name = message.ImageAttachments[i].Name
+		}
+		appendLocal(path, name, "", message.Role == "user")
 	}
 	if strings.TrimSpace(message.Text) == "" {
 		return images

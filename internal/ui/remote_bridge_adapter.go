@@ -742,6 +742,9 @@ func (d *desktopRemoteAdapter) SendMessage(ctx context.Context, threadID string,
 		if runID == "" {
 			runID = d.app.nextID("msg-u")
 		}
+		for i := range attachments {
+			attachments[i].ID = d.app.nextID("att")
+		}
 		msg := QueuedMessage{
 			workflow:     in.Workflow,
 			retryOf:      in.RetryOf,

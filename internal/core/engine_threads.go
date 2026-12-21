@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/git"
 )
@@ -244,7 +245,9 @@ func (e *Engine) sendMessage(ctx context.Context, threadID string, in SendMessag
 	}
 	for _, attachment := range attachments {
 		if attachment.IsImage {
-			userMsg.ImageFiles = append(userMsg.ImageFiles, attachment.Path)
+			userMsg.AddImageAttachment(config.SavedImageAttachment{
+				Name: attachment.Name, Path: attachment.Path, Size: attachment.Size,
+			})
 		}
 	}
 	// Keep only staged paths in the queue so accepted uploads survive the request.

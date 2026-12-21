@@ -33,7 +33,7 @@ func (d *rowDigester) stamp(m *config.SavedMessage) rowStamp {
 		d.encoder = json.NewEncoder(d.hash)
 	}
 	d.hash.Reset()
-	if len(m.Queue) == 0 && len(m.ReasoningSteps) == 0 && len(m.Plan) == 0 &&
+	if len(m.ImageAttachments) == 0 && len(m.Queue) == 0 && len(m.ReasoningSteps) == 0 && len(m.Plan) == 0 &&
 		m.Usage == nil && len(m.UsageSteps) == 0 && len(m.Questions) == 0 &&
 		len(m.Approvals) == 0 && len(m.ChangedFiles) == 0 && len(m.CI) == 0 &&
 		m.CreatedPR == nil && m.BackgroundRun == nil && m.Recovery == nil &&

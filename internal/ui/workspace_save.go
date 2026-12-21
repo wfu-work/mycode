@@ -30,6 +30,7 @@ type workspaceSaver struct {
 	mu      sync.Mutex
 	pending transcriptBatch
 	digest  rowDigester
+	images  map[imageSource]string     // private copies indexed by the original attachment, writer only
 	saved   map[string]projectionIndex // durable row fingerprints, owned by the writer
 }
 
@@ -222,7 +223,8 @@ func (s *workspaceSaver) saveEdits(p config.Preferences, snapshot storage.Transc
 		}
 		changed[th.ID] = msgs
 	}
-	err := s.CommitEdits(p, changed, patches)
+	diskRows, diskPatches := s.archiveImages(changed, patches)
+	err := s.CommitEdits(p, diskRows, diskPatches)
 	if err != nil {
 		return err
 	}

@@ -189,9 +189,20 @@ type SavedQueuedPrompt struct {
 	NeedsContext bool      `json:"needs_context,omitempty"`
 }
 
+// SavedImageAttachment references an original file on the host. Thumbnails
+// and image bytes never enter the transcript or the remote message JSON.
+type SavedImageAttachment struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Size int64  `json:"size,omitempty"`
+}
+
 // SavedMessage persists a chat turn (user prompt or assistant reply with
 // reasoning and tool summary) so real worktree conversations survive restarts.
 type SavedMessage struct {
+	ImageAttachments []SavedImageAttachment `json:"image_attachments,omitempty"`
+
 	Queue             []SavedQueuedPrompt `json:"queue,omitempty"`
 	Execution         SavedExecution      `json:"execution,omitzero"`
 	StartedAt         time.Time           `json:"started_at,omitzero"`

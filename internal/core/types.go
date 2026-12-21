@@ -147,6 +147,8 @@ type MessageFile struct {
 
 // Message represents one user or assistant turn in a thread transcript.
 type Message struct {
+	ImageAttachments []config.SavedImageAttachment `json:"-"` // User images only, never tool output.
+
 	Submission        *Submission               `json:"submission,omitempty"`
 	QueuePaused       bool                      `json:"queue_paused,omitempty"`
 	NeedsContext      bool                      `json:"needs_context,omitempty"`

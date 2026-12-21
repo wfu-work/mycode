@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"mycode/internal/config"
 )
 
 const MaxAttachmentBytes = 10 << 20
@@ -22,6 +24,22 @@ type StagedAttachment struct {
 	Path    string
 	Size    int64
 	IsImage bool
+}
+
+// AddImageAttachment keeps display metadata and the paths used by the
+// authenticated image endpoint together, including on a cold start.
+func (m *Message) AddImageAttachment(image config.SavedImageAttachment) {
+	if m.Role != "user" || image.Path == "" {
+		return
+	}
+	if image.ID == "" {
+		image.ID = fmt.Sprintf("%s-image-%d", m.ID, len(m.ImageAttachments)+1)
+	}
+	if image.Name == "" {
+		image.Name = filepath.Base(image.Path)
+	}
+	m.ImageAttachments = append(m.ImageAttachments, image)
+	m.ImageFiles = append(m.ImageFiles, image.Path)
 }
 
 func AttachmentCacheDir() string {

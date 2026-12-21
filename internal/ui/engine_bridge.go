@@ -420,7 +420,9 @@ func projectUIMessageToCore(th *Thread, m *Message, opts threadProjectOptions) c
 		for _, attachment := range m.Attachments {
 			names = append(names, attachment.Name)
 			if attachment.IsImage && attachment.Path != "" {
-				cm.ImageFiles = append(cm.ImageFiles, attachment.Path)
+				cm.AddImageAttachment(config.SavedImageAttachment{
+					ID: attachment.ID, Name: attachment.Name, Path: attachment.Path, Size: attachment.Size,
+				})
 			}
 		}
 		cm.AttachedSummary = strings.Join(names, " · ")
@@ -800,6 +802,11 @@ func restoreMessage(cm *core.Message) *Message {
 	}
 	if msg.backgroundRun != nil {
 		msg.backgroundRun.Request = slices.Clone(msg.backgroundRun.Request)
+	}
+	for _, image := range cm.ImageAttachments {
+		msg.Attachments = append(msg.Attachments, Attachment{
+			ID: image.ID, Name: image.Name, Path: image.Path, Size: image.Size, IsImage: true,
+		})
 	}
 	msg.restoreQuestions(cm.SavedQuestions)
 	if len(cm.ChangedFiles) > 0 {

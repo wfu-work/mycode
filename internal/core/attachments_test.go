@@ -1,9 +1,13 @@
 package core
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"mycode/internal/config"
 )
 
 func TestStageAttachments(t *testing.T) {
@@ -46,5 +50,33 @@ func TestStageAttachmentsRejectsInvalidUploads(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
 		t.Fatalf("invalid uploads created files: %v, %v", entries, err)
+	}
+}
+
+func TestUserImagePersistenceAndWirePrivacy(t *testing.T) {
+	msg := Message{ID: "u1", Role: "user", Text: "check"}
+	msg.AddImageAttachment(config.SavedImageAttachment{Name: "screen.png", Path: "/private/host/screen.png", Size: 123})
+	saved := ExportWorkspaceRow(&msg)
+	msg.ImageAttachments[0].Name = "changed"
+	restored := HydrateSavedMessage(saved)
+	saved.ImageAttachments[0].Name = "changed again"
+	if len(restored.ImageFiles) != 1 || restored.ImageFiles[0] != "/private/host/screen.png" || restored.AttachedSummary != "screen.png" || restored.ImageAttachments[0].Name != "screen.png" || restored.ImageAttachments[0].ID == "" {
+		t.Fatal("attachment metadata did not round-trip independently")
+	}
+	wire, err := json.Marshal(restored)
+	if err != nil || bytes.Contains(wire, []byte("/private/host")) || bytes.Contains(wire, []byte("image_attachments")) {
+		t.Fatalf("private metadata on wire: %s %v", wire, err)
+	}
+	saved.IsUser = false
+	if m := HydrateSavedMessage(saved); len(m.ImageAttachments)+len(m.ImageFiles) != 0 {
+		t.Fatal("assistant paths must not become user attachments")
+	}
+	var legacy config.SavedMessage
+	if err := json.Unmarshal([]byte(`{"id":"u2","is_user":true,"text":"[Attached image: /private/sample.png]"}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	m := HydrateSavedMessage(legacy)
+	if m.Text != legacy.Text || len(m.ImageFiles) != 0 || len(ExportWorkspaceRow(&m).ImageAttachments) != 0 {
+		t.Fatal("legacy prompt text must never grant file access")
 	}
 }
