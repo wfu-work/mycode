@@ -1,6 +1,7 @@
 package mycodeui
 
 import (
+	"slices"
 	"strings"
 
 	"mycode/internal/components"
@@ -16,10 +17,11 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 		searchSig = ui.NewSignal("")
 		a.sig.projectFilterSearch = searchSig
 	}
-	curSort := normalizeProjectSort(a.ProjectSort)
-	curDisplay := normalizeProjectDisplay(a.ProjectDisplay)
-	activeFilterID := a.effectiveProjectFilterID()
-	isActive := curSort != ProjectSortAdded || curDisplay != ProjectDisplayGrouped || activeFilterID != ""
+	isActive := ui.NewMemo(func() bool {
+		a.sig.sidebarRev.Get()
+		return normalizeProjectSort(a.ProjectSort) != ProjectSortAdded ||
+			normalizeProjectDisplay(a.ProjectDisplay) != ProjectDisplayGrouped || a.effectiveProjectFilterID() != ""
+	})
 	trigger := ui.ButtonBase().Group().Key("sidebar-project-sort").
 		Label(a.t("sidebar.sortProjects")).
 		Tooltip(a.t("sidebar.filterProjectsTooltip")).
@@ -35,13 +37,13 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 				if open.Get() {
 					return pal.SurfaceActive
 				}
-				if isActive {
+				if isActive.Get() {
 					return pal.SurfaceHover
 				}
 				return s.Transparent
 			}),
 			s.Opacity(func() float32 {
-				if open.Get() || isActive {
+				if open.Get() || isActive.Get() {
 					return 1
 				}
 				return 0.82
@@ -59,15 +61,11 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 			open.Set(next)
 		})
 	trigger.Children(func() {
-		iconCol := pal.IconMuted
-		if isActive {
-			iconCol = pal.Text
-		}
 		ui.Icon(icons.listFilter).Style(s.FontSize(15), s.TextColor(func() s.Color {
-			if open.Get() {
+			if open.Get() || isActive.Get() {
 				return pal.Text
 			}
-			return iconCol
+			return pal.IconMuted
 		}), s.GroupHover(s.TextColor(pal.Text)), components.IconHoverAttr(icons.listFilter))
 	})
 
@@ -171,29 +169,39 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 
 			// 2. Project scope list ("All Projects" + matching repos with avatars).
 			ui.Column().Key("project-filter-list-sec").Style(s.Width(s.Fill), s.Padding(6), s.Gap(2)).Children(func() {
-				ui.Dynamic(func() {
-					_ = a.sig.sidebarRev.Get()
-					_ = a.sig.locale.Get()
-					q := strings.ToLower(strings.TrimSpace(searchSig.Get()))
+				// Only actual changes in project order or visible metadata should
+				// touch the rows. Keep the scroll view and its hovered buttons alive.
+				type option struct {
+					ID, Name string
+					selected bool
+					avatar   ui.ImageSource
+				}
+				allLbl := a.t("sidebar.allProjects")
+				query := ui.NewMemo(func() string { return strings.ToLower(strings.TrimSpace(searchSig.Get())) })
+				showAll := ui.NewMemo(func() bool { return strings.Contains(strings.ToLower(allLbl), query.Get()) })
+				filter := ui.NewMemo(func() string {
+					a.sig.sidebarRev.Get()
+					return a.effectiveProjectFilterID()
+				})
+				matched := ui.NewMemoFunc(func() []option {
+					a.sig.sidebarRev.Get()
+					q, selected := query.Get(), filter.Get()
 					activeID := ""
 					if tab := a.activeTab(); tab != nil {
 						activeID = tab.ThreadID
 					}
-					curFilter := a.effectiveProjectFilterID()
-					allLbl := a.t("sidebar.allProjects")
-					showAll := q == "" || strings.Contains(strings.ToLower(allLbl), q)
-
-					repos := a.sortedRepos(activeID)
-					matched := make([]Repo, 0, len(repos))
-					for _, r := range repos {
+					options := make([]option, 0, len(a.Repos))
+					for _, r := range a.sortedRepos(activeID) {
 						if q == "" || strings.Contains(strings.ToLower(r.Name), q) || strings.Contains(strings.ToLower(r.Path), q) {
-							matched = append(matched, r)
+							options = append(options, option{r.ID, r.Name, selected == r.ID, a.repoAvatar(r)})
 						}
 					}
-
-					renderList := func() {
-						if showAll {
-							optionRow("project-filter-all", allLbl, curFilter == "", true, func() {
+					return options
+				}, slices.Equal[[]option])
+				renderList := func() {
+					ui.Show(showAll, func() {
+						ui.DynamicOn(filter.Get, func(id string) {
+							optionRow("project-filter-all", allLbl, id == "", true, func() {
 								ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 									ui.Icon(icons.folder).Style(s.FontSize(15), s.TextColor(pal.IconMuted))
 								})
@@ -203,41 +211,38 @@ func (a *App) renderProjectSortPopover(pal components.Palette) {
 								a.markSidebar()
 								a.SaveSettings()
 							})
-						}
-						for _, repo := range matched {
-							r := repo
-							optionRow("project-filter-repo-"+r.ID, r.Name, curFilter == r.ID, true, func() {
-								a.renderRepoAvatar(r, pal.IconMuted)
-							}, func() {
-								a.ProjectFilterID = r.ID
-								a.ProjectsSectionCollapsed = false
-								if a.RepoCollapsed == nil {
-									a.RepoCollapsed = map[string]bool{}
-								}
-								a.RepoCollapsed[r.ID] = false
-								open.Set(false)
-								a.markSidebar()
-								a.SaveSettings()
-							})
-						}
-						if !showAll && len(matched) == 0 {
-							ui.Text(a.t("sidebar.noMatches")).Style(
-								s.FontSize(12),
-								s.TextColor(pal.TextMuted),
-								s.Padding(6, 10),
-								s.SingleLine(true),
-							)
-						}
-					}
-
-					if len(matched) > 5 {
-						ui.ScrollView().Key("project-filter-scroll").Style(s.Width(s.Fill), s.MaxHeight(196)).Children(func() {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(renderList)
 						})
-					} else {
-						renderList()
-					}
-				})
+					})
+					ui.For(matched.Get, func(r option) string { return r.ID }, func(r option) {
+						optionRow("project-filter-repo-"+r.ID, r.Name, r.selected, true, func() {
+							renderRepoAvatarSource(r.ID, r.avatar, pal.IconMuted)
+						}, func() {
+							a.ProjectFilterID = r.ID
+							a.ProjectsSectionCollapsed = false
+							if a.RepoCollapsed == nil {
+								a.RepoCollapsed = map[string]bool{}
+							}
+							a.RepoCollapsed[r.ID] = false
+							open.Set(false)
+							a.markSidebar()
+							a.SaveSettings()
+						})
+					})
+					ui.Show(func() bool { return !showAll.Get() && len(matched.Get()) == 0 }, func() {
+						ui.Text(a.t("sidebar.noMatches")).Style(
+							s.FontSize(12),
+							s.TextColor(pal.TextMuted),
+							s.Padding(6, 10),
+							s.SingleLine(true),
+						)
+					})
+				}
+
+				ui.Show(func() bool { return len(matched.Get()) > 5 }, func() {
+					ui.ScrollView().Key("project-filter-scroll").Style(s.Width(s.Fill), s.MaxHeight(196)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(renderList)
+					})
+				}, renderList)
 			})
 
 			divider("project-filter-div-2")

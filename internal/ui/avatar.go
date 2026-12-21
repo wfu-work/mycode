@@ -70,12 +70,16 @@ func githubAvatarURL(repo Repo) string {
 }
 
 func (a *App) renderRepoAvatar(repo Repo, folderColor s.Color) {
+	renderRepoAvatarSource(repo.ID, a.repoAvatar(repo), folderColor)
+}
+
+func renderRepoAvatarSource(id string, src ui.ImageSource, folderColor s.Color) {
 	const size = 18
-	ui.Box().Key("repo-avatar-"+repo.ID).Style(
+	ui.Box().Key("repo-avatar-"+id).Style(
 		s.Width(size), s.Height(size), s.Radius(4), s.Overflow(s.Clip),
 		s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 	).Children(func() {
-		if src := a.repoAvatar(repo); src != nil {
+		if src != nil {
 			ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
 			return
 		}

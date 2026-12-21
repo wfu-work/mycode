@@ -37,7 +37,7 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 		}
 	}
 
-	var pinned, quick, projectThreads []*Thread
+	var pinned, quick []*Thread
 	byPluginGroup := make(map[string][]*Thread)
 	projectsCollapsed := q == "" && a.ProjectsSectionCollapsed
 	byRepo := make(map[string]*sidebarProject, len(a.Repos))
@@ -54,12 +54,8 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 		}
 		if th.Pinned {
 			pinned = append(pinned, th)
-			if project != nil && th.SidebarGroup == "" {
-				if projectsCollapsed {
-					projectThreads = append(projectThreads, th)
-				} else {
-					project.matched = append(project.matched, th)
-				}
+			if !projectsCollapsed && project != nil && th.SidebarGroup == "" {
+				project.matched = append(project.matched, th)
 			}
 			continue
 		}
@@ -70,12 +66,8 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 		if th.isQuickChat() {
 			quick = append(quick, th)
 		}
-		if project != nil {
-			if projectsCollapsed {
-				projectThreads = append(projectThreads, th)
-			} else {
-				project.matched = append(project.matched, th)
-			}
+		if !projectsCollapsed && project != nil {
+			project.matched = append(project.matched, th)
 		}
 	}
 
@@ -92,33 +84,14 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 			hasUnread := ui.NewMemo(func() bool {
 				return folded && slices.ContainsFunc(threads, (*Thread).watchUnread)
 			})
-			var beforeAdd func()
-			if id == "Projects" {
-				beforeAdd = func() {
-					if q == "" && count != 0 && normalizeProjectDisplay(a.ProjectDisplay) != ProjectDisplayFlat {
-						visible := a.filteredSortedRepos(activeID)
-						collapsed := folded || !slices.ContainsFunc(visible, func(repo Repo) bool {
-							return !a.RepoCollapsed[repo.ID]
-						})
-						labelKey := "sidebar.collapseProjects"
-						if collapsed {
-							labelKey = "sidebar.expandProjects"
-						}
-						sidebarDisclosureButton(pal, "projects-disclosure", a.t(labelKey), collapsed, func() {
-							a.setProjectTreeCollapsed(!collapsed)
-						})
-					}
-					a.renderProjectSortPopover(pal)
-				}
-			}
 			header := func() {
 				secLabel := a.pluginPatchEngine().Rename("v1:sidebar:sections", strings.ToLower(id), a.lang(), a.t("sidebar.section"+id))
-				a.renderSidebarSectionHeader(pal, strings.ToLower(id), secLabel, a.t("sidebar.toggle"+id+"Section"), count, folded, hasUnread, addLabel, onAdd, func() {
+				a.renderSidebarSectionHeader(pal, strings.ToLower(id), secLabel, a.t("sidebar.toggle"+id+"Section"), sectionBadge(count, folded), hasUnread, addLabel, onAdd, func() {
 					*collapsed = !*collapsed
 					a.markSidebar()
-				}, beforeAdd)
+				}, nil)
 				if !folded && count == 0 {
-					if id != "Projects" && (q != "" || statusFilter != 0) {
+					if q != "" || statusFilter != 0 {
 						emptyKey = "sidebar.noMatches"
 					}
 					ui.Text(a.t(emptyKey)).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.Opacity(0.65), s.Padding(2, 8, 2, 8))
@@ -153,9 +126,13 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 	if len(pinned) > 0 && section("Pinned", len(pinned), pinned, &a.PinnedSectionCollapsed, "sidebar.emptyPinned", "", nil) {
 		sessions("pin-", pinned)
 	}
-	if section("Projects", len(a.Repos), projectThreads, &a.ProjectsSectionCollapsed, "sidebar.emptyReposTitle", a.t("sidebar.addRepoTitle"), func() {
-		a.openCreateProjectModal()
-	}) {
+	// MyGo compares the whole row, including callbacks. A fresh closure here
+	// would tear down the popover and its focus on every sidebar refresh.
+	showProjects := !a.pluginPatchEngine().IsHidden("v1:sidebar:sections", "projects")
+	if showProjects {
+		rows = append(rows, sidebarRow{key: projectsHeaderKey})
+	}
+	if showProjects && !projectsCollapsed && len(a.Repos) > 0 {
 		if a.RepoCollapsed == nil {
 			a.RepoCollapsed = map[string]bool{}
 		}
@@ -341,6 +318,81 @@ func (a *App) sidebarRows(pal components.Palette) []sidebarRow {
 	return rows
 }
 
+const projectsHeaderKey = "sec-Projects"
+
+// The project count, unread dot and disclosure can change independently
+// without unmounting the filter trigger (and its attached popup).
+func (a *App) renderProjectsHeader(pal components.Palette) {
+	folded := ui.NewMemo(func() bool {
+		a.sig.sidebarRev.Get()
+		return strings.TrimSpace(a.sig.searchQuery.Get()) == "" && a.ProjectsSectionCollapsed
+	})
+	unread := ui.NewMemo(func() bool {
+		if !folded.Get() {
+			return false
+		}
+		a.sig.sidebarRev.Get()
+		status := a.sig.statusFilter.Get()
+		return slices.ContainsFunc(a.Threads, func(t *Thread) bool {
+			return t != nil && !t.HiddenFromSidebar && t.SidebarGroup == "" &&
+				threadMatchesSidebarFilter(t, status, "") && t.watchUnread() && a.repoByID(t.RepoID) != nil
+		})
+	})
+	count := ui.NewMemo(func() int {
+		a.sig.sidebarRev.Get()
+		return len(a.Repos)
+	})
+	badge := func() int {
+		if folded.Get() {
+			return count.Get()
+		}
+		return 0
+	}
+	toggle := func() {
+		a.ProjectsSectionCollapsed = !a.ProjectsSectionCollapsed
+		a.markSidebar()
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 0, 0), s.Gap(3)).Children(func() {
+		ui.DynamicOn(func() string {
+			a.sig.sidebarRev.Get()
+			return a.pluginPatchEngine().Rename("v1:sidebar:sections", "projects", a.lang(), a.t("sidebar.sectionProjects"))
+		}, func(title string) {
+			a.renderSidebarSectionHeader(pal, "projects", title, a.t("sidebar.toggleProjectsSection"), badge, unread,
+				a.t("sidebar.addRepoTitle"), a.openCreateProjectModal, toggle, func() {
+					a.renderProjectDisclosure(pal, folded)
+					a.renderProjectSortPopover(pal)
+				})
+		})
+		ui.Show(func() bool { return !folded.Get() && count.Get() == 0 }, func() {
+			ui.Text(a.t("sidebar.emptyReposTitle")).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.Opacity(0.65), s.Padding(2, 8))
+		})
+	})
+}
+
+func (a *App) renderProjectDisclosure(pal components.Palette, folded *ui.Memo[bool]) {
+	ui.DynamicOn(func() string {
+		a.sig.sidebarRev.Get()
+		if len(a.Repos) == 0 || strings.TrimSpace(a.sig.searchQuery.Get()) != "" || normalizeProjectDisplay(a.ProjectDisplay) == ProjectDisplayFlat {
+			return ""
+		}
+		filter := a.effectiveProjectFilterID()
+		if folded.Get() || !slices.ContainsFunc(a.Repos, func(r Repo) bool {
+			return (filter == "" || filter == r.ID) && !a.RepoCollapsed[r.ID]
+		}) {
+			return "sidebar.expandProjects"
+		}
+		return "sidebar.collapseProjects"
+	}, func(label string) {
+		if label == "" {
+			return
+		}
+		collapsed := label == "sidebar.expandProjects"
+		sidebarDisclosureButton(pal, "projects-disclosure", a.t(label), collapsed, func() {
+			a.setProjectTreeCollapsed(!collapsed)
+		})
+	})
+}
+
 // Draw each guide rail through the inter-row gap. Only the endpoints
 // carry the outer padding, so the rail stays continuous while scrolling.
 func sidebarRail(pal components.Palette, left, gap float32, first, last, active bool, draw func()) {
@@ -494,6 +546,15 @@ func threadMatchesSidebarFilter(th *Thread, statusFilter int, q string) bool {
 	return true
 }
 
+func sectionBadge(count int, folded bool) func() int {
+	return func() int {
+		if folded {
+			return count
+		}
+		return 0
+	}
+}
+
 // renderSidebarSectionHeader renders a top-level section label (Pinned, Projects,
 // Chats) using a label-first anatomy (title + muted count pill + trailing chevron)
 // without a leading tree chevron or folder icon, so sections read unmistakably as
@@ -502,8 +563,7 @@ func (a *App) renderSidebarSectionHeader(
 	pal components.Palette,
 	id string,
 	title, toggleLabel string,
-	count int,
-	collapsed bool,
+	badge func() int,
 	hasUnread *ui.Memo[bool],
 	addLabel string,
 	onAdd func(),
@@ -549,7 +609,10 @@ func (a *App) renderSidebarSectionHeader(
 					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(components.RadiusPill), s.Background(pal.Unread), s.NoShrink(true))
 				})
 			}
-			if collapsed && count > 0 {
+			ui.DynamicOn(badge, func(count int) {
+				if count <= 0 {
+					return
+				}
 				ui.Textf("%d", count).Style(
 					s.FontSize(10),
 					s.FontFeatures(components.TabularNums),
@@ -557,7 +620,7 @@ func (a *App) renderSidebarSectionHeader(
 					s.Opacity(0.55),
 					s.SingleLine(true),
 				)
-			}
+			})
 		})
 
 		if beforeAdd != nil || (onAdd != nil && addLabel != "") {

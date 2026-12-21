@@ -746,6 +746,10 @@ func (a *App) renderSidebar(pal components.Palette) {
 			ui.List(func() []sidebarRow {
 				return a.sidebarRows(pal)
 			}, func(row sidebarRow) string { return row.key }, func(row sidebarRow, _ ui.ListRow) {
+				if row.key == projectsHeaderKey {
+					a.renderProjectsHeader(pal)
+					return
+				}
 				row.draw()
 			}).
 				EstimatedRowHeight(32).

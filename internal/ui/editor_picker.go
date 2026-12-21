@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 
 	"mycode/internal/components"
@@ -392,16 +393,21 @@ func (a *App) renderEditorDropdown(pal components.Palette, pane *ChatPane, tab *
 			components.HoverTransition,
 		)
 
+	watchEditors := func() {
+		if a.sig.chatRev != nil {
+			a.sig.chatRev.Get()
+		}
+		if a.sig.settingsRev != nil {
+			a.sig.settingsRev.Get()
+		}
+	}
+	selected := ui.NewMemo(func() git.InstalledEditor {
+		watchEditors()
+		return a.activeSelectedEditor()
+	})
 	splitAnchor.Children(func() {
 		// Left half: real app icon — 1-click direct launch.
-		ui.Dynamic(func() {
-			if a.sig.chatRev != nil {
-				_ = a.sig.chatRev.Get()
-			}
-			if a.sig.settingsRev != nil {
-				_ = a.sig.settingsRev.Get()
-			}
-			cur := a.activeSelectedEditor()
+		ui.DynamicOn(selected.Get, func(cur git.InstalledEditor) {
 			dispName := a.editorDisplayName(cur)
 			tip := a.tf("header.editorOpenWith", map[string]any{"name": dispName})
 			launchBtn := ui.ButtonBase().
@@ -519,16 +525,18 @@ func (a *App) renderEditorDropdown(pal components.Palette, pane *ChatPane, tab *
 				style.NoShrink(true),
 			)
 
+			choices := ui.NewMemoFunc(func() []git.InstalledEditor {
+				watchEditors()
+				return a.editorDropdownItems()
+			}, slices.Equal[[]git.InstalledEditor])
+			defaultID := ui.NewMemo(func() string {
+				watchEditors()
+				return a.settingsDefaultEditorID()
+			})
 			ui.Dynamic(func() {
-				if a.sig.chatRev != nil {
-					_ = a.sig.chatRev.Get()
-				}
-				if a.sig.settingsRev != nil {
-					_ = a.sig.settingsRev.Get()
-				}
-				items := a.editorDropdownItems()
-				cur := a.activeSelectedEditor()
-				defID := a.settingsDefaultEditorID()
+				items := choices.Get()
+				cur := selected.Get()
+				defID := defaultID.Get()
 				fm := git.SystemFileManagerEditor()
 				fm.Name = a.editorDisplayName(fm)
 

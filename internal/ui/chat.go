@@ -147,12 +147,14 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 							return
 						}
 
-						ui.Dynamic(func() {
-							_ = a.sig.chatRev.Get()
-							_ = a.sig.panesRev.Get()
-							_ = a.sig.showDiff.Get()
-							_ = a.sig.locale.Get()
-							a.renderThreadSubheader(pal, p, tab, t)
+						// Keep the picker anchors alive when only the live turn changes.
+						ui.DynamicOn(func() subheaderLayout {
+							a.sig.chatRev.Get()
+							a.sig.panesRev.Get()
+							a.sig.rightPanelVisible.Get()
+							return a.subheaderLayout(tab, t)
+						}, func(layout subheaderLayout) {
+							a.renderThreadSubheader(pal, p, tab, t, layout)
 						})
 
 						if tab.showTUI(t) {
@@ -918,11 +920,28 @@ func (a *App) renderActivePaneHeader(pal components.Palette, pane *ChatPane, tab
 	})
 }
 
-func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab *ChatTab, t *Thread) {
-	compact := len(a.Panes) > 1 || a.isRightPanelVisible()
+type subheaderLayout struct {
+	compact, quick, tui, creating, demo, nonGit bool
+	badge, path, repoID, repoName, subdirs      string
+}
+
+func (a *App) subheaderLayout(tab *ChatTab, t *Thread) subheaderLayout {
+	layout := subheaderLayout{
+		compact: len(a.Panes) > 1 || a.isRightPanelVisible(), quick: t.isQuickChat(), tui: tab.showTUI(t),
+		badge: strings.TrimSpace(t.SidebarBadge), path: t.WorktreePath, repoID: t.RepoID, creating: t.WorktreeCreating, demo: t.IsDemo,
+	}
+	if repo := a.repoByID(t.RepoID); repo != nil {
+		layout.repoName, layout.nonGit = repo.Name, repo.NonGit
+		layout.subdirs = strings.Join(repo.SubRepos, "\x00")
+	}
+	return layout
+}
+
+func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab *ChatTab, t *Thread, layout subheaderLayout) {
+	compact := layout.compact
 	warning := a.watchOverlap(t, "")
 	scrollSt := tab.chatScroll()
-	showTUI := tab.showTUI(t)
+	showTUI := layout.tui
 	ui.Row().Key("thread-subheader-"+pane.ID+"-"+tab.ID).
 		Style(
 			style.Height(36),
@@ -943,7 +962,7 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 		).
 		Children(func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1), style.MinWidth(0)).Children(func() {
-				if badge := strings.TrimSpace(t.SidebarBadge); badge != "" {
+				if badge := layout.badge; badge != "" {
 					ui.Row().Key("persona-pill-"+t.ID).
 						Style(
 							style.Padding(3, 8),
@@ -964,7 +983,7 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 							)
 						})
 				}
-				if t.isQuickChat() {
+				if layout.quick {
 					ui.Row().Key("quick-pill-"+t.ID).
 						Style(
 							style.Padding(3, 8),
@@ -1021,12 +1040,18 @@ func (a *App) renderThreadSubheader(pal components.Palette, pane *ChatPane, tab 
 			})
 
 			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-				a.renderPluginSlotInline(pal, sdui.SlotChatSubheaderActions, "chat-sub-"+pane.ID+"-"+tab.ID, t.ID)
-				if tab.ViewMode == 0 && len(t.Messages) > 0 {
+				ui.Dynamic(func() {
+					a.sig.chatRev.Get()
+					a.renderPluginSlotInline(pal, sdui.SlotChatSubheaderActions, "chat-sub-"+pane.ID+"-"+tab.ID, t.ID)
+				})
+				modeSig := tab.ensureViewModeSig()
+				ui.Show(func() bool {
+					a.trackChat(&t.turnRev)
+					return modeSig.Get() == 0 && len(t.Messages) > 0
+				}, func() {
 					btn := components.GhostButton(pal, a.t("handoff.open"), icons.arrowRight, pal.TextSecondary, false)
 					btn.Key("handoff-" + pane.ID + "-" + tab.ID).OnClick(func() { a.focusPane(pane); a.openHandoff(t, handoffContinue) })
-				}
-				modeSig := tab.ensureViewModeSig()
+				})
 				components.Segmented(pal, modeSig, false, a.t("chat.modeChat"), a.t("chat.modeTUI"))
 				ui.Watch(modeSig.Get, func(next, prev int) {
 					if next == prev || tab.ViewMode == next {

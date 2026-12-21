@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,31 +17,37 @@ func (a *App) renderCheckoutPills(p components.Palette, pane *ChatPane, tab *Cha
 	targets := a.branchTargets(th)
 	key := "checkout-" + pane.ID + "-" + tab.ID
 	ctx := ui.Current()
-	title := a.t("blank.folderPill")
+	projectTitle := a.t("blank.folderPill")
 	if repo != nil && repo.Name != "" {
-		title = repo.Name
+		projectTitle = repo.Name
 		if repo.isMultiRepo() {
-			title += " · " + a.tf("sidebar.multiRepoBadge", map[string]any{"count": len(repo.SubRepos)})
+			projectTitle += " · " + a.tf("sidebar.multiRepoBadge", map[string]any{"count": len(repo.SubRepos)})
 		}
 	}
 	pathKey := "path-" + th.ID
-	folder, bg, fg := icons.folder, p.SurfaceMuted, p.IconMuted
-	if a.isCopied(pathKey) {
-		title, folder, bg, fg = a.t("common.copied"), icons.check, p.SuccessBg, p.Success
-	}
-	project := ui.ButtonBase().Key(key+"-path").Label(a.t("branch.copyProjectPath")+" · "+title).
-		Style(s.Height(21), s.Padding(0, 8), s.Align(s.Center), s.Gap(5), s.Radius(components.RadiusPill), s.MinWidth(0), s.Shrink(1), s.MaxWidth(200),
-			s.Background(bg), s.Cursor(s.CursorPointer), s.Hover(s.Background(p.SurfaceHover)), components.HoverTransition, components.PressScale(.97)).
-		OnClick(func() { ctx.WriteClipboard(th.WorktreePath); a.markCopied(pathKey) })
-	project.Tooltip(func() string {
-		if compact && len(targets) == 0 && warning.Get() != "" {
-			return warning.Get()
+	ui.DynamicOn(func() bool {
+		a.sig.chatRev.Get()
+		return a.isCopied(pathKey)
+	}, func(copied bool) {
+		title := projectTitle
+		folder, bg, fg := icons.folder, p.SurfaceMuted, p.IconMuted
+		if copied {
+			title, folder, bg, fg = a.t("common.copied"), icons.check, p.SuccessBg, p.Success
 		}
-		return th.WorktreePath
-	})
-	project.Children(func() {
-		ui.Icon(folder).Style(s.FontSize(12.5), s.TextColor(fg), s.NoShrink(true))
-		ui.Text(title).Style(s.Font(p.EffectiveMonoFont()), s.FontSize(11), s.TextColor(fg), s.SingleLine(true), s.MinWidth(0))
+		project := ui.ButtonBase().Key(key+"-path").Label(a.t("branch.copyProjectPath")+" · "+title).
+			Style(s.Height(21), s.Padding(0, 8), s.Align(s.Center), s.Gap(5), s.Radius(components.RadiusPill), s.MinWidth(0), s.Shrink(1), s.MaxWidth(200),
+				s.Background(bg), s.Cursor(s.CursorPointer), s.Hover(s.Background(p.SurfaceHover)), components.HoverTransition, components.PressScale(.97)).
+			OnClick(func() { ctx.WriteClipboard(th.WorktreePath); a.markCopied(pathKey) })
+		project.Tooltip(func() string {
+			if compact && len(targets) == 0 && warning.Get() != "" {
+				return warning.Get()
+			}
+			return th.WorktreePath
+		})
+		project.Children(func() {
+			ui.Icon(folder).Style(s.FontSize(12.5), s.TextColor(fg), s.NoShrink(true))
+			ui.Text(title).Style(s.Font(p.EffectiveMonoFont()), s.FontSize(11), s.TextColor(fg), s.SingleLine(true), s.MinWidth(0))
+		})
 	})
 	if len(targets) == 0 {
 		return
@@ -58,12 +65,23 @@ func (a *App) renderCheckoutPills(p components.Palette, pane *ChatPane, tab *Cha
 			a.readCheckout(target)
 		}
 	}
-	for _, target := range targets {
-		if !th.IsDemo && a.Win != nil && time.Since(target.state.checked) > 30*time.Second {
-			a.readCheckout(target)
-		}
+	if !th.IsDemo && a.Win != nil {
+		ui.Effect(func() {
+			a.sig.chatRev.Get()
+			for _, target := range targets {
+				if time.Since(target.state.checked) > 30*time.Second {
+					a.readCheckout(target)
+				}
+			}
+		})
 	}
-	ui.Dynamic(func() {
+	type branchPill struct {
+		label, tip, value, warning string
+		copied                     bool
+	}
+	copyKey := "branch-" + th.ID
+	ui.DynamicOn(func() branchPill {
+		a.sig.chatRev.Get()
 		var names []string
 		busy := false
 		for _, target := range targets {
@@ -88,7 +106,6 @@ func (a *App) renderCheckoutPills(p components.Palette, pane *ChatPane, tab *Cha
 		if busy {
 			label = a.t("branch.switching")
 		}
-		copyKey := "branch-" + th.ID
 		copied := a.isCopied(copyKey)
 		if copied {
 			label = a.t("common.copied")
@@ -100,6 +117,13 @@ func (a *App) renderCheckoutPills(p components.Palette, pane *ChatPane, tab *Cha
 				value = th.Branch
 			}
 		}
+		pill := branchPill{label: label, tip: strings.Join(names, "\n"), value: value, copied: copied}
+		if compact {
+			pill.warning = warning.Get()
+		}
+		return pill
+	}, func(pill branchPill) {
+		value, copied := pill.value, pill.copied
 		// Preserve the one-click copy action on the branch glyph. The name
 		// and chevron form one large target for the branch picker.
 		ui.Row().Key(key+"-branch").Style(s.Height(21), s.MaxWidth(245), s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Radius(components.RadiusPill),
@@ -116,20 +140,20 @@ func (a *App) renderCheckoutPills(p components.Palette, pane *ChatPane, tab *Cha
 			if copied {
 				icon, ink = icons.check, p.Success
 			}
-			if compact && warning.Get() != "" {
+			if pill.warning != "" {
 				icon, ink = icons.alertCircle, p.Warning
 			}
 			if value != "" {
 				tip := a.t("branch.copy")
-				if compact && warning.Get() != "" {
-					tip = warning.Get()
+				if pill.warning != "" {
+					tip = pill.warning
 				}
 				ui.ButtonBase().Key(key+"-copy").Label("Copy branch "+value).Tooltip(tip).
 					Style(s.Height(21), s.Width(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(components.RadiusPill), s.Cursor(s.CursorPointer), s.Hover(s.Background(p.SurfaceActive))).
 					OnClick(func() { ctx.WriteClipboard(value); a.markCopied(copyKey) }).
 					Children(func() { ui.Icon(icon).Style(s.FontSize(12.5), s.TextColor(ink)) })
 			}
-			button := ui.ButtonBase().Key(key+"-switch").Label(a.t("branch.switch")).Tooltip(strings.Join(names, "\n")).
+			button := ui.ButtonBase().Key(key+"-switch").Label(a.t("branch.switch")).Tooltip(pill.tip).
 				Style(s.Height(21), s.MinWidth(0), s.Shrink(1), s.Padding(0, 7, 0, 2), s.Align(s.Center), s.Gap(5), s.Radius(components.RadiusPill), s.Cursor(s.CursorPointer), s.Hover(s.Background(p.SurfaceHover)), components.HoverTransition).
 				OnClick(func() {
 					a.focusPane(pane)
@@ -143,7 +167,7 @@ func (a *App) renderCheckoutPills(p components.Palette, pane *ChatPane, tab *Cha
 				if value == "" {
 					ui.Icon(icon).Style(s.FontSize(12.5), s.TextColor(ink), s.Margin(0, 0, 0, 5), s.NoShrink(true))
 				}
-				ui.Text(label).Style(s.Font(p.EffectiveMonoFont()), s.FontSize(11), s.TextColor(ink), s.SingleLine(true), s.MinWidth(0))
+				ui.Text(pill.label).Style(s.Font(p.EffectiveMonoFont()), s.FontSize(11), s.TextColor(ink), s.SingleLine(true), s.MinWidth(0))
 				ui.Icon(icons.chevronD).Style(s.FontSize(10), s.TextColor(p.IconMuted), s.NoShrink(true))
 			})
 			ui.PopoverBase(button, open, func(panel ui.Element) {
@@ -172,12 +196,15 @@ func (a *App) renderBranchPicker(panel ui.Element, p components.Palette, key str
 				submit()
 			}
 		})
-		ui.Dynamic(func() {
-			filter := strings.ToLower(strings.TrimSpace(search.Get()))
+		results := ui.NewMemoFunc(func() []branchMenuRow {
 			for _, t := range targets {
 				trackRev(&t.state.rev)
 			}
-			rows := a.branchRows(th, targets, filter)
+			return a.branchRows(th, targets, strings.ToLower(strings.TrimSpace(search.Get())))
+		}, slices.Equal[[]branchMenuRow])
+		ui.Dynamic(func() {
+			filter := strings.ToLower(strings.TrimSpace(search.Get()))
+			rows := results.Get()
 			submit = nil
 			if filter != "" {
 				for _, row := range rows {
