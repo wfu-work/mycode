@@ -301,6 +301,7 @@
   "chat.stopTaskFailed": "작업을 중지하지 못했습니다",
   "chat.replyComplete": "응답 완료",
   "chat.working": "작업 중…",
+  "chat.thinkingTail": "생각 중",
   "chat.thinkingLive": "생각하는 중 {duration}",
   "chat.workedFor": "완료됨 · 소요 시간 {duration}",
   "chat.reasoning": "추론",

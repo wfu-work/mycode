@@ -451,3 +451,131 @@ func TestWorkLogUsesUnifiedRoundedSquareIconFamily(t *testing.T) {
 		t.Fatalf("expected fallback tool to map to icons.workTools")
 	}
 }
+
+func TestThinkingTailToolOnlyAndEarlyFinish(t *testing.T) {
+	a, v := newHeadlessApp(false, "zh-Hans")
+	defer a.Close()
+	v.SetReduceMotion(true)
+	th := a.activeThread()
+	th.Status = StatusRunning
+	cmd := &ToolCallItem{ID: "cmd", Label: "go test", Kind: "command", Running: true}
+	m := &Message{ID: "tool-only", ThinkingLive: true, Tools: &ToolCallGroup{ID: "tools", Items: []*ToolCallItem{cmd}}}
+	th.Messages = []*Message{{ID: "prompt", IsUser: true, Text: "Check the project"}, m}
+	label := a.t("chat.thinkingTail")
+	a.Sync()
+	v.Frame()
+	v.Advance(time.Second)
+	if v.HasExactText(label) {
+		t.Fatal("unexpected thinking tail during command")
+	}
+	cmd.Running = false
+	a.syncAgentEvent(th, m, agent.EventToolEnd)
+	v.Frame()
+	v.Advance(time.Second)
+	r, ok := v.Find(label)
+	if !ok {
+		t.Fatal("missing thinking tail below completed command without prose")
+	}
+	before := v.Image()
+	v.Advance(500 * time.Millisecond)
+	if countRectPixelDiffs(before, v.Image(), int(r.X), int(r.Y), int(r.X+r.W), int(r.Y+r.H)) != 0 {
+		t.Fatal("thinking tail moved with reduced motion")
+	}
+	m.Text = "Done."
+	m.syncSignals()
+	v.Frame()
+	v.Advance(thinkingPause / 2)
+	m.ThinkingLive = false
+	m.syncSignals()
+	v.Frame()
+	v.Advance(time.Second)
+	if v.HasExactText(label) {
+		t.Fatal("pending timer outlived the completed response")
+	}
+}
+
+func TestThinkingTailFollowsLiveOutput(t *testing.T) {
+	for _, tc := range []struct {
+		locale string
+		dark   bool
+	}{{"zh-Hans", true}, {"en", false}} {
+		t.Run(tc.locale, func(t *testing.T) {
+			a, v := newHeadlessApp(tc.dark, tc.locale)
+			defer a.Close()
+			th := a.activeThread()
+			th.Status = StatusRunning
+			m := &Message{ID: "live-response", ThinkingLive: true}
+			th.Messages = []*Message{{ID: "prompt", IsUser: true, Text: "Check the project"}, m}
+			label := a.t("chat.thinkingTail")
+			check := func(stage string, show bool) {
+				t.Helper()
+				v.Frame()
+				if v.HasExactText(label) != show {
+					t.Fatalf("%s: expected %q visible=%v, got %v", stage, label, show, v.Texts())
+				}
+			}
+			a.Sync()
+			v.Frame()
+			v.Advance(time.Second)
+			check("only the header before output", false)
+			m.Text = "Checking the project structure."
+			m.syncSignals()
+			v.Frame()
+			v.Advance(thinkingPause / 2)
+			m.Text += " Running tests."
+			m.syncSignals()
+			v.Frame()
+			v.Advance(thinkingPause/2 + time.Millisecond)
+			check("continuous stream", false)
+			v.Advance(time.Second)
+			check("prose pause", true)
+			m.Tools = &ToolCallGroup{ID: "tools", Open: true}
+			cmd := &ToolCallItem{ID: "cmd", Label: "go test", Kind: "command", Running: true}
+			m.appendActivity(cmd)
+			a.syncAgentEvent(th, m, agent.EventToolStart)
+			check("tool start", false)
+			v.Advance(time.Second)
+			check("tool running", false)
+			cmd.Running = false
+			m.appendActivity(&ToolCallItem{ID: "compact", Kind: "status", Label: "Context compacted"})
+			a.syncAgentEvent(th, m, agent.EventToolEnd)
+			check("tool gap", false)
+			v.Advance(thinkingPause + 50*time.Millisecond)
+			check("after compaction", true)
+			hint, ok := v.Find(label)
+			status, found := v.Find(a.t("chat.statusContextCompacted"))
+			if !ok || !found || hint.Y < status.Y+status.H {
+				t.Fatalf("expected thinking tail below compaction, got %v %v", hint, status)
+			}
+			before := v.Image()
+			v.Advance(500 * time.Millisecond)
+			after := v.Image()
+			if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+				savePNG(t, filepath.Join(dir, "thinking-tail-"+tc.locale+".png"), after)
+			}
+			if countRectPixelDiffs(before, after, int(hint.X), int(hint.Y), int(hint.X+hint.W), int(hint.Y+hint.H)) == 0 {
+				t.Fatal("thinking tail did not shimmer")
+			}
+			m.Text += " More details"
+			m.syncSignals()
+			check("output resumed", false)
+			v.Advance(time.Second)
+			check("second pause", true)
+			th.Status = StatusWaiting
+			a.Sync()
+			check("waiting for input", false)
+			th.Status = StatusRunning
+			a.Sync()
+			v.Frame()
+			v.Advance(time.Second)
+			check("resumed", true)
+			m.completeActivity()
+			a.syncAgentEvent(th, m, agent.EventTurnCompleted)
+			check("turn complete", false)
+			m.ThinkingLive = false
+			a.Sync()
+			v.Advance(2 * time.Second)
+			check("no delayed tail after completion", false)
+		})
+	}
+}

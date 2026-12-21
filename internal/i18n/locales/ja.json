@@ -301,6 +301,7 @@
   "chat.stopTaskFailed": "タスクを停止できませんでした",
   "chat.replyComplete": "回答完了",
   "chat.working": "作業中…",
+  "chat.thinkingTail": "思考中",
   "chat.thinkingLive": "思考中 {duration}",
   "chat.workedFor": "完了（所要時間 {duration}）",
   "chat.reasoning": "推論",

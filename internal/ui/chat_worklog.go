@@ -212,6 +212,48 @@ func (a *App) workThinkingLabel(start, now time.Time) string {
 	return a.tf("chat.thinkingLive", map[string]any{"duration": dur})
 }
 
+// A brief pause between tokens or consecutive tools shouldn't shift the
+// transcript. The delay belongs to the visible row, never to persisted history.
+const thinkingPause = 800 * time.Millisecond
+
+func (a *App) renderThinkingTail(pal components.Palette, t *Thread, m *Message, revealed ui.Reader[bool]) {
+	done, text := m.ensureDoneSig(), m.ensureTextSig()
+	ui.Show(func() bool {
+		if done.Get() {
+			return false
+		}
+		a.trackChat(&m.activityRev)
+		trackRev(&t.turnRev)
+		if m.activityComplete || t.watchStatus() != StatusRunning || len(t.Messages) == 0 || t.Messages[len(t.Messages)-1] != m ||
+			m.pendingApproval() != nil || m.hasPendingQuestionRPC() || (t.background != nil && t.background.reconnecting.Load()) {
+			return false
+		}
+		if m.Tools != nil {
+			for _, item := range m.Tools.Items {
+				if item.Running && (!a.HideHookOutput || hookName(item) == "") {
+					return false
+				}
+			}
+		}
+		// Until the first activity the live header is already at the tail.
+		return (m.Tools != nil && len(m.Tools.Items) > 0) || len(m.PlanSteps) > 0 || strings.TrimSpace(text.Get()) != ""
+	}, func() {
+		ctx := ui.Current()
+		idle := ui.NewSignal(false)
+		ui.Watch(text.Get, func(_, _ string) {
+			idle.Set(false)
+			ui.OnCleanup(ctx.After(thinkingPause, func() { idle.Set(true) }))
+		})
+		ui.Show(func() bool { return idle.Get() && revealed.Get() }, func() {
+			ui.Row().Key("thinking-tail-"+m.ID).Role(ui.RoleStatus).Style(
+				style.Width(style.Fill), style.Padding(3, 0, 3, 0), style.Align(style.Center),
+			).Children(func() {
+				components.TextShimmer(pal, a.t("chat.thinkingTail"), false, 13, int(components.WeightMedium))
+			})
+		})
+	})
+}
+
 // Keep the clicked header under the pointer when details expand. Only a user
 // disclosure should interrupt following, even if several updates share a frame.
 func (a *App) markChatDisclosure(pane *ChatPane) {
@@ -384,7 +426,7 @@ func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread
 		content := func() {
 			if m.ThinkingLive {
 				if liveLabel != nil {
-					components.TextShimmer(pal, liveLabel, false, 12, 400)
+					components.TextShimmer(pal, liveLabel, false, 13, int(components.WeightMedium))
 				} else {
 					components.TextShimmer(pal, staticLabel, false, 12, 400)
 				}

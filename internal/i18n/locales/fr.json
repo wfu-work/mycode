@@ -301,6 +301,7 @@
   "chat.stopTaskFailed": "Impossible d’arrêter la tâche",
   "chat.replyComplete": "Réponse terminée",
   "chat.working": "Travail en cours…",
+  "chat.thinkingTail": "Réflexion",
   "chat.thinkingLive": "Réflexion {duration}",
   "chat.workedFor": "Terminé en {duration}",
   "chat.reasoning": "Raisonnement",

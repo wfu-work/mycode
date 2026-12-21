@@ -1170,6 +1170,7 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 				})
 			}
 		})
+		a.renderThinkingTail(pal, t, m, body.Revealed())
 	})
 }
 
