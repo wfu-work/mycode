@@ -53,6 +53,14 @@ func handoffSource(th *Thread) *core.Thread {
 	return src
 }
 
+func (a *App) projectHandoffSource(th *Thread) *core.Thread {
+	src := handoffSource(th)
+	if repo := a.repoByID(th.RepoID); th.RepoID != "" && repo != nil && !th.isQuickChat() {
+		src.ProjectMemory = repo.ProjectMemory
+	}
+	return src
+}
+
 func handoffGoal(th *Thread) string { return core.HandoffGoal(handoffSource(th)) }
 
 func handoffExcerpt(th *Thread, limit int) string {
@@ -98,7 +106,7 @@ func (a *App) makeHandoff(th *Thread, kind handoffKind, target Provider, goal, p
 		from: th.Provider, target: target,
 		mode: a.handoffMode(kind, target),
 	}
-	h.context, h.snapshot = core.HandoffContext(handoffSource(th), a.lang(), a.providerDisplayName(th.Provider), kind.wire(), goal, patch, extended)
+	h.context, h.snapshot = core.HandoffContext(a.projectHandoffSource(th), a.lang(), a.providerDisplayName(th.Provider), kind.wire(), goal, patch, extended)
 	return h
 }
 

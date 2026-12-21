@@ -223,7 +223,19 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 								ui.Effect(func() {
 									a.trackChat(&t.turnRev)
 									next := history.Get()
-									if tab.ForceScrollBottom {
+									if tab.searchMessageID != "" {
+										for i, m := range t.Messages {
+											if m != nil && m.ID == tab.searchMessageID {
+												list.HoldPlace()
+												list.ScrollTo(i, style.Start)
+												tab.searchMessageID = ""
+												break
+											}
+										}
+										if t.history == nil {
+											tab.searchMessageID = ""
+										}
+									} else if tab.ForceScrollBottom {
 										st.ScrollTo(0, math.MaxFloat32)
 										list.ScrollToEnd()
 										tab.ForceScrollBottom = false

@@ -1,4 +1,10 @@
 {
+  "overview.memory": "프로젝트 메모",
+  "overview.memoryHint": "이 프로젝트의 인계에 포함됩니다. 지우고 저장하면 삭제됩니다.",
+  "overview.memoryError": "저장하지 못했습니다. 최신 메모를 확인하고 다시 시도하세요.",
+  "overview.historySearch": "메시지, 코드 및 파일",
+  "overview.diagnostics": "호스트 성능",
+  "overview.heap": "Go 힙",
   "image.title": "이미지",
   "image.view": "이미지 보기",
   "image.copy": "이미지 복사",

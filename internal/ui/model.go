@@ -87,17 +87,18 @@ const (
 // Repo represents a registered local Git repository, multi-repo parent folder,
 // or plain non-Git directory.
 type Repo struct {
-	ID         string
-	Name       string
-	Path       string
-	BaseBranch string
-	Branches   []string
-	NonGit     bool     // True when Path is not itself a Git repository
-	SubRepos   []string // Slash-separated relative paths of child Git repos when NonGit is true
-	RemoteHost string
-	RemoteSlug string
-	AvatarPath string
-	IsDemo     bool
+	ProjectMemory string
+	ID            string
+	Name          string
+	Path          string
+	BaseBranch    string
+	Branches      []string
+	NonGit        bool     // True when Path is not itself a Git repository
+	SubRepos      []string // Slash-separated relative paths of child Git repos when NonGit is true
+	RemoteHost    string
+	RemoteSlug    string
+	AvatarPath    string
+	IsDemo        bool
 }
 
 func (r Repo) isGitRepo() bool {

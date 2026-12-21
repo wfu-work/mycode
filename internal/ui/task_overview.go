@@ -1,11 +1,15 @@
 package mycodeui
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"mycode/internal/components"
+	"mycode/internal/core"
+	"mycode/internal/visualization"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -19,6 +23,10 @@ type taskOverviewState struct {
 	ShowAllSubagents bool
 	ShowAllTasks     bool
 	ShowAllArtifacts bool
+	memoryRepo       string
+	memoryPrevious   string
+	memoryDraft      *ui.Signal[string]
+	lastSample       core.ProcessSample
 }
 
 // ToggleTaskOverview toggles the floating top-right Task Overview popover.
@@ -26,6 +34,7 @@ func (a *App) ToggleTaskOverview() {
 	if a.ShowOnboarding || a.ShowSettings {
 		return
 	}
+	a.TaskOverview.memoryRepo = ""
 	a.TaskOverview.Open = !a.TaskOverview.Open
 	if a.TaskOverview.Open {
 		a.ClosePluginPopover()
@@ -381,6 +390,23 @@ func (a *App) collectOverviewArtifacts(th *Thread) []overviewArtifactItem {
 				})
 			}
 		}
+		if !msg.IsUser && !msg.ThinkingLive && strings.Contains(msg.Text, "visualize") {
+			for _, block := range visualization.Blocks(msg.Text) {
+				k := "ov-art-viz-" + msg.ID + "-" + block.ID()
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				title := block.Title
+				if title == "" {
+					title = a.t("chat.visualization")
+				}
+				docs = append(docs, overviewArtifactItem{key: k, title: title, sub: "HTML", icon: icons.fileCode, onClick: func() {
+					a.CloseTaskOverview()
+					a.revealMessage(th, msg.ID)
+				}})
+			}
+		}
 		for ai := len(msg.Attachments) - 1; ai >= 0; ai-- {
 			att := msg.Attachments[ai]
 			if att.IsDir || strings.TrimSpace(att.Path) == "" {
@@ -402,7 +428,9 @@ func (a *App) collectOverviewArtifacts(th *Thread) []overviewArtifactItem {
 				title: overviewArtifactTitle(name),
 				icon:  ic,
 				onClick: func() {
-					if attCopy.IsImage {
+					if strings.EqualFold(filepath.Ext(norm), ".pdf") {
+						a.openOverviewPDF(norm)
+					} else if attCopy.IsImage {
 						a.openImageLightboxWithList(nil, norm)
 					} else {
 						a.OpenFileInPreviewPanel(norm, name)
@@ -433,7 +461,7 @@ func (a *App) collectOverviewArtifacts(th *Thread) []overviewArtifactItem {
 		}
 		seen[abs] = true
 		ext := strings.ToLower(filepath.Ext(rel))
-		isDoc := ext == ".md" || ext == ".markdown" || ext == ".mdx" || ext == ".txt" || ext == ".svg" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp"
+		isDoc := ext == ".html" || ext == ".pdf" || ext == ".md" || ext == ".markdown" || ext == ".mdx" || ext == ".txt" || ext == ".svg" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp"
 		isImg := ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp"
 		sub := ""
 		if df.Added > 0 || df.Deleted > 0 {
@@ -446,6 +474,11 @@ func (a *App) collectOverviewArtifacts(th *Thread) []overviewArtifactItem {
 			sub:   sub,
 			icon:  icons.file,
 			onClick: func() {
+				if ext == ".pdf" {
+					a.openOverviewPDF(abs)
+					a.CloseTaskOverview()
+					return
+				}
 				if isImg {
 					a.openImageLightboxWithList(nil, abs)
 					a.CloseTaskOverview()
@@ -724,6 +757,10 @@ func (a *App) renderTaskOverviewPopover(pal components.Palette) {
 							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.BorderSubtle))
 						})
 
+						a.renderProcessSample(pal)
+						if th != nil && !th.isQuickChat() {
+							a.renderProjectNote(pal, th.RepoID)
+						}
 						// Optional live Plan Steps summary when present on active thread
 						if len(planSteps) > 0 {
 							a.renderOverviewPlanSection(pal, planSteps)
@@ -1265,5 +1302,58 @@ func renderOverviewShowAllLink(pal components.Palette, key, label string, onClic
 	).OnClick(onClick)
 	btn.Children(func() {
 		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(pal.TextMuted), s.SingleLine(true))
+	})
+}
+
+func (a *App) activityHeaders(p *core.ProcessSample, collectIDs bool) []string {
+	var ids []string
+	for _, th := range a.Threads {
+		if th == nil || th.IsDemo {
+			continue
+		}
+		if collectIDs {
+			ids = append(ids, th.ID)
+		}
+		p.Count(th.Status == StatusRunning, th.Status == StatusWaiting, len(th.Queue))
+	}
+	return ids
+}
+
+func (d *desktopRemoteAdapter) SessionActivity(ctx context.Context) ([]string, core.ProcessSample, error) {
+	p := core.SampleProcess()
+	var ids []string
+	if err := d.app.runOnUISync(ctx, false, func() { ids = d.app.activityHeaders(&p, true) }); err != nil {
+		return nil, core.ProcessSample{}, err
+	}
+	return ids, p, nil
+}
+
+func (a *App) renderProcessSample(pal components.Palette) {
+	metrics, counts := ui.NewSignal(""), ui.NewSignal("")
+	prev := a.TaskOverview.lastSample
+	var tick, cancel func()
+	ctx := ui.Current()
+	tick = func() {
+		p := core.SampleProcess()
+		a.activityHeaders(&p, false)
+		cpu := "…"
+		if p.CPU < 0 {
+			cpu = "–"
+		} else if prev.Elapsed > 0 && p.Elapsed > prev.Elapsed {
+			cpu = fmt.Sprintf("%.1f%%", 100*float64(p.CPU-prev.CPU)/float64(p.Elapsed-prev.Elapsed))
+		}
+		prev = p
+		a.TaskOverview.lastSample = p
+		metrics.Set(fmt.Sprintf("CPU %s    %s %.1f MiB", cpu, a.t("overview.heap"), float64(p.Heap)/(1<<20)))
+		counts.Set(fmt.Sprintf("%s %d    %s %d    %s %d", a.t("status.running"), p.Running, a.t("status.waiting"), p.Waiting, a.t("workflow.queued"), p.Queued))
+		cancel = ctx.After(2*time.Second, tick)
+	}
+	tick()
+	ui.OnCleanup(func() { cancel() })
+	ui.Column().Key("overview-diagnostics").Style(s.Padding(6, 10), s.Gap(4), s.Width(s.Fill)).Children(func() {
+		ui.Text(a.t("overview.diagnostics")).Style(s.FontSize(12), s.FontWeight(components.WeightSemibold), s.TextColor(pal.Text))
+		for _, line := range []*ui.Signal[string]{metrics, counts} {
+			ui.Text(line).Style(s.FontSize(11.5), s.TextColor(pal.TextSecondary), s.FontFeatures(components.TabularNums))
+		}
 	})
 }

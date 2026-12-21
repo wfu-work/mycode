@@ -1,4 +1,10 @@
 {
+  "overview.memory": "Project memory",
+  "overview.memoryHint": "Included in handoffs for this project. Clear and save to remove.",
+  "overview.memoryError": "Could not save. Check the current note and retry.",
+  "overview.historySearch": "Messages, code and files",
+  "overview.diagnostics": "Host performance",
+  "overview.heap": "Go heap",
   "image.title": "Image",
   "image.view": "View image",
   "image.copy": "Copy image",

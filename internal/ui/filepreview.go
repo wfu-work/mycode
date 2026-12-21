@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/egoist/mygo"
 )
 
 const maxPreviewFileBytes = 512 * 1024
@@ -145,4 +147,19 @@ func (a *App) openLocalFileInEditor(path string, line, col int) {
 	if err := a.openFileInConfiguredEditor(path, line, col); err != nil {
 		a.openExternalURL(path)
 	}
+}
+
+// Let the platform PDF viewer handle binary documents. Do not route them
+// through the source editor's UTF-8 preview or launch other file types.
+func (a *App) openOverviewPDF(path string) {
+	if a.Win == nil || !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".pdf") {
+		return
+	}
+	go func() {
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode().IsRegular() && mygo.Shell.OpenPath(path) == nil {
+			return
+		}
+		a.postOnUI(func() { a.toast(a.t("image.openFailed")) })
+	}()
 }

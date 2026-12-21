@@ -156,7 +156,7 @@ func toCoreRepo(r Repo) core.Repo {
 		SubRepos:   slices.Clone(r.SubRepos),
 		RemoteHost: r.RemoteHost,
 		RemoteSlug: r.RemoteSlug,
-		AvatarPath: r.AvatarPath,
+		AvatarPath: r.AvatarPath, ProjectMemory: r.ProjectMemory,
 	}
 }
 
@@ -171,8 +171,8 @@ func fromCoreRepo(r core.Repo) Repo {
 		SubRepos:   slices.Clone(r.SubRepos),
 		RemoteHost: r.RemoteHost,
 		RemoteSlug: r.RemoteSlug,
-		AvatarPath: r.AvatarPath,
-		IsDemo:     false,
+		AvatarPath: r.AvatarPath, ProjectMemory: r.ProjectMemory,
+		IsDemo: false,
 	}
 }
 

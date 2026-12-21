@@ -1,4 +1,10 @@
 {
+  "overview.memory": "プロジェクトメモ",
+  "overview.memoryHint": "このプロジェクトの引き継ぎに含まれます。空にして保存すると削除できます。",
+  "overview.memoryError": "保存できませんでした。最新のメモを確認して再試行してください。",
+  "overview.historySearch": "メッセージ、コード、ファイル",
+  "overview.diagnostics": "ホストのパフォーマンス",
+  "overview.heap": "Go ヒープ",
   "image.title": "画像",
   "image.view": "画像を表示",
   "image.copy": "画像をコピー",

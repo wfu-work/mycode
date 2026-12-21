@@ -153,7 +153,7 @@ func (d *desktopRemoteAdapter) prepareDesktopHandoff(ctx context.Context, thread
 		if kind == core.HandoffKindReview {
 			hasChanges = strings.Contains(patch, "@@ ")
 		}
-		plan, err := core.PlanHandoff(*handoffSource(srcView), a.lang(), catalog, a.providerRegistry(), in, patch, partialPatch, hasChanges, busy)
+		plan, err := core.PlanHandoff(*a.projectHandoffSource(srcView), a.lang(), catalog, a.providerRegistry(), in, patch, partialPatch, hasChanges, busy)
 		if err != nil {
 			return err
 		}

@@ -97,6 +97,7 @@ type ChatTab struct {
 	TrayScroll        *ui.ScrollState
 	LastTrayLines     int
 	ForceScrollBottom bool
+	searchMessageID   string
 	questionTargets   map[*QuestionCardState]ui.Element
 	jumpQuestion      *QuestionCardState
 

@@ -1,4 +1,10 @@
 {
+  "overview.memory": "Memoria del proyecto",
+  "overview.memoryHint": "Se incluye en los traspasos del proyecto. Borra el texto y guarda para quitarlo.",
+  "overview.memoryError": "No se pudo guardar. Revisa la nota actual e inténtalo de nuevo.",
+  "overview.historySearch": "Mensajes, código y archivos",
+  "overview.diagnostics": "Rendimiento del host",
+  "overview.heap": "Heap de Go",
   "image.title": "Imagen",
   "image.view": "Ver imagen",
   "image.copy": "Copiar imagen",

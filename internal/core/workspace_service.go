@@ -56,7 +56,7 @@ func (w WorkspaceService) Matches(repos []Repo) bool {
 	return slices.EqualFunc(w.repos, repos, func(r, s Repo) bool {
 		return r.ID == s.ID && r.Name == s.Name && filepath.Clean(r.Path) == filepath.Clean(s.Path) &&
 			r.BaseBranch == s.BaseBranch && r.NonGit == s.NonGit && r.RemoteHost == s.RemoteHost &&
-			r.RemoteSlug == s.RemoteSlug && r.AvatarPath == s.AvatarPath && slices.Equal(r.Branches, s.Branches) && slices.Equal(r.SubRepos, s.SubRepos)
+			r.ProjectMemory == s.ProjectMemory && r.RemoteSlug == s.RemoteSlug && r.AvatarPath == s.AvatarPath && slices.Equal(r.Branches, s.Branches) && slices.Equal(r.SubRepos, s.SubRepos)
 	})
 }
 

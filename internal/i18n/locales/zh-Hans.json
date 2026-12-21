@@ -1,4 +1,10 @@
 {
+  "overview.memory": "项目记忆",
+  "overview.memoryHint": "仅用于本项目的交接。清空后保存即可移除。",
+  "overview.memoryError": "未能保存，请核对最新内容后重试。",
+  "overview.historySearch": "消息、代码与文件",
+  "overview.diagnostics": "主机性能",
+  "overview.heap": "Go 堆内存",
   "image.title": "图像",
   "image.view": "查看图片",
   "image.copy": "复制图片",

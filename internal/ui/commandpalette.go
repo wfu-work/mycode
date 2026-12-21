@@ -1,6 +1,7 @@
 package mycodeui
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"mycode/internal/components"
+	"mycode/internal/core"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,11 +17,15 @@ import (
 
 // CommandPaletteState holds the state of MyCode's global Cmd+K / Search panel.
 type CommandPaletteState struct {
-	Open        bool
-	Query       string
-	Selected    int
-	JustOpened  bool
-	PickProject bool
+	Open           bool
+	Query          string
+	Selected       int
+	JustOpened     bool
+	PickProject    bool
+	searchQuery    string
+	searchCancel   context.CancelFunc
+	searchHits     []core.SearchHit
+	searchRevision int
 }
 
 type paletteItem struct {
@@ -51,6 +57,7 @@ func (a *App) OpenCommandPalette() {
 	if a.sig.projectSortOpen != nil {
 		a.sig.projectSortOpen.Set(false)
 	}
+	a.scheduleTranscriptSearch("")
 	a.CommandPalette.Open = true
 	a.CommandPalette.Query = ""
 	a.CommandPalette.Selected = 0
@@ -66,6 +73,7 @@ func (a *App) OpenCommandPalette() {
 }
 
 func (a *App) closeCommandPalette() {
+	a.scheduleTranscriptSearch("")
 	a.CommandPalette.Open = false
 	a.CommandPalette.Query = ""
 	a.CommandPalette.Selected = 0
@@ -699,6 +707,20 @@ func (a *App) buildCommandPaletteItems() []paletteItem {
 	} else {
 		// When filtering, rank matched sessions & projects first, then actions & settings.
 		items = append(items, buildSessions(a.t("cmdPalette.groupRecentSessions"), 0)...)
+		if q == a.CommandPalette.searchQuery {
+			for _, hit := range a.CommandPalette.searchHits {
+				th := a.threadByID(hit.ThreadID)
+				if th == nil || th.HiddenFromSidebar {
+					continue
+				}
+				items = append(items, paletteItem{id: "hit-" + th.ID, group: a.t("overview.historySearch"), label: th.displayTitle(), subtitle: hit.Snippet, provider: th.Provider, hasProv: true, twoLine: true, run: func() {
+					a.ShowSettings = false
+					a.selectThread(hit.ThreadID)
+					a.revealMessage(th, hit.MessageID)
+					a.Sync()
+				}})
+			}
+		}
 		items = append(items, buildProjects(a.t("cmdPalette.groupRecentProjects"), 0)...)
 		items = append(items, buildQuickActions()...)
 		items = append(items, buildMoreActions()...)
@@ -842,6 +864,7 @@ func (a *App) renderCommandPalette(pal components.Palette) {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						ui.Dynamic(func() {
 							a.CommandPalette.Query = a.sig.cmdPaletteQuery.Get()
+							a.scheduleTranscriptSearch(a.CommandPalette.Query)
 							a.sig.overlayRev.Get()
 							items := a.buildCommandPaletteItems()
 							if len(items) == 0 {
@@ -976,4 +999,54 @@ func (a *App) renderCommandPalette(pal components.Palette) {
 
 func itoa(n int) string {
 	return fmt.Sprint(n)
+}
+
+func (a *App) scheduleTranscriptSearch(raw string) {
+	q := strings.ToLower(strings.TrimSpace(raw))
+	state := &a.CommandPalette
+	if state.PickProject {
+		q = ""
+	}
+	if q == state.searchQuery {
+		return
+	}
+	if state.searchCancel != nil {
+		state.searchCancel()
+		state.searchCancel = nil
+	}
+	state.searchRevision++
+	revision := state.searchRevision
+	state.searchQuery = q
+	state.searchHits = nil
+	if q == "" || !state.Open {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	state.searchCancel = cancel
+	var ids []string
+	for _, th := range a.Threads {
+		if th != nil && !th.IsDemo && !th.HiddenFromSidebar {
+			ids = append(ids, th.ID)
+		}
+	}
+	go func() {
+		timer := time.NewTimer(240 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		hits, err := a.sessionService().Search(ctx, ids, q)
+		if err != nil {
+			return
+		}
+		a.postOnUI(func() {
+			if ctx.Err() != nil || !state.Open || revision != state.searchRevision {
+				return
+			}
+			state.searchHits = hits
+			a.markOverlays()
+		})
+	}()
 }

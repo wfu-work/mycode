@@ -70,6 +70,15 @@ def check_examples(examples, spec, events, slots, *, baseline=False):
             raise ValueError("unexpected workflow event")
         schema = {"components": spec["components"], "$ref": "#/components/schemas/WorkflowFinished"}
         Validator(schema, format_checker=FormatChecker()).validate(finished["payload"])
+    for key, path, method in (
+        ("search_hits", "/api/v1/search", "post"),
+        ("diagnostics", "/api/v1/diagnostics", "get"),
+        ("memory", "/api/v1/repos/{id}/memory", "get"),
+        ("memory", "/api/v1/repos/{id}/memory", "put"),
+    ):
+        if not baseline or key in examples:
+            response = spec["paths"][path][method]["responses"]["200"]
+            Validator(response["content"]["application/json"]["schema"]).validate(examples[key])
     for key, model in models.items():
         schema = {"components": spec["components"], "$ref": f"#/components/schemas/{model}"}
         Validator(schema, format_checker=FormatChecker()).validate(examples[key])

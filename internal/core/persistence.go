@@ -31,7 +31,7 @@ func ExportSavedRepo(r Repo) config.SavedRepo {
 		SubRepos:   slices.Clone(r.SubRepos),
 		RemoteHost: r.RemoteHost,
 		RemoteSlug: r.RemoteSlug,
-		AvatarPath: r.AvatarPath,
+		AvatarPath: r.AvatarPath, ProjectMemory: r.ProjectMemory,
 	}
 }
 
@@ -46,7 +46,7 @@ func HydrateSavedRepo(sr config.SavedRepo) Repo {
 		SubRepos:   slices.Clone(sr.SubRepos),
 		RemoteHost: sr.RemoteHost,
 		RemoteSlug: sr.RemoteSlug,
-		AvatarPath: sr.AvatarPath,
+		AvatarPath: sr.AvatarPath, ProjectMemory: sr.ProjectMemory,
 	}
 }
 

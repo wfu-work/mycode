@@ -23,9 +23,10 @@ type HostInfo struct {
 
 // Repo describes a local Git repository or workspace folder registered in MyCode.
 type Repo struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Path string `json:"path"`
+	ProjectMemory string `json:"-"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Path          string `json:"path"`
 	// Older iOS clients require this key even when the workspace has no Git branch.
 	BaseBranch string   `json:"base_branch"`
 	Branches   []string `json:"branches,omitempty"`
@@ -228,8 +229,9 @@ type DiffFile struct {
 
 // Thread is a live or persisted agent conversation attached to a worktree or repo.
 type Thread struct {
-	ProfilePath string      `json:"-"` // host-local profile captured with resource reads
-	NextPrompt  *NextPrompt `json:"-"`
+	ProjectMemory string      `json:"-"`
+	ProfilePath   string      `json:"-"` // host-local profile captured with resource reads
+	NextPrompt    *NextPrompt `json:"-"`
 	// Live engine only. Appends move the queue off the previous last message.
 	checkpointPrefix int
 	Submission       *Submission             `json:"submission,omitempty"`

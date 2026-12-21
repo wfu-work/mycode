@@ -1,4 +1,8 @@
 {
+  "search_hits": [{"thread_id":"t1","message_id":"m1","snippet":"func example()"}],
+  "diagnostics": {"elapsed_ns":3000,"cpu_ns":900,"heap_bytes":65536,"running":2,"waiting":1,"queued":3},
+  "memory": {"text":"Use Go"},
+  "rich_text": {"body":"| A | B |\n| --- | --- |\n| 中文 | 42 |\n\n```go\nfunc example() {}\n```\n\nvisualize {\"path\":\"demo.html\"}"},
   "pair": {
     "device_id": "device-demo", "device_name": "Test client", "token": "fixture-only",
     "host": {"id": "host-demo", "name": "Studio", "os": "darwin", "tailscale_host": "example.test", "version": "dev", "online": true}

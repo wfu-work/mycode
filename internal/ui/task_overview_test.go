@@ -4,12 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"mycode/internal/agent"
 )
 
 func TestTaskOverviewFloatingPopoverAndActions(t *testing.T) {
 	homeDir := t.TempDir()
+	t.Setenv("MYCODE_HOME", t.TempDir())
 	t.Setenv("HOME", homeDir)
 	overviewProviderExtCache.mu.Lock()
 	overviewProviderExtCache.entries = make(map[string]cachedProviderExtEntry)
@@ -113,6 +115,32 @@ func TestTaskOverviewFloatingPopoverAndActions(t *testing.T) {
 	if !tester.HasText("Mycode Right Sidebar Plan") {
 		t.Fatal("expected Markdown artifact visible in floating Overview popover")
 	}
+
+	if !tester.HasText(app.t("overview.diagnostics")) {
+		t.Fatal("missing diagnostics")
+	}
+	if err := tester.Click(app.t("overview.memory")); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !tester.HasText(app.t("overview.memoryHint")) {
+		t.Fatal("missing editor")
+	}
+	app.TaskOverview.memoryDraft.Set("运行测试后再交接")
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		for _, mode := range []int{1, 2} {
+			app.ThemeMode = mode
+			app.Sync()
+			tester.Frame()
+			tester.Advance(300 * time.Millisecond)
+			tester.Frame()
+			savePNG(t, filepath.Join(dir, []string{"", "overview-light.png", "overview-dark.png"}[mode]), tester.Image())
+		}
+	}
+	if err := tester.Click(app.t("overview.memory")); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
 
 	// 2. Expand session AI Skills & Plugins submenu -> shows invoked MCP/Skills + provider AI plugins/skills/MCP,
 	//    and must NOT show system Plugin Center entries ("打开插件中心").

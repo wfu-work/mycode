@@ -661,6 +661,9 @@ func (e *Engine) buildHandoffPlan(ctx context.Context, threadID string, in Hando
 	diffSrc = DiffSource{Path: src.WorktreePath, BaseBranch: src.BaseBranch, IDPrefix: "diff"}
 	for _, repo := range e.workspace.repos {
 		if repo.ID == src.RepoID {
+			if src.RepoID != "" && src.Workspace != "quick" {
+				srcCopy.ProjectMemory = repo.ProjectMemory
+			}
 			diffSrc.NonGit = repo.NonGit
 			diffSrc.SubRepos = slices.Clone(repo.SubRepos)
 			break
@@ -694,6 +697,10 @@ func (e *Engine) buildHandoffPlan(ctx context.Context, threadID string, in Hando
 
 func HandoffContext(src *Thread, locale, sourceName string, kind HandoffKind, goal, patch string, extended bool) (string, string) {
 	var taskPrompt, background, snapshot string
+	note := ""
+	if memory := strings.TrimSpace(src.ProjectMemory); memory != "" {
+		note = "[" + i18n.T(locale, "overview.memory") + "] " + fmt.Sprintf("%q", HandoffClip(memory, ProjectMemoryLimit)) + "\n\n"
+	}
 	switch kind {
 	case HandoffKindReview:
 		taskPrompt = i18n.T(locale, "handoff.reviewPrompt")
@@ -703,9 +710,9 @@ func HandoffContext(src *Thread, locale, sourceName string, kind HandoffKind, go
 		background = handoffFiles(src) + "\n" + i18n.T(locale, "handoff.goal") + "\n" + goal
 	default:
 		taskPrompt = i18n.T(locale, "handoff.continuePrompt")
-		background, snapshot = HandoffHistory(src, HandoffBudget, extended)
+		background, snapshot = HandoffHistory(src, HandoffBudget-utf8.RuneCountInString(note), extended)
 	}
-	return fmt.Sprintf("%s\n\n[MyCode · %s] %s\n%s\n[/MyCode]\n\n", taskPrompt, sourceName, i18n.T(locale, "handoff.reference"), background), snapshot
+	return fmt.Sprintf("%s\n\n[MyCode · %s] %s\n%s\n[/MyCode]\n\n", taskPrompt, sourceName, i18n.T(locale, "handoff.reference"), note+background), snapshot
 }
 
 // PlanHandoff is pure over a captured source, registry and resolved Git patch.

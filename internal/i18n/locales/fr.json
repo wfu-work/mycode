@@ -1,4 +1,10 @@
 {
+  "overview.memory": "Mémoire du projet",
+  "overview.memoryHint": "Incluse dans les relais du projet. Effacez puis enregistrez pour la supprimer.",
+  "overview.memoryError": "Échec de l’enregistrement. Vérifiez le texte et réessayez.",
+  "overview.historySearch": "Messages, code et fichiers",
+  "overview.diagnostics": "Performances de l’hôte",
+  "overview.heap": "Tas Go",
   "image.title": "Image",
   "image.view": "Afficher l’image",
   "image.copy": "Copier l’image",

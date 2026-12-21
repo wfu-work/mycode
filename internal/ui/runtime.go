@@ -1019,6 +1019,7 @@ func (a *App) registerRealRepo(info git.RepoInfo) Repo {
 	coreRepo, _ := a.ensureEngine().UpsertRepo(info, idHint)
 	repo := fromCoreRepo(coreRepo)
 	if existingIdx >= 0 {
+		repo.ProjectMemory = a.Repos[existingIdx].ProjectMemory
 		if repo.AvatarPath == "" {
 			repo.AvatarPath = a.Repos[existingIdx].AvatarPath
 		}

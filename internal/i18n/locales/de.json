@@ -1,4 +1,10 @@
 {
+  "overview.memory": "Projektnotiz",
+  "overview.memoryHint": "Gilt für Übergaben in diesem Projekt. Zum Entfernen leeren und speichern.",
+  "overview.memoryError": "Speichern fehlgeschlagen. Aktuelle Notiz prüfen und erneut versuchen.",
+  "overview.historySearch": "Nachrichten, Code und Dateien",
+  "overview.diagnostics": "Hostleistung",
+  "overview.heap": "Go-Heap",
   "image.title": "Bild",
   "image.view": "Bild anzeigen",
   "image.copy": "Bild kopieren",

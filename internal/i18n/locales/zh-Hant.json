@@ -1,4 +1,10 @@
 {
+  "overview.memory": "專案記憶",
+  "overview.memoryHint": "僅用於本專案的交接。清空後儲存即可移除。",
+  "overview.memoryError": "儲存失敗，請核對最新內容後重試。",
+  "overview.historySearch": "訊息、程式碼與檔案",
+  "overview.diagnostics": "主機效能",
+  "overview.heap": "Go 堆積記憶體",
   "image.title": "影像",
   "image.view": "檢視圖片",
   "image.copy": "複製圖片",

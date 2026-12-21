@@ -3,6 +3,31 @@
   "info": {"title": "MyCode Workspace core operations", "version": "1.0.0"},
   "security": [{"deviceToken": []}],
   "paths": {
+    "/api/v1/repos/{id}/memory": {
+      "get": {"operationId": "readProjectMemory", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Project handoff note", "content": {"application/json": {"schema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}}}}, "default": {"$ref": "#/components/responses/Error"}}},
+      "put": {"operationId": "updateProjectMemory", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Project handoff note", "content": {"application/json": {"schema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}}}}, "default": {"$ref": "#/components/responses/Error"}, "409": {"description": "Reload a newer edit"}}, "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["previous", "text"], "properties": {"text": {"type": "string", "maxLength": 2000}, "previous": {"type": "string"}}}}}}}
+    },
+    "/api/v1/search": {
+      "post": {
+        "operationId": "searchTranscripts",
+        "description": "Newest matching message per session, at most 40. Search terms are kept out of request URLs.",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":128}}}}}},
+        "responses": {
+          "200":{"description":"Session excerpts","content":{"application/json":{"schema":{"type":"array","maxItems":40,"items":{"type":"object","required":["thread_id","message_id","snippet"],"properties":{"thread_id":{"type":"string"},"message_id":{"type":"string"},"snippet":{"type":"string"}}}}}}},
+          "default":{"$ref":"#/components/responses/Error"}
+        }
+      }
+    },
+    "/api/v1/diagnostics": {
+      "get": {
+        "operationId":"processDiagnostics",
+        "description":"Monotonic elapsed and process CPU time in nanoseconds (-1 if unsupported), Go heap bytes and workspace task counts.",
+        "responses":{
+          "200":{"description":"Current process sample","content":{"application/json":{"schema":{"type":"object","required":["elapsed_ns","cpu_ns","heap_bytes","running","waiting","queued"],"additionalProperties":{"type":"integer"}}}}},
+          "default":{"$ref":"#/components/responses/Error"}
+        }
+      }
+    },
     "/api/v1/remote-view/sources": {
       "get": {
         "operationId": "remoteViewSources",

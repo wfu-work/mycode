@@ -65,3 +65,17 @@ func (a *App) bindMessageRow(m *Message) {
 		m.textSig, m.doneSig, m.activityRev = nil, nil, nil
 	})
 }
+
+// The deferred prefix may arrive after the search result was selected.
+// Keep the target with the tab until its keyed list has the requested row.
+func (a *App) revealMessage(th *Thread, id string) {
+	tab := a.activeTab()
+	if tab == nil || th == nil || tab.ThreadID != th.ID || id == "" {
+		return
+	}
+	tab.ViewMode = 0
+	tab.ForceScrollBottom = false
+	tab.searchMessageID = id
+	bumpSig(th.turnRev)
+	a.markTabs()
+}

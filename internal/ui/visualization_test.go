@@ -25,6 +25,15 @@ func TestVisualizationInAssistantMarkdown(t *testing.T) {
 			th.WorktreePath = t.TempDir()
 			source := "Before\n\ue200visualize\ue202{\"path\":\"private/chart.html\",\"title\":\"Device access\"}\ue201\nAfter\n\n```text\nvisualize {\"path\":\"sample.html\"}\n```"
 			th.Messages = []*Message{{ID: "user", IsUser: true, Text: "Show permissions"}, {ID: "reply", Text: source}}
+			var titles []string
+			for _, item := range app.collectOverviewArtifacts(th) {
+				if item.sub == "HTML" {
+					titles = append(titles, item.title)
+				}
+			}
+			if len(titles) != 1 || titles[0] != "Device access" {
+				t.Fatalf("overview rendered a code sample or missed a chart: %v", titles)
+			}
 			app.Sync()
 			tester.Frame()
 			if !tester.HasText("Device access") || !tester.HasText("Before") || !tester.HasText("After") || tester.HasText("private/chart.html") || !tester.HasText(app.t("chat.visualizationUnavailable")) {

@@ -41,6 +41,10 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("POST /api/v1/pair", s.handlePair)
 
 	mux.HandleFunc("GET /api/v1/capabilities", s.requireAuth(s.handleCapabilities))
+	mux.HandleFunc("GET /api/v1/repos/{id}/memory", s.requireAuth(s.handleMemory))
+	mux.HandleFunc("PUT /api/v1/repos/{id}/memory", s.requireAuth(s.handleMemory))
+	mux.HandleFunc("POST /api/v1/search", s.requireAuth(s.handleSearch))
+	mux.HandleFunc("GET /api/v1/diagnostics", s.requireAuth(s.handleDiagnostics))
 	mux.HandleFunc("GET /api/v1/snapshot", s.requireAuth(s.handleSnapshot))
 	mux.HandleFunc("GET /api/v1/submissions/{action}/{request}", s.requireAuth(s.handleSubmissionStatus))
 	mux.HandleFunc("GET /api/v1/models", s.requireAuth(s.handleModels))
