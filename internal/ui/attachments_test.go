@@ -320,3 +320,57 @@ func TestUserMessageAndComposerSquareImageThumbnails(t *testing.T) {
 		t.Fatalf("expected lightbox opened for sent image %q, got %q", imgPath, app.LightboxImagePath)
 	}
 }
+
+// A real window decodes restored attachments after the virtual list has
+// mounted the user row. A synchronous first paint can mask a stale placeholder.
+func TestMountedAttachmentThumbnailAfterDecode(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tester := newHeadlessApp(dark, "zh-Hans")
+			defer a.Close()
+			path := filepath.Join(t.TempDir(), "phone.png")
+			writeSolidPNG(t, path, 90, 200, color.RGBA{R: 28, G: 204, B: 76, A: 255}, time.Now())
+			att := Attachment{ID: "att1", Name: "phone.png", IsImage: true, Path: path}
+			a.activeThread().Messages = []*Message{{ID: "msg1", IsUser: true, Text: "photo", Attachments: []Attachment{att}}}
+			// Hold the first read until the placeholder is on screen.
+			entry := a.imageCache.get(imageCacheKey(path))
+			entry.loading = true
+			a.Sync()
+			tester.Frame()
+			tester.Advance(400 * time.Millisecond)
+			rect, ok := tester.Find(att.Name)
+			if !ok {
+				t.Fatal("missing image button")
+			}
+			green := func() bool {
+				px := sampleCenterRGBA(tester.Image(), rect)
+				return px.G > 160 && px.R < 70 && px.B < 110
+			}
+			if green() {
+				t.Fatal("unexpected pixels before decode")
+			}
+			result := readLocalImage(path, imagePreviewSide, time.Time{}, 0)
+			if result.err != nil || result.src == nil {
+				t.Fatalf("decode: %v", result.err)
+			}
+			entry.loading, entry.done = false, true
+			a.imageCache.replace(entry, result)
+			a.markChat()
+			tester.Frame()
+			if !green() {
+				t.Fatalf("mounted row kept the placeholder after decode: %v", sampleCenterRGBA(tester.Image(), rect))
+			}
+			if err := tester.Click(att.Name); err != nil {
+				t.Fatal(err)
+			}
+			tester.Frame()
+			if a.LightboxImagePath != path {
+				t.Fatal("restored preview did not open")
+			}
+		})
+	}
+}

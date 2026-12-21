@@ -309,18 +309,22 @@ func splitAttachmentsByImage(atts []Attachment) (images []Attachment, files []At
 	return images, files
 }
 
-func (a *App) attachmentImageSource(att Attachment) ui.ImageSource {
-	if att.Thumb != nil {
-		return att.Thumb
-	}
-	if att.IsImage && att.Path != "" {
-		entry := a.loadCachedImage(att.Path)
-		entry.mu.Lock()
-		src := entry.src
-		entry.mu.Unlock()
-		return src
-	}
-	return nil
+func (a *App) renderAttachmentThumbnail(pal components.Palette, att Attachment, size, iconSize float32) {
+	// Keep the button, its menu and the surrounding message stable while the
+	// asynchronous image read replaces the placeholder.
+	ui.Dynamic(func() {
+		src := att.Thumb
+		if src == nil && att.Path != "" {
+			entry := a.loadCachedImage(att.Path)
+			trackRev(&entry.previewRev)
+			src = entry.src
+		}
+		if src == nil {
+			ui.Icon(icons.file).Style(style.FontSize(iconSize), style.TextColor(pal.TextMuted))
+			return
+		}
+		ui.Image(func() ui.ImageSource { return src }).Fit(ui.Cover).Style(style.Width(size), style.Height(size))
+	})
 }
 
 // renderUserMessageImageRow renders sent user image attachments outside and above
@@ -341,7 +345,6 @@ func (a *App) renderUserMessageImageRow(pal components.Palette, keyPrefix string
 	).Children(func() {
 		for _, item := range imgAtts {
 			att := item
-			src := a.attachmentImageSource(att)
 			tile := ui.ButtonBase().
 				Key("open-att-"+keyPrefix+"-"+att.ID).
 				Label(att.Name).
@@ -364,14 +367,7 @@ func (a *App) renderUserMessageImageRow(pal components.Palette, keyPrefix string
 				OnClick(func() { a.viewChatImage(thread, att.Path) })
 			tile.PopoverMenu(a.imageMenu(att.Path, func() { a.viewChatImage(thread, att.Path) }, nil))
 			tile.Children(func() {
-				if src != nil {
-					imgSrc := src
-					ui.Image(func() ui.ImageSource { return imgSrc }).
-						Fit(ui.Cover).
-						Style(style.Width(tileSize), style.Height(tileSize))
-				} else {
-					ui.Icon(icons.file).Style(style.FontSize(18), style.TextColor(pal.TextMuted))
-				}
+				a.renderAttachmentThumbnail(pal, att, tileSize, 18)
 			})
 		}
 	})
@@ -403,7 +399,6 @@ func (a *App) renderAttachmentStrip(pal components.Palette, keyPrefix string, at
 					badgeSize float32 = 18
 					padInset  float32 = 5
 				)
-				src := a.attachmentImageSource(att)
 				wrapW := tileSize
 				wrapH := tileSize
 				if removable {
@@ -453,14 +448,7 @@ func (a *App) renderAttachmentStrip(pal components.Palette, keyPrefix string, at
 						OnClick(view)
 					previewBtn.PopoverMenu(a.imageMenu(att.Path, view, remove))
 					previewBtn.Children(func() {
-						if src != nil {
-							imgSrc := src
-							ui.Image(func() ui.ImageSource { return imgSrc }).
-								Fit(ui.Cover).
-								Style(style.Width(tileSize), style.Height(tileSize))
-						} else {
-							ui.Icon(icons.file).Style(style.FontSize(16), style.TextColor(pal.TextMuted))
-						}
+						a.renderAttachmentThumbnail(pal, att, tileSize, 16)
 					})
 
 					if removable {

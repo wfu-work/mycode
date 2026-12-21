@@ -37,6 +37,7 @@ type cachedImage struct {
 	lastChecked   time.Time
 	usedInSidebar bool
 	lastUsed      uint64
+	previewRev    *ui.Signal[int] // lazily tracked by mounted attachment tiles
 	evicted       weak.Pointer[ui.Bitmap]
 }
 
@@ -92,13 +93,19 @@ func (c *imageCache) get(key string) *cachedImage {
 }
 
 func (c *imageCache) replace(entry *cachedImage, result imageResult) {
-	if entry.src != nil {
+	hadPixels := entry.src != nil
+	if hadPixels {
 		c.bytes -= entry.cost
 	}
 	entry.evicted = weak.Pointer[ui.Bitmap]{}
 	entry.imageResult = result
 	c.bytes += result.cost
 	c.trim()
+	// Virtualized user rows stay mounted across chat refreshes. Notify the
+	// tile itself both when its pixels arrive and when they disappear.
+	if hadPixels || result.src != nil {
+		bumpSig(entry.previewRev)
+	}
 }
 
 func (c *imageCache) trim() {
