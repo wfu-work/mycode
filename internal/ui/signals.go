@@ -946,7 +946,12 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 	ui.Effect(func() { a.FontPicker.Query = a.sig.fontPickerSearch.Get() })
 	ui.Effect(func() {
 		if !a.sig.lightboxOpen.Get() && a.LightboxImagePath != "" {
-			a.closeImageLightbox()
+			if a.cancelViewerLayer() {
+				a.sig.lightboxOpen.Set(true)
+				bumpSig(a.sig.overlayRev)
+			} else {
+				a.closeImageLightbox()
+			}
 		}
 	})
 	prevWindowActive := true

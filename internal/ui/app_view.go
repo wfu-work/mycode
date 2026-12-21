@@ -272,7 +272,9 @@ func (a *App) View() {
 			return
 		}
 		if a.LightboxImagePath != "" {
-			a.closeImageLightbox()
+			if !a.cancelViewerLayer() {
+				a.closeImageLightbox()
+			}
 			a.markOverlays()
 		} else if a.TabMenu.Open {
 			a.closeTabContextMenu()

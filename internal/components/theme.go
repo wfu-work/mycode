@@ -329,3 +329,17 @@ func UITheme(p Palette) *ui.Theme {
 	}
 	return base
 }
+
+// ImageStudio keeps a neutral surround for comparing images across themes.
+func ImageStudio() Palette {
+	p := NewPalette(true)
+	p.Stage = s.RGBA(3, 3, 5, .975)
+	p.Surface = s.Hex("#2C2C2E")
+	p.SurfaceHover = s.RGBA(255, 255, 255, .10)
+	p.SurfaceActive = s.RGBA(255, 255, 255, .18)
+	p.Border = s.RGBA(255, 255, 255, .085)
+	p.TextSecondary = s.Hex("#C8C8CC")
+	return p
+}
+
+var MarkupInks = [...]s.Color{s.Hex("#FF514F"), s.Hex("#FFBD24"), s.Hex("#21C983"), s.Hex("#4596FF")}

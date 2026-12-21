@@ -20,6 +20,7 @@ const (
 )
 
 type imageResult struct {
+	original  []byte // encoded original for the open viewer and budgeted remote previews
 	src       ui.ImageSource
 	w, h      float32 // original dimensions, including JPEG orientation
 	err       error
@@ -119,6 +120,8 @@ func (c *imageCache) trim() {
 		if bitmap, ok := oldest.src.(*ui.Bitmap); ok && !overCount {
 			oldest.evicted = weak.Make(bitmap)
 			oldest.src = nil
+			oldest.cost -= int64(len(oldest.original))
+			oldest.original = nil
 		} else {
 			delete(c.entries, key)
 		}
@@ -165,6 +168,9 @@ func readLocalImage(path string, maxSide int, previousMod time.Time, previousSiz
 		return imageResult{err: err, modTime: mod, size: size}
 	}
 	result := decodeImage(data, maxSide)
+	if maxSide == 0 && result.err == nil {
+		result.original = data
+	}
 	result.modTime, result.size = mod, size
 	return result
 }
@@ -200,13 +206,30 @@ func (a *App) loadRemoteImage(rawURL string, inSidebar bool) *cachedImage {
 	return a.loadImage(rawURL, &a.remoteImageCache, true, inSidebar)
 }
 
+// During edits the original is the first undo step. Do not replace it with
+// another version of the file if an external program saves in the meantime.
+func (a *App) editingImage() bool {
+	v := a.viewer
+	return v != nil && (v.busy || v.pixels != nil || len(v.redo) > 0)
+}
+
 func (a *App) loadLightboxImage(target string, remote bool) *cachedImage {
+	if a.lightboxImage != nil && a.editingImage() {
+		return a.lightboxImage
+	}
 	if remote && a.lightboxImage == nil {
-		// Avoid a second HTTP request when the preview is already full size.
+		// Reuse the bytes the user actually saw, even for scaled previews.
 		preview := a.remoteImageCache.entries[imageCacheKey(target)]
-		if preview != nil && preview.src != nil {
+		if preview != nil && preview.src != nil && preview.original != nil {
 			if w, h := ui.ImageSize(preview.src); w == preview.w && h == preview.h {
 				a.lightboxImage = &cachedImage{imageResult: preview.imageResult, done: true}
+			} else {
+				data := preview.original
+				return a.loadImageWithReader(target, nil, true, false, func(time.Time, int64) imageResult {
+					result := decodeImage(data, 0)
+					result.original = data
+					return result
+				})
 			}
 		}
 	}
@@ -227,7 +250,14 @@ func (a *App) loadImage(target string, cache *imageCache, remote, inSidebar bool
 		if err != nil {
 			return imageResult{err: err}
 		}
-		return decodeImage(data, maxSide)
+		result := decodeImage(data, maxSide)
+		if result.err == nil {
+			result.original = data
+			if _, raster := result.src.(*ui.Bitmap); raster {
+				result.cost += int64(len(data))
+			}
+		}
+		return result
 	})
 }
 
@@ -270,6 +300,9 @@ func (a *App) loadImageWithReader(target string, cache *imageCache, remote, inSi
 		changed := !entry.done || entry.err == nil || result.err == nil
 		entry.done = true
 		if cache == nil {
+			if entry.src != nil && a.editingImage() {
+				return
+			}
 			entry.imageResult = result
 		} else {
 			cache.replace(entry, result)

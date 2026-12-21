@@ -447,17 +447,16 @@ func (a *App) renderMarkdownImageRow(rowKey, itemKeyPrefix string, pane *ChatPan
 				if tip != "" {
 					img.Tooltip(tip)
 				}
+				if lightboxTarget != "" {
+					img.PopoverMenu(a.imageMenu(lightboxTarget, func() { a.viewChatImage(thread, lightboxTarget) }, nil))
+				}
 				if linkDest != "" {
 					dest := linkDest
 					img.OnClick(func() {
 						a.openMarkdownLinkFrom(pane, thread, dest)
 					})
 				} else if lightboxTarget != "" {
-					target := lightboxTarget
-					img.OnClick(func() {
-						a.openImageLightboxWithList(collectThreadImages(thread), target)
-						a.markOverlays()
-					})
+					img.OnClick(func() { a.viewChatImage(thread, lightboxTarget) })
 				}
 			}
 		})
@@ -504,9 +503,10 @@ func (a *App) renderToolImages(pal components.Palette, paths []string) {
 			continue
 		}
 		w, h = fitImageSize(w, h, 200, 140)
+		view := func() { a.openImageLightboxWithList(paths, path); a.markOverlays() }
 		ui.ButtonBase().Key(fmt.Sprintf("tool-image-%d", index)).Label(label).
 			Style(style.AlignSelf(style.Start), style.Cursor(style.CursorPointer), style.Radius(6), style.Overflow(style.Clip)).
-			OnClick(func() { a.openImageLightboxWithList(paths, path); a.markOverlays() }).Children(func() {
+			OnClick(view).PopoverMenu(a.imageMenu(path, view, nil)).Children(func() {
 			ui.Image(func() ui.ImageSource { return src }).Style(style.Width(w), style.Height(h), style.MaxWidth(style.Percent(100)))
 		})
 	}
@@ -620,6 +620,7 @@ func (a *App) renderMessageImageGallery(pal components.Palette, t *Thread, m *Me
 								a.markOverlays()
 							})
 
+						previewBtn.PopoverMenu(a.imageMenu(imgPath, func() { a.openImageLightboxWithList(paths, imgPath); a.markOverlays() }, nil))
 						previewBtn.Children(func() {
 							ui.Image(func() ui.ImageSource { return imgSrc }).Style(style.Width(dispW), style.Height(dispH))
 						})

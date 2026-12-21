@@ -330,6 +330,7 @@ func (a *App) renderUserMessageImageRow(pal components.Palette, keyPrefix string
 	if len(imgAtts) == 0 {
 		return
 	}
+	thread := a.currentRenderThread()
 	const tileSize float32 = 68
 	ui.Row().Key(keyPrefix).Style(
 		style.MaxWidth(540),
@@ -360,12 +361,8 @@ func (a *App) renderUserMessageImageRow(pal components.Palette, keyPrefix string
 					components.PressScale(0.97),
 					components.HoverTransition,
 				).
-				OnClick(func() {
-					if strings.TrimSpace(att.Path) != "" {
-						a.openImageLightbox(att.Path)
-						a.markOverlays()
-					}
-				})
+				OnClick(func() { a.viewChatImage(thread, att.Path) })
+			tile.PopoverMenu(a.imageMenu(att.Path, func() { a.viewChatImage(thread, att.Path) }, nil))
 			tile.Children(func() {
 				if src != nil {
 					imgSrc := src
@@ -387,6 +384,7 @@ func (a *App) renderAttachmentStrip(pal components.Palette, keyPrefix string, at
 	if len(atts) == 0 {
 		return
 	}
+	thread := a.currentRenderThread()
 	var composerImgs []string
 	if removable {
 		for _, aItem := range atts {
@@ -421,7 +419,19 @@ func (a *App) renderAttachmentStrip(pal components.Palette, keyPrefix string, at
 				if removable {
 					wrapAttrs = append(wrapAttrs, style.Padding(padInset, padInset, 0, 0))
 				}
-				ui.Box().Key(keyPrefix+"-"+att.ID).Style(wrapAttrs...).Children(func() {
+				ui.Box().Key(keyPrefix + "-" + att.ID).Style(wrapAttrs...).Children(func() {
+					view := func() {
+						if removable {
+							a.openImageLightboxWithList(composerImgs, att.Path)
+							a.markOverlays()
+						} else {
+							a.viewChatImage(thread, att.Path)
+						}
+					}
+					var remove func()
+					if removable && onRemove != nil {
+						remove = func() { onRemove(att.ID) }
+					}
 					previewBtn := ui.ButtonBase().
 						Key("open-att-"+keyPrefix+"-"+att.ID).
 						Label(att.Name).
@@ -440,17 +450,8 @@ func (a *App) renderAttachmentStrip(pal components.Palette, keyPrefix string, at
 							components.PressScale(0.97),
 							components.HoverTransition,
 						).
-						OnClick(func() {
-							if strings.TrimSpace(att.Path) == "" {
-								return
-							}
-							if removable {
-								a.openImageLightboxWithList(composerImgs, att.Path)
-							} else {
-								a.openImageLightbox(att.Path)
-							}
-							a.markOverlays()
-						})
+						OnClick(view)
+					previewBtn.PopoverMenu(a.imageMenu(att.Path, view, remove))
 					previewBtn.Children(func() {
 						if src != nil {
 							imgSrc := src
