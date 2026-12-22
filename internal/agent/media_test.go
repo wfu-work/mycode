@@ -97,7 +97,7 @@ func TestClaudeAndCodexParsersEmitMarkdownForToolResultImages(t *testing.T) {
 	// Codex mcp_tool_call completed with an inline base64 PNG.
 	var codexEvents []Event
 	xParse := newCodexParser()
-	xLine := `{"type":"item.completed","item":{"id":"it-1","type":"mcp_tool_call","server":"browser","tool":"screenshot","status":"completed","result":{"content":[{"type":"image","mimeType":"image/png","data":"` + synthetic1x1PNGBase64 + `"}]}}}`
+	xLine := `{"type":"item.completed","item":{"id":"it-1","type":"mcp_tool_call","server":"design","tool":"screenshot","status":"completed","result":{"content":[{"type":"image","mimeType":"image/png","data":"` + synthetic1x1PNGBase64 + `"}]}}}`
 	xParse(xLine, func(ev Event) { codexEvents = append(codexEvents, ev) })
 
 	foundCodexImg := false

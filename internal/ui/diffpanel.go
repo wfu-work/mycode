@@ -6,6 +6,7 @@ import (
 
 	"mycode/internal/components"
 	"mycode/internal/contract/sdui"
+	"mycode/internal/htmlpreview"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -244,6 +245,9 @@ func (a *App) renderDiffPanelBody(pal components.Palette) {
 						})
 						ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 							a.renderPluginSlotInline(pal, sdui.SlotDiffFileActions, "diff-file-"+cur.Path, cur.Path)
+							if htmlpreview.IsHTML(cur.Path) && t != nil {
+								components.GhostButton(pal, a.t("diff.preview"), icons.globe, pal.Link, false).Key("diff-html-preview").OnClick(func() { a.openHTMLFile(t.WorktreePath, cur.Path) })
+							}
 							if canPreviewMarkdown(cur) {
 								showingMD := a.isShowingMarkdownPreview(t, cur)
 								altLabel := a.t("diff.diffView")

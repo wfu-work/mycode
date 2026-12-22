@@ -207,7 +207,7 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 											a.renderMessage(pal, p, tab, t, msg)
 										})
 									})
-								}).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(18, 22, 32, 22), style.Gap(20)).EstimatedRowHeight(120)
+								}).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(18, 22, 32, 22), style.Gap(2)).EstimatedRowHeight(120)
 								list.FollowEnd().Scrollbars(false).Key("scroll-" + tab.ID).TrackScroll(st)
 								pane.chatList = list
 								ui.OnCleanup(func() {

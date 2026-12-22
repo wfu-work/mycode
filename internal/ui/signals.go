@@ -246,7 +246,24 @@ func (a *App) ensureSignals() {
 	a.sig.lightboxOpen = ui.NewSignal(a.LightboxImagePath != "")
 }
 
+// A wide browser frame needs more space than a regular file inspector.
+// Remember manual resizing on this tab without changing other panels.
+func (a *App) activeFrameTab() *RightPanelTab {
+	if a.RightPanel.Visible && !a.RightPanel.ShowLauncher {
+		if tab := a.findRightPanelTab(a.RightPanel.ActiveTabID); tab != nil && tab.Activity != nil {
+			return tab
+		}
+	}
+	return nil
+}
+
 func (a *App) diffPctFromWidth() float32 {
+	if tab := a.activeFrameTab(); tab != nil {
+		if tab.activityChatPct > 0 {
+			return tab.activityChatPct
+		}
+		return 46
+	}
 	if a.DiffWidth > 0 {
 		return max(35, min(78, 100-(a.DiffWidth/11.5)))
 	}
@@ -889,7 +906,14 @@ func (a *App) bindFieldEffects(c *ui.Context) {
 		a.applyMotionPolicy(c, mode)
 	})
 	ui.Effect(func() { a.SidebarWidth = a.sig.sidebarWidth.Get() })
-	ui.Effect(func() { a.DiffWidth = (100 - a.sig.diffChatPct.Get()) * 11.5 })
+	ui.Effect(func() {
+		pct := a.sig.diffChatPct.Get()
+		if tab := a.activeFrameTab(); tab != nil {
+			tab.activityChatPct = pct
+			return
+		}
+		a.DiffWidth = (100 - pct) * 11.5
+	})
 	ui.Effect(func() { a.SidebarSearchOpen = a.sig.sidebarSearchOpen.Get() })
 	ui.Effect(func() { a.SearchQuery = a.sig.searchQuery.Get() })
 	ui.Effect(func() { a.StatusFilter = a.sig.statusFilter.Get() })

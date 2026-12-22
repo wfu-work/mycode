@@ -105,6 +105,9 @@ func (d *rowDigester) writeTextAndTools(m *config.SavedMessage) {
 		t := &m.Tools[i]
 		d.strings(t.ID, t.ParentID, t.Kind, t.Action, t.Target, t.Summary, t.Command,
 			t.Label, t.HookName, t.Meta, t.Detail, t.Approval)
+		d.strings(t.StagePlan)
+		d.flag(t.PublicSummary)
+		d.flag(t.Retry)
 		d.flag(t.Failed)
 		d.buf = binary.AppendVarint(d.buf, int64(t.TextOffset))
 		d.flag(t.ExitCode != nil)
@@ -113,6 +116,11 @@ func (d *rowDigester) writeTextAndTools(m *config.SavedMessage) {
 		}
 		d.buf = binary.AppendUvarint(d.buf, uint64(len(t.Images)))
 		d.strings(t.Images...)
+		d.flag(t.Browser != nil)
+		if b := t.Browser; b != nil {
+			d.strings(b.Title, b.Action, b.Scope, b.Frame)
+			d.flag(b.Paused)
+		}
 	}
 	d.flush()
 }

@@ -54,11 +54,13 @@ type codexAppServerSession struct {
 	stderrMu    sync.Mutex
 
 	msgMu          sync.Mutex
+	summaryParts   map[string]int // notification reader only, scoped to the current turn
 	msgBufs        map[string]string
 	msgFilters     map[string]*codexTextFilter
 	asyncQuestions map[string]bool
 	cmdOutBufs     map[string]*commandBuffer
 	cmdCommands    map[string]string
+	browser        browserTracker
 	emittedImages  map[string]bool
 	openHooks      map[string][]string
 	hookSequence   int
@@ -318,7 +320,7 @@ func (s *codexAppServerSession) runTurn() error {
 			resumeParams[k] = v
 		}
 		if resp, rErr := s.callRPC(initCtx, method, resumeParams); rErr == nil && resp.Error == nil {
-			sid, title = extractCodexThread(resp.Result)
+			sid, title, _ = extractCodexThread(resp.Result)
 			if sid == "" && !s.req.ForkSession {
 				sid = s.req.SessionID
 			}
@@ -335,7 +337,7 @@ func (s *codexAppServerSession) runTurn() error {
 		if resp.Error != nil {
 			return fmt.Errorf("codex app-server thread/start: %s", resp.Error.Message)
 		}
-		sid, title = extractCodexThread(resp.Result)
+		sid, title, _ = extractCodexThread(resp.Result)
 		if sid == "" {
 			return fmt.Errorf("codex app-server thread/start returned empty thread id")
 		}

@@ -274,6 +274,10 @@ func detectInvokedSkillFromTool(it *ToolCallItem) (name, skillPath string) {
 func detectInvokedMCPFromTool(it *ToolCallItem) (server, tool string) {
 	isMCP := it.Kind == "mcp" || it.Action == agent.ToolActionMCP
 	raw := firstNonEmptyTrimmed(it.Target, it.Label, it.Summary)
+	// Group calls by tool identity, independently of the search preview.
+	if isMCP {
+		raw, _, _ = strings.Cut(raw, " · ")
+	}
 	lower := strings.ToLower(raw)
 	if !isMCP && !strings.HasPrefix(lower, "mcp_") && !strings.HasPrefix(lower, "mcp__") {
 		return "", ""

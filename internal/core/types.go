@@ -46,15 +46,20 @@ type PlanStep struct {
 
 // ToolCall represents one tool invocation inside an assistant turn.
 type ToolCall struct {
-	ID             string `json:"id"`
-	Kind           string `json:"kind"` // "read", "edit", "command", etc.
-	Label          string `json:"label"`
-	HookName       string `json:"hook_name,omitempty"`
-	DurationText   string `json:"duration_text"`
-	IsRunning      bool   `json:"is_running"`
-	Failed         bool   `json:"failed,omitempty"`
-	Output         string `json:"output"`
-	ImportedOutput string `json:"-"` // keep already persisted tool details intact when only the reply changes
+	StagePlan      string                 `json:"-"`
+	PublicSummary  bool                   `json:"-"`
+	SummaryPending bool                   `json:"-"`
+	Retry          bool                   `json:"-"`
+	Browser        *agent.BrowserActivity `json:"browser,omitempty"`
+	ID             string                 `json:"id"`
+	Kind           string                 `json:"kind"` // "read", "edit", "command", etc.
+	Label          string                 `json:"label"`
+	HookName       string                 `json:"hook_name,omitempty"`
+	DurationText   string                 `json:"duration_text"`
+	IsRunning      bool                   `json:"is_running"`
+	Failed         bool                   `json:"failed,omitempty"`
+	Output         string                 `json:"output"`
+	ImportedOutput string                 `json:"-"` // keep already persisted tool details intact when only the reply changes
 
 	Target     string           `json:"target,omitempty"`
 	Summary    string           `json:"summary,omitempty"`
@@ -201,7 +206,8 @@ type Message struct {
 	StepStartedAt    time.Time `json:"-"`
 	StepFirstTokenAt time.Time `json:"-"`
 
-	SavedQuestions   []byte `json:"-"` // Preserve desktop history without reviving its RPC actions.
+	SavedQuestions   []byte            `json:"-"` // Preserve desktop history without reviving its RPC actions.
+	pendingApprovals []MessageApproval // Live runner IDs only. Never restore approval prompts from history.
 	activities       []ToolCall
 	TimelineRecorded bool `json:"-"`
 }

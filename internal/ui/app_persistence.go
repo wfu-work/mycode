@@ -621,12 +621,14 @@ func (a *App) markCopied(key string) {
 	a.copiedUntil[key] = expiry
 	a.markChat()
 	a.markSettings()
+	a.markRightPanel()
 	if c != nil {
 		c.After(1600*time.Millisecond, func() {
 			if cur, ok := a.copiedUntil[key]; ok && !cur.After(expiry) {
 				delete(a.copiedUntil, key)
 				a.markChat()
 				a.markSettings()
+				a.markRightPanel()
 			}
 		})
 	}

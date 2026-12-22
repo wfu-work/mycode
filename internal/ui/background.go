@@ -150,7 +150,7 @@ func (a *App) launchBackgroundRun(th *Thread, msg *Message, req agent.RunRequest
 			if !run.stop.Load() && run.ctx.Err() == nil {
 				dispatchReq := req
 				if dispatchReq.SessionMCP == nil {
-					dispatchReq.SessionMCP = a.buildSessionMCPConfig(run.ctx, th.IsDemo, dispatchReq.ThreadID, dispatchReq.Provider)
+					dispatchReq.SessionMCP = a.buildSessionMCPConfig(run.ctx, th.IsDemo, dispatchReq.ThreadID, dispatchReq.Provider, dispatchReq.Mode)
 				}
 				wireBaseline := remote.DesktopDiffBaseline(baseline)
 				err = a.background.client.Start(run.ctx, run.id, remote.DesktopRunRequest{

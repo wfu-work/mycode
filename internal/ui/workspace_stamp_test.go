@@ -21,8 +21,12 @@ func TestWorkspaceLoadStampFields(t *testing.T) {
 		{"message", func(m *config.SavedMessage) any { return m }},
 		{"execution", func(m *config.SavedMessage) any { return &m.Execution }},
 		{"tool", func(m *config.SavedMessage) any { return &m.Tools[0] }},
+		{"browser", func(m *config.SavedMessage) any { return m.Tools[0].Browser }},
 	} {
 		m := config.SavedMessage{ID: "msg", Tools: []config.SavedToolItem{{ID: "tool"}}}
+		if tc.name == "browser" {
+			m.Tools[0].Browser = &config.BrowserActivity{}
+		}
 		base := d.stamp(&m)
 		fields := reflect.ValueOf(tc.value(&m)).Elem()
 		for i := 0; i < fields.NumField(); i++ {

@@ -489,6 +489,10 @@ func (a *App) renderRightPanelBody(pal components.Palette, tab *RightPanelTab) {
 	case RightPanelPR:
 		a.renderPRPanelBody(pal)
 	case RightPanelPreview:
+		if tab.Activity != nil {
+			a.renderBrowserFramePanel(pal, tab)
+			return
+		}
 		a.renderRightPreviewPanel(pal, tab)
 	case RightPanelPlugin:
 		a.renderRightPluginPanel(pal, tab)

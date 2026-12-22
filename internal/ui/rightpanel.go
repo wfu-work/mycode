@@ -26,19 +26,21 @@ const (
 
 // RightPanelTab represents a single open tab inside MyCode's right-hand panel host.
 type RightPanelTab struct {
-	ID            string
-	Kind          RightPanelKind
-	Title         string
-	InstanceNum   int
-	PluginID      string
-	PluginPanelID string
-	PRURL         string
-	PRThreadID    string
-	FilePath      string
-	RelPath       string
-	PreviewFile   *DiffFile
-	Preview       *rightPreviewState
-	MarkdownMode  bool
+	ID              string
+	Kind            RightPanelKind
+	Title           string
+	InstanceNum     int
+	PluginID        string
+	PluginPanelID   string
+	PRURL           string
+	PRThreadID      string
+	FilePath        string
+	RelPath         string
+	PreviewFile     *DiffFile
+	Preview         *rightPreviewState
+	Activity        *browserPreviewRef
+	activityChatPct float32
+	MarkdownMode    bool
 
 	Browser *rightBrowserTabState
 	Term    *rightTerminalTabState
@@ -445,6 +447,9 @@ func (a *App) rightPanelTabTitle(tab *RightPanelTab) string {
 		}
 		return a.t("rightPanel.pr")
 	case RightPanelPreview:
+		if tab.Activity != nil {
+			return a.t("browser.title")
+		}
 		if tab.Title != "" {
 			return tab.Title
 		}
@@ -781,6 +786,9 @@ func (a *App) pushClosedRightPanelTab(tab *RightPanelTab) {
 	if tab == nil {
 		return
 	}
+	if tab.Activity != nil {
+		return
+	}
 	rec := closedRightPanelTab{
 		Kind:          tab.Kind,
 		FilePath:      tab.FilePath,
@@ -789,7 +797,14 @@ func (a *App) pushClosedRightPanelTab(tab *RightPanelTab) {
 		PluginPanelID: tab.PluginPanelID,
 	}
 	if tab.Browser != nil {
-		rec.URL = tab.Browser.URL
+		if tab.Browser.html != nil {
+			if tab.FilePath == "" {
+				return
+			}
+			rec.Kind = RightPanelPreview
+		} else {
+			rec.URL = tab.Browser.URL
+		}
 	}
 	a.RightPanel.ClosedStack = append(a.RightPanel.ClosedStack, rec)
 	if len(a.RightPanel.ClosedStack) > 12 {

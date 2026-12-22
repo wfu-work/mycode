@@ -122,7 +122,7 @@ func (a *App) renderVisualization(key string, th *Thread, messageID string, ref 
 				if title == "" {
 					title = a.t("chat.visualization")
 				}
-				open := func() { a.openVisualization(p.document) }
+				open := func() { a.openHTMLVisualization(th, messageID, ref) }
 				ui.Row().Style(s.Width(s.Fill), s.Padding(6, 12), s.Align(s.Center), s.Gap(8), s.Background(pal.SurfaceMuted)).Children(func() {
 					ui.Icon(icons.globe).Style(s.FontSize(15), s.TextColor(pal.TextSecondary), s.NoShrink(true))
 					ui.Text(title).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(13), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text))
@@ -132,7 +132,7 @@ func (a *App) renderVisualization(key string, th *Thread, messageID string, ref 
 							label = "chat.assetArchived"
 						}
 						ui.Text(a.t(label)).Style(s.FontSize(11), s.SingleLine(true), s.TextColor(pal.TextSecondary))
-						components.GhostButton(pal, a.t("chat.openVisualization"), icons.external, pal.Link, false).Key(key + "-open").OnClick(open)
+						components.GhostButton(pal, a.t("chat.openVisualization"), icons.globe, pal.Link, false).Key(key + "-open").OnClick(open)
 					} else if p != nil {
 						components.GhostButton(pal, a.t("image.retry"), icons.refresh, pal.Link, false).Key(key + "-retry").OnClick(func() { retry.Set(retry.Peek() + 1) })
 					}

@@ -134,6 +134,7 @@ type iconSet struct {
 	workPlan     *ui.SVG
 	workSubagent *ui.SVG
 	workStatus   *ui.SVG
+	workVisual   *ui.SVG
 }
 
 var icons = loadIcons()
@@ -297,6 +298,7 @@ func loadIcons() iconSet {
 		workPlan:     workSquareIcon(`<path d="M8.2 12.2l2.6 2.6 5.2-5.4"/>`),
 		workSubagent: workSquareIcon(`<path d="M8.6 7.8v8.4M8.6 12.0h7.0M13.0 9.4l2.6 2.6-2.6 2.6"/>`),
 		workStatus:   workSquareIcon(`<circle cx="12.0" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><path d="M12.0 11.4v4.6"/>`),
+		workVisual:   workSquareIcon(`<path d="M7.4 15.2l2.5-2.9 1.9 1.9 1.8-2.1 3.0 3.1"/><circle cx="9.6" cy="9.4" r="1.0" fill="currentColor" stroke="none"/>`),
 	}
 	registerIconHoverMotions(set)
 	return set
@@ -364,7 +366,7 @@ func registerIconHoverMotions(ic iconSet) {
 	for _, wic := range []*ui.SVG{
 		ic.workTools, ic.workThinking, ic.workRead, ic.workMcp, ic.workTerminal,
 		ic.workSearch, ic.workEdit, ic.workFind, ic.workWeb, ic.workDelete,
-		ic.workPlan, ic.workSubagent, ic.workStatus,
+		ic.workPlan, ic.workSubagent, ic.workStatus, ic.workVisual,
 	} {
 		components.RegisterIconHoverMotion(wic, components.IconHoverScale(1.08))
 	}

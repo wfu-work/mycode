@@ -10,6 +10,7 @@ import (
 	"mycode/internal/components"
 	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
+	"mycode/internal/htmlpreview"
 	"mycode/internal/pluginhost"
 	"mycode/internal/process"
 
@@ -201,6 +202,9 @@ func (a *App) renderRightFilesPluginPrompt(pal components.Palette, tab *RightPan
 func (a *App) OpenFileInPreviewPanel(absPath, relPath string) *RightPanelTab {
 	a.syncRightPanelSessionScope()
 	absPath = strings.TrimSpace(absPath)
+	if htmlpreview.IsHTML(absPath) {
+		return a.openHTMLFile(a.activeWorkspaceRoot(), absPath)
+	}
 	if absPath == "" {
 		return nil
 	}

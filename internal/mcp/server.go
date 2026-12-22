@@ -30,6 +30,7 @@ type Options struct {
 	Version         string
 	TasksOnly       bool
 	WithPeers       bool
+	WithBrowser     bool
 	WithMobile      bool
 	ThreadID        string
 	FromAgent       string
@@ -179,6 +180,7 @@ type PluginRPCBackend interface {
 
 // Server serves MCP JSON-RPC 2.0 requests over stdio streams.
 type Server struct {
+	browser browserSession
 	backend Backend
 	opts    Options
 }
@@ -223,8 +225,9 @@ type toolCallParams struct {
 }
 
 type toolCallResult struct {
-	Content []toolContent `json:"content"`
-	IsError bool          `json:"isError,omitempty"`
+	Structured map[string]any `json:"structuredContent,omitempty"`
+	Content    []toolContent  `json:"content"`
+	IsError    bool           `json:"isError,omitempty"`
 }
 
 type toolContent struct {
@@ -447,6 +450,9 @@ func (s *Server) toolDefinitions() []toolDefinition {
 	if s.opts.WithMobile && !s.opts.TasksOnly {
 		tools = append(tools, mobileToolDefinitions()...)
 	}
+	if s.browserEnabled() {
+		tools = append(tools, browserToolDefinitions()...)
+	}
 	return tools
 }
 
@@ -584,6 +590,9 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 		return toolJSON(res)
 
 	default:
+		if strings.HasPrefix(name, "browser_") {
+			return s.dispatchBrowserTool(ctx, name, rawArgs)
+		}
 		if strings.HasPrefix(name, "mobile_") {
 			return s.dispatchMobileTool(ctx, name, rawArgs)
 		}

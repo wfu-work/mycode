@@ -11,11 +11,12 @@ import (
 
 // TimelineEntry is an ordered transcript section for native companion clients.
 type TimelineEntry struct {
-	ID         string     `json:"id"`
-	Kind       string     `json:"kind"` // "text", "activity", or "question"
-	Text       string     `json:"text,omitempty"`
-	Tools      []ToolCall `json:"tools,omitempty"`
-	QuestionID string     `json:"question_id,omitempty"`
+	Stage      *ActivityStage `json:"stage,omitempty"`
+	ID         string         `json:"id"`
+	Kind       string         `json:"kind"` // "text", "activity", or "question"
+	Text       string         `json:"text,omitempty"`
+	Tools      []ToolCall     `json:"tools,omitempty"`
+	QuestionID string         `json:"question_id,omitempty"`
 }
 
 // SetTimelineActivities captures the ordered activities for a remote snapshot.
@@ -50,7 +51,9 @@ func (m *Message) buildTimeline() {
 			break
 		}
 	}
-	groups := GroupActivities(m.Text, prose, m.activities, m.TimelineRecorded || len(async) > 0, func(tool ToolCall) int { return tool.TextOffset })
+	groups := GroupActivities(m.Text, prose, m.activities, m.TimelineRecorded || len(async) > 0 || slices.ContainsFunc(m.activities, func(t ToolCall) bool {
+		return t.Browser != nil || t.compaction() || t.StagePlan != "" || t.PublicSummary
+	}), func(tool ToolCall) int { return tool.TextOffset })
 	if len(groups) == 0 && len(async) == 0 {
 		return
 	}
@@ -92,7 +95,11 @@ func (m *Message) buildTimeline() {
 		addText(id, strings.Trim(m.Text[cursor:end], "\r\n"))
 		cursor = end
 	}
-	for _, group := range groups {
+	approvals := m.Approvals
+	if len(m.pendingApprovals) != 0 {
+		approvals = slices.Concat(approvals, m.pendingApprovals)
+	}
+	for gi, group := range groups {
 		if group.Question {
 			addText("before-question", group.Prose)
 			addQuestion(questionID)
@@ -106,7 +113,34 @@ func (m *Message) buildTimeline() {
 				tool.Kind = string(tool.Action)
 			}
 		}
-		entries = append(entries, TimelineEntry{ID: "activity-" + id, Kind: "activity", Tools: group.Items})
+		prose := group.Prose
+		if len(async) > 0 || len(m.Questions) > 0 {
+			prose = ""
+			if n := len(entries); n > 0 && entries[n-1].Kind == "text" && entries[n-1].ID == "before-"+id {
+				prose = entries[n-1].Text
+			}
+		}
+		for items := group.Items; len(items) > 0; {
+			end := 1
+			for end < len(items) && SameStage(items[0], items[end]) {
+				end++
+			}
+			last := gi == len(groups)-1 && end == len(items)
+			waiting := false
+			for _, a := range approvals {
+				if a.Decision != "" && a.Decision != "pending" {
+					continue
+				}
+				if a.ToolID == "" && last || slices.ContainsFunc(items[:end], func(t ToolCall) bool { return a.ToolID != "" && a.ToolID == t.ID }) {
+					waiting = true
+					break
+				}
+			}
+			stage := SummarizeActivity(prose, items[:end], m.IsStreaming, waiting)
+			entries = append(entries, TimelineEntry{ID: "activity-" + items[0].ID, Kind: "activity", Tools: items[:end], Stage: stage})
+			prose = ""
+			items = items[end:]
+		}
 	}
 	var last ActivityGroup[ToolCall]
 	if len(groups) > 0 {

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mycode/internal/htmlpreview"
+
 	"github.com/egoist/mygo"
 )
 
@@ -73,6 +75,19 @@ func (a *App) openMarkdownLinkFrom(pane *ChatPane, th *Thread, rawURL string) {
 		}
 		return
 	}
+	if line == 0 && htmlpreview.IsHTML(path) && th != nil {
+		if pane != nil {
+			tab := pane.currentTab()
+			if !slices.Contains(a.Panes, pane) || tab == nil || tab.ThreadID != th.ID {
+				return
+			}
+			if a.focusedPane() != pane {
+				a.focusPane(pane)
+			}
+		}
+		a.openHTMLFile(worktree, path)
+		return
+	}
 	a.invalidatePreviewRequest()
 	req, initialThread := a.previewRequestSeq, a.ActiveThreadID
 	live := a.Win != nil
@@ -120,7 +135,9 @@ func (a *App) openMarkdownLinkFrom(pane *ChatPane, th *Thread, rawURL string) {
 					delete(a.mdPreviewOverride, mdPreviewKey(th, preview))
 				}
 				a.setPreviewFile(th.ID, preview)
-				a.ShowDiff = true
+				// A browser tab can be active while the Changes tab is already open.
+				// Select it explicitly even if ShowDiff hasn't changed.
+				a.openRightPanelDiff()
 				a.markDiff()
 			default:
 				a.openExternalURL(path)

@@ -31,7 +31,7 @@ func (e *Engine) handleHookEvent(ev agent.HookEvent) {
 		if res := e.EvaluatePreToolUse(e.closeCtx, ev); !res.Allowed {
 			return
 		}
-		e.registerApproval(ev.ThreadID, "", ev.ApprovalID, ev.ToolName, ev.Command)
+		e.registerApproval(ev.ThreadID, "", ev.ApprovalID, "", ev.ToolName, ev.Command)
 	case "Stop":
 		e.mu.Lock()
 		// Stop hooks may arrive before the active stream's final usage frame.
@@ -63,7 +63,7 @@ func (e *Engine) handleHookEvent(ev agent.HookEvent) {
 	}
 }
 
-func (e *Engine) registerApproval(threadID, assistantID, approvalID, toolName, command string) {
+func (e *Engine) registerApproval(threadID, assistantID, approvalID, toolID, toolName, command string) {
 	if approvalID == "" {
 		approvalID = "appr-" + randomHex(4)
 	}
@@ -86,6 +86,10 @@ func (e *Engine) registerApproval(threadID, assistantID, approvalID, toolName, c
 			relPath = filepath.Base(th.WorktreePath)
 		}
 		th.Status = "waiting"
+		if n := len(th.Messages); n > 0 && th.Messages[n-1].IsStreaming {
+			msg := &th.Messages[n-1]
+			msg.pendingApprovals = append(slices.Clip(msg.pendingApprovals), MessageApproval{ID: approvalID, ToolID: toolID})
+		}
 		e.reportWorkflowLocked(th)
 		th.Unread = true
 		th.Snippet = "等待批准 " + truncate(command, 36)
@@ -122,7 +126,7 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 		if cmd == "" {
 			cmd = ev.ApprovalHeadline
 		}
-		e.registerApproval(threadID, assistantID, ev.ApprovalID, ev.ToolLabel, cmd)
+		e.registerApproval(threadID, assistantID, ev.ApprovalID, ev.ToolID, ev.ToolLabel, cmd)
 		return
 	}
 
@@ -136,6 +140,23 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 	msg := &th.Messages[len(th.Messages)-1]
 
 	var pubPayload any
+	// Retry notices are live until recovery, an explicit Pi result, or failure.
+	if run.retryID != "" {
+		failed := ev.Kind == agent.EventError || ev.StatusKey == "pi.status.retryFailed"
+		if failed || ev.StatusKey == "pi.status.retryRecovered" || !run.retryNeedsResult && (ev.Kind == agent.EventText || ev.Kind == agent.EventThinking || ev.Kind == agent.EventToolStart || ev.Kind == agent.EventTurnCompleted) {
+			for j := range msg.Tools {
+				if msg.Tools[j].ID == run.retryID {
+					msg.Tools[j].IsRunning = false
+					msg.Tools[j].Failed = failed
+					if !failed {
+						msg.Tools[j].Label = i18n.T(e.prefs.Locale, "chat.retryRecovered")
+					}
+					break
+				}
+			}
+			run.retryID = ""
+		}
+	}
 
 	switch ev.Kind {
 	case agent.EventSession:
@@ -152,7 +173,7 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 			}
 		}
 	case agent.EventThinking:
-		if txt := strings.TrimSpace(ev.Text); txt != "" || ev.ReplaceBlock {
+		if txt := strings.TrimSpace(ev.Text); txt != "" || ev.ReplaceBlock || ev.SummaryID != "" {
 			now := time.Now().UTC()
 			if msg.FirstTokenAt.IsZero() {
 				msg.FirstTokenAt = now
@@ -233,7 +254,21 @@ func (e *Engine) applyAgentEvent(threadID, assistantID string, ev agent.Event) {
 			label = i18n.Tf(e.prefs.Locale, ev.StatusKey, ev.StatusArgs)
 		}
 		if label != "" {
-			run.appendActivity(msg, ToolCall{ID: "status-" + randomHex(6), Kind: "status", Label: label, Output: ev.ToolDetail})
+			notice := ToolCall{ID: "status-" + randomHex(6), Kind: "status", Label: label, Output: ev.ToolDetail}
+			switch ev.StatusKey {
+			case "pi.status.retry", "chat.retrying", "chat.rateRetry", "chat.retryDelay":
+				notice.Retry, notice.IsRunning = true, true
+				if run.retryID != "" {
+					for j := range msg.Tools {
+						if msg.Tools[j].ID == run.retryID {
+							msg.Tools[j].IsRunning = false
+							break
+						}
+					}
+				}
+				run.retryID, run.retryNeedsResult = notice.ID, ev.StatusKey == "pi.status.retry"
+			}
+			run.appendActivity(msg, notice)
 			pubPayload = map[string]string{"thread_id": threadID}
 		}
 	case agent.EventDone:
@@ -293,6 +328,13 @@ func (e *Engine) finishTurn(threadID string, run *activeRun) {
 	now := time.Now().UTC()
 	message.FinishedAt = now
 	message.Outcome = string(result.Outcome)
+	message.pendingApprovals = nil
+	for j := range message.Tools {
+		if t := &message.Tools[j]; t.IsRunning {
+			t.IsRunning = false
+			t.DurationText = "stopped"
+		}
+	}
 	PopulateUsageTiming(message, th, now)
 	if strings.TrimSpace(message.WorkDuration) == "" {
 		start := message.StartedAt

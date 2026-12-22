@@ -11,6 +11,13 @@ import (
 
 func (r *activeRun) appendActivity(m *Message, tool ToolCall) {
 	m.TimelineRecorded = true
+	for _, step := range m.PlanSteps {
+		if step.Status == "in_progress" {
+			tool.StagePlan = StageTitle(step.Title)
+			break
+		}
+	}
+
 	tool.TextOffset = len(m.Text)
 	tool.afterBlock = r.textBlocks.LastID()
 	if tool.blockID != "" {
@@ -45,11 +52,13 @@ func (r *activeRun) applyText(m *Message, ev agent.Event) {
 
 func (r *activeRun) applyReasoning(m *Message, ev agent.Event) {
 	index := -1
-	if ev.BlockID != "" {
+	if ev.SummaryID != "" {
+		index = slices.IndexFunc(m.Tools, func(tool ToolCall) bool { return tool.PublicSummary && tool.ID == ev.SummaryID })
+	} else if ev.BlockID != "" {
 		index = slices.IndexFunc(m.Tools, func(tool ToolCall) bool {
 			return tool.Kind == "reasoning" && tool.blockID == ev.BlockID
 		})
-	} else if n := len(m.Tools); n > 0 && m.Tools[n-1].Kind == "reasoning" && m.Tools[n-1].TextOffset == len(m.Text) {
+	} else if n := len(m.Tools); n > 0 && m.Tools[n-1].Kind == "reasoning" && !m.Tools[n-1].PublicSummary && m.Tools[n-1].TextOffset == len(m.Text) {
 		index = n - 1
 	}
 	if index < 0 {
@@ -57,14 +66,18 @@ func (r *activeRun) applyReasoning(m *Message, ev agent.Event) {
 			return
 		}
 		id := ev.BlockID
+		if ev.SummaryID != "" {
+			id = ev.SummaryID
+		}
 		if id == "" {
 			id = "reasoning-" + randomHex(6)
 		}
-		r.appendActivity(m, ToolCall{ID: id, Kind: "reasoning", Output: ev.Text, blockID: ev.BlockID})
+		r.appendActivity(m, ToolCall{ID: id, Kind: "reasoning", PublicSummary: ev.SummaryID != "", SummaryPending: ev.SummaryID != "" && !ev.ReplaceBlock, Output: ev.Text, blockID: ev.BlockID})
 	} else if ev.ReplaceBlock && ev.Text == "" {
 		m.Tools = slices.Delete(m.Tools, index, index+1)
 	} else if ev.ReplaceBlock {
 		m.Tools[index].Output = ev.Text
+		m.Tools[index].SummaryPending = false
 	} else {
 		m.Tools[index].Output += ev.Text
 	}
@@ -127,6 +140,11 @@ func (r *activeRun) applyTool(m *Message, ev agent.Event) (ToolCall, bool) {
 	if ev.ToolCommand != "" {
 		tool.Command = ev.ToolCommand
 	}
+	if ev.Browser != nil {
+		tool.Browser = ev.Browser
+		tool.Output, tool.Command, tool.Summary, tool.Label = "", "", "", ev.ToolLabel
+		tool.Images = nil
+	}
 	if ev.ToolImages != nil {
 		tool.Images = slices.Clone(ev.ToolImages)
 	}
@@ -157,6 +175,26 @@ func (r *activeRun) applyTool(m *Message, ev agent.Event) (ToolCall, bool) {
 		m.Tools[index] = tool
 	}
 	return tool, true
+}
+
+// Keep detached snapshots immutable. Only a provider-supplied tool ID
+// can associate an approval decision with a particular operation.
+func (m *Message) resolveStageApproval(id, decision string) {
+	for i, a := range m.pendingApprovals {
+		if a.ID != id {
+			continue
+		}
+		m.pendingApprovals = slices.Concat(m.pendingApprovals[:i], m.pendingApprovals[i+1:])
+		if a.ToolID != "" {
+			for j := range m.Tools {
+				if m.Tools[j].ID == a.ToolID {
+					m.Tools[j].Approval = decision
+					break
+				}
+			}
+		}
+		return
+	}
 }
 
 func presentMessage(m *Message) {

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"mycode/internal/components"
+	"mycode/internal/htmlpreview"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -716,14 +717,17 @@ func (a *App) linkIconSVG(dest string) *ui.SVG {
 		return icons.gitlab
 	}
 	s := cleanMarkdownDest(dest)
+	localPath, line, _ := parseLocalFileRef(s, a.currentRenderWorktreePath())
+	if line == 0 && htmlpreview.IsHTML(localPath) {
+		return icons.globe
+	}
 	if strings.HasPrefix(strings.ToLower(s), "file://") {
-		localPath, _, _ := parseLocalFileRef(s, a.currentRenderWorktreePath())
 		if isEditableCodeExt(localPath) {
 			return icons.fileCode
 		}
 		return icons.file
 	}
-	if localPath, _, _ := parseLocalFileRef(s, a.currentRenderWorktreePath()); localPath != "" {
+	if localPath != "" {
 		if st := cachedLocalStat(localPath); st.exists && !st.isDir {
 			if isEditableCodeExt(localPath) {
 				return icons.fileCode

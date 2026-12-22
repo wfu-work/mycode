@@ -144,7 +144,7 @@ func (run codexHookRun) toolEvent(rowID string, completed bool) Event {
 	return event
 }
 
-func extractCodexThread(raw json.RawMessage) (id, name string) {
+func extractCodexThread(raw json.RawMessage) (id, name, model string) {
 	var res struct {
 		Thread struct {
 			ID   string `json:"id"`
@@ -152,12 +152,13 @@ func extractCodexThread(raw json.RawMessage) (id, name string) {
 		} `json:"thread"`
 		ThreadID   string `json:"threadId"`
 		ThreadName string `json:"threadName"`
+		Model      string `json:"model"`
 		Name       string `json:"name"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
-		return "", ""
+		return "", "", ""
 	}
-	return firstNonEmpty(res.Thread.ID, res.ThreadID), strings.TrimSpace(firstNonEmpty(res.Thread.Name, res.ThreadName, res.Name))
+	return firstNonEmpty(res.Thread.ID, res.ThreadID), strings.TrimSpace(firstNonEmpty(res.Thread.Name, res.ThreadName, res.Name)), strings.TrimSpace(res.Model)
 }
 
 func buildCodexAppServerInput(prompt string, images []string) []map[string]any {

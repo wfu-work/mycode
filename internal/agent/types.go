@@ -169,12 +169,14 @@ const (
 
 // Event is a normalized streaming message delivered from an agent runner or hook.
 type Event struct {
+	Browser          *BrowserActivity
 	Kind             EventKind
 	Goal             *Goal            `json:",omitempty"`
 	Tasks            []BackgroundTask `json:",omitempty"`
 	SessionID        string
 	Text             string
 	TextID           string `json:",omitempty"` // Opaque provider message ID shared by its text deltas.
+	SummaryID        string `json:",omitempty"` // Provider item and section for a readable, public summary. Independent of ordered text blocks.
 	BlockID          string // Ordered content position for streamed text, reasoning, or a tool preview.
 	ReplaceBlock     bool
 	StatusKey        string

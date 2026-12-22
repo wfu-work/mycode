@@ -249,6 +249,16 @@ func (a *App) renderDOTCodeBlock(b *markdown.CodeBlockView) {
 
 func (a *App) renderCustomCodeBlock(b *markdown.CodeBlockView) {
 	switch strings.ToLower(strings.TrimSpace(b.Language)) {
+	case "html", "htm":
+		ui.Column().Style(s.AlignSelf(s.Stretch)).Children(func() {
+			markdown.DefaultCodeBlock(b)
+			ui.Dynamic(func() {
+				if !b.Open() && strings.TrimSpace(b.Code()) != "" {
+					pal := components.AdaptivePalette()
+					components.GhostButton(pal, a.t("diff.preview"), icons.globe, pal.Link, false).OnClick(func() { a.openHTMLCode(b.Code()) })
+				}
+			})
+		})
 	case "mermaid":
 		a.renderMermaidCodeBlock(b)
 		return

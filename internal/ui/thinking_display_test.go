@@ -20,9 +20,9 @@ func TestCommandGroupOpensDirectlyToCommands(t *testing.T) {
 		mode, locale, header, nested, first string
 		dark                                bool
 	}{
-		{config.ThinkingDisplayConcise, "zh-Hans", "已运行 9 条命令", "运行了命令 · 9 项", "运行 git status --short", false},
-		{config.ThinkingDisplayMinimal, "en", "Ran 9 commands", "Ran commands · 9", "Ran git status --short", true},
-		{config.ThinkingDisplayDetailed, "en", "Ran 9 commands", "Ran commands · 9", "Ran git status --short", false},
+		{config.ThinkingDisplayConcise, "zh-Hans", "已完成 Git 操作，执行了 9 条命令", "运行了命令 · 9 项", "已运行 git status --short", false},
+		{config.ThinkingDisplayMinimal, "en", "Ran Git operations · 9 commands", "Ran commands · 9", "Ran git status --short", true},
+		{config.ThinkingDisplayDetailed, "en", "Ran Git operations · 9 commands", "Ran commands · 9", "Ran git status --short", false},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			a, tester := newHeadlessAppWithMode(tc.dark, tc.locale, tc.mode)
@@ -223,7 +223,7 @@ func TestLiveWorkLogDisclosureByMode(t *testing.T) {
 			tester.Frame()
 			for i := 0; i < 3; i++ {
 				want := (mode != config.ThinkingDisplayMinimal) == (i%2 == 0)
-				if got := tester.HasText("正在调用 1 个工具"); got != want {
+				if got := tester.HasText("正在运行命令"); got != want {
 					t.Fatalf("after %d toggles: tool rail visible=%v want %v", i, got, want)
 				}
 				if i < 2 {

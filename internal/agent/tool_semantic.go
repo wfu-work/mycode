@@ -674,7 +674,53 @@ func formatMCPTarget(name string, m map[string]any) string {
 		tool := firstMapString(m, "tool")
 		base = normalizeMCPTarget(strings.Trim(server+"/"+tool, "/"))
 	}
-	return truncateLine(base, 72)
+	return mcpDisplayTarget(base, firstMapString(m, "query", "q"))
+}
+
+// GitHubTool recognizes both direct MCP servers and the Codex Apps namespace.
+// Only the tool identity determines the integration, never a query or result.
+func GitHubTool(target string) (operation, subject string) {
+	name, subject, _ := strings.Cut(target, " · ")
+	name = strings.ToLower(strings.TrimSpace(name))
+	if strings.HasPrefix(name, "mcp__") {
+		name = formatMCPName(name)
+	}
+	server, tool, ok := strings.Cut(name, "/")
+	if !ok {
+		server, tool = "", name
+	}
+	tool = strings.TrimSpace(tool)
+	switch strings.TrimSpace(server) {
+	case "github":
+		return tool, subject
+	case "", "codex_apps":
+		for _, prefix := range []string{"github.", "github__"} {
+			if op, found := strings.CutPrefix(tool, prefix); found {
+				return op, subject
+			}
+		}
+	}
+	return "", ""
+}
+
+func mcpDisplayTarget(name, query string) string {
+	target := truncateLine(name, 72)
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return target
+	}
+	if op, _ := GitHubTool(target); op != "search_issues" {
+		return target
+	}
+	// Only collapse duplicate leading repo qualifiers. Quoted search terms and
+	// Boolean expressions must retain their original order and spacing.
+	if first, rest, ok := strings.Cut(query, " "); ok && strings.HasPrefix(first, "repo:") {
+		for strings.HasPrefix(rest, first+" ") || rest == first {
+			query = rest
+			_, rest, _ = strings.Cut(query, " ")
+		}
+	}
+	return target + " · " + truncateLine(query, 80)
 }
 
 func formatMCPName(name string) string {
@@ -820,6 +866,8 @@ func buildSemanticFallbackLabel(action ToolAction, target, summary, fallbackName
 		verb = "Update plan"
 	case ToolActionMCP:
 		verb = "MCP"
+		// Keep search text out of tool names used by logs and plugins.
+		target, _, _ = strings.Cut(target, " · ")
 	case ToolActionAsk:
 		verb = "Ask user"
 	default:

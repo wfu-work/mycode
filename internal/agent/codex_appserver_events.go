@@ -7,6 +7,24 @@ import (
 	"time"
 )
 
+func codexSummaryEvent(id string, index int, text string, replace bool) Event {
+	return Event{Kind: EventThinking, SummaryID: fmt.Sprintf("codex-summary-%s-%d", id, index), Text: text, ReplaceBlock: replace}
+}
+
+func formatToolDurationMs(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	sec := int((ms + 500) / 1000)
+	if sec < 1 {
+		sec = 1
+	}
+	if sec >= 60 {
+		return fmt.Sprintf("%dm %ds", sec/60, sec%60)
+	}
+	return fmt.Sprintf("%ds", sec)
+}
+
 func (s *codexAppServerSession) feedAgentText(itemID, full string, final bool) {
 	s.msgMu.Lock()
 	f := s.msgFilters[itemID]
@@ -327,7 +345,7 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 	case "thread/started", "thread/name/updated":
 		// The server also announces child threads. Only the RPC response
 		// binds the primary session, never a broadcast notification.
-		id, name := extractCodexThread(rawParams)
+		id, name, _ := extractCodexThread(rawParams)
 		s.titles.update(id, name, s.emit)
 
 	case "thread/compacted":
@@ -444,6 +462,7 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 		}
 
 	case "turn/started":
+		s.summaryParts = nil
 		s.goals.turnStarted()
 		s.codexStepMu.Lock()
 		s.codexStepStartedAt = time.Now()
@@ -502,13 +521,37 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 			s.feedAgentText(id, full, false)
 		}
 
-	case "item/reasoning/textDelta", "item/reasoning/summaryTextDelta":
+	case "item/reasoning/summaryPartAdded", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 		var p struct {
-			Delta string `json:"delta"`
+			ItemID       string `json:"itemId"`
+			SummaryIndex *int   `json:"summaryIndex"`
+			Delta        string `json:"delta"`
 		}
-		if json.Unmarshal(rawParams, &p) == nil && p.Delta != "" {
+		if json.Unmarshal(rawParams, &p) != nil {
+			return
+		}
+		if p.Delta != "" {
 			s.markCodexStepToken()
-			s.emit(Event{Kind: EventThinking, Text: p.Delta})
+		}
+		// Raw reasoning is not a display summary. Only track its timing.
+		if method == "item/reasoning/textDelta" {
+			return
+		}
+		if s.summaryParts == nil {
+			s.summaryParts = make(map[string]int)
+		}
+		index, exists := s.summaryParts[p.ItemID]
+		if p.SummaryIndex != nil {
+			index = *p.SummaryIndex
+		} else if exists && method == "item/reasoning/summaryPartAdded" {
+			index++
+		}
+		if index < 0 {
+			return
+		}
+		s.summaryParts[p.ItemID] = index
+		if p.Delta != "" {
+			s.emit(codexSummaryEvent(p.ItemID, index, p.Delta, false))
 		}
 
 	case "item/commandExecution/outputDelta":
@@ -551,10 +594,15 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 				Review           string          `json:"review"`
 				Command          string          `json:"command"`
 				ProcessID        string          `json:"processId"`
+				Summary          json.RawMessage `json:"summary"`
 				AggregatedOutput string          `json:"aggregatedOutput"`
 				ExitCode         *int            `json:"exitCode"`
+				DurationMs       *int64          `json:"durationMs"`
 				Status           string          `json:"status"`
 				Tool             string          `json:"tool"`
+				Namespace        string          `json:"namespace"`
+				ContentItems     json.RawMessage `json:"contentItems"`
+				Success          *bool           `json:"success"`
 				Server           string          `json:"server"`
 				Query            string          `json:"query"`
 				Prompt           string          `json:"prompt"`
@@ -568,6 +616,7 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 				Result           *struct {
 					Content    json.RawMessage `json:"content"`
 					Structured json.RawMessage `json:"structuredContent"`
+					IsError    bool            `json:"isError"`
 				} `json:"result"`
 				Changes []struct {
 					Path string `json:"path"`
@@ -584,6 +633,17 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 			s.markCodexStepActivity(it.Type)
 		}
 		switch it.Type {
+		case "reasoning":
+			if completed && it.ID != "" {
+				var sections []string
+				if json.Unmarshal(it.Summary, &sections) != nil {
+					break
+				}
+				for index, section := range sections {
+					s.emit(codexSummaryEvent(it.ID, index, section, true))
+				}
+				delete(s.summaryParts, it.ID)
+			}
 		case "agentMessage":
 			if completed {
 				id := firstNonEmpty(it.ID, "agent-msg")
@@ -647,6 +707,8 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 				meta := ""
 				if it.Status == "declined" {
 					meta = "denied"
+				} else if it.DurationMs != nil && *it.DurationMs > 0 {
+					meta = formatToolDurationMs(*it.DurationMs)
 				}
 				s.emit(Event{
 					Kind:           EventToolEnd,
@@ -711,7 +773,7 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 					ToolError:  failed,
 				})
 			}
-		case "mcpToolCall", "webSearch", "collabAgentToolCall":
+		case "mcpToolCall", "dynamicToolCall", "webSearch", "collabAgentToolCall":
 			kind := EventToolStart
 			if completed {
 				kind = EventToolEnd
@@ -736,16 +798,22 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 				AgentsStates: it.AgentsStates,
 				Error:        it.Error,
 			}
-			if it.Result != nil {
-				ci.Result = &struct {
-					Content    json.RawMessage `json:"content"`
-					Structured json.RawMessage `json:"structured_content"`
-				}{Content: it.Result.Content, Structured: it.Result.Structured}
+			if it.Type == "dynamicToolCall" {
+				ci.Type = "dynamic_tool_call"
+				ci.Server = firstNonEmpty(it.Namespace, it.Server)
+				if it.Success != nil && !*it.Success {
+					ci.Status = "failed"
+				}
+				ci.Result = &codexToolResult{Content: it.ContentItems}
 			}
-			if ev, ok := codexRichTool(ci, kind); ok {
+			if it.Result != nil {
+				ci.Result = &codexToolResult{Content: it.Result.Content, Structured: it.Result.Structured, IsError: it.Result.IsError}
+			}
+			ev, ok := s.browser.codexTool(ci, kind)
+			if ok {
 				s.emit(ev)
 			}
-			if completed && it.Result != nil {
+			if completed && ev.Browser == nil && it.Result != nil {
 				for _, imgPath := range extractContentImages(it.Result.Content) {
 					if !s.emittedImages[imgPath] {
 						s.emittedImages[imgPath] = true

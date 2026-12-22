@@ -3,6 +3,8 @@ package mycodeui
 import (
 	"context"
 	"errors"
+	"image"
+	"image/jpeg"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -18,14 +20,16 @@ import (
 
 type streamTestHost struct {
 	*remote.DesktopStreamClient
-	server *httptest.Server
-	bus    *core.EventBus
-	id     string
+	desktop *App
+	server  *httptest.Server
+	bus     *core.EventBus
+	id      string
 }
 
 func newStreamTestHost(t *testing.T, desktop bool) *streamTestHost {
 	t.Helper()
 	var backend core.Workspace
+	var app *App
 	reg := agent.NewProviderRegistry()
 	provider := &scopedModelProvider{isolatedTestProvider: &isolatedTestProvider{desc: agent.ProviderDescriptor{
 		ID: agent.ProviderCodex, Binary: "codex", Name: "Codex", BuiltIn: true,
@@ -35,7 +39,7 @@ func newStreamTestHost(t *testing.T, desktop bool) *streamTestHost {
 		t.Fatal(err)
 	}
 	if desktop {
-		app := NewApp()
+		app = NewApp()
 		app.DisableLiveTerminal()
 		app.SetRegistry(reg)
 		st, _ := provider.DetectCLI(t.Context(), nil)
@@ -73,7 +77,7 @@ func newStreamTestHost(t *testing.T, desktop bool) *streamTestHost {
 	if err := client.Call(t.Context(), "thread.create", map[string]string{"workspace_mode": "quick", "provider": "codex", "title": "baseline"}, &th); err != nil {
 		t.Fatal(err)
 	}
-	return &streamTestHost{client, srv, backend.Bus(), th.ID}
+	return &streamTestHost{client, app, srv, backend.Bus(), th.ID}
 }
 
 func TestWorkspaceStreamBothHosts(t *testing.T) {
@@ -148,6 +152,26 @@ func TestAndroidWorkspaceLoopback(t *testing.T) {
 	var urls []string
 	for _, desktop := range []bool{true, false} {
 		h := newStreamTestHost(t, desktop)
+		if desktop {
+			frame := "br-" + strings.Repeat("f", 64)
+			path := agent.BrowserFramePath(frame)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := jpeg.Encode(f, image.NewRGBA(image.Rect(0, 0, 24, 12)), nil); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+			th := h.desktop.threadByID(h.id)
+			th.Messages = []*Message{{ID: "browser-turn", Tools: &ToolCallGroup{Items: []*ToolCallItem{
+				{ID: "view", Kind: "mcp", Action: agent.ToolActionMCP, Browser: &agent.BrowserActivity{Action: "open", Scope: "owned", Frame: frame}},
+				{ID: "scroll", Kind: "mcp", Action: agent.ToolActionMCP, Browser: &agent.BrowserActivity{Action: "scroll", Scope: "owned"}},
+			}}}}
+		}
 		hosts = append(hosts, h)
 		urls = append(urls, h.BaseURL+" "+h.Token)
 	}

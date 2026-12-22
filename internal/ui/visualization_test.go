@@ -63,6 +63,14 @@ func TestVisualizationInAssistantMarkdown(t *testing.T) {
 			if err := tester.Click(app.t("chat.openVisualization")); err != nil {
 				t.Fatal(err)
 			}
+			tab := app.activeRightPanelTab()
+			if tab == nil || tab.Browser == nil || tab.Browser.html == nil || opened != "" {
+				t.Fatal("expected in-app browser")
+			}
+			tester.Frame()
+			if err := tester.Click(app.t("rightPanel.browserOpenExternal")); err != nil {
+				t.Fatal(err)
+			}
 			if !strings.Contains(opened, "device chart") || !strings.Contains(opened, `sandbox="allow-scripts"`) {
 				t.Fatal("wrong document opened")
 			}

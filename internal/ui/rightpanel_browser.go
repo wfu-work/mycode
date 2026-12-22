@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	"mycode/internal/components"
@@ -12,6 +13,7 @@ import (
 )
 
 type rightBrowserTabState struct {
+	html       *htmlTab
 	URL        string
 	InputURL   string
 	PageTitle  string
@@ -29,6 +31,62 @@ func (b *rightBrowserTabState) ensureURLSig() *ui.Signal[string] {
 		b.urlSig = ui.NewSignal(b.InputURL)
 	}
 	return b.urlSig
+}
+
+// localFileURL formats a local filesystem path as a browser-openable file:// URL.
+func localFileURL(path string) string {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	slashed := filepath.ToSlash(p)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
+}
+
+func (a *App) renderBrowserCopyLinkButton(pal components.Palette, key, copyTarget string) {
+	copyKey := "browser-copy-link:" + key
+	copied := a.isCopied(copyKey)
+	icon := icons.copyIcon
+	label := a.t("rightPanel.browserCopyLink")
+	if copied {
+		icon = icons.check
+		label = a.t("common.copied")
+	}
+	btn := ui.ButtonBase().Group().Key(key).Label(label).Tooltip(label).Style(
+		s.Width(28),
+		s.Height(28),
+		s.Radius(6),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Cursor(s.CursorPointer),
+		s.Hover(s.Background(pal.SurfaceHover)),
+		components.PressScale(0.92),
+		components.HoverTransition,
+	)
+	if copyTarget == "" {
+		btn.Disabled(true).Style(s.Opacity(0.35))
+	} else {
+		btn.OnClick(func() {
+			ui.Current().WriteClipboard(copyTarget)
+			a.markCopied(copyKey)
+		})
+	}
+	btn.Children(func() {
+		fg := pal.IconMuted
+		if !fg.IsSet() {
+			fg = pal.TextMuted
+		}
+		if copied {
+			fg = pal.Success
+		}
+		ui.Icon(icon).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(15.5), s.TextColor(fg), components.IconHoverAttr(icon))
+	})
 }
 
 // normalizeBrowserURL canonicalizes user-entered URLs for the embedded browser:
@@ -79,6 +137,9 @@ func (a *App) OpenURLInBrowserPanel(rawURL string) {
 	if tab == nil {
 		return
 	}
+	if tab.Browser != nil && tab.Browser.html != nil {
+		tab = a.OpenNewRightPanel(RightPanelBrowser)
+	}
 	a.navigateBrowserTab(tab, rawURL)
 }
 
@@ -112,15 +173,7 @@ func (a *App) navigateBrowserTab(tab *RightPanelTab, rawURL string) {
 
 	b.Loading = true
 	if b.webview == nil || b.webview.IsDestroyed() {
-		wv, err := a.Win.NewWebView(mygo.WebViewOptions{URL: target})
-		if err != nil {
-			b.Loading = false
-			b.Error = err.Error()
-			a.markRightPanel()
-			return
-		}
-		b.webview = wv
-		a.bindBrowserWebViewEvents(tab, wv)
+		a.attachBrowserView(tab, target)
 	} else {
 		if err := b.webview.Page().LoadURL(target); err != nil {
 			b.Loading = false
@@ -130,12 +183,51 @@ func (a *App) navigateBrowserTab(tab *RightPanelTab, rawURL string) {
 	a.markRightPanel()
 }
 
+// HTML previews use the existing browser surface with the app bridge disabled.
+func (a *App) attachBrowserView(tab *RightPanelTab, target string) {
+	b := tab.Browser
+	wv, err := a.Win.NewWebView(mygo.WebViewOptions{URL: target, Page: mygo.PageOptions{Untrusted: b.html != nil}})
+	if err != nil {
+		b.Loading = false
+		b.Error = err.Error()
+		return
+	}
+	b.webview = wv
+	a.bindBrowserWebViewEvents(tab, wv)
+}
+
 func (a *App) bindBrowserWebViewEvents(tab *RightPanelTab, wv *mygo.WebView) {
 	if tab == nil || tab.Browser == nil || wv == nil {
 		return
 	}
 	page := wv.Page()
 	if page == nil {
+		return
+	}
+	if tab.Browser.html != nil {
+		page.OnWillNavigate(func(ev *mygo.NavigateEvent) {
+			if ev.URL != "about:blank" {
+				ev.PreventDefault()
+			}
+		})
+		page.OnDidFinishLoad(func() {
+			a.postOnUI(func() {
+				if tab.Browser != nil && tab.Browser.webview == wv {
+					tab.Browser.Loading = false
+					tab.Browser.sizeHTML()
+					a.markRightPanel()
+				}
+			})
+		})
+		page.OnDidFailLoad(func(err *mygo.LoadError) {
+			a.postOnUI(func() {
+				if tab.Browser != nil && tab.Browser.webview == wv {
+					tab.Browser.Loading = false
+					tab.Browser.html.failed = true
+					a.markRightPanel()
+				}
+			})
+		})
 		return
 	}
 	page.OnDidNavigate(func(newURL string) {
@@ -210,6 +302,9 @@ func (a *App) bindBrowserWebViewEvents(tab *RightPanelTab, wv *mygo.WebView) {
 }
 
 func (a *App) destroyRightBrowserTab(tab *RightPanelTab) {
+	if tab != nil && tab.Browser != nil && tab.Browser.html != nil {
+		tab.Browser.html.revision++
+	}
 	if tab == nil || tab.Browser == nil || tab.Browser.webview == nil {
 		return
 	}
@@ -225,6 +320,10 @@ func (a *App) renderRightBrowserPanel(pal components.Palette, tab *RightPanelTab
 		tab.Browser = &rightBrowserTabState{}
 	}
 	b := tab.Browser
+	if b.html != nil {
+		a.renderHTMLTab(pal, tab)
+		return
+	}
 	urlSig := b.ensureURLSig()
 	if urlSig.Peek() != b.InputURL && b.InputURL != "" {
 		// Sync external programmatic URL updates into the input box.
@@ -323,6 +422,8 @@ func (a *App) renderRightBrowserPanel(pal components.Palette, tab *RightPanelTab
 						s.PlaceholderColor(pal.TextMuted),
 					)
 			})
+
+			a.renderBrowserCopyLinkButton(pal, "rp-br-copy-"+tab.ID, strings.TrimSpace(b.URL))
 
 			extBtn := components.IconButton(pal, a.t("rightPanel.browserOpenExternal"), icons.external, false).Key("rp-br-ext-" + tab.ID)
 			if b.URL == "" {

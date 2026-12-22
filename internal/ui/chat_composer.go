@@ -212,7 +212,7 @@ func changedFileDirAndExt(relPath string) (dir string, ext string, isCode bool) 
 
 // changedFilesListMaxHeight bounds the inline changed-files list inside chat turns
 // so large multi-file turns scroll inside the card instead of monopolizing the viewport.
-const changedFilesListMaxHeight float32 = 220
+const changedFilesListMaxHeight float32 = 208
 
 func (a *App) renderChangedFilesCard(pal components.Palette, pane *ChatPane, t *Thread, m *Message, block *InlineDiffBlock, files []*DiffFile) {
 	if len(files) == 0 {

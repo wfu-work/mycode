@@ -160,12 +160,17 @@ func (a *App) StopLocalCoreBridge() {
 }
 
 // buildSessionMCPConfig returns an auto-injected scoped `mycode mcp` config
-// whenever the Mobile Use plugin (`mycode-device-mirror`) is active on this host.
+// when Mobile Use or the opt-in Browser Use integration is active.
 // In live desktop mode (`a.Win != nil`), it lazily starts the private loopback
 // core bridge (`127.0.0.1:0`) off the UI thread; in headless tests it reuses an
 // already-started local bridge without opening unexpected listening sockets.
-func (a *App) buildSessionMCPConfig(ctx context.Context, isDemo bool, threadID string, provider agent.Provider) *agent.SessionMCPConfig {
-	if a == nil || isDemo || a.Plugins == nil || a.Plugins.SafeMode() || !a.Plugins.HasActivePlugin(deviceMirrorPluginID) {
+func (a *App) buildSessionMCPConfig(ctx context.Context, isDemo bool, threadID string, provider agent.Provider, mode agent.PermissionMode) *agent.SessionMCPConfig {
+	if a == nil || isDemo || a.Plugins == nil || a.Plugins.SafeMode() {
+		return nil
+	}
+	mobile := a.Plugins.HasActivePlugin(deviceMirrorPluginID)
+	browser := agent.BrowserMCPEnabled(mode) && a.Plugins.HasActivePlugin("mycode-browser-use")
+	if !mobile && !browser {
 		return nil
 	}
 	a.remote.mu.RLock()
@@ -184,11 +189,11 @@ func (a *App) buildSessionMCPConfig(ctx context.Context, isDemo bool, threadID s
 	}
 	return &agent.SessionMCPConfig{
 		Enabled:    true,
-		WithMobile: true,
-		ThreadID:   threadID,
-		FromAgent:  string(provider),
-		ServerURL:  baseURL,
-		Token:      token,
+		WithMobile: mobile, WithBrowser: browser,
+		ThreadID:  threadID,
+		FromAgent: string(provider),
+		ServerURL: baseURL,
+		Token:     token,
 	}
 }
 

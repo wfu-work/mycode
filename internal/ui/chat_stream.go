@@ -17,9 +17,9 @@ type streamDeltas struct {
 }
 
 type deltaBatch struct {
-	kind            agent.EventKind
-	textID, blockID string
-	text            strings.Builder
+	kind                       agent.EventKind
+	textID, blockID, summaryID string
+	text                       strings.Builder
 }
 
 const maxDeltaBytes = 64 << 10
@@ -29,15 +29,15 @@ func (s *streamDeltas) add(ev *agent.Event) (batch *deltaBatch, joined bool) {
 	defer s.mu.Unlock()
 	if ev == nil || (ev.Kind != agent.EventText && ev.Kind != agent.EventThinking) ||
 		ev.ReplaceBlock || ev.Text == "" || len(ev.Text) > maxDeltaBytes ||
-		(ev.Kind == agent.EventThinking && ev.BlockID == "" && strings.TrimSpace(ev.Text) == "") {
+		(ev.Kind == agent.EventThinking && ev.BlockID == "" && ev.SummaryID == "" && strings.TrimSpace(ev.Text) == "") {
 		s.pending = nil
 		return nil, false
 	}
-	if b := s.pending; b != nil && b.kind == ev.Kind && b.blockID == ev.BlockID && b.textID == ev.TextID && b.text.Len()+len(ev.Text) <= maxDeltaBytes {
+	if b := s.pending; b != nil && b.kind == ev.Kind && b.blockID == ev.BlockID && b.summaryID == ev.SummaryID && b.textID == ev.TextID && b.text.Len()+len(ev.Text) <= maxDeltaBytes {
 		b.text.WriteString(ev.Text)
 		return nil, true
 	}
-	batch = &deltaBatch{kind: ev.Kind, textID: ev.TextID, blockID: ev.BlockID}
+	batch = &deltaBatch{kind: ev.Kind, textID: ev.TextID, blockID: ev.BlockID, summaryID: ev.SummaryID}
 	batch.text.WriteString(ev.Text)
 	s.pending = batch
 	return batch, false

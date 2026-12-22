@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mycode/internal/agent"
 	"mycode/internal/config"
 	"mycode/internal/core"
 
@@ -260,6 +261,15 @@ func (s *Server) handleMessageImage(w http.ResponseWriter, r *http.Request, _ Pa
 		for _, message := range thread.Messages {
 			if message.ID != r.PathValue("message") {
 				continue
+			}
+			id := r.PathValue("image")
+			if path := agent.BrowserFramePath(id); path != "" {
+				for _, tool := range message.Tools {
+					if b := tool.Browser; b != nil && !b.Paused && b.Frame == id && serveMessageImage(w, messageImage{root: filepath.Dir(path), path: filepath.Base(path)}) {
+						return
+					}
+				}
+				break
 			}
 			for _, image := range messageImages(thread, message) {
 				if image.ID == r.PathValue("image") && image.root != "" && serveMessageImage(w, image) {

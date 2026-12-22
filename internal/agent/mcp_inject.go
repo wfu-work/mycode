@@ -16,6 +16,7 @@ type SessionMCPConfig struct {
 	ServerName      string            `json:"server_name,omitempty"`
 	TasksOnly       bool              `json:"tasks_only,omitempty"`
 	WithPeers       bool              `json:"with_peers,omitempty"`
+	WithBrowser     bool              `json:"with_browser,omitempty"`
 	WithMobile      bool              `json:"with_mobile,omitempty"`
 	ThreadID        string            `json:"thread_id,omitempty"`
 	FromAgent       string            `json:"from_agent,omitempty"`
@@ -25,6 +26,12 @@ type SessionMCPConfig struct {
 	ServerURL       string            `json:"server_url,omitempty"`
 	Token           string            `json:"token,omitempty"`
 	ExtraEnv        map[string]string `json:"extra_env,omitempty"`
+}
+
+// BrowserMCPEnabled opts into driving an isolated plugin tab. Rendering
+// browser events from other MCP servers never depends on this switch.
+func BrowserMCPEnabled(mode PermissionMode) bool {
+	return mode != ModeClaudePlan && mode != ModeCodexReadOnly && mode != "readonly" && os.Getenv("MYCODE_WITH_BROWSER") == "1"
 }
 
 func (c SessionMCPConfig) normalizedServerName() string {
@@ -54,6 +61,9 @@ func BuildMCPCommandArgs(cfg SessionMCPConfig) []string {
 	}
 	if cfg.WithPeers {
 		args = append(args, "--with-peers")
+	}
+	if cfg.WithBrowser {
+		args = append(args, "--with-browser")
 	}
 	if cfg.WithMobile {
 		args = append(args, "--with-mobile")

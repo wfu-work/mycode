@@ -153,33 +153,52 @@ type codexTodoItem struct {
 	Status    string `json:"status"`
 }
 
+type codexToolResult struct {
+	Content         json.RawMessage `json:"content"`
+	Structured      json.RawMessage `json:"structured_content"`
+	StructuredCamel json.RawMessage `json:"structuredContent"`
+	IsError         bool            `json:"isError"`
+	Failed          bool            `json:"is_error"`
+}
+
 type codexItem struct {
-	ID               string          `json:"id"`
-	Type             string          `json:"type"`
-	Text             string          `json:"text"`
-	Command          string          `json:"command"`
-	AggregatedOutput string          `json:"aggregated_output"`
-	ExitCode         *int            `json:"exit_code"`
-	Status           string          `json:"status"`
-	Tool             string          `json:"tool"`
-	Query            string          `json:"query"`
-	Error            *codexErr       `json:"error"`
-	Message          string          `json:"message"`
-	Server           string          `json:"server"`
-	Arguments        json.RawMessage `json:"arguments"`
-	Result           *struct {
-		Content    json.RawMessage `json:"content"`
-		Structured json.RawMessage `json:"structured_content"`
-	} `json:"result"`
-	Action       json.RawMessage `json:"action"`
-	Results      json.RawMessage `json:"results"`
-	Prompt       string          `json:"prompt"`
-	AgentsStates json.RawMessage `json:"agents_states"`
-	Items        []codexTodoItem `json:"items"`
-	Changes      []struct {
+	ID               string           `json:"id"`
+	Type             string           `json:"type"`
+	Text             string           `json:"text"`
+	Command          string           `json:"command"`
+	AggregatedOutput string           `json:"aggregated_output"`
+	ExitCode         *int             `json:"exit_code"`
+	Status           string           `json:"status"`
+	Tool             string           `json:"tool"`
+	Query            string           `json:"query"`
+	Error            *codexErr        `json:"error"`
+	Message          string           `json:"message"`
+	Server           string           `json:"server"`
+	Arguments        json.RawMessage  `json:"arguments"`
+	Result           *codexToolResult `json:"result"`
+	Action           json.RawMessage  `json:"action"`
+	Results          json.RawMessage  `json:"results"`
+	Prompt           string           `json:"prompt"`
+	AgentsStates     json.RawMessage  `json:"agents_states"`
+	Items            []codexTodoItem  `json:"items"`
+	Changes          []struct {
 		Path string `json:"path"`
 		Kind string `json:"kind"`
 	} `json:"changes"`
+}
+
+func (b *browserTracker) codexTool(item *codexItem, kind EventKind) (Event, bool) {
+	if item.Type == "mcp_tool_call" || item.Type == "dynamic_tool_call" {
+		var payload []json.RawMessage
+		if item.Result != nil {
+			payload = []json.RawMessage{item.Result.Content, item.Result.Structured, item.Result.StructuredCamel}
+		}
+		failed := item.Result != nil && (item.Result.IsError || item.Result.Failed) || strings.EqualFold(item.Status, "cancelled") || strings.EqualFold(item.Status, "failed") || strings.EqualFold(item.Status, "error") || item.Error.message() != ""
+		if ev, ok := b.event(kind, item.ID, item.Server, item.Tool, item.Arguments, failed, payload...); ok {
+			return ev, true
+		}
+	}
+	return codexRichTool(item, kind)
 }
 
 func codexRichTool(item *codexItem, kind EventKind) (Event, bool) {
@@ -195,8 +214,18 @@ func codexRichTool(item *codexItem, kind EventKind) (Event, bool) {
 		}
 		ev.ToolTarget = truncateLine(target, 72)
 		ev.ToolLabel = buildSemanticFallbackLabel(ToolActionMCP, ev.ToolTarget, "", "MCP")
+		if op, _ := GitHubTool(target); op == "search_issues" {
+			var args struct{ Query, Q string }
+			if json.Unmarshal(item.Arguments, &args) == nil {
+				ev.ToolTarget = mcpDisplayTarget(target, firstNonEmpty(args.Query, args.Q))
+			}
+		}
 		if item.Result != nil {
+			ev.ToolError = item.Result.IsError || item.Result.Failed
 			detail = append(detail, extractToolResultText(item.Result.Content), nonNullJSON(item.Result.Structured))
+		}
+		if strings.EqualFold(item.Status, "cancelled") {
+			ev.ToolMeta = "stopped"
 		}
 		detail = append(detail, nonNullJSON(item.Arguments))
 	case "web_search":
@@ -227,7 +256,7 @@ func codexRichTool(item *codexItem, kind EventKind) (Event, bool) {
 		return Event{}, false
 	}
 	message := item.Error.message()
-	ev.ToolError = strings.EqualFold(item.Status, "failed") || strings.EqualFold(item.Status, "error") || message != ""
+	ev.ToolError = ev.ToolError || strings.EqualFold(item.Status, "failed") || strings.EqualFold(item.Status, "error") || message != ""
 	detail = append([]string{message}, detail...)
 	detail = slices.DeleteFunc(detail, func(part string) bool { return strings.TrimSpace(part) == "" })
 	ev.ToolDetail = truncateBlock(strings.Join(detail, "\n\n"), 6000)
@@ -244,6 +273,7 @@ func nonNullJSON(raw json.RawMessage) string {
 func newCodexParser() func(string, func(Event)) {
 	textFilters := map[string]*codexTextFilter{}
 	emittedThink := map[string]int{}
+	var browser browserTracker
 	emittedImages := map[string]bool{}
 
 	emitDelta := func(itemID, full string, seen map[string]int, kind EventKind, emit func(Event)) {
@@ -326,7 +356,7 @@ func newCodexParser() func(string, func(Event)) {
 			if ev.Item == nil {
 				return
 			}
-			if tool, ok := codexRichTool(ev.Item, EventToolStart); ok {
+			if tool, ok := browser.codexTool(ev.Item, EventToolStart); ok {
 				emit(tool)
 				return
 			}
@@ -364,7 +394,7 @@ func newCodexParser() func(string, func(Event)) {
 			if ev.Item == nil {
 				return
 			}
-			if tool, ok := codexRichTool(ev.Item, EventToolUpdate); ok {
+			if tool, ok := browser.codexTool(ev.Item, EventToolUpdate); ok {
 				emit(tool)
 				return
 			}
@@ -395,9 +425,9 @@ func newCodexParser() func(string, func(Event)) {
 			if ev.Item == nil {
 				return
 			}
-			if tool, ok := codexRichTool(ev.Item, EventToolEnd); ok {
+			if tool, ok := browser.codexTool(ev.Item, EventToolEnd); ok {
 				emit(tool)
-				if ev.Item.Result != nil {
+				if tool.Browser == nil && ev.Item.Result != nil {
 					for _, imgPath := range extractContentImages(ev.Item.Result.Content) {
 						if !emittedImages[imgPath] {
 							emittedImages[imgPath] = true

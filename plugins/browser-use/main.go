@@ -36,6 +36,14 @@ func buildServer(in io.Reader, out io.Writer, eng *browserEngine) *sidecar.Serve
 		})
 	}
 
+	srv.Handle("browser.activity", func(ctx context.Context, params json.RawMessage) (any, error) {
+		var p map[string]any
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return eng.activity(ctx, p)
+	})
+
 	srv.Handle("browser.policy.set", func(ctx context.Context, params json.RawMessage) (any, error) {
 		var p struct {
 			Origin string       `json:"origin"`

@@ -236,7 +236,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 		}
 
 		if req.SessionMCP == nil {
-			req.SessionMCP = a.buildSessionMCPConfig(turnCtx, isDemo, req.ThreadID, req.Provider)
+			req.SessionMCP = a.buildSessionMCPConfig(turnCtx, isDemo, req.ThreadID, req.Provider, req.Mode)
 		}
 
 		var deltas streamDeltas
@@ -360,7 +360,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				msg.stepFirstTokenAt = now
 			}
 		}
-		if ev.BlockID != "" {
+		if ev.BlockID != "" || ev.SummaryID != "" {
 			a.applyThinkingBlock(th, msg, ev)
 			return
 		}
@@ -382,7 +382,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				Open: true,
 			}
 		}
-		if n := len(msg.Tools.Items); n > 0 && msg.Tools.Items[n-1].Kind == "reasoning" && msg.Tools.Items[n-1].textOffset == len(msg.Text) {
+		if n := len(msg.Tools.Items); n > 0 && msg.Tools.Items[n-1].Kind == "reasoning" && !msg.Tools.Items[n-1].PublicSummary && msg.Tools.Items[n-1].textOffset == len(msg.Text) {
 			last := msg.Tools.Items[n-1]
 			// Always concatenate contiguous streaming thinking chunks verbatim;
 			// separate reasoning phases after tool calls create a new item below.
@@ -450,13 +450,14 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				msg.Tools = &ToolCallGroup{ID: a.nextID("tg"), Open: true}
 			}
 			target = &ToolCallItem{
-				ID:       ev.ToolID,
-				ParentID: ev.ToolParentID,
-				Kind:     ev.ToolKind,
-				Label:    i18n.T(a.currentLocaleTag(), "chat.toolCall"),
-				Meta:     "running",
-				Running:  true,
-				blockID:  ev.BlockID,
+				ID:        ev.ToolID,
+				ParentID:  ev.ToolParentID,
+				Kind:      ev.ToolKind,
+				Label:     i18n.T(a.currentLocaleTag(), "chat.toolCall"),
+				Meta:      "running",
+				Running:   true,
+				blockID:   ev.BlockID,
+				startedAt: time.Now(),
 			}
 			if target.ID == "" {
 				target.ID = a.nextID("tc")
@@ -494,6 +495,11 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			target.Detail = ev.ToolDetail
 			target.fullOutput = ev.ToolFullOutput
 		}
+		if ev.Browser != nil {
+			target.Browser = ev.Browser
+			target.Detail, target.fullOutput, target.command, target.Summary = "", "", "", ""
+			target.Images = nil
+		}
 		if ev.ToolImages != nil {
 			target.Images = ev.ToolImages
 		}
@@ -508,6 +514,9 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		if ev.Kind == agent.EventToolStart || target.Kind == "subagent" {
 			a.scheduleTopBarPluginRefreshDebounced()
 		}
+		if ev.Kind == agent.EventToolStart && target.startedAt.IsZero() {
+			target.startedAt = time.Now()
+		}
 		if ev.Kind == agent.EventToolUpdate && ev.ToolMeta != "" && target.Running {
 			target.Meta = ev.ToolMeta
 		}
@@ -518,7 +527,12 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			target.Failed = ev.ToolError || (ev.ToolExitCode != nil && *ev.ToolExitCode != 0)
 			target.Meta = ev.ToolMeta
 			if target.Meta == "" {
-				target.Meta = "done"
+				if isCommandTool(target) && !target.startedAt.IsZero() {
+					target.Meta = formatToolElapsed(time.Since(target.startedAt))
+				}
+				if target.Meta == "" {
+					target.Meta = "done"
+				}
 			}
 			if ev.ToolExitCode != nil {
 				code := *ev.ToolExitCode

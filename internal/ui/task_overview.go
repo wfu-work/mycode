@@ -9,10 +9,12 @@ import (
 
 	"mycode/internal/components"
 	"mycode/internal/core"
+	"mycode/internal/htmlpreview"
 	"mycode/internal/visualization"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 type taskOverviewState struct {
@@ -401,10 +403,35 @@ func (a *App) collectOverviewArtifacts(th *Thread) []overviewArtifactItem {
 				if title == "" {
 					title = a.t("chat.visualization")
 				}
-				docs = append(docs, overviewArtifactItem{key: k, title: title, sub: "HTML", icon: icons.fileCode, onClick: func() {
+				docs = append(docs, overviewArtifactItem{key: k, title: title, sub: "HTML", icon: icons.globe, onClick: func() {
 					a.CloseTaskOverview()
-					a.revealMessage(th, msg.ID)
+					a.openHTMLVisualization(th, msg.ID, block.Reference)
 				}})
+			}
+		}
+		// A linked deliverable may be ignored by Git and have no diff or attachment.
+		if !msg.IsUser && !msg.ThinkingLive && strings.Contains(msg.Text, "](") && strings.Contains(strings.ToLower(msg.Text), ".htm") {
+			md := parser.Parse(msg.Text)
+			for i := 0; i < md.Len(); i++ {
+				nodes := md.Inlines(i)
+				for j, node := range nodes {
+					if node.Pending || node.Kind != parser.Link {
+						continue
+					}
+					path, line, _ := parseLocalFileRef(node.Dest, worktree)
+					if line != 0 || !htmlpreview.IsHTML(path) || seen[path] {
+						continue
+					}
+					seen[path] = true
+					title := parser.PlainText(nodes[j+1 : node.Next])
+					if strings.TrimSpace(title) == "" {
+						title = overviewArtifactTitle(path)
+					}
+					docs = append(docs, overviewArtifactItem{key: fmt.Sprintf("ov-art-html-%d-%d-%d", mi, i, j), title: title, sub: "HTML", icon: icons.globe, onClick: func() {
+						a.CloseTaskOverview()
+						a.openHTMLFile(worktree, path)
+					}})
+				}
 			}
 		}
 		for ai := len(msg.Attachments) - 1; ai >= 0; ai-- {
@@ -461,7 +488,7 @@ func (a *App) collectOverviewArtifacts(th *Thread) []overviewArtifactItem {
 		}
 		seen[abs] = true
 		ext := strings.ToLower(filepath.Ext(rel))
-		isDoc := ext == ".html" || ext == ".pdf" || ext == ".md" || ext == ".markdown" || ext == ".mdx" || ext == ".txt" || ext == ".svg" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp"
+		isDoc := ext == ".htm" || ext == ".html" || ext == ".pdf" || ext == ".md" || ext == ".markdown" || ext == ".mdx" || ext == ".txt" || ext == ".svg" || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp"
 		isImg := ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp"
 		sub := ""
 		if df.Added > 0 || df.Deleted > 0 {

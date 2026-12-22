@@ -186,6 +186,7 @@ func claudeParserForSession(req RunRequest) func(string, func(Event)) {
 		streamedTextAny bool
 		emittedImages   = map[string]bool{}
 	)
+	var browser browserTracker
 	commands := make(map[string]bool)
 
 	var background []BackgroundTask
@@ -352,6 +353,11 @@ func claudeParserForSession(req RunRequest) func(string, func(Event)) {
 						emit(Event{Kind: EventText, Text: blk.Text})
 					}
 				case "tool_use":
+					if ev, ok := browser.event(EventToolStart, blk.ID, "", blk.Name, blk.Input, false); ok {
+						ev.ToolParentID = env.ParentToolUseID
+						emit(ev)
+						continue
+					}
 					if steps := parseClaudePlanTool(blk.Name, blk.Input, &state.tasks); len(steps) > 0 {
 						emit(Event{Kind: EventPlan, PlanSteps: steps})
 					}
@@ -450,6 +456,11 @@ func claudeParserForSession(req RunRequest) func(string, func(Event)) {
 			}
 			for _, blk := range env.Message.Content {
 				if blk.Type == "tool_result" {
+					if ev, ok := browser.event(EventToolEnd, blk.ToolUseID, "", "", nil, blk.IsError, blk.Content); ok {
+						ev.ToolParentID = env.ParentToolUseID
+						emit(ev)
+						continue
+					}
 					raw := rawToolResultText(blk.Content)
 					var detail, full string
 					if commands[blk.ToolUseID] {

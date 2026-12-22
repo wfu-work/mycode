@@ -287,7 +287,7 @@ func (doc claudeModelSettings) models() []ModelChoice {
 // FetchCodexModels reads Codex CLI's local models_cache.json (from $CODEX_HOME
 // or ~/.codex) so MyCode shows the exact models and reasoning effort tiers
 // available to the user's installed Codex CLI.
-func FetchCodexModels() ([]ModelChoice, error) {
+func readCodexModelsCache() ([]byte, error) {
 	codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	if codexHome == "" {
 		home, err := os.UserHomeDir()
@@ -296,7 +296,11 @@ func FetchCodexModels() ([]ModelChoice, error) {
 		}
 		codexHome = filepath.Join(home, ".codex")
 	}
-	raw, err := os.ReadFile(filepath.Join(codexHome, "models_cache.json"))
+	return os.ReadFile(filepath.Join(codexHome, "models_cache.json"))
+}
+
+func FetchCodexModels() ([]ModelChoice, error) {
+	raw, err := readCodexModelsCache()
 	if err != nil {
 		return nil, err
 	}
@@ -318,10 +322,39 @@ type codexCacheModel struct {
 	DisplayName             string        `json:"display_name"`
 	Visibility              string        `json:"visibility"`
 	Priority                int           `json:"priority"`
+	SupportedSummaries      *bool         `json:"supports_reasoning_summaries"`
+	DefaultSummary          string        `json:"default_reasoning_summary"`
 	DefaultReasoningLevel   string        `json:"default_reasoning_level"`
 	SupportedReasoningLevel []struct {
 		Effort string `json:"effort"`
 	} `json:"supported_reasoning_levels"`
+}
+
+// Models without cached capabilities retain the provider's own settings.
+func codexSummaryEnabled(model string) bool {
+	if model == "" {
+		return false
+	}
+	raw, err := readCodexModelsCache()
+	if err != nil {
+		return false
+	}
+	var cache codexModelsCacheFile
+	if json.Unmarshal(raw, &cache) != nil {
+		return false
+	}
+	for _, m := range cache.Models {
+		if m.Slug == model {
+			if m.SupportedSummaries != nil {
+				return *m.SupportedSummaries
+			}
+			// Some CLI versions advertise a default ("none" included) but no
+			// explicit capability bit. Ask for the model-selected summary level
+			// only when the model also advertises reasoning effort levels.
+			return m.DefaultSummary != "" && len(m.SupportedReasoningLevel) > 0
+		}
+	}
+	return false
 }
 
 // ParseCodexModelsCache parses Codex CLI's models_cache.json payload into

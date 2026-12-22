@@ -3,9 +3,11 @@ package mycodeui
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"mycode/internal/agent"
+	"mycode/internal/core"
 )
 
 func (m *Message) applyTextBlock(ev agent.Event) {
@@ -21,6 +23,13 @@ func (m *Message) applyTextBlock(ev agent.Event) {
 
 func (m *Message) appendActivity(item *ToolCallItem) {
 	m.timelineRecorded = true
+	for _, step := range m.PlanSteps {
+		if step.Status == "in_progress" {
+			item.StagePlan = core.StageTitle(step.Title)
+			break
+		}
+	}
+
 	if item.blockID != "" {
 		item.afterBlock = item.blockID
 		item.textOffset = m.textBlocks.EndAt(item.blockID)
@@ -46,13 +55,21 @@ func (a *App) applyThinkingBlock(th *Thread, msg *Message, ev agent.Event) {
 		msg.Tools = &ToolCallGroup{ID: a.nextID("tg"), Open: msg.ThinkingLive}
 	}
 	items := msg.Tools.Items
-	index := slices.IndexFunc(items, func(item *ToolCallItem) bool { return item.ID == ev.BlockID })
+	id := ev.BlockID
+	if ev.SummaryID != "" {
+		id = ev.SummaryID
+	}
+	index := slices.IndexFunc(items, func(item *ToolCallItem) bool { return item.Kind == "reasoning" && item.ID == id })
 	if index < 0 {
-		msg.appendActivity(&ToolCallItem{ID: ev.BlockID, Kind: "reasoning", Detail: ev.Text, blockID: ev.BlockID})
+		if ev.SummaryID != "" && strings.TrimSpace(ev.Text) == "" {
+			return
+		}
+		msg.appendActivity(&ToolCallItem{ID: id, Kind: "reasoning", PublicSummary: ev.SummaryID != "", summaryPending: ev.SummaryID != "" && !ev.ReplaceBlock, Detail: ev.Text, blockID: ev.BlockID})
 	} else if ev.ReplaceBlock && ev.Text == "" {
 		msg.Tools.Items = slices.Delete(items, index, index+1)
 	} else if ev.ReplaceBlock {
 		items[index].Detail = ev.Text
+		items[index].summaryPending = false
 	} else {
 		items[index].Detail += ev.Text
 	}
@@ -122,6 +139,7 @@ func (a *App) updateStatus(m *Message, ev agent.Event) {
 		if m.retry == nil {
 			a.addStatusItem(m, label, ev.ToolDetail)
 			m.retry = m.Tools.Items[len(m.Tools.Items)-1]
+			m.retry.Retry = true
 		}
 		m.retry.Label, m.retry.Detail, m.retry.Running = label, ev.ToolDetail, true
 		m.retryNeedsResult = ev.StatusKey == "pi.status.retry"

@@ -212,23 +212,29 @@ type ReasoningBlock struct {
 
 // ToolCallItem is one tool execution row inside a grouped ToolCallGroup.
 type ToolCallItem struct {
-	ID       string
-	ParentID string
-	Kind     string           // "reasoning", "file", "edit", "delete", "search", "find", "command", "web", "subagent", "plan", "mcp", "status"
-	Action   agent.ToolAction // Canonical semantic action ("read", "edit", "write", "search", "command", etc.)
-	Target   string           // Clean primary subject (path, pattern · scope, unwrapped command, URL, role, etc.)
-	Summary  string           // Optional human-readable intent (e.g. Bash description / run_command toolSummary)
-	Label    string
-	HookName string
-	Meta     string
-	Approval string // "", "approved", "denied"
-	Running  bool
-	Failed   bool
-	Detail   string
-	Images   []string
-	ExitCode *int
-	Open     bool
-	command  string
+	StagePlan      string
+	PublicSummary  bool
+	summaryPending bool
+	Retry          bool
+	Browser        *agent.BrowserActivity
+	ID             string
+	ParentID       string
+	Kind           string           // "reasoning", "file", "edit", "delete", "search", "find", "command", "web", "subagent", "plan", "mcp", "status"
+	Action         agent.ToolAction // Canonical semantic action ("read", "edit", "write", "search", "command", etc.)
+	Target         string           // Clean primary subject (path, pattern · scope, unwrapped command, URL, role, etc.)
+	Summary        string           // Optional human-readable intent (e.g. Bash description / run_command toolSummary)
+	Label          string
+	HookName       string
+	Meta           string
+	Approval       string // "", "approved", "denied"
+	Running        bool
+	Failed         bool
+	Detail         string
+	Images         []string
+	ExitCode       *int
+	Open           bool
+	command        string
+	startedAt      time.Time
 
 	importedOutput string
 	fullOutput     string
@@ -261,6 +267,7 @@ type PRBadge = core.PRBadge
 
 // ToolCallGroup mirrors Arc UI's grouped collapsible Tool call card.
 type ToolCallGroup struct {
+	prose string
 	ID    string
 	Label string
 	Open  bool

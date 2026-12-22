@@ -188,22 +188,35 @@ func (a *App) renderUserActions(pal components.Palette, pane *ChatPane, tab *Cha
 		copyKey := "copy-user-" + key
 		copied := canCopy && a.isCopied(copyKey)
 		rowAttrs := []style.Attr{
-			style.Padding(4, 0, 0, 0),
 			style.Gap(2),
 			style.Align(style.Center),
+			style.MinHeight(20),
 			style.NoShrink(true),
 			style.GroupHover(style.Opacity(1)),
 			style.GroupFocusWithin(style.Opacity(1)),
 			style.Hover(style.Opacity(1)),
 			components.HoverTransition,
 		}
-		if !canCopy && !canEdit {
-			rowAttrs = append(rowAttrs, style.MinHeight(28))
-		}
 		if copied {
 			rowAttrs = append(rowAttrs, style.Opacity(1))
 		} else {
 			rowAttrs = append(rowAttrs, style.Opacity(0))
+		}
+		compactActionBtn := func(btnKey, label string, icon *ui.SVG, fg style.Color, onClick func()) {
+			btn := ui.ButtonBase().Group().Key(btnKey).Label(label).Tooltip(label).Style(
+				style.Width(20),
+				style.Height(20),
+				style.Radius(5),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.Cursor(style.CursorPointer),
+				style.Hover(style.Background(pal.SurfaceHover)),
+				components.PressScale(0.92),
+				components.HoverTransition,
+			).OnClick(onClick)
+			btn.Children(func() {
+				ui.Icon(icon).ContentTransition(ui.ContentTransition{}).Style(style.FontSize(12.5), style.TextColor(fg), components.IconHoverAttr(icon))
+			})
 		}
 		ui.Row().Key("user-actions-" + key).Style(rowAttrs...).Children(func() {
 			if sentLabel != "" {
@@ -225,17 +238,17 @@ func (a *App) renderUserActions(pal components.Palette, pane *ChatPane, tab *Cha
 				}
 			}
 			if canCopy {
-				icon, label := icons.copyIcon, a.t("chat.copyMessage")
+				icon, label, fg := icons.copyIcon, a.t("chat.copyMessage"), pal.IconMuted
 				if copied {
-					icon, label = icons.check, a.t("common.copied")
+					icon, label, fg = icons.check, a.t("common.copied"), pal.Success
 				}
-				components.IconButton(pal, label, icon, false).Key(copyKey).OnClick(func() {
+				compactActionBtn(copyKey, label, icon, fg, func() {
 					c.WriteClipboard(m.Text)
 					a.markCopied(copyKey)
 				})
 			}
 			if canEdit {
-				components.IconButton(pal, a.t("chat.editLast"), icons.edit, false).Key("edit-user-" + key).OnClick(func() {
+				compactActionBtn("edit-user-"+key, a.t("chat.editLast"), icons.edit, pal.IconMuted, func() {
 					a.beginMessageEdit(pane, tab, t, m)
 				})
 			}

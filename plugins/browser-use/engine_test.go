@@ -425,6 +425,12 @@ func TestExecuteAllHeadlessAndUserActions(t *testing.T) {
 			case "Runtime.evaluate":
 				expr, _ := params["expression"].(string)
 				switch {
+				case strings.Contains(expr, "document.readyState"):
+					current := "https://allowed.example.com/app"
+					if wsMode == "private" {
+						current = ""
+					}
+					result = map[string]any{"result": map[string]any{"value": current}}
 				case wsMode == "raw_snapshot":
 					result = map[string]any{"result": map[string]any{"value": "not-json-snapshot"}}
 				case wsMode == "non_string_eval":
@@ -481,6 +487,25 @@ func TestExecuteAllHeadlessAndUserActions(t *testing.T) {
 		"allowed_origins":      "https://allowed.example.com",
 		"denied_origins":       "https://denied.example.com",
 	})
+
+	for _, action := range []string{"click", "scroll", "navigate", "screenshot"} {
+		reply, err := eng.activity(context.Background(), map[string]any{"action": action, "url": "https://allowed.example.com/app", "tab_id": "tab-1", "capture": true})
+		if err != nil || reply.Image == "" || reply.Paused || reply.TabID != "tab-1" {
+			t.Fatalf("%s preview: %+v %v", action, reply, err)
+		}
+	}
+	for _, id := range []string{"", "absent", "tab-denied"} {
+		reply, err := eng.activity(context.Background(), map[string]any{"action": "screenshot", "tab_id": id, "capture": true})
+		if err == nil && !reply.Paused || reply.Image != "" {
+			t.Fatalf("unscoped capture: %q", id)
+		}
+	}
+	wsMode = "private"
+	hidden, err := eng.activity(context.Background(), map[string]any{"action": "screenshot", "tab_id": "tab-1", "capture": true})
+	if err != nil || !hidden.Paused || hidden.Image != "" {
+		t.Fatal("private document returned a frame")
+	}
+	wsMode = "normal"
 
 	// 1. status action works even with nil params.
 	stRes, err := eng.Execute(context.Background(), "status", nil)

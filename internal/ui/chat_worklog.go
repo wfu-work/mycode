@@ -12,6 +12,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/config"
+	"mycode/internal/htmlpreview"
 	"mycode/internal/ui/chat"
 
 	"github.com/egoist/mygo/style"
@@ -42,6 +43,72 @@ func countRealTools(g *ToolCallGroup) int {
 	return n
 }
 
+// A GitHub call and local commands share a header, but unrelated tools must
+// not be attributed to GitHub. Ignore non-tool entries when choosing the icon.
+func toolGroupIcon(items []*ToolCallItem) *ui.SVG {
+	icon := icons.workTools
+	hasVisual := false
+	hasNonCmdNonVisual := false
+	hasGitHub := false
+	hasCmd := false
+	for _, it := range items {
+		if it.Kind == "reasoning" || it.Kind == "status" {
+			continue
+		}
+		if isCommandTool(it) {
+			hasCmd = true
+			if classifyCommandString(firstNonEmptyTrimmed(it.command, it.Target), it.Summary, it.Label)&(1<<uint(cmdCatVisual)) != 0 {
+				hasVisual = true
+			}
+			if icon != icons.github {
+				icon = icons.workTerminal
+			}
+			continue
+		}
+		if isVisualizationTool(it) {
+			hasVisual = true
+			continue
+		}
+		sem := resolveToolSemantic(it)
+		if sem.Action == agent.ToolActionMCP {
+			if op, _ := agent.GitHubTool(sem.Target); op != "" {
+				hasGitHub = true
+				icon = icons.github
+				continue
+			}
+		}
+		hasNonCmdNonVisual = true
+		icon = icons.workTools
+	}
+	if hasVisual && !hasGitHub && !hasNonCmdNonVisual {
+		return icons.workVisual
+	}
+	if hasGitHub && !hasNonCmdNonVisual && !hasVisual {
+		return icons.github
+	}
+	if hasCmd && !hasNonCmdNonVisual && !hasGitHub && !hasVisual {
+		return icons.workTerminal
+	}
+	return icons.workTools
+}
+
+func activityChevron(pal components.Palette, open *ui.Memo[bool]) {
+	ui.Box().Style(
+		style.NoShrink(true),
+		style.Opacity(func() float32 {
+			if open.Get() {
+				return 1
+			}
+			return 0
+		}),
+		style.GroupHover(style.Opacity(1)),
+		style.GroupFocusWithin(style.Opacity(1)),
+		components.HoverTransition,
+	).Children(func() {
+		components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
+	})
+}
+
 func (a *App) localizedToolGroupLabel(g *ToolCallGroup) string {
 	n := countRealTools(g)
 	for _, item := range g.Items {
@@ -50,11 +117,17 @@ func (a *App) localizedToolGroupLabel(g *ToolCallGroup) string {
 		}
 	}
 	if n == 0 {
+		if len(g.Items) > 0 && g.Items[0].PublicSummary {
+			return a.t("chat.reasoning")
+		}
 		return a.t("chat.workActivity")
 	}
 	var running, failed, interrupted int
-	var otherCount, readCount, searchCount, editCount, cmdCount int
-	var workers int
+	var otherCount, readCount, searchCount, editCount, cmdCount, visualCount int
+	var workers, webCount, githubCount int
+	var githubLabel string
+	var singleCmd *ToolCallItem
+	var cmdMask uint32
 	for _, it := range g.Items {
 		if it.Kind == "reasoning" || it.Kind == "status" {
 			continue
@@ -64,7 +137,7 @@ func (a *App) localizedToolGroupLabel(g *ToolCallGroup) string {
 			running++
 		case it.Meta == "stopped":
 			interrupted++
-		case it.Failed:
+		case it.Failed || (it.ExitCode != nil && *it.ExitCode != 0):
 			failed++
 		}
 		sem := resolveToolSemantic(it)
@@ -73,47 +146,89 @@ func (a *App) localizedToolGroupLabel(g *ToolCallGroup) string {
 			workers++
 		case sem.Action == agent.ToolActionCommand || isCommandTool(it):
 			cmdCount++
+			singleCmd = it
+			cmdMask |= classifyCommandString(firstNonEmptyTrimmed(it.command, it.Target), it.Summary, it.Label)
+		case isVisualizationTool(it):
+			visualCount++
+			cmdMask |= 1 << uint(cmdCatVisual)
 		case sem.Action == agent.ToolActionEdit || sem.Action == agent.ToolActionWrite || sem.Action == agent.ToolActionDelete || it.Kind == "edit":
 			editCount++
 		case sem.Action == agent.ToolActionRead:
 			readCount++
-		case sem.Action == agent.ToolActionSearch || sem.Action == agent.ToolActionFind || sem.Action == agent.ToolActionWebSearch:
+		case sem.Action == agent.ToolActionWebSearch:
+			webCount++
+		case sem.Action == agent.ToolActionSearch || sem.Action == agent.ToolActionFind:
 			searchCount++
+		case sem.Action == agent.ToolActionMCP:
+			if op, _ := agent.GitHubTool(sem.Target); op != "" {
+				githubCount++
+				githubLabel = a.githubActivityLabel(op, it)
+			} else {
+				otherCount++
+			}
 		default:
 			otherCount++
 		}
 	}
+	// Single-command group: show "命令已在 {duration} 内运行完成" / status directly.
+	if n == 1 && cmdCount == 1 && singleCmd != nil {
+		return a.singleCommandGroupLabel(singleCmd)
+	}
+	// Pure commands or visualization + commands: classify deterministically with zero LLM cost.
+	pureCommandsOrVisual := workers == 0 && githubCount == 0 && otherCount == 0 && readCount == 0 && searchCount == 0 && webCount == 0 && editCount == 0
 	var parts []string
-	if workers > 0 {
-		parts = append(parts, a.tf("chat.workerCount", map[string]any{"count": workers}))
-	}
-	if otherCount == 1 {
-		parts = append(parts, a.t("chat.summaryUsedToolOne"))
-	} else if otherCount > 1 {
-		parts = append(parts, a.tf("chat.summaryUsedTools", map[string]any{"count": otherCount}))
-	}
-	if readCount == 1 {
-		parts = append(parts, a.t("chat.summaryReadFileOne"))
-	} else if readCount > 1 {
-		parts = append(parts, a.tf("chat.summaryReadFiles", map[string]any{"count": readCount}))
-	}
-	if searchCount == 1 {
-		parts = append(parts, a.t("chat.summarySearchedOne"))
-	} else if searchCount > 1 {
-		parts = append(parts, a.tf("chat.summarySearched", map[string]any{"count": searchCount}))
-	}
-	if editCount == 1 {
-		parts = append(parts, a.t("chat.summaryEditedFileOne"))
-	} else if editCount > 1 {
-		parts = append(parts, a.tf("chat.summaryEditedFiles", map[string]any{"count": editCount}))
-	}
-	if cmdCount == 1 {
-		parts = append(parts, a.t("chat.summaryRanCmdOne"))
-	} else if cmdCount > 1 {
-		parts = append(parts, a.tf("chat.summaryRanCmds", map[string]any{"count": cmdCount}))
+	if pureCommandsOrVisual && running == 0 {
+		if cmdCount == 0 && visualCount > 0 {
+			parts = append(parts, a.t(cmdCategoryPhraseKey(cmdCatVisual)))
+		} else if cmdCount > 0 {
+			cats := pickCommandCategories(cmdMask)
+			parts = append(parts, a.formatClassifiedCommands(cmdCount, cats))
+		}
+	} else {
+		if workers > 0 {
+			parts = append(parts, a.tf("chat.workerCount", map[string]any{"count": workers}))
+		}
+		if githubCount == 1 {
+			parts = append(parts, githubLabel)
+		} else if githubCount > 1 {
+			parts = append(parts, a.tf("tool.github.calls", map[string]any{"count": githubCount}))
+		}
+		if visualCount > 0 {
+			parts = append(parts, a.t(cmdCategoryPhraseKey(cmdCatVisual)))
+		}
+		if otherCount == 1 {
+			parts = append(parts, a.t("chat.summaryUsedToolOne"))
+		} else if otherCount > 1 {
+			parts = append(parts, a.tf("chat.summaryUsedTools", map[string]any{"count": otherCount}))
+		}
+		if readCount == 1 {
+			parts = append(parts, a.t("chat.summaryReadFileOne"))
+		} else if readCount > 1 {
+			parts = append(parts, a.tf("chat.summaryReadFiles", map[string]any{"count": readCount}))
+		}
+		if searchCount == 1 {
+			parts = append(parts, a.t("chat.summarySearchedOne"))
+		} else if searchCount > 1 {
+			parts = append(parts, a.tf("chat.summarySearched", map[string]any{"count": searchCount}))
+		}
+		if webCount > 0 {
+			parts = append(parts, a.tf("chat.stage.webCount", map[string]any{"count": webCount}))
+		}
+		if editCount == 1 {
+			parts = append(parts, a.t("chat.summaryEditedFileOne"))
+		} else if editCount > 1 {
+			parts = append(parts, a.tf("chat.summaryEditedFiles", map[string]any{"count": editCount}))
+		}
+		if cmdCount == 1 {
+			parts = append(parts, a.t("chat.summaryRanCmdOne"))
+		} else if cmdCount > 1 {
+			parts = append(parts, a.tf("chat.summaryRanCmds", map[string]any{"count": cmdCount}))
+		}
 	}
 	if running > 0 {
-		if running == 1 {
+		if running == 1 && n == 1 && githubCount == 1 {
+			parts = []string{githubLabel}
+		} else if running == 1 {
 			parts = []string{a.t("chat.usingToolOne")}
 		} else {
 			parts = []string{a.tf("chat.usingTools", map[string]any{"count": running})}
@@ -126,6 +241,9 @@ func (a *App) localizedToolGroupLabel(g *ToolCallGroup) string {
 		parts = append(parts, a.tf("chat.interruptedCount", map[string]any{"count": interrupted}))
 	}
 	if len(parts) > 0 {
+		if githubCount > 0 && githubCount+cmdCount == n {
+			return capitalizeLeadingASCII(strings.Join(parts, " · "))
+		}
 		return capitalizeLeadingASCII(strings.Join(parts, a.t("chat.summarySep")))
 	}
 	if n == 1 {
@@ -474,6 +592,21 @@ func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread
 }
 
 func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread, m *Message, id string, group func() ToolCallGroup, setOpen func(bool), legacyReasoning func() *ReasoningBlock, livePreview func() bool) {
+	state := ui.NewMemo(func() string {
+		a.trackChat(&m.activityRev)
+		return a.toolGroupState(m, group())
+	})
+	tint := func() style.Color {
+		switch state.Get() {
+		case "failed", "denied":
+			return pal.Danger
+		case "waiting", "retrying", "stopped":
+			return pal.Warning
+		case "running":
+			return pal.TextSecondary
+		}
+		return pal.TextMuted
+	}
 	groupLabel := ui.NewMemo(func() string {
 		a.trackChat(&m.activityRev)
 		_ = a.sig.locale.Get()
@@ -490,15 +623,22 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 		defer a.bindRenderThread(t)()
 		g := group()
 		g.Items = m.topLevelTools(g.Items)
-		return a.activeWorkPreview(&g)
+		// A named integration already describes the live action. Only shimmer
+		// the extra context (such as its query) when that title is repeated.
+		return strings.TrimSpace(strings.TrimPrefix(a.activeWorkPreview(&g), groupLabel.Get()))
 	})
 	groupIcon := ui.NewMemo(func() *ui.SVG {
 		a.trackChat(&m.activityRev)
-		items := m.topLevelTools(group().Items)
-		if len(items) > 0 && !slices.ContainsFunc(items, func(it *ToolCallItem) bool { return !isCommandTool(it) }) {
-			return icons.workTerminal
+		return toolGroupIcon(m.topLevelTools(group().Items))
+	})
+	directCmd := ui.NewMemo(func() *ToolCallItem {
+		a.trackChat(&m.activityRev)
+		hasLegacy := legacyReasoning != nil && legacyReasoning() != nil
+		cmd := singleDirectCommand(m.topLevelTools(group().Items), hasLegacy)
+		if cmd != nil && len(m.workerTools(cmd)) > 0 {
+			return nil
 		}
-		return icons.workTools
+		return cmd
 	})
 	open := ui.NewMemo(func() bool {
 		a.trackChat(&m.activityRev)
@@ -511,7 +651,7 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 		return a.effectiveThinkingDisplayMode() != config.ThinkingDisplayConcise || !singleToolCluster(m.topLevelTools(g.Items))
 	})
 	ui.Column().Key(id).Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
-		hdr := ui.ButtonBase().Key("group-hdr-"+id).
+		hdr := ui.ButtonBase().Group().Key("group-hdr-"+id).
 			Style(
 				style.Width(style.Fill),
 				style.Justify(style.Start),
@@ -526,8 +666,8 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 			Label(groupLabel).Expanded(open)
 		hdr.Children(func() {
 			ui.Row().Style(style.Gap(7), style.Align(style.Center), style.MinWidth(0)).Children(func() {
-				ui.Icon(groupIcon).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
-				ui.Text(groupLabel).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
+				ui.Icon(groupIcon).Style(style.FontSize(13.5), style.TextColor(tint), style.NoShrink(true))
+				ui.Text(groupLabel).Style(style.FontSize(12), style.TextColor(tint), style.SingleLine(true), style.MinWidth(0))
 				components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
 			})
 			ui.Show(func() bool { return preview.Get() != "" }, func() {
@@ -539,22 +679,172 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 			a.markChatDisclosure(pane)
 		})
 
-		// Mount the animated rail only on disclosure changes. Output and membership
-		// update inside it so streaming tools cannot replay its entrance.
+		// Mount the animated disclosure body only on open/close changes so streaming
+		// output updates inside it without replaying the entrance transition.
 		ui.Show(open, func() {
-			ui.Column().Key("rail-"+id).
-				Style(
-					style.Width(style.Fill), style.Margin(2, 0, 2, 6), style.Padding(1, 0, 1, 12),
-					style.BorderColor(pal.BorderSubtle), style.Gap(2), style.BorderWidth(0, 0, 0, 1),
-					components.DisclosureTransition,
-				).
-				Children(func() {
-					if legacyReasoning != nil {
-						a.renderLegacyReasoning(pal, pane, t, m, legacyReasoning)
+			ui.Show(func() bool { return directCmd.Get() != nil }, func() {
+				ui.DynamicOn(directCmd.Get, func(cmd *ToolCallItem) {
+					if cmd != nil {
+						a.renderDirectCommandCard(pal, pane, t, m, cmd)
 					}
-					a.renderToolRail(pal, pane, t, m, func() []*ToolCallItem { return group().Items })
 				})
+			}, func() {
+				ui.Column().Key("rail-"+id).
+					Style(
+						style.Width(style.Fill), style.Margin(2, 0, 2, 6), style.Padding(1, 0, 1, 12),
+						style.BorderColor(pal.BorderSubtle), style.Gap(2), style.BorderWidth(0, 0, 0, 1),
+						components.DisclosureTransition,
+					).
+					Children(func() {
+						if legacyReasoning != nil {
+							a.renderLegacyReasoning(pal, pane, t, m, legacyReasoning)
+						}
+						a.renderToolRail(pal, pane, t, m, func() []*ToolCallItem { return group().Items })
+					})
+			})
 		})
+	})
+}
+
+// renderDirectCommandCard renders a single-command group's expanded Shell box
+// directly beneath the header (Shell header, $ command, scrollable output, and
+// trailing status badge) with no redundant intermediate nesting layer.
+func (a *App) renderDirectCommandCard(pal components.Palette, pane *ChatPane, t *Thread, m *Message, item *ToolCallItem) {
+	showFull := ui.NewSignal(false)
+	display := ui.NewMemo(func() resolvedToolDisplay {
+		a.trackChat(&m.activityRev)
+		_ = a.sig.locale.Get()
+		defer a.bindRenderThread(t)()
+		return a.resolveToolDisplay(item)
+	})
+	cmdLine := ui.NewMemo(func() string {
+		a.trackChat(&m.activityRev)
+		rawCmd := strings.TrimSpace(agent.UnwrapShellCommand(item.command))
+		if rawCmd == "" {
+			rawCmd = strings.TrimSpace(item.Target)
+		}
+		if rawCmd == "" {
+			return ""
+		}
+		return "$ " + rawCmd
+	})
+	detail := ui.NewMemo(func() string {
+		a.trackChat(&m.activityRev)
+		if showFull.Get() && item.fullOutput != "" {
+			return item.fullOutput
+		}
+		out := strings.TrimSpace(display.Get().ExpandedDetail)
+		rawCmd := strings.TrimSpace(item.command)
+		if out != "" && rawCmd != "" && out == rawCmd {
+			return ""
+		}
+		return out
+	})
+	sduiEntry := ui.NewMemo(func() *toolRenderEntry {
+		_ = a.sig.chatRev.Get()
+		det := detail.Get()
+		if det == "" {
+			return nil
+		}
+		entry := a.ensureToolRenderEntry(pane, t, item, det)
+		if entry == nil || !entry.ready.Get() || !entry.handled || entry.vs == nil || entry.vs.Root.Get() == nil {
+			return nil
+		}
+		return entry
+	})
+	sduiActive := ui.NewMemo(func() bool {
+		entry := sduiEntry.Get()
+		return entry != nil && !entry.rawMode.Get()
+	})
+
+	ui.Box().Key("direct-cmd-"+item.ID).Style(style.Padding(2, 0, 4, 0), style.Width(style.Fill), components.DisclosureTransition).Children(func() {
+		ui.Column().
+			Style(style.Width(style.Fill), style.Radius(10), style.Background(pal.Stage), style.BorderWidth(1), style.BorderColor(pal.BorderSubtle), style.Overflow(style.Clip)).
+			Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Padding(8, 12, 4, 12), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+					ui.Text(func() string {
+						_ = a.sig.locale.Get()
+						return a.t("chat.cmdShellHeader")
+					}).Style(style.FontSize(11.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted))
+					ui.Dynamic(func() {
+						a.trackChat(&m.activityRev)
+						if item.fullOutput == "" {
+							return
+						}
+						label := a.t("chat.fullOutput")
+						if showFull.Get() {
+							label = a.t("chat.previewOutput")
+						}
+						components.GhostButton(pal, label, nil, pal.TextSecondary, false).Key("direct-output-" + pane.ID + "-" + item.ID).
+							OnClick(func() { showFull.Set(!showFull.Peek()) })
+					})
+				})
+				ui.Show(func() bool { return sduiEntry.Get() != nil }, func() {
+					ui.Dynamic(func() {
+						_ = a.sig.locale.Get()
+						a.renderPluginToolOutputHeader(pal, pane, item, sduiEntry.Get())
+					})
+				})
+				ui.Show(sduiActive, func() {
+					ui.ScrollView().Key("direct-cmd-sdui-"+item.ID).
+						Style(style.MaxHeight(360), style.Width(style.Fill), style.Padding(6, 12)).
+						Children(func() {
+							ui.Dynamic(func() {
+								_ = a.sig.chatRev.Get()
+								_ = a.sig.locale.Get()
+								a.renderPluginToolOutputBody(pal, pane, item, sduiEntry.Get())
+							})
+						})
+				}, func() {
+					ui.ScrollView().Key("direct-cmd-out-"+item.ID).
+						Style(style.MaxHeight(240), style.Width(style.Fill), style.Padding(4, 12, 6, 12)).
+						Children(func() {
+							ui.Show(func() bool { return cmdLine.Get() != "" }, func() {
+								ui.Text(cmdLine).
+									Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11.5), style.LineHeight(1.5), style.TextColor(pal.Text), style.Margin(0, 0, 6, 0)).
+									Selectable()
+							})
+							ui.Show(func() bool { return detail.Get() != "" }, func() {
+								ui.Text(detail).
+									Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.LineHeight(1.45), style.TextColor(pal.TextSecondary)).
+									Selectable()
+							})
+							ui.Show(func() bool {
+								a.trackChat(&m.activityRev)
+								return len(item.Images) > 0
+							}, func() {
+								ui.Dynamic(func() {
+									a.trackChat(&m.activityRev)
+									a.renderToolImages(pal, item.Images)
+								})
+							})
+						})
+				})
+				ui.Row().Style(style.Width(style.Fill), style.Padding(2, 12, 8, 12), style.Justify(style.End), style.Align(style.Center), style.Gap(5)).Children(func() {
+					ui.Dynamic(func() {
+						a.trackChat(&m.activityRev)
+						_ = a.sig.locale.Get()
+						switch {
+						case item.Running:
+							components.Spinner(10, pal.TextMuted)
+							ui.Text(a.t("chat.toolRunning")).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+						case item.Approval == "denied" || item.Meta == "denied":
+							ui.Text(a.t("chat.denyStatus")).Style(style.FontSize(11), style.TextColor(pal.Danger))
+						case item.Meta == "stopped":
+							ui.Text(a.t("chat.toolStopped")).Style(style.FontSize(11), style.TextColor(pal.Warning))
+						case item.ExitCode != nil && *item.ExitCode != 0:
+							ui.Text("✕ "+a.tf("chat.exitCode", map[string]any{"code": *item.ExitCode})).
+								Style(style.FontSize(11), style.TextColor(pal.Danger))
+						case item.Failed:
+							ui.Text("✕ "+a.t("chat.toolFailed")).
+								Style(style.FontSize(11), style.TextColor(pal.Danger))
+						default:
+							ui.Text("✓ "+a.t("chat.cmdSucceeded")).
+								Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+						}
+					})
+				})
+			})
 	})
 }
 
@@ -764,6 +1054,9 @@ func compactToolRailEntries(all []*ToolCallItem, mode string) []compactRailEntry
 }
 
 func (a *App) compactClusterLabelAndIcon(items []*ToolCallItem) (string, *ui.SVG) {
+	if toolGroupIcon(items) == icons.github {
+		return a.localizedToolGroupLabel(&ToolCallGroup{Items: items}), icons.github
+	}
 	hasRead, hasSearch, hasCmd, hasTool, hasWeb := false, false, false, false, false
 	for _, it := range items {
 		switch resolveToolSemantic(it).Action {
@@ -1185,6 +1478,7 @@ func (a *App) renderToolRailItem(pal components.Palette, pane *ChatPane, t *Thre
 		a.trackChat(&m.activityRev)
 		disp := display.Get()
 		disp.ExpandedDetail = ""
+		disp.DetailHeader = ""
 		return toolHeader{disp, item.ParentID, item.Meta, item.Running, item.Failed, item.ExitCode}
 	}, func(x, y toolHeader) bool {
 		// Resolving a file path allocates a new reference even for the same file.
@@ -1195,7 +1489,7 @@ func (a *App) renderToolRailItem(pal components.Palette, pane *ChatPane, t *Thre
 	})
 	hasDetail := ui.NewMemo(func() bool {
 		a.trackChat(&m.activityRev)
-		return detail.Get() != "" || len(item.Images) > 0 || len(m.workerTools(item)) > 0
+		return detail.Get() != "" || display.Get().DetailHeader != "" || len(item.Images) > 0 || len(m.workerTools(item)) > 0
 	})
 	open := ui.NewMemo(func() bool {
 		a.trackChat(&m.activityRev)
@@ -1271,6 +1565,11 @@ func (a *App) renderToolRailItem(pal components.Palette, pane *ChatPane, t *Thre
 							ui.ScrollView().Key("tool-out-"+item.ID).
 								Style(style.MaxHeight(220), style.Width(style.Fill), style.Padding(10, 12)).
 								Children(func() {
+									ui.Show(func() bool { return display.Get().DetailHeader != "" }, func() {
+										ui.Text(func() string { return display.Get().DetailHeader }).
+											Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.LineHeight(1.45), style.TextColor(pal.TextSecondary), style.Margin(0, 0, 4, 0)).
+											Selectable()
+									})
 									ui.Show(func() bool { return detail.Get() != "" }, func() {
 										ui.Text(detail).
 											Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.LineHeight(1.45), style.TextColor(pal.TextSecondary)).
@@ -1294,7 +1593,10 @@ func (a *App) renderToolRailItem(pal components.Palette, pane *ChatPane, t *Thre
 }
 
 func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Thread, m *Message, item *ToolCallItem, disp resolvedToolDisplay, hasDetail bool, open *ui.Memo[bool]) {
-	ic := toolIconFor(disp.Kind, disp.Action)
+	ic := disp.Icon
+	if ic == nil {
+		ic = toolIconFor(disp.Kind, disp.Action)
+	}
 	icColor := pal.TextMuted
 	if item.Failed {
 		icColor = pal.Danger
@@ -1426,22 +1728,23 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 					ui.Text(meta).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true))
 				}
 				components.Spinner(11, pal.TextMuted)
-			} else if item.ExitCode != nil {
+			} else if item.ExitCode != nil && *item.ExitCode != 0 {
 				code := *item.ExitCode
-				codeCol := pal.TextMuted
-				if code != 0 {
-					codeCol = pal.Danger
-				}
 				ui.Text(a.tf("chat.exitCode", map[string]any{"code": code})).
-					Style(style.FontSize(11), style.TextColor(codeCol), style.SingleLine(true))
+					Style(style.FontSize(11), style.TextColor(pal.Danger), style.SingleLine(true))
 			} else if item.Failed {
 				ui.Text(a.t("chat.toolFailed")).
 					Style(style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.Danger), style.SingleLine(true))
-			} else if meta := a.localizedToolMeta(item.Meta); meta != "" && meta != a.t("chat.toolDone") {
+			} else if item.ExitCode != nil && item.Meta != "stopped" && item.Meta != "denied" {
+				ui.Show(open, func() {
+					ui.Text(a.tf("chat.exitCode", map[string]any{"code": 0})).
+						Style(style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true))
+				})
+			} else if meta := a.localizedToolMeta(item.Meta); meta != "" && meta != a.t("chat.toolDone") && !(isCommandTool(item) && slowCommandDurationText(item) != "") {
 				ui.Text(meta).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true))
 			}
 			if includeChevron && hasDetail {
-				components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
+				activityChevron(pal, open)
 			}
 		})
 	}
@@ -1495,6 +1798,10 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 			case canOpenDiffOnRow:
 				refCopy := *disp.FileRef
 				mainBtn.OnClick(func() {
+					if t != nil && diffFile == nil && disp.Action != agent.ToolActionDelete && htmlpreview.IsHTML(refCopy.RelPath) && parseFileStartLine(refCopy.LineAnchor) == 0 {
+						a.openMarkdownLinkFrom(pane, t, refCopy.RelPath)
+						return
+					}
 					if !a.openToolFileDiff(pane, t, m, &refCopy) {
 						toggleDetail()
 					}
@@ -1560,7 +1867,7 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 			}
 		})
 	} else {
-		row := ui.ButtonBase().
+		row := ui.ButtonBase().Group().
 			Style(
 				style.Width(style.Fill),
 				style.Padding(4, 8, 4, padLeft),

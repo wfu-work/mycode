@@ -352,9 +352,15 @@ func projectUIToolToCore(item *ToolCallItem, forRemote bool) core.ToolCall {
 		Output:         item.Detail,
 		ImportedOutput: item.importedOutput,
 		Images:         slices.Clone(item.Images),
-		ExitCode:       cloneScalar(item.ExitCode),
-		Approval:       item.Approval,
-		TextOffset:     item.textOffset,
+		Browser:        item.Browser,
+		StagePlan:      item.StagePlan,
+		PublicSummary:  item.PublicSummary,
+		SummaryPending: item.summaryPending,
+		Retry:          item.Retry,
+
+		ExitCode:   cloneScalar(item.ExitCode),
+		Approval:   item.Approval,
+		TextOffset: item.textOffset,
 	}
 }
 
@@ -877,8 +883,14 @@ func restoreMessage(cm *core.Message) *Message {
 				Detail:         ti.Output,
 				importedOutput: ti.ImportedOutput,
 				Images:         slices.Clone(ti.Images),
-				ExitCode:       cloneScalar(ti.ExitCode),
-				textOffset:     ti.TextOffset,
+				Browser:        ti.Browser,
+				StagePlan:      ti.StagePlan,
+				PublicSummary:  ti.PublicSummary,
+				summaryPending: ti.SummaryPending,
+				Retry:          ti.Retry,
+
+				ExitCode:   cloneScalar(ti.ExitCode),
+				textOffset: ti.TextOffset,
 			})
 		}
 		tg := &ToolCallGroup{

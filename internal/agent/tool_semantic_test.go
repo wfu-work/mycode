@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -196,6 +197,43 @@ func TestSemanticizeToolCallProviders(t *testing.T) {
 					got, tc.wantAction, tc.wantKind, tc.wantTarget, tc.wantSum)
 			}
 		})
+	}
+}
+
+func TestGitHubIssueSearchPreview(t *testing.T) {
+	const query = "repo:demo/app repo:demo/app 活动标题"
+	const target = "codex_apps / github.search_issues"
+	item := &codexItem{ID: "issues", Type: "mcp_tool_call", Server: "codex_apps", Tool: "github.search_issues",
+		Arguments: []byte(`{"query":"` + query + `","page":2}`),
+		Result:    &codexToolResult{Content: []byte(`[{"type":"text","text":"issue result"}]`)}}
+	ev, ok := codexRichTool(item, EventToolEnd)
+	if !ok || ev.ToolLabel != "MCP "+target || ev.ToolTarget != target+" · repo:demo/app 活动标题" ||
+		!strings.Contains(ev.ToolDetail, query) || !strings.Contains(ev.ToolDetail, "issue result") {
+		t.Fatalf("lost original arguments, output, or display target: %+v", ev)
+	}
+	item.Arguments = nil
+	item.Result.Structured = []byte(`{"query":"do not promote output"}`)
+	ev, _ = codexRichTool(item, EventToolEnd)
+	if ev.ToolTarget != target {
+		t.Fatalf("used a result as the query: %q", ev.ToolTarget)
+	}
+	item.Result.IsError = true
+	if ev, _ := codexRichTool(item, EventToolEnd); !ev.ToolError {
+		t.Fatal("an MCP error must not appear as a completed search")
+	}
+	item.Result, item.Status = nil, "cancelled"
+	if ev, _ := codexRichTool(item, EventToolEnd); ev.ToolMeta != "stopped" {
+		t.Fatal("missing cancelled search status")
+	}
+	for _, name := range []string{"github / search_issues", "mcp__github__search_issues", "codex_apps / github__search_issues", target} {
+		if op, _ := GitHubTool(name); op != "search_issues" {
+			t.Errorf("did not recognize %q", name)
+		}
+	}
+	for _, name := range []string{"other / github.search_issues", "github-backup / search_issues", "codex_apps / other.search_issues", "search_issues"} {
+		if op, _ := GitHubTool(name); op != "" {
+			t.Errorf("incorrectly attributed %q to GitHub", name)
+		}
 	}
 }
 

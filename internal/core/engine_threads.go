@@ -327,7 +327,7 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 	if strings.TrimSpace(in.PermissionMode) != "" {
 		th.PermissionMode = req.Mode
 	}
-	req.SessionMCP = e.buildSessionMCPConfigLocked(th.ID, req.Provider)
+	req.SessionMCP = e.buildSessionMCPConfigLocked(th.ID, req.Provider, req.Mode)
 	// Register the turn before Start, which may block or emit events synchronously.
 	parent := context.WithoutCancel(ctx)
 	if in.Workflow != nil {
@@ -635,6 +635,9 @@ func (e *Engine) ResolveThreadApproval(expectedThread, approvalID, decision stri
 	resolved := *target
 
 	if th := e.findThreadLocked(threadID); th != nil {
+		if n := len(th.Messages); n > 0 {
+			th.Messages[n-1].resolveStageApproval(approvalID, norm)
+		}
 		th.Status = e.taskStateLocked(th).Status().Wire()
 		e.reportWorkflowLocked(th)
 		if approvedBool {

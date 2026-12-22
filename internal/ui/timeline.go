@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"mycode/internal/agent"
 	"mycode/internal/components"
 	"mycode/internal/config"
 	"mycode/internal/core"
@@ -85,7 +86,7 @@ func (m *Message) activityGroups(reply replyProse, hideHooks bool) []activityGro
 	prose := core.TurnProse{Before: reply.before, After: reply.after, QuestionEnd: reply.questionEnd}
 	// Compaction must remain visible even before the first paragraph, where
 	// activities would normally be folded into the turn's work log.
-	includePrefix := len(cards) > 0 || slices.ContainsFunc(items, isContextCompaction)
+	includePrefix := len(cards) > 0 || slices.ContainsFunc(items, isContextCompaction) || slices.ContainsFunc(items, func(it *ToolCallItem) bool { return it.Browser != nil })
 	groups := core.GroupActivities(m.Text, prose, items, includePrefix, func(item *ToolCallItem) int {
 		if off, ok := adjustedOffsets[item]; ok {
 			return off
@@ -108,7 +109,12 @@ func (m *Message) activityGroups(reply replyProse, hideHooks bool) []activityGro
 			// A full-width row splits tool runs even at an identical text offset.
 			// Only the first row inherits the preceding paragraph.
 			standalone := card != nil || compacted
-			if group.card != nil || group.compaction != nil || (standalone && len(group.items) > 0) {
+			split := false
+			if len(group.items) > 0 {
+				prev := group.items[0]
+				split = standalone || !agent.SameBrowserGroup(prev.Browser, item.Browser, prev.ParentID, item.ParentID)
+			}
+			if group.card != nil || group.compaction != nil || split {
 				out = append(out, group)
 				group = activityGroup{end: g.End, afterQuestion: g.AfterQuestion}
 			}
@@ -172,7 +178,7 @@ func (a *App) renderActivityGroup(pal components.Palette, pane *ChatPane, t *Thr
 			a.renderReasoningTextRow(pal, pane, t, m, id, func() string { return group.Get().items[0].Detail }, open.Get, func() { setOpen(!open.Peek()) })
 		}, func() {
 			a.renderToolGroup(pal, pane, t, m, "group-"+id, func() ToolCallGroup {
-				return ToolCallGroup{Open: open.Get(), Items: group.Get().items}
+				return ToolCallGroup{Open: open.Get(), Items: group.Get().items, prose: group.Get().prose}
 			}, setOpen, nil, func() bool {
 				return m.ThinkingLive && !open.Get() && slices.ContainsFunc(group.Get().items, func(item *ToolCallItem) bool {
 					return item.Running

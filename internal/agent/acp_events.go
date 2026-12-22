@@ -46,6 +46,7 @@ type acpTurnProcessor struct {
 	usageMu     sync.Mutex
 	lastCostUSD float64
 
+	browser       browserTracker
 	emittedImages map[string]bool
 }
 
@@ -405,6 +406,21 @@ func (p *acpTurnProcessor) processToolUpdate(upd acpUpdate) {
 	elapsed := time.Since(tr.startedAt)
 	p.toolsMu.Unlock()
 
+	if !exists {
+		if ev, ok := p.browser.event(EventToolStart, id, "", resolvedName, mergedRawIn, false); ok {
+			p.emit(ev)
+		}
+	}
+	browserKind := EventToolUpdate
+	if shouldEnd {
+		browserKind = EventToolEnd
+	}
+	if ev, ok := p.browser.event(browserKind, id, "", resolvedName, mergedRawIn, shouldEnd && status != "completed", upd.Content, upd.RawOutput); ok {
+		if exists || shouldEnd || ev.Browser.Frame != "" {
+			p.emit(ev)
+		}
+		return
+	}
 	if steps := parseACPToolPlan(resolvedName, mergedRawIn); len(steps) > 0 {
 		p.emit(Event{Kind: EventPlan, PlanSteps: steps})
 	}

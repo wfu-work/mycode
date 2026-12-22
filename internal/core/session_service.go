@@ -220,7 +220,7 @@ func (e *Engine) captureSession(_ context.Context, q SessionQuery) (SessionCaptu
 			m := t.Messages[page.Start]
 			th.Messages = []Message{{
 				ID: m.ID, Role: m.Role, Text: m.Text, FinishedAt: m.FinishedAt,
-				ImageFiles: slices.Clone(m.ImageFiles), ImageAttachments: slices.Clone(m.ImageAttachments),
+				Tools: slices.Clone(m.Tools), ImageFiles: slices.Clone(m.ImageFiles), ImageAttachments: slices.Clone(m.ImageAttachments),
 			}}
 		}
 		e.mu.RUnlock()

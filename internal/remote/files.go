@@ -3,6 +3,7 @@ package remote
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"mime"
 	"net/http"
@@ -16,11 +17,14 @@ import (
 
 	"mycode/internal/config"
 	"mycode/internal/core"
+	"mycode/internal/htmlpreview"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 const maxDownloadFileBytes = 256 << 20 // 256 MiB ceiling for mobile artifact downloads.
+
+var htmlLineSuffix = regexp.MustCompile(`(?i)(\.html?):[1-9][0-9]*(?::[1-9][0-9]*)?$`)
 
 var reBareFileURL = regexp.MustCompile(`(?i)file://[^\s)>"'` + "`" + `]+`)
 
@@ -115,7 +119,7 @@ func isDownloadableArtifactExt(name string) bool {
 		}
 	}
 	switch strings.ToLower(filepath.Ext(lower)) {
-	case ".apk", ".aab", ".xapk", ".apks", ".ipa", ".dmg", ".pkg", ".exe", ".msi", ".msix",
+	case ".html", ".htm", ".apk", ".aab", ".xapk", ".apks", ".ipa", ".dmg", ".pkg", ".exe", ".msi", ".msix",
 		".appimage", ".deb", ".rpm", ".mcpkg", ".vsix",
 		".zip", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".zst", ".7z", ".rar",
 		".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
@@ -218,6 +222,7 @@ func parseLocalArtifactPath(raw string) (string, bool) {
 		// Prevent url.Parse from treating a drive letter as a URL scheme.
 		trimmed = "/" + trimmed
 	}
+	trimmed = htmlLineSuffix.ReplaceAllString(trimmed, "$1")
 	dest, err := url.Parse(trimmed)
 	if err != nil || dest.Path == "" || dest.User != nil {
 		return "", false
@@ -302,7 +307,11 @@ func messageFiles(thread core.Thread, message core.Message, repoPaths []string) 
 			}
 			return
 		}
-		root, rel, info, _, ok := resolveScopedFileStat(clean, roots)
+		scope := roots
+		if htmlpreview.IsHTML(clean) {
+			scope = allowedDownloadRoots(thread.WorktreePath, repoPaths, false)
+		}
+		root, rel, info, _, ok := resolveScopedFileStat(clean, scope)
 		if !ok {
 			return
 		}
@@ -491,6 +500,20 @@ func sanitizeDownloadFilename(name string) string {
 }
 
 func serveScopedFile(w http.ResponseWriter, r *http.Request, rootDir, relPath, filename string) bool {
+	if r.URL.Query().Get("preview") == "html" {
+		doc, err := htmlpreview.Read(rootDir, relPath)
+		if err != nil {
+			return false
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		doc.LimitSource(512 << 10)
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(doc)
+		return true
+	}
 	root, err := os.OpenRoot(rootDir)
 	if err != nil {
 		return false

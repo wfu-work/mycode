@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	"mycode/internal/agent"
-	"mycode/internal/i18n"
+	"mycode/internal/core"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -30,18 +30,75 @@ func userHomeDir() string {
 type resolvedToolDisplay struct {
 	Action          agent.ToolAction
 	Kind            string
+	Icon            *ui.SVG
 	Verb            string
 	Target          string
 	FileRef         *toolFileRef
 	TargetMono      bool
 	TargetPrimary   bool
 	AccessibleLabel string
+	DetailHeader    string
 	ExpandedDetail  string
+}
+
+func (a *App) githubActivityLabel(op string, item *ToolCallItem) string {
+	unfinished := item.Failed || item.Meta == "stopped" || item.Meta == "denied" || item.Approval == "denied"
+	switch op {
+	case "search_issues":
+		if unfinished {
+			return a.t("tool.github.issueSearch")
+		}
+		if item.Running {
+			return a.t("tool.github.searchingIssues")
+		}
+		return a.t("tool.github.searchedIssues")
+	case "list_issues":
+		if unfinished {
+			return a.t("tool.github.issueList")
+		}
+		if item.Running {
+			return a.t("tool.github.listingIssues")
+		}
+		return a.t("tool.github.listedIssues")
+	default:
+		if unfinished {
+			return "GitHub"
+		}
+		if item.Running {
+			return a.t("tool.github.using")
+		}
+		return a.t("tool.github.used")
+	}
+}
+
+func (a *App) githubIssueSearchLabel(action, query string) string {
+	// In a simple repository-scoped search, lead with the search terms. Keep
+	// more complex expressions (multiple scopes, OR, etc.) intact.
+	var repo string
+	if scoped, ok := strings.CutPrefix(query, "repo:"); ok {
+		name, terms, _ := strings.Cut(scoped, " ")
+		if strings.Count(name, "/") == 1 && !strings.Contains(terms, "repo:") && !strings.Contains(terms, "OR ") {
+			repo, query = name, strings.TrimSpace(terms)
+		}
+	}
+	if query != "" {
+		action = a.tf("tool.github.query", map[string]any{"action": action, "query": query})
+	}
+	if repo != "" {
+		action += " · " + repo
+	}
+	return action
 }
 
 func resolveToolSemantic(item *ToolCallItem) agent.SemanticTool {
 	if item == nil {
 		return agent.SemanticTool{Action: agent.ToolActionTool, Kind: "file"}
+	}
+	// Some historical MCP events saved the qualified name only in the label.
+	if item.Action == agent.ToolActionMCP && item.Target == "" {
+		if parsed := agent.ParseSemanticTool(item.Kind, item.Label, ""); parsed.Action == agent.ToolActionMCP {
+			return parsed
+		}
 	}
 	if item.Action != "" {
 		return agent.SemanticTool{
@@ -55,19 +112,9 @@ func resolveToolSemantic(item *ToolCallItem) agent.SemanticTool {
 	return agent.ParseSemanticTool(item.Kind, item.Label, item.command)
 }
 
-// Providers send "Context compacted". StatusKey events can also be saved as
-// the localized string, even if the user has since switched languages.
-var contextCompactionLabels = sync.OnceValue(func() map[string]bool {
-	labels := make(map[string]bool, len(i18n.Supported))
-	for _, locale := range i18n.Supported {
-		labels[strings.ToLower(i18n.T(locale, "chat.statusContextCompacted"))] = true
-	}
-	return labels
-})
-
 func isContextCompaction(item *ToolCallItem) bool {
 	return item != nil && item.Kind == "status" && item.ParentID == "" && hookName(item) == "" &&
-		contextCompactionLabels()[strings.ToLower(strings.TrimSpace(item.Label))]
+		core.IsCompactionLabel(item.Label)
 }
 
 func (a *App) localizeAgentStatus(raw string) string {
@@ -205,24 +252,41 @@ func (a *App) resolveToolDisplay(item *ToolCallItem) resolvedToolDisplay {
 		if rawCmd == "" {
 			rawCmd = target
 		}
-		if summary != "" {
-			disp.Target = summary
-			disp.TargetMono = false
-			disp.TargetPrimary = true
-			if rawCmd != "" {
-				cmdLine := "$ " + rawCmd
-				if detail == "" {
-					disp.ExpandedDetail = cmdLine
-				} else if !strings.HasPrefix(detail, cmdLine) && !strings.HasPrefix(detail, rawCmd) && !strings.HasPrefix(detail, "command: "+rawCmd) && !strings.HasPrefix(detail, "CommandLine: "+rawCmd) {
-					disp.ExpandedDetail = cmdLine + "\n\n" + detail
-				}
-			}
-		} else {
-			disp.Target = target
-			disp.TargetMono = true
-			disp.TargetPrimary = true
+		disp.Target = firstNonEmptyTrimmed(summary, target)
+		disp.TargetMono = summary == ""
+		disp.TargetPrimary = summary != ""
+		// Keep the command separate from output passed to plugin renderers.
+		if rawCmd != "" && (detail == "" || detail != item.command) &&
+			!strings.HasPrefix(detail, rawCmd) && !strings.HasPrefix(detail, "$ "+rawCmd) &&
+			!strings.HasPrefix(detail, "command: "+rawCmd) && !strings.HasPrefix(detail, "CommandLine: "+rawCmd) {
+			disp.DetailHeader = "$ " + rawCmd
 		}
 		disp.Verb = a.localizedActionVerb(sem.Action, item.Running, disp.Target == "")
+		if !item.Running && disp.Target != "" && item.Approval != "denied" && item.Meta != "denied" && item.Meta != "stopped" {
+			if dur := slowCommandDurationText(item); dur != "" {
+				disp.Verb = a.tf("tool.ranCommandIn", map[string]any{"duration": dur})
+			}
+		}
+		if item.Approval == "denied" || item.Meta == "denied" {
+			disp.Verb = ""
+		}
+
+	case agent.ToolActionMCP:
+		op, subject := agent.GitHubTool(target)
+		if op == "" {
+			disp.Verb = a.localizedActionVerb(sem.Action, item.Running, target == "")
+			disp.Target, disp.TargetMono = target, true
+			break
+		}
+		disp.Icon = icons.github
+		disp.Target = a.githubActivityLabel(op, item)
+		if op == "search_issues" && subject != "" {
+			disp.Target = a.githubIssueSearchLabel(disp.Target, subject)
+		} else if op != "search_issues" && op != "list_issues" {
+			disp.Target += " · " + op
+		}
+		name, _, _ := strings.Cut(target, " · ")
+		disp.DetailHeader = a.t("tool.mcp") + " " + name
 
 	case agent.ToolActionTool:
 		disp.Target = target
@@ -247,12 +311,14 @@ func (a *App) resolveToolDisplay(item *ToolCallItem) resolvedToolDisplay {
 			if sem.Action != agent.ToolActionRead {
 				disp.TargetPrimary = true
 			}
-		case agent.ToolActionSearch, agent.ToolActionFind,
-			agent.ToolActionWebFetch, agent.ToolActionMCP:
+		case agent.ToolActionSearch, agent.ToolActionFind, agent.ToolActionWebFetch:
 			disp.TargetMono = true
 		}
 	}
 
+	if disp.Icon == nil && isVisualizationTool(item) {
+		disp.Icon = icons.workVisual
+	}
 	switch {
 	case disp.Verb != "" && disp.Target != "":
 		disp.AccessibleLabel = disp.Verb + " " + disp.Target

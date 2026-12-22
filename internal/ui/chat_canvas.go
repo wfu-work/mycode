@@ -833,9 +833,25 @@ func (a *App) renderEmptyThreadCanvas(pal components.Palette, pane *ChatPane, ta
 	})
 }
 
+func previousMessage(t *Thread, m *Message) *Message {
+	if t == nil || m == nil {
+		return nil
+	}
+	for i, cur := range t.Messages {
+		if cur == m {
+			if i > 0 {
+				return t.Messages[i-1]
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
 func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab, t *Thread, m *Message) {
 	c := ui.Current()
 	defer a.bindRenderThread(t)()
+	prev := previousMessage(t, m)
 	if m.HandoffFrom != "" && m.HandoffTo != "" {
 		ui.Row().Key("switch-divider-"+pane.ID+"-"+tab.ID+"-"+m.ID).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8), style.Padding(8, 0, 14, 0)).Children(func() {
 			ui.Box().Style(style.Grow(1), style.Height(1), style.Background(pal.Border))
@@ -850,7 +866,21 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 	if m.IsUser {
 		imgAtts, fileAtts := splitAttachmentsByImage(m.Attachments)
 		hasText := strings.TrimSpace(m.Text) != ""
-		ui.Column().Key(m.ID).Group().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(6), components.ContentEnterTransition).Children(func() {
+		userAttrs := []style.Attr{
+			style.Width(style.Fill),
+			style.Align(style.End),
+			style.Gap(2),
+			components.ContentEnterTransition,
+		}
+		if prev != nil {
+			if !prev.IsUser {
+				// Clear breathing room above a new user turn separating it from the previous reply.
+				userAttrs = append(userAttrs, style.Padding(34, 0, 0, 0))
+			} else {
+				userAttrs = append(userAttrs, style.Padding(10, 0, 0, 0))
+			}
+		}
+		ui.Column().Key(m.ID).Group().Style(userAttrs...).Children(func() {
 			if len(imgAtts) > 0 {
 				a.renderUserMessageImageRow(pal, "msg-img-"+m.ID, imgAtts)
 			}
@@ -888,7 +918,11 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 	}
 
 	a.bindMessageRow(m)
-	msgCol := ui.Column().Key(m.ID).Group().Style(style.Width(style.Fill), style.Gap(10), components.ContentEnterTransition)
+	msgAttrs := []style.Attr{style.Width(style.Fill), style.Gap(10), components.ContentEnterTransition}
+	if prev != nil && !prev.IsUser {
+		msgAttrs = append(msgAttrs, style.Padding(16, 0, 0, 0))
+	}
+	msgCol := ui.Column().Key(m.ID).Group().Style(msgAttrs...)
 	msgCol.Children(func() {
 		textSig := m.ensureTextSig()
 		doneSig := m.ensureDoneSig()
@@ -1009,9 +1043,24 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 			}
 			ui.Show(func() bool {
 				a.trackChat(&m.activityRev)
-				return len(m.topLevelTools(g.Get().items)) != 0
+				return g.Get().items[0].Browser != nil
 			}, func() {
-				a.renderActivityGroup(pal, pane, t, m, g, groups)
+				ui.Dynamic(func() {
+					a.trackChat(&m.activityRev)
+					_ = a.sig.locale.Get()
+					_ = doneSig.Get()
+					gs := groups.Get()
+					current := g.Get()
+					live := m.ThinkingLive && !m.activityComplete && len(gs) > 0 && len(gs[len(gs)-1].items) > 0 && gs[len(gs)-1].items[0] == current.items[0] && len(strings.TrimSpace(m.Text[min(len(m.Text), current.end):])) == 0
+					a.renderBrowserCard(pal, pane, tab, t, m, current.items, live)
+				})
+			}, func() {
+				ui.Show(func() bool {
+					a.trackChat(&m.activityRev)
+					return len(m.topLevelTools(g.Get().items)) != 0
+				}, func() {
+					a.renderActivityGroup(pal, pane, t, m, g, groups)
+				})
 			})
 		})
 

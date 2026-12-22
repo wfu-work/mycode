@@ -64,14 +64,16 @@ type queuedMessage struct {
 }
 
 type activeRun struct {
-	suggestions []string
-	workflow    *WorkflowTurn
-	messageID   string
-	handle      *agent.RunHandle
-	outcome     agent.TurnOutcome
-	startedAt   time.Time
-	textBlocks  agent.TextBlocks
-	textStream  agent.TextStream
+	retryID          string
+	retryNeedsResult bool
+	suggestions      []string
+	workflow         *WorkflowTurn
+	messageID        string
+	handle           *agent.RunHandle
+	outcome          agent.TurnOutcome
+	startedAt        time.Time
+	textBlocks       agent.TextBlocks
+	textStream       agent.TextStream
 }
 
 func (r *activeRun) stop() {
@@ -471,17 +473,22 @@ func (e *Engine) SetSessionMCPTarget(baseURL, token string) {
 	e.mu.Unlock()
 }
 
-func (e *Engine) buildSessionMCPConfigLocked(threadID string, provider agent.Provider) *agent.SessionMCPConfig {
-	if e.sessionMCPBaseURL == "" || e.plugins == nil || !e.plugins.HasActivePlugin("mycode-device-mirror") {
+func (e *Engine) buildSessionMCPConfigLocked(threadID string, provider agent.Provider, mode agent.PermissionMode) *agent.SessionMCPConfig {
+	if e.sessionMCPBaseURL == "" || e.plugins == nil {
+		return nil
+	}
+	mobile := e.plugins.HasActivePlugin("mycode-device-mirror")
+	browser := agent.BrowserMCPEnabled(mode) && e.plugins.HasActivePlugin("mycode-browser-use")
+	if !mobile && !browser {
 		return nil
 	}
 	return &agent.SessionMCPConfig{
 		Enabled:    true,
-		WithMobile: true,
-		ThreadID:   threadID,
-		FromAgent:  string(provider),
-		ServerURL:  e.sessionMCPBaseURL,
-		Token:      e.sessionMCPToken,
+		WithMobile: mobile, WithBrowser: browser,
+		ThreadID:  threadID,
+		FromAgent: string(provider),
+		ServerURL: e.sessionMCPBaseURL,
+		Token:     e.sessionMCPToken,
 	}
 }
 

@@ -142,6 +142,7 @@ type agyUsage struct {
 }
 
 func newAntigravityParser() func(string, func(Event)) {
+	var browser browserTracker
 	var streamedText bool
 	var emittedRealThinking bool
 	var lastConvID string
@@ -276,6 +277,23 @@ func newAntigravityParser() func(string, func(Event)) {
 				}
 				if toolName == "" {
 					toolName = "tool"
+				}
+				if !startedTools[toolID] {
+					if ev, ok := browser.event(EventToolStart, toolID, "", toolName, params, false); ok {
+						ev.BlockID = fmt.Sprintf("agy-%06d-0-tool", max(0, su.StepIndex))
+						startedTools[toolID] = true
+						emit(ev)
+					}
+				}
+				state := EventToolUpdate
+				if strings.EqualFold(su.State, "DONE") || strings.EqualFold(su.State, "ERROR") {
+					state = EventToolEnd
+				}
+				if ev, ok := browser.event(state, toolID, "", toolName, params, strings.EqualFold(su.State, "ERROR") || su.Error != "" || extractAgyToolError(toolErrRaw) != "", out); ok {
+					if state == EventToolEnd || len(out) > 0 {
+						emit(ev)
+					}
+					return
 				}
 				if toolName == "update_steps" {
 					if steps := parseUpdateStepsPlan(params); len(steps) > 0 {
@@ -436,6 +454,10 @@ func newAntigravityParser() func(string, func(Event)) {
 		case "tool_use", "tool_call", "tool_start":
 			name := firstNonEmpty(env.ToolName, env.Name, "tool")
 			id := firstNonEmpty(env.ToolID, env.ID, name)
+			if ev, ok := browser.event(EventToolStart, id, "", name, env.Input, false); ok {
+				emit(ev)
+				return
+			}
 			sem := SemanticizeToolCall(name, "", "", env.Input)
 			emit(Event{
 				Kind:        EventToolStart,
@@ -451,6 +473,10 @@ func newAntigravityParser() func(string, func(Event)) {
 
 		case "tool_result", "tool_end":
 			id := firstNonEmpty(env.ToolID, env.ID)
+			if ev, ok := browser.event(EventToolEnd, id, "", "", nil, env.Error != "", env.Output); ok {
+				emit(ev)
+				return
+			}
 			detail := firstNonEmpty(extractToolResultText(env.Output), env.Text, env.Content)
 			emit(Event{
 				Kind:       EventToolEnd,

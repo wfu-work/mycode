@@ -22,23 +22,37 @@ type SavedRepo struct {
 	AvatarPath    string   `json:"avatar_path,omitempty"`
 }
 
+// BrowserActivity is a redacted tool snapshot. Scope and Frame are opaque IDs,
+// never tab URLs, typed values or local file paths.
+type BrowserActivity struct {
+	Title  string `json:"title,omitempty"`
+	Action string `json:"action"`
+	Scope  string `json:"scope"`
+	Frame  string `json:"frame,omitempty"`
+	Paused bool   `json:"paused,omitempty"`
+}
+
 // SavedToolItem persists one completed tool execution row in a chat turn.
 type SavedToolItem struct {
-	ID       string   `json:"id"`
-	ParentID string   `json:"parent_id,omitempty"`
-	Kind     string   `json:"kind"`
-	Action   string   `json:"action,omitempty"`
-	Target   string   `json:"target,omitempty"`
-	Summary  string   `json:"summary,omitempty"`
-	Command  string   `json:"command,omitempty"`
-	Label    string   `json:"label"`
-	HookName string   `json:"hook_name,omitempty"`
-	Meta     string   `json:"meta,omitempty"`
-	Detail   string   `json:"detail,omitempty"`
-	Images   []string `json:"images,omitempty"`
-	ExitCode *int     `json:"exit_code,omitempty"`
-	Failed   bool     `json:"failed,omitempty"`
-	Approval string   `json:"approval,omitempty"`
+	StagePlan     string           `json:"stage_plan,omitempty"`
+	PublicSummary bool             `json:"public_summary,omitempty"`
+	Retry         bool             `json:"retry,omitempty"`
+	Browser       *BrowserActivity `json:"browser,omitempty"`
+	ID            string           `json:"id"`
+	ParentID      string           `json:"parent_id,omitempty"`
+	Kind          string           `json:"kind"`
+	Action        string           `json:"action,omitempty"`
+	Target        string           `json:"target,omitempty"`
+	Summary       string           `json:"summary,omitempty"`
+	Command       string           `json:"command,omitempty"`
+	Label         string           `json:"label"`
+	HookName      string           `json:"hook_name,omitempty"`
+	Meta          string           `json:"meta,omitempty"`
+	Detail        string           `json:"detail,omitempty"`
+	Images        []string         `json:"images,omitempty"`
+	ExitCode      *int             `json:"exit_code,omitempty"`
+	Failed        bool             `json:"failed,omitempty"`
+	Approval      string           `json:"approval,omitempty"`
 	// A missing offset in older history places the activity before the reply.
 	TextOffset int `json:"text_offset,omitempty"`
 }

@@ -116,6 +116,16 @@ make plugin-keygen
 make plugins
 ```
 
+### 浏览器操作卡片
+
+对话会自动合并同一标签页的连续浏览器操作。点击卡片标题展开或收起，点击截图在桌面右侧放大，或在手机上全屏查看。第三方工具需返回结构化的内嵌图片才能显示画面。只返回文字或文件路径时，卡片显示操作状态。
+
+启用第一方自动截图时，请使用本版本的 `browser-use` 插件，开启无头 Chromium，按需允许目标站点，并带 `MYCODE_WITH_BROWSER=1` 启动 MyCode 后新建 Agent 会话。手动配置 MCP 时可使用 `mycode mcp --with-browser`。默认不注入浏览器控制工具，计划和只读模式也不会自动注入。
+
+- 使用 `browser_open` 打开会话专用标签页，再通过 `browser_snapshot` 获取元素编号。`browser_click`、`browser_scroll` 和 `browser_navigate` 会在操作后请求新截图，`browser_screenshot` 可手动刷新。
+- 检测到敏感输入、密码框等情况时暂停预览。第三方工具的敏感信息检测依赖其上报的内容，处理私密页面时请避免请求截图。
+- 截图以 JPEG 保存在 MyCode 数据目录下的 `browser-frames/`，长边最多 1280 像素，缓存上限为 512 张或 128 MiB。已配对的手机按消息读取。截图被清理后仍可查看操作状态。
+
 ## 📁 目录结构
 
 ```text

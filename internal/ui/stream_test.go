@@ -613,9 +613,9 @@ func TestContextCompactionSeparatesCommandGroups(t *testing.T) {
 		mode, locale, before, notice, after string
 		dark, prefix                        bool
 	}{
-		{config.ThinkingDisplayConcise, "zh-Hans", "已运行 8 条命令", "上下文已压缩", "已运行 3 条命令", false, true},
+		{config.ThinkingDisplayConcise, "zh-Hans", "检查代码，再运行相关测试", "上下文已压缩", "已运行 3 条命令", false, true},
 		{config.ThinkingDisplayMinimal, "zh-Hans", "已运行 8 条命令", "上下文已压缩", "已运行 3 条命令", true, false},
-		{config.ThinkingDisplayDetailed, "en", "Ran 8 commands", "Context compacted", "Ran 3 commands", true, true},
+		{config.ThinkingDisplayDetailed, "en", "检查代码，再运行相关测试", "Context compacted", "Ran 3 commands", true, true},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			a, tester := newHeadlessAppWithMode(tc.dark, tc.locale, tc.mode)
@@ -735,8 +735,8 @@ func TestChatInterleavesProseAndActivity(t *testing.T) {
 		locale, read, command string
 		dark                  bool
 	}{
-		{"en", "Read 1 file", "Ran 1 command", false},
-		{"zh-Hans", "已读取 1 个文件", "已运行 1 条命令", true},
+		{"en", "Check the sample", "Ran 1 command", false},
+		{"zh-Hans", "Check the sample", "已运行 1 条命令", true},
 	} {
 		t.Run(tc.locale, func(t *testing.T) {
 			a, tester := newDetailedHeadlessApp(tc.dark, tc.locale)
@@ -828,7 +828,7 @@ func TestChatInterleavesActivityAfterQuestion(t *testing.T) {
 	}
 	tester.Advance(time.Second)
 	var previousY float32 = -1
-	for _, label := range []string{"I need a choice.", "Which sample?", "I’ll check the catalog.", "Read 1 file", "The catalog is available."} {
+	for _, label := range []string{"I need a choice.", "Which sample?", "I’ll check the catalog.", "Check the catalog", "The catalog is available."} {
 		rect, found := tester.Find(label)
 		if !found || rect.Y <= previousY {
 			t.Fatalf("%q missing or out of order (found=%v, y=%v, previous y=%v)", label, found, rect.Y, previousY)
@@ -861,7 +861,7 @@ func TestChatQuestionPrecedesNextActivity(t *testing.T) {
 			}
 			tester.Advance(time.Second)
 			question, hasQuestion := tester.Find("Which sample?")
-			activity, hasActivity := tester.Find("Read 1 file")
+			activity, hasActivity := tester.Find("Read sample.txt")
 			if !hasQuestion || !hasActivity || question.Y >= activity.Y {
 				t.Fatalf("expected question before its following activity, got question y=%g, activity y=%g", question.Y, activity.Y)
 			}
@@ -996,7 +996,7 @@ func TestActivityGroupsStayStillOnToolUpdate(t *testing.T) {
 	})
 	tester.Advance(300 * time.Millisecond)
 
-	labels := []string{"Read 1 file", a.t("chat.usingToolOne"), command, "First result."}
+	labels := []string{"Read sample.txt", a.t("chat.usingToolOne"), command, "First result."}
 	bounds := make([]ui.Rect, len(labels))
 	for i, label := range labels {
 		var found bool
@@ -1005,7 +1005,7 @@ func TestActivityGroupsStayStillOnToolUpdate(t *testing.T) {
 			t.Fatalf("expected %q to be visible", label)
 		}
 	}
-	if tester.HasText("sample.txt") {
+	if tester.HasExactText("sample.txt") {
 		t.Fatal("expected the earlier group to be collapsed")
 	}
 	assertStable := func() {
@@ -1028,7 +1028,7 @@ func TestActivityGroupsStayStillOnToolUpdate(t *testing.T) {
 	emit(agent.Event{Kind: agent.EventToolStart, ToolID: "more", ToolAction: agent.ToolActionCommand, ToolTarget: "mock-more"})
 	labels[1] = "Using 2 tools"
 	assertStable()
-	if !tester.HasText("mock-more") || tester.HasText("sample.txt") {
+	if !tester.HasText("mock-more") || tester.HasExactText("sample.txt") {
 		t.Fatal("adding a tool should keep the previous group collapsed and the latest group open")
 	}
 }
@@ -1038,8 +1038,8 @@ func TestLatestActivityOpensUntilManuallyCollapsed(t *testing.T) {
 		locale, read, command, commands string
 		dark                            bool
 	}{
-		{locale: "en", read: "Read 1 file", command: "Ran 1 command", commands: "Ran 2 commands", dark: true},
-		{locale: "zh-Hans", read: "已读取 1 个文件", command: "已运行 1 条命令", commands: "已运行 2 条命令"},
+		{locale: "en", read: "Inspect the sample", command: "Ran 1 command", commands: "Ran 2 commands", dark: true},
+		{locale: "zh-Hans", read: "Inspect the sample", command: "已运行 1 条命令", commands: "已运行 2 条命令"},
 	} {
 		t.Run(tc.locale, func(t *testing.T) {
 			a, tester := newDetailedHeadlessApp(tc.dark, tc.locale)
@@ -1547,7 +1547,7 @@ func TestSemanticToolCallsRenderingAndPersistence(t *testing.T) {
 
 	// Verify Chinese semantic verbs, file-type badges, #L anchors, command summary, and categorized summary header.
 	for _, want := range []string{
-		"已使用 1 个工具、已读取 3 个文件、已搜索 2 次、已编辑 1 个文件、已运行 1 条命令",
+		"已查看 GitHub 议题列表、已读取 3 个文件、已搜索 1 次、已搜索网页 1 次、已编辑 1 个文件、已运行 1 条命令",
 		"读取",
 		"TS",
 		"market-etf-flows-update.ts",
@@ -1565,7 +1565,7 @@ func TestSemanticToolCallsRenderingAndPersistence(t *testing.T) {
 		"Run unit test suite",
 		"联网搜索",
 		"golang singleflight",
-		"github / list_issues",
+		"已查看 GitHub 议题列表",
 	} {
 		if !tester.HasText(want) {
 			t.Fatalf("expected zh-Hans semantic UI text %q to be visible", want)
@@ -1573,7 +1573,7 @@ func TestSemanticToolCallsRenderingAndPersistence(t *testing.T) {
 	}
 
 	// Expand the summarized command row and verify the exact unwrapped command is preserved in detail.
-	if err := tester.Click("运行 Run unit test suite"); err != nil {
+	if err := tester.Click("已运行 Run unit test suite"); err != nil {
 		t.Fatalf("click summarized command row: %v", err)
 	}
 	tester.Advance(260 * time.Millisecond)
@@ -1597,7 +1597,7 @@ func TestSemanticToolCallsRenderingAndPersistence(t *testing.T) {
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	for _, want := range []string{
-		"Used 1 tool, read 3 files, searched 2 times, edited 1 file, ran 1 command",
+		"Listed GitHub issues, read 3 files, searched 1 time, Web searches: 1, edited 1 file, ran 1 command",
 		"Read",
 		"Created",
 		"Ran",

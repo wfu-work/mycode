@@ -38,6 +38,7 @@ func runMCPCLIWithIO(ctx context.Context, args []string, version string, in io.R
 	fs.SetOutput(errOut)
 	tasksOnly := fs.Bool("tasks-only", false, "Restrict exposed MCP tools to workspace/thread task operations")
 	withPeers := fs.Bool("with-peers", false, "Expose list_peers and cycle-guarded ask_peer delegation tools")
+	withBrowser := fs.Bool("with-browser", false, "Enable scoped Browser Use headless tools with action previews")
 	withMobile := fs.Bool("with-mobile", false, "Expose Mobile Use (mobile_*) automation tools via mycode-device-mirror plugin")
 	threadID := fs.String("thread", "", "Scoped current thread ID (defaults to $MYCODE_THREAD)")
 	fromAgent := fs.String("from", "", "Calling agent name for cycle prevention (defaults to $MYCODE_FROM_AGENT)")
@@ -58,13 +59,14 @@ func runMCPCLIWithIO(ctx context.Context, args []string, version string, in io.R
 	}
 	backend := mcp.NewHTTPBackend(resolvedURL, resolvedToken)
 	srv := mcp.NewServer(backend, mcp.Options{
-		Version:    version,
-		TasksOnly:  *tasksOnly,
-		WithPeers:  *withPeers,
-		WithMobile: *withMobile,
-		ThreadID:   *threadID,
-		FromAgent:  *fromAgent,
-		AccessMode: *accessMode,
+		Version:     version,
+		TasksOnly:   *tasksOnly,
+		WithPeers:   *withPeers,
+		WithBrowser: *withBrowser,
+		WithMobile:  *withMobile,
+		ThreadID:    *threadID,
+		FromAgent:   *fromAgent,
+		AccessMode:  *accessMode,
 	})
 	return srv.ServeStdio(ctx, in, out)
 }
