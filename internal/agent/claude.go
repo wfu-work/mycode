@@ -302,7 +302,7 @@ func claudeParserForSession(req RunRequest) func(string, func(Event)) {
 				}
 				ev := Event{
 					Kind: EventToolStart, ToolID: "task-" + env.TaskID,
-					ToolKind: classifyToolKind(env.TaskType), ToolLabel: env.Description,
+					ToolKind: classifyToolKind(env.TaskType), ToolAction: classifyToolAction(env.TaskType, ""), ToolLabel: env.Description,
 				}
 				ev.ToolDetail = truncateBlock(strings.TrimSpace(env.Summary+"\n"+env.OutputFile), 6000)
 				switch env.Subtype {

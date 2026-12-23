@@ -91,7 +91,7 @@ func (a *App) resolvePalette() components.Palette {
 	rsTheme := markdown.DefaultTheme(uiTheme)
 	rsTheme.Font = pal.UIFont
 	rsTheme.CodeFont = pal.MonoFont
-	rsTheme.FontSize = 12
+	rsTheme.FontSize = 12.5
 	rsTheme.LineHeight = 1.55
 	rsTheme.Text = pal.TextSecondary
 	rsTheme.Muted = pal.TextMuted

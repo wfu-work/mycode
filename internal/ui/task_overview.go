@@ -568,19 +568,24 @@ func (a *App) latestPlanSteps(th *Thread) []PlanStep {
 
 func (a *App) overviewHasActiveWork() bool {
 	th := a.activeThread()
-	if th != nil && len(th.tasks) > 0 {
+	if th == nil {
+		return false
+	}
+	if len(th.tasks) > 0 {
 		return true
 	}
-	if th != nil {
-		for i := len(th.Messages) - 1; i >= 0; i-- {
-			msg := th.Messages[i]
-			if msg == nil || msg.Tools == nil {
-				continue
-			}
-			for _, it := range msg.Tools.Items {
-				if it != nil && it.Running && (it.Kind == "subagent" || it.Kind == "command") {
-					return true
-				}
+	for i := len(th.Messages) - 1; i >= 0; i-- {
+		msg := th.Messages[i]
+		if msg == nil || msg.Tools == nil {
+			continue
+		}
+		// Completed turns have already cleared Running flags in finishOutput.
+		if !msg.ThinkingLive && msg.outcome != "" {
+			continue
+		}
+		for _, it := range msg.Tools.Items {
+			if it != nil && it.Running && (it.Kind == "subagent" || it.Kind == "command") {
+				return true
 			}
 		}
 	}
@@ -590,12 +595,14 @@ func (a *App) overviewHasActiveWork() bool {
 // renderTaskOverviewTrigger renders the compact top-right trigger button that
 // toggles the floating Task Overview popover.
 func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
-	active := a.sig.taskOverviewOpen.Get()
+	isOpen := func() bool {
+		return a.sig.taskOverviewOpen != nil && a.sig.taskOverviewOpen.Get()
+	}
 	btn := ui.ButtonBase().Group().
 		Key(key).
 		Label(a.t("overview.title")).
 		Tooltip(func() string {
-			if a.sig.taskOverviewOpen != nil && a.sig.taskOverviewOpen.Get() {
+			if isOpen() {
 				return ""
 			}
 			return a.t("overview.toggleTooltip")
@@ -609,7 +616,7 @@ func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
 			s.Cursor(s.CursorPointer),
 			s.NoShrink(true),
 			s.Background(func() s.Color {
-				if active {
+				if isOpen() {
 					return pal.SurfaceActive
 				}
 				return s.Transparent
@@ -621,14 +628,27 @@ func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
 		a.ToggleTaskOverview()
 	})
 	btn.Children(func() {
-		icCol := pal.IconMuted
-		if active {
-			icCol = pal.Text
-		}
-		ui.Icon(icons.overview).Style(s.FontSize(15.5), s.TextColor(icCol), s.GroupHover(s.TextColor(pal.Text)), components.IconHoverAttr(icons.overview))
+		ui.Icon(icons.overview).Style(
+			s.FontSize(15.5),
+			s.TextColor(func() s.Color {
+				if isOpen() {
+					return pal.Text
+				}
+				return pal.IconMuted
+			}),
+			s.GroupHover(s.TextColor(pal.Text)),
+			components.IconHoverAttr(icons.overview),
+		)
 		ui.Show(func() bool {
-			_ = a.sig.chatRev.Get()
 			_ = a.sig.tabsRev.Get()
+			if th := a.activeThread(); th != nil {
+				a.trackChat(&th.turnRev)
+				if n := len(th.Messages); n > 0 && th.Messages[n-1] != nil {
+					a.trackChat(&th.Messages[n-1].activityRev)
+				}
+			} else {
+				_ = a.sig.chatRev.Get()
+			}
 			return a.overviewHasActiveWork()
 		}, func() {
 			ui.Box().Key(key+"-dot").PassThrough(true).Style(
@@ -639,11 +659,26 @@ func (a *App) renderTaskOverviewTrigger(pal components.Palette, key string) {
 				s.Height(6),
 				s.Radius(components.RadiusPill),
 				s.Background(pal.Success),
-				s.Opacity(components.LivePulseOpacity()),
+				ui.LiveOpacity(components.LivePulseOpacity()),
 				components.ChipTransition,
 			)
 		})
 	})
+}
+
+func appendOverviewExtsKey(sb *strings.Builder, label string, items []overviewAIExtension) {
+	sb.WriteString(label)
+	sb.WriteByte('[')
+	for _, it := range items {
+		sb.WriteString(it.Key)
+		sb.WriteByte(':')
+		sb.WriteString(it.Name)
+		sb.WriteByte(':')
+		sb.WriteString(it.Detail)
+		sb.WriteByte(':')
+		sb.WriteString(fmt.Sprintf("%d:%v|", it.CallCount, it.Running))
+	}
+	sb.WriteByte(']')
 }
 
 // renderTaskOverviewPopover mounts the floating top-right "Overview" card overlay
@@ -666,77 +701,103 @@ func (a *App) renderTaskOverviewPopover(pal components.Palette) {
 			s.Padding(0),
 			s.Overflow(s.Clip),
 		).Children(func() {
-			ui.Dynamic(func() {
-				_ = a.sig.overlayRev.Get()
-				_ = a.sig.chatRev.Get()
-				_ = a.sig.tabsRev.Get()
-				_ = a.sig.diffRev.Get()
-				_ = a.sig.rightPanelRev.Get()
-				_ = a.sig.locale.Get()
-
-				th := a.activeThread()
-				if th != nil {
-					trackRev(&th.filesRev)
-					trackRev(&th.outputRev)
-					trackRev(&th.turnRev)
-				}
-
-				subagents := a.collectOverviewSubagents(th)
-				runningTasks, historyTasks := a.collectOverviewBackgroundTasks(th)
-				totalTasks := len(runningTasks) + len(historyTasks)
-				artifacts := a.collectOverviewArtifacts(th)
-				planSteps := a.latestPlanSteps(th)
-
-				// 1. Header Row (`概览` + close button)
-				ui.Row().Style(
-					s.Width(s.Fill),
-					s.Padding(10, 12, 6, 14),
-					s.Align(s.Center),
-					s.Justify(s.SpaceBetween),
-					s.Gap(8),
-					s.NoShrink(true),
-				).Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text(a.t("overview.title")).Style(
-							s.FontSize(12.5),
-							s.FontWeight(components.WeightSemibold),
-							s.TextColor(pal.Text),
-							s.SingleLine(true),
-						)
-						if len(runningTasks) > 0 {
-							ui.Box().Style(
-								s.Width(6),
-								s.Height(6),
-								s.Radius(components.RadiusPill),
-								s.Background(pal.Success),
-								s.NoShrink(true),
-							)
+			// 1. Header Row (`概览` + reactive live dot + close button) stays mounted across refreshes.
+			ui.Row().Key("task-overview-header").Style(
+				s.Width(s.Fill),
+				s.Padding(10, 12, 6, 14),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Gap(8),
+				s.NoShrink(true),
+			).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Text(func() string {
+						_ = a.sig.locale.Get()
+						return a.t("overview.title")
+					}).Style(
+						s.FontSize(12.5),
+						s.FontWeight(components.WeightSemibold),
+						s.TextColor(pal.Text),
+						s.SingleLine(true),
+					)
+					ui.Show(func() bool {
+						_ = a.sig.chatRev.Get()
+						_ = a.sig.tabsRev.Get()
+						th := a.activeThread()
+						if th != nil {
+							trackRev(&th.turnRev)
 						}
-					})
-					closeBtn := ui.ButtonBase().Key("task-overview-close").Label(a.t("rightPanel.hide")).Style(
-						s.Width(22),
-						s.Height(22),
-						s.Radius(6),
-						s.Align(s.Center),
-						s.Justify(s.Center),
-						s.Cursor(s.CursorPointer),
-						s.Hover(s.Background(pal.SurfaceHover)),
-						components.HoverTransition,
-					).OnClick(func() {
-						a.CloseTaskOverview()
-					})
-					closeBtn.Children(func() {
-						ui.Icon(icons.closeX).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+						runningTasks, _ := a.collectOverviewBackgroundTasks(th)
+						return len(runningTasks) > 0
+					}, func() {
+						ui.Box().Key("task-overview-live-dot").Style(
+							s.Width(6),
+							s.Height(6),
+							s.Radius(components.RadiusPill),
+							s.Background(pal.Success),
+							s.NoShrink(true),
+						)
 					})
 				})
+				closeBtn := ui.ButtonBase().Key("task-overview-close").Label(a.t("rightPanel.hide")).Style(
+					s.Width(22),
+					s.Height(22),
+					s.Radius(6),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Cursor(s.CursorPointer),
+					s.Hover(s.Background(pal.SurfaceHover)),
+					components.HoverTransition,
+				).OnClick(func() {
+					a.CloseTaskOverview()
+				})
+				closeBtn.Children(func() {
+					ui.Icon(icons.closeX).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+				})
+			})
 
-				// 2. Scrollable Overview Sections
-				ui.ScrollView().Key("task-overview-scroll").Scrollbars(false).Style(
-					s.Width(s.Fill),
-					s.MaxHeight(540),
-				).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 6, 10, 6), s.Gap(2)).Children(func() {
-						// Section A: Quick Workspace Launchers (审阅 / 文件 / 终端 / 插件 ›)
+			// 2. Scrollable Overview Sections — keep the ScrollView, diagnostics timer,
+			// and project note editor alive while only rebuilding changed sections.
+			ui.ScrollView().Key("task-overview-scroll").Scrollbars(false).Style(
+				s.Width(s.Fill),
+				s.MaxHeight(540),
+			).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(2, 6, 10, 6), s.Gap(2)).Children(func() {
+					// Section A: Quick Workspace Launchers (审阅 / 文件 / 终端 / 插件 ›)
+					ui.DynamicOn(func() string {
+						_ = a.sig.overlayRev.Get()
+						_ = a.sig.chatRev.Get()
+						_ = a.sig.tabsRev.Get()
+						_ = a.sig.diffRev.Get()
+						_ = a.sig.rightPanelRev.Get()
+						loc := a.sig.locale.Get()
+						th := a.activeThread()
+						diffCount := 0
+						threadID := ""
+						if th != nil {
+							threadID = th.ID
+							trackRev(&th.filesRev)
+							trackRev(&th.turnRev)
+							diffCount = len(th.Files)
+						}
+						termCount := len(a.BottomTerminal.Tabs)
+						for _, rt := range a.RightPanel.Tabs {
+							if rt != nil && rt.Kind == RightPanelTerminal {
+								termCount++
+							}
+						}
+						exts := a.collectOverviewSessionExtensions(th)
+						var sb strings.Builder
+						sb.WriteString(fmt.Sprintf("%s|%s|%d|%d|%v|%v|%d|", loc, threadID, diffCount, termCount, a.TaskOverview.PluginsExpanded, a.TaskOverview.ShowAllSkills, exts.TotalCount()))
+						if a.TaskOverview.PluginsExpanded {
+							appendOverviewExtsKey(&sb, "u", exts.Used)
+							appendOverviewExtsKey(&sb, "p", exts.Plugins)
+							appendOverviewExtsKey(&sb, "s", exts.Skills)
+							appendOverviewExtsKey(&sb, "m", exts.MCPServers)
+						}
+						return sb.String()
+					}, func(_ string) {
+						th := a.activeThread()
 						diffCount := 0
 						if th != nil {
 							diffCount = len(th.Files)
@@ -778,16 +839,98 @@ func (a *App) renderTaskOverviewPopover(pal components.Palette) {
 						if a.TaskOverview.PluginsExpanded {
 							a.renderOverviewPluginsSubmenu(pal, sessionExts)
 						}
+					})
 
-						// Hairline separator between quick actions and live session telemetry
-						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 6)).Children(func() {
-							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.BorderSubtle))
-						})
+					// Hairline separator between quick actions and live session telemetry
+					ui.Box().Style(s.Width(s.Fill), s.Padding(6, 6)).Children(func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(pal.BorderSubtle))
+					})
 
-						a.renderProcessSample(pal)
-						if th != nil && !th.isQuickChat() {
-							a.renderProjectNote(pal, th.RepoID)
+					a.renderProcessSample(pal)
+
+					type projectNoteKey struct {
+						repoID     string
+						isDemo     bool
+						memoryOpen bool
+						locale     string
+					}
+					ui.DynamicOn(func() projectNoteKey {
+						_ = a.sig.overlayRev.Get()
+						_ = a.sig.tabsRev.Get()
+						loc := a.sig.locale.Get()
+						th := a.activeThread()
+						if th == nil || th.isQuickChat() || th.RepoID == "" {
+							return projectNoteKey{locale: loc}
 						}
+						repo := a.repoByID(th.RepoID)
+						if repo == nil {
+							return projectNoteKey{locale: loc}
+						}
+						return projectNoteKey{
+							repoID:     th.RepoID,
+							isDemo:     repo.IsDemo,
+							memoryOpen: a.TaskOverview.memoryRepo == th.RepoID && a.TaskOverview.memoryDraft != nil,
+							locale:     loc,
+						}
+					}, func(nk projectNoteKey) {
+						if nk.repoID != "" && !nk.isDemo {
+							a.renderProjectNote(pal, nk.repoID)
+						}
+					})
+
+					ui.DynamicOn(func() string {
+						_ = a.sig.overlayRev.Get()
+						_ = a.sig.chatRev.Get()
+						_ = a.sig.tabsRev.Get()
+						_ = a.sig.diffRev.Get()
+						loc := a.sig.locale.Get()
+						th := a.activeThread()
+						threadID := ""
+						if th != nil {
+							threadID = th.ID
+							trackRev(&th.filesRev)
+							trackRev(&th.outputRev)
+							trackRev(&th.turnRev)
+						}
+						subagents := a.collectOverviewSubagents(th)
+						runningTasks, historyTasks := a.collectOverviewBackgroundTasks(th)
+						artifacts := a.collectOverviewArtifacts(th)
+						planSteps := a.latestPlanSteps(th)
+						var sb strings.Builder
+						sb.WriteString(fmt.Sprintf("%s|%s|%v|%v|%v|%v|", loc, threadID, a.TaskOverview.SubagentsOpen, a.TaskOverview.ShowAllSubagents, a.TaskOverview.ShowAllTasks, a.TaskOverview.ShowAllArtifacts))
+						sb.WriteString("pl[")
+						for _, ps := range planSteps {
+							sb.WriteString(ps.Status)
+							sb.WriteByte(':')
+							sb.WriteString(ps.Title)
+							sb.WriteByte('|')
+						}
+						sb.WriteString("]sa[")
+						for _, sa := range subagents {
+							sb.WriteString(fmt.Sprintf("%s:%s:%s:%v|", sa.key, sa.title, sa.meta, sa.running))
+						}
+						sb.WriteString("]rt[")
+						for _, tk := range runningTasks {
+							sb.WriteString(fmt.Sprintf("%s:%s:%v|", tk.key, tk.title, tk.running))
+						}
+						sb.WriteString("]ht[")
+						for _, tk := range historyTasks {
+							sb.WriteString(fmt.Sprintf("%s:%s:%v|", tk.key, tk.title, tk.running))
+						}
+						sb.WriteString("]ar[")
+						for _, ar := range artifacts {
+							sb.WriteString(fmt.Sprintf("%s:%s:%s|", ar.key, ar.title, ar.sub))
+						}
+						sb.WriteByte(']')
+						return sb.String()
+					}, func(_ string) {
+						th := a.activeThread()
+						subagents := a.collectOverviewSubagents(th)
+						runningTasks, historyTasks := a.collectOverviewBackgroundTasks(th)
+						totalTasks := len(runningTasks) + len(historyTasks)
+						artifacts := a.collectOverviewArtifacts(th)
+						planSteps := a.latestPlanSteps(th)
+
 						// Optional live Plan Steps summary when present on active thread
 						if len(planSteps) > 0 {
 							a.renderOverviewPlanSection(pal, planSteps)

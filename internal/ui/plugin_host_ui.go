@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1351,6 +1352,33 @@ func (a *App) renderPluginSlot(pal components.Palette, slotID sdui.SlotID, scope
 	}
 }
 
+// topBarPluginStripKey returns a comparable key that only changes when the set
+// of enabled top-bar plugins, bundle revision, safe-mode state, or locale changes.
+// Live session refreshes (tabsRev) leave this key unchanged so top-bar plugin
+// capsules and their hover/pinned popovers never remount or flicker.
+func (a *App) topBarPluginStripKey() string {
+	_ = a.sig.tabsRev.Get()
+	loc := a.sig.locale.Get()
+	if a.Plugins == nil || a.Plugins.SafeMode() {
+		return "off|" + loc
+	}
+	bundle := a.pluginBundle()
+	if bundle == nil {
+		return "nil|" + loc
+	}
+	var sb strings.Builder
+	sb.WriteString(strconv.FormatInt(bundle.Revision, 10))
+	sb.WriteByte('|')
+	sb.WriteString(loc)
+	for _, contrib := range bundle.Slots {
+		if contrib.Enabled && contrib.SlotID == sdui.SlotTopBarRightActions {
+			sb.WriteByte('|')
+			sb.WriteString(contrib.PluginID)
+		}
+	}
+	return sb.String()
+}
+
 func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID, scopePrefix, contextID string) {
 	if a.Plugins == nil || a.Plugins.SafeMode() || sdui.IsProtectedSurface(string(slotID)) {
 		return
@@ -1425,10 +1453,10 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 				return pinnedSig.Get() == pluginIDCopy
 			}
 			opts.OnCapsuleHover = func(actionID string, hovered bool) {
-				a.handleTopBarCapsuleHover(vs, pluginIDCopy, viewIDCopy, actionID, contextID, hovered)
+				a.handleTopBarCapsuleHover(vs, pluginIDCopy, viewIDCopy, actionID, a.ActiveThreadID, hovered)
 			}
 			opts.OnAction = func(actionID string, vals map[string]any) {
-				a.handleTopBarCapsuleClick(vs, pluginIDCopy, viewIDCopy, actionID, contextID, vals)
+				a.handleTopBarCapsuleClick(vs, pluginIDCopy, viewIDCopy, actionID, a.ActiveThreadID, vals)
 			}
 			entries = append(entries, topbarSlotEntry{
 				contrib: contrib,
@@ -1459,13 +1487,55 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 			_ = a.sig.rightPanelVisible.Get()
 			_ = a.sig.sidebarHidden.Get()
 			_ = a.sig.sidebarWidth.Get()
-			_ = a.sig.tabsRev.Get()
 			a.syncTopBarStripBounds()
 		})
+		lastCtxID := a.ActiveThreadID
+		ui.Effect(func() {
+			_ = a.sig.tabsRev.Get()
+			curCtx := a.ActiveThreadID
+			if curCtx == lastCtxID {
+				return
+			}
+			lastCtxID = curCtx
+			for _, e := range entries {
+				a.refreshDynamicSlot(e.scope, e.contrib.PluginID, slotID, curCtx, e.vs)
+			}
+		})
+		type upstreamSlotState struct {
+			hasVisiblePrev bool
+			claimedKey     string
+		}
 		stripEl.Children(func() {
 			for i := range entries {
 				idx := i
 				entry := entries[idx]
+				// Memoize upstream visibility & claimed metric keys so updating an
+				// earlier capsule's value (e.g. live-tasks) never tears down sibling
+				// capsules to its right or cancels their hover previews.
+				upstream := ui.NewMemo(func() upstreamSlotState {
+					claimed := map[string]bool{}
+					hasVisiblePrev := false
+					for j := 0; j < idx; j++ {
+						prevRoot := resolveRoot(entries[j])
+						if uisdui.IsTopBarSlotHidden(entries[j].contrib.PluginID, prevRoot, locale, claimed) {
+							continue
+						}
+						hasVisiblePrev = true
+						uisdui.CollectTopBarClaimedMetrics(entries[j].contrib.PluginID, prevRoot, locale, claimed)
+					}
+					if len(claimed) == 0 {
+						return upstreamSlotState{hasVisiblePrev: hasVisiblePrev}
+					}
+					keys := make([]string, 0, len(claimed))
+					for k := range claimed {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					return upstreamSlotState{
+						hasVisiblePrev: hasVisiblePrev,
+						claimedKey:     strings.Join(keys, ","),
+					}
+				})
 				ui.Dynamic(func() {
 					pid := entry.contrib.PluginID
 					// MyGo skips OnHover(false) when a hovered node is torn down during
@@ -1479,15 +1549,14 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 							}
 						}
 					})
-					claimed := map[string]bool{}
-					hasVisiblePrev := false
-					for j := 0; j < idx; j++ {
-						prevRoot := resolveRoot(entries[j])
-						if uisdui.IsTopBarSlotHidden(entries[j].contrib.PluginID, prevRoot, locale, claimed) {
-							continue
+					up := upstream.Get()
+					var claimed map[string]bool
+					if up.claimedKey != "" {
+						parts := strings.Split(up.claimedKey, ",")
+						claimed = make(map[string]bool, len(parts))
+						for _, k := range parts {
+							claimed[k] = true
 						}
-						hasVisiblePrev = true
-						uisdui.CollectTopBarClaimedMetrics(entries[j].contrib.PluginID, prevRoot, locale, claimed)
 					}
 					root := resolveRoot(entry)
 					if uisdui.IsTopBarSlotHidden(entry.contrib.PluginID, root, locale, claimed) {
@@ -1498,7 +1567,7 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 						renderOpts.ClaimedMetrics = claimed
 					}
 					ui.Row().Key("slot-inline-"+entry.scope).Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
-						if hasVisiblePrev {
+						if up.hasVisiblePrev {
 							ui.Box().Key("topbar-plugin-sep-"+entry.contrib.PluginID).Style(
 								s.Width(1),
 								s.Height(11),

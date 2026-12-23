@@ -42,15 +42,44 @@ func (a *App) EnableLiveRuntime() {
 			a.setHookServer(hs)
 		}
 	}
+	a.liveRuntime = true
 	for _, r := range a.Repos {
 		if !r.IsDemo {
 			a.syncRealRepoAsync(r)
 		}
 	}
-	for _, th := range a.Threads {
-		if !th.IsDemo && a.threadHasGitDiffs(th) {
-			a.refreshThreadDiffsAsync(th, nil, false)
+	a.ensureVisibleDiffs()
+}
+
+// ensureVisibleDiffs refreshes Git diffs lazily only for threads currently
+// shown in a pane tab, and releases materialized editor buffers on non-visible
+// threads so background sessions stay at compressed snapshot size (~KB).
+func (a *App) ensureVisibleDiffs() {
+	if a.closing.Load() {
+		return
+	}
+	visible := make(map[string]bool, len(a.Panes))
+	for _, pane := range a.Panes {
+		if tab := pane.currentTab(); tab != nil && tab.ThreadID != "" {
+			visible[tab.ThreadID] = true
 		}
+	}
+	for _, th := range a.Threads {
+		if th == nil || visible[th.ID] {
+			continue
+		}
+		releaseOtherPanelDiffs(th.Files, nil)
+	}
+	if !a.liveRuntime {
+		return
+	}
+	for id := range visible {
+		th := a.threadByID(id)
+		if th == nil || th.IsDemo || th.diffsLoaded || th.diffsLoading || !a.threadHasGitDiffs(th) {
+			continue
+		}
+		th.diffsLoading = true
+		a.refreshThreadDiffsAsync(th, nil, false)
 	}
 }
 
@@ -192,8 +221,14 @@ func (a *App) refreshRepoWorktrees(repo Repo) {
 		return
 	}
 	a.syncRealRepoAsync(repo)
+	visible := make(map[string]bool, len(a.Panes))
+	for _, pane := range a.Panes {
+		if tab := pane.currentTab(); tab != nil && tab.ThreadID != "" {
+			visible[tab.ThreadID] = true
+		}
+	}
 	for _, th := range a.Threads {
-		if th.RepoID == repo.ID && !th.IsDemo && a.threadHasGitDiffs(th) {
+		if th.RepoID == repo.ID && !th.IsDemo && a.threadHasGitDiffs(th) && (visible[th.ID] || th.diffsLoaded) {
 			a.refreshThreadDiffsAsync(th, nil, false)
 		}
 	}

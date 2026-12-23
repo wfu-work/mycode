@@ -320,9 +320,10 @@ func (a *App) renderDiffPanelBody(pal components.Palette) {
 					}
 					t := a.activeThread()
 					cur := a.activeDiffPanelFile()
-					if t == nil || cur == nil || cur.PanelDiff == nil {
+					if t == nil || cur == nil || cur.ensurePanelDiff() == nil {
 						return
 					}
+					releaseOtherPanelDiffs(t.Files, cur)
 					if a.isShowingMarkdownPreview(t, cur) {
 						rawMD := cur.PanelDiff.New.String()
 						prevThread, prevWT := a.renderingThread, a.renderingWorktreePath

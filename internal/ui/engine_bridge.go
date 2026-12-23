@@ -535,22 +535,7 @@ func projectUIDiffsToCore(files []*DiffFile, includeLines, includeTotals bool) [
 			})
 			continue
 		}
-		var oldText, newText string
-		if f.PanelDiff != nil {
-			if f.PanelDiff.Old != nil {
-				oldText = f.PanelDiff.Old.String()
-			}
-			if f.PanelDiff.New != nil {
-				newText = f.PanelDiff.New.String()
-			}
-		} else if f.InlineDiff != nil {
-			if f.InlineDiff.Old != nil {
-				oldText = f.InlineDiff.Old.String()
-			}
-			if f.InlineDiff.New != nil {
-				newText = f.InlineDiff.New.String()
-			}
-		}
+		oldText, newText, _ := f.diffTexts()
 		limit := core.MaxDiffLinesPerFile
 		if !includeLines {
 			limit = 0
@@ -1047,7 +1032,180 @@ func (a *App) projectThreadsForSnapshot(includeActiveRun bool) []*core.Thread {
 }
 
 func (a *App) buildLiveSessionsSnapshot() *plugin.LiveSessionsSnapshot {
-	return core.BuildLiveSessionsSnapshot(a.projectThreadsForSnapshot(true), a.ActiveThreadID, time.Now())
+	return core.BuildLiveSessionsSnapshot(a.projectThreadsForLiveSnapshot(), a.ActiveThreadID, time.Now())
+}
+
+func (a *App) projectThreadsForLiveSnapshot() []*core.Thread {
+	repoNameByID := make(map[string]string, len(a.Repos))
+	for _, r := range a.Repos {
+		repoNameByID[r.ID] = r.Name
+	}
+	out := make([]*core.Thread, 0, len(a.Threads))
+	for _, th := range a.Threads {
+		if th == nil {
+			continue
+		}
+		ct := a.projectUIThreadForLiveSnapshot(th, repoNameByID)
+		out = append(out, &ct)
+	}
+	return out
+}
+
+func isUISubagentTool(it *ToolCallItem) bool {
+	return it != nil && (it.Kind == "subagent" || it.Action == agent.ToolActionSubagent)
+}
+
+func clipLiveSnapshotText(s string, maxBytes int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxBytes {
+		return s
+	}
+	return s[:maxBytes]
+}
+
+func (a *App) projectUIThreadForLiveSnapshot(th *Thread, repoNameByID map[string]string) core.Thread {
+	status := th.Status.Wire()
+	if status == "ready" && th.RunHandle != nil {
+		status = "running"
+	}
+	repoName := repoNameByID[th.RepoID]
+	if repoName == "" && a != nil {
+		if r := a.repoByID(th.RepoID); r != nil {
+			repoName = r.Name
+		}
+	}
+
+	ct := core.Thread{
+		ID:            th.ID,
+		RepoID:        th.RepoID,
+		RepoName:      repoName,
+		Title:         th.displayTitle(),
+		CustomTitle:   th.CustomTitle,
+		Provider:      string(th.Provider),
+		Model:         th.ModelLabel,
+		ModelID:       th.ModelID,
+		Status:        status,
+		ContextUsed:   th.ContextUsed,
+		ContextWindow: th.ContextWindow,
+		StartedAt:     th.StartedAt,
+	}
+
+	n := len(th.Messages)
+	if n == 0 {
+		return ct
+	}
+
+	// BuildLiveSessionsSnapshot only inspects:
+	//   1) the streaming message (liveMsg),
+	//   2) the most recent assistant message (lastAssist),
+	//   3) the most recent message containing subagent tools (subMsg), and
+	//   4) any message carrying pending approvals.
+	// Select only those indices in-place instead of deep-copying the entire history.
+	liveIdx := -1
+	lastAssistIdx := -1
+	subIdx := -1
+	var approvalIdxs []int
+
+	for i := n - 1; i >= 0; i-- {
+		m := th.Messages[i]
+		if m == nil {
+			continue
+		}
+		if liveIdx < 0 && m.ThinkingLive {
+			liveIdx = i
+		}
+		if lastAssistIdx < 0 && !m.IsUser {
+			lastAssistIdx = i
+		}
+		if subIdx < 0 && m.Tools != nil {
+			for _, it := range m.Tools.Items {
+				if isUISubagentTool(it) {
+					subIdx = i
+					break
+				}
+			}
+		}
+		for _, ap := range m.Approvals {
+			if ap != nil && ap.State == ApprovalPending {
+				approvalIdxs = append(approvalIdxs, i)
+				break
+			}
+		}
+	}
+	if liveIdx >= 0 && th.Messages[liveIdx].Tools != nil && len(th.Messages[liveIdx].Tools.Items) > 0 {
+		subIdx = liveIdx
+	}
+
+	selected := make([]int, 0, 3+len(approvalIdxs))
+	addIdx := func(idx int) {
+		if idx < 0 || slices.Contains(selected, idx) {
+			return
+		}
+		selected = append(selected, idx)
+	}
+	addIdx(liveIdx)
+	addIdx(lastAssistIdx)
+	addIdx(subIdx)
+	for _, idx := range approvalIdxs {
+		addIdx(idx)
+	}
+	if len(selected) == 0 {
+		return ct
+	}
+	slices.Sort(selected)
+
+	ct.Messages = make([]core.Message, 0, len(selected))
+	for _, idx := range selected {
+		m := th.Messages[idx]
+		role := "assistant"
+		if m.IsUser {
+			role = "user"
+		}
+		cm := core.Message{
+			ID:          m.ID,
+			Role:        role,
+			IsStreaming: m.ThinkingLive,
+			StartedAt:   m.startedAt,
+		}
+		if idx == lastAssistIdx || idx == liveIdx {
+			cm.Text = clipLiveSnapshotText(m.Text, 512)
+			cm.Usage = m.Usage
+			cm.UsageSteps = m.UsageSteps
+			if m.Reasoning != nil && len(m.Reasoning.Steps) > 0 {
+				cm.ReasoningSteps = []string{clipLiveSnapshotText(m.Reasoning.Steps[len(m.Reasoning.Steps)-1], 256)}
+			}
+		}
+		if len(m.Approvals) > 0 {
+			for _, ap := range m.Approvals {
+				if ap == nil || ap.State != ApprovalPending {
+					continue
+				}
+				cm.Approvals = append(cm.Approvals, core.MessageApproval{
+					ID:       ap.ID,
+					ToolID:   ap.ToolID,
+					Headline: ap.Headline,
+					Note:     ap.Note,
+					Decision: "",
+				})
+			}
+		}
+		if m.Tools != nil && len(m.Tools.Items) > 0 && (idx == subIdx || idx == lastAssistIdx || idx == liveIdx) {
+			for _, it := range m.Tools.Items {
+				if it == nil {
+					continue
+				}
+				if !it.Running && !isUISubagentTool(it) {
+					continue
+				}
+				tc := projectUIToolToCore(it, false)
+				tc.Output = clipLiveSnapshotText(tc.Output, 256)
+				tc.WorkerText = clipLiveSnapshotText(tc.WorkerText, 256)
+				cm.Tools = append(cm.Tools, tc)
+			}
+		}
+		ct.Messages = append(ct.Messages, cm)
+	}
+	return ct
 }
 
 func (a *App) buildSessionSnapshot(threadID string) *plugin.SessionSnapshot {

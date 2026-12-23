@@ -745,7 +745,7 @@ func (a *App) renderEmptyThreadCanvas(pal components.Palette, pane *ChatPane, ta
 							ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Padding(2, 0, 0, 0)).Children(func() {
 								components.Spinner(11.5, pal.TextMuted)
 								ui.Text(a.tf("chat.emptyCreating", map[string]any{"branch": t.Branch})).
-									Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.Opacity(components.LivePulseOpacity()))
+									Style(style.FontSize(12), style.TextColor(pal.TextMuted), ui.LiveOpacity(components.LivePulseOpacity()))
 							})
 						} else {
 							ui.Text(emptySubtitle).
@@ -1091,8 +1091,6 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 		ui.Dynamic(func() {
 			a.trackChat(&t.turnRev)
 			_ = a.sig.locale.Get()
-			// During streaming, keep approvals and PR links mounted while the
-			// prose and any linked images continue to grow.
 			if doneSig.Get() || m.Questions != nil {
 				_ = textSig.Get()
 			}
@@ -1113,10 +1111,29 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 				}
 				markdown.View(formatMarkdownLinks(afterText, wt, false), a.messageMarkdownOptions(&a.MarkdownOpts, pane, t, m.ID)).Style(style.FontWeight(components.WeightRegular))
 			}
-			ui.Dynamic(func() {
+		})
+
+		ui.Dynamic(func() {
+			_ = textSig.Get()
+			_ = a.sig.localImageRev.Get()
+			_ = a.sig.locale.Get()
+			defer a.bindRenderThread(t)()
+			a.renderMessageImageGallery(pal, t, m, displayMessageText(t, m))
+		})
+
+		ui.Dynamic(func() {
+			a.trackChat(&t.turnRev)
+			_ = a.sig.locale.Get()
+			// During streaming, keep approvals and PR links mounted while the
+			// prose and any linked images continue to grow.
+			if doneSig.Get() || m.Questions != nil {
 				_ = textSig.Get()
-				a.renderMessageImageGallery(pal, t, m, displayMessageText(t, m))
-			})
+			}
+			defer a.bindRenderThread(t)()
+
+			displayText := displayMessageText(t, m)
+			_, qCard, _ := resolveMessageQuestions(t, m, displayText)
+			isLast := len(t.Messages) > 0 && t.Messages[len(t.Messages)-1] == m
 
 			pending := m.pendingApproval()
 			for _, ap := range m.Approvals {

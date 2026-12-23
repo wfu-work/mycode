@@ -22,6 +22,7 @@ func (a *App) repoAvatar(repo Repo) ui.ImageSource {
 	localPending := false
 	if repo.AvatarPath != "" {
 		entry := a.loadLocalLogo(repo.AvatarPath)
+		trackRev(&entry.previewRev)
 		entry.mu.Lock()
 		src, done := entry.src, entry.done
 		entry.mu.Unlock()
@@ -35,6 +36,7 @@ func (a *App) repoAvatar(repo Repo) ui.ImageSource {
 		localPending = localPending || scanPending
 		if discovered != "" {
 			entry := a.loadLocalLogo(discovered)
+			trackRev(&entry.previewRev)
 			entry.mu.Lock()
 			src, done := entry.src, entry.done
 			entry.mu.Unlock()
@@ -53,6 +55,7 @@ func (a *App) repoAvatar(repo Repo) ui.ImageSource {
 		return nil
 	}
 	entry := a.loadRemoteImage(avatarURL, true)
+	trackRev(&entry.previewRev)
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	return entry.src
@@ -70,7 +73,9 @@ func githubAvatarURL(repo Repo) string {
 }
 
 func (a *App) renderRepoAvatar(repo Repo, folderColor s.Color) {
-	renderRepoAvatarSource(repo.ID, a.repoAvatar(repo), folderColor)
+	ui.Dynamic(func() {
+		renderRepoAvatarSource(repo.ID, a.repoAvatar(repo), folderColor)
+	})
 }
 
 func renderRepoAvatarSource(id string, src ui.ImageSource, folderColor s.Color) {

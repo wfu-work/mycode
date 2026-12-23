@@ -484,4 +484,82 @@ func TestCircularSpinnerAnimationAndBounds(t *testing.T) {
 	tester.Advance(380 * time.Millisecond)
 	tester.Advance(760 * time.Millisecond)
 	checkCleanSignals(t, tester)
+
+	// Verify variable-length breathing sweep expands and contracts smoothly with zero seam across cycles.
+	_, s0, e0 := spinnerFrameState(0, false)
+	_, sMid, eMid := spinnerFrameState(spinnerCycleMs*0.5, false)
+	_, sEnd, eEnd := spinnerFrameState(spinnerCycleMs-0.01, false)
+	len0, lenMid, lenEnd := e0-s0, eMid-sMid, eEnd-sEnd
+	if !(len0 < 0.12 && lenMid > 0.70 && lenEnd < 0.12) {
+		t.Fatalf("expected breathing arc sweep (short->long->short), got lengths %.3f -> %.3f -> %.3f", len0, lenMid, lenEnd)
+	}
+	rotBefore, sb, eb := spinnerFrameState(spinnerCycleMs-0.001, false)
+	rotAfter, sa, ea := spinnerFrameState(spinnerCycleMs+0.001, false)
+	normDeg := func(d float32) float32 {
+		for d < 0 {
+			d += 360
+		}
+		for d >= 360 {
+			d -= 360
+		}
+		return d
+	}
+	angDiff := func(a, b float32) float32 {
+		d := normDeg(a) - normDeg(b)
+		if d < -180 {
+			d += 360
+		}
+		if d > 180 {
+			d -= 360
+		}
+		if d < 0 {
+			d = -d
+		}
+		return d
+	}
+	if d := angDiff(rotBefore+sb*360, rotAfter+sa*360); d > 0.5 {
+		t.Fatalf("tail seam across cycle boundary: delta=%.3f deg", d)
+	}
+	if d := angDiff(rotBefore+eb*360, rotAfter+ea*360); d > 0.5 {
+		t.Fatalf("head seam across cycle boundary: delta=%.3f deg", d)
+	}
+}
+
+func TestLiveScrollToBottomAnimations(t *testing.T) {
+	pal := NewPalette(false)
+	arrowSVG, err := ui.ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dyRest, opRest := liveScrollArrowFrame(liveScrollArrowPeriodMs*0.8, false)
+	dyPeak, opPeak := liveScrollArrowFrame(liveScrollArrowPeriodMs*0.31, false)
+	if !(dyPeak > dyRest+2.0 && opPeak > opRest) {
+		t.Fatalf("expected live scroll arrow downward bounce, got rest=(%.2f,%.2f) peak=(%.2f,%.2f)", dyRest, opRest, dyPeak, opPeak)
+	}
+	if dyRM, opRM := liveScrollArrowFrame(liveScrollArrowPeriodMs*0.31, true); dyRM != 0 || opRM != 1 {
+		t.Fatalf("expected static arrow under ReduceMotion, got (%.2f,%.2f)", dyRM, opRM)
+	}
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetTheme(UITheme(pal))
+		ui.Box().Style(s.Padding(12)).Children(func() {
+			btn := ui.ButtonBase().Style(
+				s.Padding(5, 12),
+				s.Radius(RadiusPill),
+				s.Background(pal.Surface),
+				s.Gap(6),
+				s.Align(s.Center),
+			).Label("Scroll to bottom")
+			btn.Children(func() {
+				LivePillBorderSheen("test-sheen", pal.Link)
+				LiveScrollDownIcon(arrowSVG, 12, pal.Link)
+				TextShimmer(pal, "Scroll to bottom", false, 11.5, int(WeightMedium))
+				BreathingDot("test-dot", pal.Link, 5)
+			})
+		})
+	}, 260, 80)
+	tester.Frame()
+	tester.Advance(250 * time.Millisecond)
+	tester.Advance(650 * time.Millisecond)
+	checkCleanSignals(t, tester)
 }

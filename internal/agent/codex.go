@@ -274,6 +274,7 @@ func newCodexParser() func(string, func(Event)) {
 	textFilters := map[string]*codexTextFilter{}
 	emittedThink := map[string]int{}
 	var browser browserTracker
+	var collab codexCollabTracker
 	emittedImages := map[string]bool{}
 
 	emitDelta := func(itemID, full string, seen map[string]int, kind EventKind, emit func(Event)) {
@@ -426,7 +427,7 @@ func newCodexParser() func(string, func(Event)) {
 				return
 			}
 			if tool, ok := browser.codexTool(ev.Item, EventToolEnd); ok {
-				emit(tool)
+				collab.process(ev.Item, EventToolEnd, tool, emit)
 				if tool.Browser == nil && ev.Item.Result != nil {
 					for _, imgPath := range extractContentImages(ev.Item.Result.Content) {
 						if !emittedImages[imgPath] {
@@ -512,6 +513,7 @@ func newCodexParser() func(string, func(Event)) {
 			}
 
 		case "turn.completed":
+			collab.finishAll(emit, false)
 			if ev.Usage != nil {
 				total := ev.Usage.InputTokens + ev.Usage.OutputTokens
 				emit(Event{

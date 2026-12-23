@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -92,59 +91,10 @@ func singleDirectCommand(items []*ToolCallItem, hasLegacyReasoning bool) *ToolCa
 	return it
 }
 
-// toolGroupState derives a lightweight tint state purely from the items and
-// pending approvals in a group, without scraping prose or adding extra headers.
-func (a *App) toolGroupState(m *Message, g ToolCallGroup) string {
-	if m != nil {
-		for _, ap := range m.Approvals {
-			if ap == nil || ap.State != ApprovalPending {
-				continue
-			}
-			if (ap.ToolID == "" && m.Tools != nil && len(m.Tools.Items) > 0 && slices.Contains(g.Items, m.Tools.Items[len(m.Tools.Items)-1])) ||
-				slices.ContainsFunc(g.Items, func(it *ToolCallItem) bool { return ap.ToolID != "" && it.ID == ap.ToolID }) {
-				return "waiting"
-			}
-		}
-	}
-	var running, failed, denied, stopped, retrying bool
-	for _, it := range g.Items {
-		if it == nil || it.Kind == "reasoning" {
-			continue
-		}
-		if it.Kind == "status" {
-			if it.Retry && it.Running {
-				retrying = true
-			}
-			continue
-		}
-		switch {
-		case it.Running:
-			running = true
-		case it.Approval == "denied" || it.Meta == "denied":
-			denied = true
-		case it.Meta == "stopped":
-			stopped = true
-		case it.Failed || (it.ExitCode != nil && *it.ExitCode != 0):
-			failed = true
-		}
-	}
-	switch {
-	case running:
-		return "running"
-	case retrying:
-		return "retrying"
-	case denied:
-		return "denied"
-	case failed:
-		return "failed"
-	case stopped:
-		return "stopped"
-	default:
-		return "done"
-	}
-}
-
 func isVisualizationText(raw string) bool {
+	if raw == "" {
+		return false
+	}
 	lower := strings.ToLower(strings.TrimSpace(raw))
 	if lower == "" {
 		return false
@@ -194,19 +144,54 @@ func isVisualizationTool(it *ToolCallItem) bool {
 	if it == nil || it.Kind == "reasoning" || it.Kind == "status" || isCommandTool(it) {
 		return false
 	}
+	if it.visCached &&
+		it.visKind == it.Kind &&
+		it.visAction == it.Action &&
+		it.visTarget == it.Target &&
+		it.visSummary == it.Summary &&
+		it.visLabel == it.Label {
+		return it.visResult
+	}
+	res := false
 	sem := resolveToolSemantic(it)
 	switch sem.Action {
 	case agent.ToolActionEdit, agent.ToolActionWrite:
-		return isVisualizationPath(sem.Target) || isVisualizationText(sem.Summary) || isVisualizationText(it.Label)
+		res = isVisualizationPath(sem.Target) || isVisualizationText(sem.Summary) || isVisualizationText(it.Label)
 	case agent.ToolActionMCP:
-		if op, _ := agent.GitHubTool(sem.Target); op != "" {
-			return false
+		if op, _ := agent.GitHubTool(sem.Target); op == "" {
+			res = isVisualizationText(sem.Target) || isVisualizationText(sem.Summary) || isVisualizationText(it.Label)
 		}
-		return isVisualizationText(sem.Target) || isVisualizationText(sem.Summary) || isVisualizationText(it.Label)
 	case agent.ToolActionTool:
-		return isVisualizationText(sem.Target) || isVisualizationText(sem.Summary) || isVisualizationText(it.Label)
+		res = isVisualizationText(sem.Target) || isVisualizationText(sem.Summary) || isVisualizationText(it.Label)
 	}
-	return false
+	it.visCached = true
+	it.visKind = it.Kind
+	it.visAction = it.Action
+	it.visTarget = it.Target
+	it.visSummary = it.Summary
+	it.visLabel = it.Label
+	it.visResult = res
+	return res
+}
+
+func (it *ToolCallItem) commandClassMask() uint32 {
+	if it == nil {
+		return 0
+	}
+	rawCmd := firstNonEmptyTrimmed(it.command, it.Target)
+	if it.cmdClassCached &&
+		it.cmdClassCmd == rawCmd &&
+		it.cmdClassSummary == it.Summary &&
+		it.cmdClassLabel == it.Label {
+		return it.cmdClassMask
+	}
+	mask := classifyCommandString(rawCmd, it.Summary, it.Label)
+	it.cmdClassCached = true
+	it.cmdClassCmd = rawCmd
+	it.cmdClassSummary = it.Summary
+	it.cmdClassLabel = it.Label
+	it.cmdClassMask = mask
+	return mask
 }
 
 func splitShellSegments(raw string) []string {

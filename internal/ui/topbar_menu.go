@@ -290,11 +290,47 @@ func topBarSubmenuTrigger(pal components.Palette, key string, icon *ui.SVG, labe
 // renderTopBarMenu mounts the floating top-right "⋮" overflow menu and its
 // left-opening cascading submenus (Split, Copy, Derive, Installed Plugins).
 func (a *App) renderTopBarMenu(pal components.Palette) {
+	type topBarMenuKey struct {
+		open, hasTab, hasThread, isPluginTab, pinned bool
+		paneID, tabID, threadID, locale              string
+		anchor                                       ui.Rect
+	}
 	ui.Show(func() bool { return a.sig.topBarMenuOpen != nil && a.sig.topBarMenuOpen.Get() }, func() {
-		ui.Dynamic(func() {
+		ui.DynamicOn(func() topBarMenuKey {
 			_ = a.sig.overlayRev.Get()
-			_ = a.sig.locale.Get()
+			loc := a.sig.locale.Get()
 			if !a.TopBarMenu.Open {
+				return topBarMenuKey{locale: loc}
+			}
+			pane, _, tab := a.findPaneAndTab(a.TopBarMenu.PaneID, a.TopBarMenu.TabID)
+			if pane == nil {
+				pane = a.focusedPane()
+			}
+			if tab == nil && pane != nil {
+				tab = pane.currentTab()
+			}
+			k := topBarMenuKey{
+				open:   true,
+				paneID: a.TopBarMenu.PaneID,
+				tabID:  a.TopBarMenu.TabID,
+				anchor: a.TopBarMenu.Anchor,
+				locale: loc,
+			}
+			if tab != nil {
+				k.hasTab = true
+				k.isPluginTab = tab.isPluginTab()
+				k.pinned = tab.Pinned
+				if tab.ThreadID != "" {
+					if th := a.threadByID(tab.ThreadID); th != nil {
+						k.hasThread = true
+						k.threadID = th.ID
+						k.pinned = th.Pinned
+					}
+				}
+			}
+			return k
+		}, func(k topBarMenuKey) {
+			if !k.open {
 				return
 			}
 

@@ -620,6 +620,8 @@ func startACPWithPool(
 			worker.session.CompareAndSwap(session, &configured)
 			worker.lastMode = targetMode
 			proc.emit(Event{Kind: EventSession, SessionID: sid})
+			proc.bindSession(sid)
+			defer proc.closeSubagents(false)
 			proc.titles.bind(sid, "", proc.emit)
 			proc.goals.bind(sid, proc.emit)
 			worker.commands.bind(sid, modes, proc.emit)

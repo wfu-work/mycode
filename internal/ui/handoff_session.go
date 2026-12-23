@@ -17,8 +17,8 @@ func cloneHandoffFiles(th *Thread) []*DiffFile {
 		if f == nil {
 			continue
 		}
-		if f.PanelDiff != nil && f.PanelDiff.Old != nil && f.PanelDiff.New != nil {
-			out = append(out, newDiffFile(f.Name, f.Path, f.ChangeKind, f.PanelDiff.Old.String(), f.PanelDiff.New.String()))
+		if oldText, newText, ok := f.diffTexts(); ok {
+			out = append(out, newDiffFile(f.Name, f.Path, f.ChangeKind, oldText, newText))
 		} else {
 			out = append(out, &DiffFile{Name: f.Name, Path: f.Path, ChangeKind: f.ChangeKind, Added: f.Added, Deleted: f.Deleted})
 		}

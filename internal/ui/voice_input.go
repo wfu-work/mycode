@@ -565,7 +565,7 @@ func (a *App) renderVoiceRecordingStrip(pal components.Palette, pane *ChatPane, 
 						s.Height(7),
 						s.Radius(components.RadiusPill),
 						s.Background(pal.Danger),
-						s.Opacity(components.LivePulseOpacity()),
+						ui.LiveOpacity(components.LivePulseOpacity()),
 						s.NoShrink(true),
 					)
 

@@ -511,10 +511,13 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 				target.Detail = agent.WorkerPreview(target.workerText + "\n\n" + ev.ToolDetail)
 			}
 		}
-		if ev.Kind == agent.EventToolStart || target.Kind == "subagent" {
+		if ev.Kind == agent.EventToolStart || target.Kind == "subagent" || target.Action == agent.ToolActionSubagent {
 			a.scheduleTopBarPluginRefreshDebounced()
 		}
-		if ev.Kind == agent.EventToolStart && target.startedAt.IsZero() {
+		if ev.Kind == agent.EventToolStart {
+			target.Running = true
+			target.Failed = false
+			target.Meta = "running"
 			target.startedAt = time.Now()
 		}
 		if ev.Kind == agent.EventToolUpdate && ev.ToolMeta != "" && target.Running {

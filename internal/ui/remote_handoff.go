@@ -76,14 +76,15 @@ func (d *desktopRemoteAdapter) prepareDesktopHandoff(ctx context.Context, thread
 		if kind == core.HandoffKindReview {
 			if isDemo {
 				for _, f := range th.Files {
-					if f == nil || f.PanelDiff == nil || f.PanelDiff.Old == nil || f.PanelDiff.New == nil {
+					oldText, newText, ok := f.diffTexts()
+					if !ok {
 						continue
 					}
 					demoChanges = append(demoChanges, git.FileChange{
 						Path:       f.Path,
 						ChangeKind: f.ChangeKind,
-						OldContent: f.PanelDiff.Old.String(),
-						NewContent: f.PanelDiff.New.String(),
+						OldContent: oldText,
+						NewContent: newText,
 					})
 				}
 			} else if a.threadHasGitDiffs(th) {

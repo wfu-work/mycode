@@ -537,12 +537,12 @@ func TestBufferedBurstFilteringWeightedAvgAndPlanAUI(t *testing.T) {
 		t.Fatalf("expected topbar capsule to show stabilized 154.9 t/s, got %s", string(topRaw))
 	}
 
-	// Steps table renders "—" for buffered steps and detailed streaming breakdown in tooltips.
+	// Steps table renders "缓冲" for buffered bursts and detailed streaming breakdown in tooltips.
 	prefs := newStepViewPrefs()
 	stepsRaw, _ := json.Marshal(renderPanelRoot(rep, prefs, "th-plan-a", false))
 	stepsJSON := string(stepsRaw)
 	for _, want := range []string{
-		`"text":"—"`,
+		`"text":"缓冲"`,
 		"缓冲返回，不计入流式速率",
 		"流式 72ms",
 		"流式 65ms",
@@ -558,6 +558,21 @@ func TestBufferedBurstFilteringWeightedAvgAndPlanAUI(t *testing.T) {
 		if strings.Contains(stepsJSON, forbidden) {
 			t.Fatalf("steps UI must not contain inflated burst TPS %q: %s", forbidden, stepsJSON)
 		}
+	}
+
+	// Verify short-window recovery (456ms fast tool call), short-output sample label ("短输出"),
+	// and missing-timing fallback ("—") in stepTPSCell.
+	shortValidCell := stepTPSCell(StepRecord{TokensPerSec: 146.9, StreamingMs: 456, ThinkingTokens: 17, OutputTokens: 50}, "")
+	if shortValidCell["text"] != "146.9 t/s" {
+		t.Fatalf("expected valid short-window step to show 146.9 t/s, got %+v", shortValidCell)
+	}
+	shortSampleCell := stepTPSCell(StepRecord{BufferedBurst: true, StreamingMs: 800, ThinkingTokens: 10, OutputTokens: 10}, "")
+	if shortSampleCell["text"] != "短输出" || shortSampleCell["muted"] != true {
+		t.Fatalf("expected small output sample to show muted 短输出, got %+v", shortSampleCell)
+	}
+	missingTimingCell := stepTPSCell(StepRecord{TokensPerSec: 0, BufferedBurst: false}, "")
+	if missingTimingCell["text"] != "—" || missingTimingCell["muted"] != true {
+		t.Fatalf("expected missing timing step to show muted —, got %+v", missingTimingCell)
 	}
 
 	// Summary tab shows weighted AvgTPS and effective step count.

@@ -168,3 +168,68 @@ func TestDiffPanelHeaderMatchesTopBarFileCount(t *testing.T) {
 		t.Fatalf("expected aggregate line stats +5 and -3 in diff panel header, texts=%v", tester.Texts())
 	}
 }
+
+func TestBuildDiffFilesLazyMaterializationAndRelease(t *testing.T) {
+	changes := []git.FileChange{
+		{Name: "alpha.go", Path: "pkg/alpha.go", ChangeKind: "M", OldContent: "package pkg\nvar a = 1\n", NewContent: "package pkg\nvar a = 2\nvar b = 3\n"},
+		{Name: "beta.go", Path: "pkg/beta.go", ChangeKind: "A", OldContent: "", NewContent: "package pkg\nfunc beta() {}\n"},
+		{Name: "gamma.go", Path: "pkg/gamma.go", ChangeKind: "M", OldContent: "one\r\ntwo\r\n", NewContent: "one\nthree\n"},
+	}
+
+	files := buildDiffFiles(changes)
+	if len(files) != 3 {
+		t.Fatalf("len(files) = %d, want 3", len(files))
+	}
+	for _, f := range files {
+		if f.PanelDiff != nil || f.InlineDiff != nil {
+			t.Fatalf("expected lazy DiffFile %s to defer editor state allocation", f.Path)
+		}
+		if f.snapshot == nil {
+			t.Fatalf("expected lazy DiffFile %s to retain compressed snapshot", f.Path)
+		}
+	}
+	if files[2].Added != 1 || files[2].Deleted != 1 {
+		t.Fatalf("CRLF diff counts = +%d -%d, want +1 -1", files[2].Added, files[2].Deleted)
+	}
+
+	// captureDiffInputs must match without materializing any editor buffers.
+	inputs := captureDiffInputs(files)
+	if !inputs.matches(changes) {
+		t.Fatalf("captureDiffInputs failed to match identical lazy changes")
+	}
+	for _, f := range files {
+		if f.PanelDiff != nil {
+			t.Fatalf("captureDiffInputs unexpectedly materialized PanelDiff for %s", f.Path)
+		}
+	}
+
+	// Rendering the Diff panel materializes ONLY the active file and releases others on switch.
+	a, tester := newHeadlessApp(false, "zh-Hans")
+	th := a.activeThread()
+	th.Files = files
+	a.ShowDiff = true
+	a.ActiveFileIdx = 0
+	a.Sync()
+	tester.Frame()
+
+	if files[0].PanelDiff == nil {
+		t.Fatalf("expected active file 0 to materialize PanelDiff when rendered")
+	}
+	if files[1].PanelDiff != nil || files[2].PanelDiff != nil {
+		t.Fatalf("expected unselected files 1 and 2 to stay lazy (nil PanelDiff)")
+	}
+
+	// Switch to file 1: file 1 materializes and file 0 releases its PanelDiff while keeping snapshot.
+	a.ActiveFileIdx = 1
+	a.markDiff()
+	tester.Frame()
+	if files[1].PanelDiff == nil {
+		t.Fatalf("expected newly active file 1 to materialize PanelDiff")
+	}
+	if files[0].PanelDiff != nil {
+		t.Fatalf("expected previously viewed file 0 to release PanelDiff after switching away")
+	}
+	if old, next, ok := files[0].diffTexts(); !ok || old != changes[0].OldContent || next != changes[0].NewContent {
+		t.Fatalf("file 0 snapshot failed to restore cleanly after release: ok=%v", ok)
+	}
+}

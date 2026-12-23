@@ -3,6 +3,7 @@ package mycodeui
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"slices"
 	"strings"
 	"time"
@@ -12,9 +13,9 @@ import (
 	"mycode/internal/git"
 	"mycode/internal/i18n"
 	"mycode/internal/process"
+	"mycode/internal/ui/diff"
 
 	"github.com/egoist/mygo/plugins/terminal"
-	"github.com/egoist/mygo/ui/editor"
 )
 
 // refreshThreadDiffsAsync re-reads Git status & diffs for a real worktree and
@@ -94,22 +95,26 @@ func (a *App) openToolFileInRightPanelAsync(th *Thread, ref toolFileRef) {
 	}()
 }
 
-// Capture immutable editor snapshots on the UI thread. Compare off-thread
-// so an unchanged refresh can keep selection, scroll position and syntax state.
+// Capture lightweight content digests on the UI thread without materializing
+// editor buffers so an unchanged refresh preserves scroll and syntax state.
 type diffInputs []struct {
-	path, kind string
-	old, next  editor.Snapshot
+	path, kind       string
+	oldHash, newHash [32]byte
+	valid            bool
 }
 
 func captureDiffInputs(files []*DiffFile) diffInputs {
 	inputs := make(diffInputs, len(files))
 	for i, file := range files {
-		old, next := reviewSide(file, true), reviewSide(file, false)
-		if old == nil || next == nil {
+		if file == nil {
+			continue
+		}
+		oh, nh, ok := file.contentHashes()
+		if !ok {
 			continue
 		}
 		inputs[i].path, inputs[i].kind = file.Path, file.ChangeKind
-		inputs[i].old, inputs[i].next = old.Snapshot(), next.Snapshot()
+		inputs[i].oldHash, inputs[i].newHash, inputs[i].valid = oh, nh, true
 	}
 	return inputs
 }
@@ -120,8 +125,9 @@ func (inputs diffInputs) matches(changes []git.FileChange) bool {
 	}
 	for i, ch := range changes {
 		before := inputs[i]
-		if before.path != ch.Path || before.kind != ch.ChangeKind ||
-			before.old.String() != ch.OldContent || before.next.String() != ch.NewContent {
+		if !before.valid || before.path != ch.Path || before.kind != ch.ChangeKind ||
+			before.oldHash != sha256.Sum256([]byte(ch.OldContent)) ||
+			before.newHash != sha256.Sum256([]byte(ch.NewContent)) {
 			return false
 		}
 	}
@@ -129,9 +135,10 @@ func (inputs diffInputs) matches(changes []git.FileChange) bool {
 }
 
 func buildDiffFiles(changes []git.FileChange) []*DiffFile {
+	var enc diff.Encoder
 	files := make([]*DiffFile, 0, len(changes))
 	for _, ch := range changes {
-		files = append(files, newDiffFile(ch.Name, ch.Path, ch.ChangeKind, ch.OldContent, ch.NewContent))
+		files = append(files, newLazyDiffFile(&enc, ch.Name, ch.Path, ch.ChangeKind, ch.OldContent, ch.NewContent))
 	}
 	return files
 }
@@ -156,6 +163,7 @@ func (a *App) refreshThreadDiffsWithBaselineAsync(th *Thread, attachToMsg *Messa
 		changes, err := core.FetchWorktreeChanges(ctx, wtPath, baseBranch, isMultiRepo, multiSubRepos)
 		if err != nil {
 			a.postOnUI(func() {
+				th.diffsLoading = false
 				if notify {
 					a.toast(i18n.Tf(a.currentLocaleTag(), "toast.gitError", map[string]any{"err": err.Error()}))
 				}
@@ -186,6 +194,8 @@ func (a *App) refreshThreadDiffsWithBaselineAsync(th *Thread, attachToMsg *Messa
 		}
 		snapshot := snapshotChanges(turnChanges, files)
 		a.postOnUI(func() {
+			th.diffsLoading = false
+			th.diffsLoaded = true
 			if changed {
 				th.Files = files
 			}

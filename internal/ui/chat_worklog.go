@@ -57,7 +57,7 @@ func toolGroupIcon(items []*ToolCallItem) *ui.SVG {
 		}
 		if isCommandTool(it) {
 			hasCmd = true
-			if classifyCommandString(firstNonEmptyTrimmed(it.command, it.Target), it.Summary, it.Label)&(1<<uint(cmdCatVisual)) != 0 {
+			if it.commandClassMask()&(1<<uint(cmdCatVisual)) != 0 {
 				hasVisual = true
 			}
 			if icon != icons.github {
@@ -147,7 +147,7 @@ func (a *App) localizedToolGroupLabel(g *ToolCallGroup) string {
 		case sem.Action == agent.ToolActionCommand || isCommandTool(it):
 			cmdCount++
 			singleCmd = it
-			cmdMask |= classifyCommandString(firstNonEmptyTrimmed(it.command, it.Target), it.Summary, it.Label)
+			cmdMask |= it.commandClassMask()
 		case isVisualizationTool(it):
 			visualCount++
 			cmdMask |= 1 << uint(cmdCatVisual)
@@ -546,10 +546,10 @@ func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread
 				if liveLabel != nil {
 					components.TextShimmer(pal, liveLabel, false, 13, int(components.WeightMedium))
 				} else {
-					components.TextShimmer(pal, staticLabel, false, 12, 400)
+					components.TextShimmer(pal, staticLabel, false, 13, 400)
 				}
 			} else {
-				ui.Text(staticLabel).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
+				ui.Text(staticLabel).Style(style.FontSize(13), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
 			}
 			if toggle != nil {
 				ui.Box().Key("work-hdr-chevron-"+m.ID).Style(
@@ -562,7 +562,7 @@ func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread
 					style.Hover(style.Opacity(1)),
 					components.HoverTransition,
 				).Children(func() {
-					components.AnimatedChevron(icons.chevronR, expanded, 11, pal.TextMuted)
+					components.AnimatedChevron(icons.chevronR, expanded, 11.5, pal.TextMuted)
 				})
 			}
 		}
@@ -592,21 +592,6 @@ func (a *App) renderWorkStatus(pal components.Palette, pane *ChatPane, t *Thread
 }
 
 func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread, m *Message, id string, group func() ToolCallGroup, setOpen func(bool), legacyReasoning func() *ReasoningBlock, livePreview func() bool) {
-	state := ui.NewMemo(func() string {
-		a.trackChat(&m.activityRev)
-		return a.toolGroupState(m, group())
-	})
-	tint := func() style.Color {
-		switch state.Get() {
-		case "failed", "denied":
-			return pal.Danger
-		case "waiting", "retrying", "stopped":
-			return pal.Warning
-		case "running":
-			return pal.TextSecondary
-		}
-		return pal.TextMuted
-	}
 	groupLabel := ui.NewMemo(func() string {
 		a.trackChat(&m.activityRev)
 		_ = a.sig.locale.Get()
@@ -655,7 +640,7 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 			Style(
 				style.Width(style.Fill),
 				style.Justify(style.Start),
-				style.Padding(3, 8, 3, 2),
+				style.Padding(4, 8, 4, 2),
 				style.Radius(7),
 				style.Gap(8),
 				style.Align(style.Center),
@@ -666,12 +651,12 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 			Label(groupLabel).Expanded(open)
 		hdr.Children(func() {
 			ui.Row().Style(style.Gap(7), style.Align(style.Center), style.MinWidth(0)).Children(func() {
-				ui.Icon(groupIcon).Style(style.FontSize(13.5), style.TextColor(tint), style.NoShrink(true))
-				ui.Text(groupLabel).Style(style.FontSize(12), style.TextColor(tint), style.SingleLine(true), style.MinWidth(0))
-				components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
+				ui.Icon(groupIcon).Style(style.FontSize(14.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+				ui.Text(groupLabel).Style(style.FontSize(13), style.TextColor(pal.TextMuted), style.SingleLine(true), style.MinWidth(0))
+				components.AnimatedChevron(icons.chevronR, open, 11.5, pal.TextMuted)
 			})
 			ui.Show(func() bool { return preview.Get() != "" }, func() {
-				components.TextShimmer(pal, preview, true, 11.5, 400).Style(style.Grow(1), style.MinWidth(0))
+				components.TextShimmer(pal, preview, true, 12.5, 400).Style(style.Grow(1), style.MinWidth(0))
 			})
 		})
 		hdr.OnClick(func() {
@@ -1138,7 +1123,7 @@ func (a *App) renderToolRail(pal components.Palette, pane *ChatPane, t *Thread, 
 				a.trackChat(&m.activityRev)
 				return item.Kind == "reasoning"
 			}, func() {
-				a.renderReasoningTextRow(pal, pane, t, m, item.ID, func() string { return item.Detail }, func() bool { return item.Open }, func() { item.Open = !item.Open })
+				a.renderReasoningTextRow(pal, pane, t, m, item.ID, func() string { return item.Detail }, func() bool { return item.Open }, func() { item.Open = !item.Open }, false)
 			}, func() {
 				a.renderToolRailItem(pal, pane, t, m, item, false)
 			})
@@ -1196,13 +1181,13 @@ func (a *App) renderConsolidatedReasoningRow(pal components.Palette, pane *ChatP
 			}),
 		).Label(title)
 		row.Children(func() {
-			ui.Icon(icons.workThinking).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
-			ui.Text(title).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+			ui.Icon(icons.workThinking).Style(style.FontSize(14.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+			ui.Text(title).Style(style.FontSize(13), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 			ui.Show(func() bool { return preview.Get() != "" && !expanded.Get() }, func() {
 				ui.Text(func() string { return "· " + preview.Get() }).
-					Style(style.FontSize(11.5), style.TextColor(pal.TextMuted.Alpha(0.75)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+					Style(style.FontSize(12.5), style.TextColor(pal.TextMuted.Alpha(0.75)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			})
-			ui.Show(hasAnyBody, func() { components.AnimatedChevron(icons.chevronR, expanded, 11, pal.TextMuted) })
+			ui.Show(hasAnyBody, func() { components.AnimatedChevron(icons.chevronR, expanded, 11.5, pal.TextMuted) })
 		})
 		row.OnClick(func() {
 			if hasAnyBody.Peek() {
@@ -1265,10 +1250,10 @@ func (a *App) renderCompactToolCluster(pal components.Palette, pane *ChatPane, t
 		).Label(label)
 		row.Children(func() {
 			ui.Dynamic(func() {
-				ui.Icon(icon.Get()).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+				ui.Icon(icon.Get()).Style(style.FontSize(14), style.TextColor(pal.TextMuted), style.NoShrink(true))
 			})
-			ui.Text(label).Style(style.FontSize(12), style.TextColor(pal.TextSecondary), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-			components.AnimatedChevron(icons.chevronR, open, 11, pal.TextMuted)
+			ui.Text(label).Style(style.FontSize(12.5), style.TextColor(pal.TextSecondary), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			components.AnimatedChevron(icons.chevronR, open, 11.5, pal.TextMuted)
 		})
 		row.OnClick(func() {
 			open.Set(!open.Peek())
@@ -1299,13 +1284,15 @@ func (a *App) renderLegacyReasoning(pal components.Palette, pane *ChatPane, t *T
 		return reasoning()
 	}, func(r *ReasoningBlock) {
 		if r != nil {
-			a.renderReasoningTextRow(pal, pane, t, m, r.ID, func() string { return strings.Join(r.Steps, "\n\n") }, func() bool { return r.Open }, func() { r.Open = !r.Open })
+			a.renderReasoningTextRow(pal, pane, t, m, r.ID, func() string { return strings.Join(r.Steps, "\n\n") }, func() bool { return r.Open }, func() { r.Open = !r.Open }, false)
 		}
 	})
 }
 
 // renderReasoningTextRow renders an expandable heading with a single-line preview and its Markdown.
-func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *Thread, m *Message, key string, text func() string, open func() bool, toggle func()) {
+// When topLevel is true (standalone in the message timeline), left padding matches
+// renderToolGroup (2px) so its icon aligns flush with other top-level activity rows.
+func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *Thread, m *Message, key string, text func() string, open func() bool, toggle func(), topLevel bool) {
 	label := ui.NewMemo(func() string {
 		_ = a.sig.locale.Get()
 		return a.t("chat.reasoning")
@@ -1323,11 +1310,18 @@ func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *
 		return hasBody.Get() && open()
 	})
 
+	rowPad := style.Padding(4, 8)
+	bodyPad := style.Padding(2, 8, 8, 22)
+	if topLevel {
+		rowPad = style.Padding(4, 8, 4, 2)
+		bodyPad = style.Padding(2, 8, 8, 16)
+	}
+
 	ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
 		row := ui.ButtonBase().Style(
 			style.Width(style.Fill),
 			style.Justify(style.Start),
-			style.Padding(4, 8),
+			rowPad,
 			style.Radius(7),
 			style.Gap(7),
 			style.Align(style.Center),
@@ -1341,13 +1335,13 @@ func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *
 			}),
 		).Label(label)
 		row.Children(func() {
-			ui.Icon(icons.workThinking).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
-			ui.Text(label).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+			ui.Icon(icons.workThinking).Style(style.FontSize(14.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+			ui.Text(label).Style(style.FontSize(13), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 			ui.Show(func() bool { return preview.Get() != "" && !expanded.Get() }, func() {
 				ui.Text(func() string { return "· " + preview.Get() }).
-					Style(style.FontSize(11.5), style.TextColor(pal.TextMuted.Alpha(0.75)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+					Style(style.FontSize(12.5), style.TextColor(pal.TextMuted.Alpha(0.75)), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			})
-			ui.Show(hasBody, func() { components.AnimatedChevron(icons.chevronR, expanded, 11, pal.TextMuted) })
+			ui.Show(hasBody, func() { components.AnimatedChevron(icons.chevronR, expanded, 11.5, pal.TextMuted) })
 		})
 		row.OnClick(func() {
 			if hasBody.Peek() {
@@ -1357,7 +1351,7 @@ func (a *App) renderReasoningTextRow(pal components.Palette, pane *ChatPane, t *
 		})
 
 		ui.Show(expanded, func() {
-			ui.Box().Key("rs-body-"+key).Style(style.Padding(2, 8, 8, 22), style.Width(style.Fill), components.DisclosureTransition).Children(func() {
+			ui.Box().Key("rs-body-"+key).Style(bodyPad, style.Width(style.Fill), components.DisclosureTransition).Children(func() {
 				ui.Dynamic(func() {
 					defer a.bindRenderThread(t)()
 					markdown.View(formatMarkdownLinks(body.Get(), t.WorktreePath, false), a.markdownLinkOptions(&a.ReasoningMDOpts, pane, t))
@@ -1403,10 +1397,10 @@ func (a *App) renderHookGroupItems(pal components.Palette, pane *ChatPane, t *Th
 					style.Cursor(style.CursorPointer), style.Hover(style.Background(pal.SurfaceHover)), components.HoverTransition).
 				Label(info.name + " " + info.count).Description(info.failureText).Expanded(open).Busy(info.running)
 			row.Children(func() {
-				ui.Icon(toolIconFor("status", "")).Style(style.FontSize(13.5), style.TextColor(pal.TextMuted), style.NoShrink(true))
+				ui.Icon(toolIconFor("status", "")).Style(style.FontSize(14), style.TextColor(pal.TextMuted), style.NoShrink(true))
 				ui.Row().Style(style.Align(style.Center), style.Gap(6), style.Grow(1), style.MinWidth(0)).Children(func() {
-					ui.Text(info.name).Style(style.FontSize(12), style.TextColor(pal.TextSecondary), style.SingleLine(true), style.MinWidth(0))
-					ui.Text(info.count).Style(style.FontSize(11), style.FontFeatures(components.TabularNums), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+					ui.Text(info.name).Style(style.FontSize(12.5), style.TextColor(pal.TextSecondary), style.SingleLine(true), style.MinWidth(0))
+					ui.Text(info.count).Style(style.FontSize(11.5), style.FontFeatures(components.TabularNums), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 				})
 				if info.failureText != "" {
 					ui.Text(info.failureText).Style(style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.Danger), style.SingleLine(true), style.NoShrink(true))
@@ -1651,44 +1645,44 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 
 	renderMainContent := func() {
 		ui.Row().Style(style.Gap(7), style.Align(style.Center), style.Grow(1), style.MinWidth(0)).Children(func() {
-			ui.Icon(ic).Style(style.FontSize(13.5), style.TextColor(icColor), style.NoShrink(true))
+			ui.Icon(ic).Style(style.FontSize(14), style.TextColor(icColor), style.NoShrink(true))
 			if item.Running {
-				fs := float32(12)
+				fs := float32(12.5)
 				if disp.TargetMono && disp.Verb == "" {
-					fs = 11.5
+					fs = 12
 				}
 				components.TextShimmer(pal, disp.AccessibleLabel, disp.TargetMono && disp.Verb == "", fs, 400).Style(style.Grow(1), style.MinWidth(0))
 			} else if disp.FileRef != nil {
 				ref := disp.FileRef
 				if disp.Verb != "" {
-					ui.Text(disp.Verb).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+					ui.Text(disp.Verb).Style(style.FontSize(12.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 				}
 				ui.Row().Style(style.Gap(5), style.Align(style.Center), style.Grow(1), style.MinWidth(0)).Children(func() {
 					renderFileTypeBadge(pal, ref.Name)
-					nameAttrs := []style.Attr{style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true), style.MinWidth(0)}
+					nameAttrs := []style.Attr{style.FontSize(12.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true), style.MinWidth(0)}
 					if ref.Dir != "" && len(ref.Name) <= 40 {
 						nameAttrs = append(nameAttrs, style.NoShrink(true))
 					}
 					ui.Text(ref.Name).Style(nameAttrs...)
 					if ref.LineAnchor != "" {
-						ui.Text(ref.LineAnchor).Style(style.FontSize(11.5), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+						ui.Text(ref.LineAnchor).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 					}
 					if ref.Note != "" {
-						ui.Text(ref.Note).Style(style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+						ui.Text(ref.Note).Style(style.FontSize(11.5), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 					}
 					if ref.Dir != "" {
-						ui.Text(ref.Dir).Style(style.FontSize(11), style.TextColor(pal.TextMuted.Alpha(0.75)), style.SingleLine(true), style.MinWidth(0))
+						ui.Text(ref.Dir).Style(style.FontSize(11.5), style.TextColor(pal.TextMuted.Alpha(0.75)), style.SingleLine(true), style.MinWidth(0))
 					}
 				})
 			} else if disp.Verb != "" && disp.Target != "" {
-				ui.Text(disp.Verb).Style(style.FontSize(12), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
+				ui.Text(disp.Verb).Style(style.FontSize(12.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true), style.NoShrink(true))
 				targetCol := pal.TextSecondary
 				if disp.TargetPrimary {
 					targetCol = pal.Text
 				}
-				targetAttrs := []style.Attr{style.FontSize(12), style.TextColor(targetCol), style.SingleLine(true), style.Grow(1), style.MinWidth(0)}
+				targetAttrs := []style.Attr{style.FontSize(12.5), style.TextColor(targetCol), style.SingleLine(true), style.Grow(1), style.MinWidth(0)}
 				if disp.TargetMono {
-					targetAttrs = append(targetAttrs, style.Font(pal.EffectiveMonoFont()), style.FontSize(11.5))
+					targetAttrs = append(targetAttrs, style.Font(pal.EffectiveMonoFont()), style.FontSize(12))
 				}
 				ui.Text(disp.Target).Style(targetAttrs...)
 			} else {
@@ -1702,9 +1696,9 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 				} else if disp.TargetPrimary {
 					lblCol = pal.Text
 				}
-				lblAttrs := []style.Attr{style.FontSize(12), style.TextColor(lblCol), style.SingleLine(true), style.Grow(1), style.MinWidth(0)}
+				lblAttrs := []style.Attr{style.FontSize(12.5), style.TextColor(lblCol), style.SingleLine(true), style.Grow(1), style.MinWidth(0)}
 				if disp.TargetMono && disp.Verb == "" {
-					lblAttrs = append(lblAttrs, style.Font(pal.EffectiveMonoFont()), style.FontSize(11.5))
+					lblAttrs = append(lblAttrs, style.Font(pal.EffectiveMonoFont()), style.FontSize(12))
 				}
 				ui.Text(lbl).Style(lblAttrs...)
 			}

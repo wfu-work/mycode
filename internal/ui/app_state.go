@@ -129,6 +129,7 @@ type AppDiffReviewState struct {
 	checkouts         map[string]*checkoutBranches
 	overlaps          overlapState
 	diffRefreshWG     sync.WaitGroup
+	liveRuntime       bool
 	handoff           *handoffForm
 	handoffOpen       *ui.Signal[bool]
 }
@@ -144,8 +145,12 @@ type AppRenderCacheState struct {
 	lightboxImage          *cachedImage
 	expandedImageGalleries map[string]bool
 	imageCache             imageCache
-	remoteImageCache      imageCache
-	repoLogoCache         map[string]*repoLogoCacheEntry
+	remoteImageCache       imageCache
+	imagePendingMu         sync.Mutex
+	imagePending           []func()
+	imageFlushQueued       bool
+	localImagesDirty       bool
+	repoLogoCache          map[string]*repoLogoCacheEntry
 	remoteImageClient     *http.Client
 	renderingPane         *ChatPane
 	renderingThread       *Thread

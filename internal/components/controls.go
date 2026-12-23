@@ -129,7 +129,7 @@ func StatusPill[T ui.StringValue](bg, fg s.Color, icon *ui.SVG, spinning bool, l
 		}
 		txtAttrs := []s.Attr{s.FontSize(12), s.FontWeight(WeightMedium), s.TextColor(fg), s.SingleLine(true)}
 		if spinning {
-			txtAttrs = append(txtAttrs, s.Opacity(LivePulseOpacity()))
+			txtAttrs = append(txtAttrs, ui.LiveOpacity(LivePulseOpacity()))
 		}
 		ui.Text(label).Style(txtAttrs...)
 	})
@@ -147,41 +147,213 @@ func Badge(bg, fg s.Color, label string) {
 	})
 }
 
-// Spinner renders a crisp, slender rotating circular arc matching MyCode mobile's
-// MyCodeSpinner / CircularProgressIndicator (replacing AppKit's 12-spoke pinwheel).
+const (
+	spinnerCycleMs    = 1350.0 // One full stretch + contract breath cycle.
+	spinnerBaseTurnMs = 1950.0 // Continuous forward drift for silky motion.
+	spinnerMinArc     = 0.10   // Minimum arc length (~36 deg) at peak contraction.
+	spinnerSweepSpan  = 0.62   // Expansion span (peaks at ~259 deg).
+)
+
+func spinnerEaseInOut(x float64) float64 {
+	if x <= 0 {
+		return 0
+	}
+	if x >= 1 {
+		return 1
+	}
+	if x < 0.5 {
+		return 4 * x * x * x
+	}
+	t := -2*x + 2
+	return 1 - (t*t*t)/2
+}
+
+// spinnerFrameState computes the continuous rotation angle and smoothly
+// expanding/contracting arc bounds for the ChatGPT-style indeterminate ring.
+func spinnerFrameState(nowMs float64, reduceMotion bool) (rotDeg, trimStart, trimEnd float32) {
+	if reduceMotion {
+		step := math.Floor(math.Mod(math.Abs(nowMs), 1200.0) / 200.0)
+		return float32(step * 60.0), 0, 0.30
+	}
+	baseFrac := math.Mod(nowMs, spinnerBaseTurnMs) / spinnerBaseTurnMs
+	if baseFrac < 0 {
+		baseFrac += 1
+	}
+	cycleIdx := math.Floor(nowMs / spinnerCycleMs)
+	u := (nowMs - cycleIdx*spinnerCycleMs) / spinnerCycleMs
+	phaseFrac := math.Mod(cycleIdx*spinnerSweepSpan, 1.0)
+	if phaseFrac < 0 {
+		phaseFrac += 1
+	}
+	rotFrac := math.Mod(baseFrac+phaseFrac, 1.0)
+	if rotFrac < 0 {
+		rotFrac += 1
+	}
+	var start, end float64
+	if u < 0.5 {
+		start = 0
+		end = spinnerMinArc + spinnerSweepSpan*spinnerEaseInOut(u*2.0)
+	} else {
+		start = spinnerSweepSpan * spinnerEaseInOut((u-0.5)*2.0)
+		end = spinnerMinArc + spinnerSweepSpan
+	}
+	return float32(rotFrac * 360.0), float32(start), float32(end)
+}
+
+// Spinner renders a refined ChatGPT-style circular indeterminate spinner: a
+// slender translucent full-circle track with a rounded-cap active arc that
+// smoothly stretches and contracts as it rotates inside the ring.
 // It animates via Painter.AnimationFrameRate(60) only while visible, incurring
 // zero layout churn and zero idle CPU usage when unmounted.
 func Spinner(size float32, fg s.Color) ui.Element {
 	if size <= 0 {
 		size = 12
 	}
-	stroke := max(float32(1.15), min(float32(1.65), size*0.105))
+	stroke := max(float32(1.1), min(float32(1.55), size*0.10))
+	trackColor := fg.Alpha(0.18)
+	arcColor := fg.Alpha(0.78)
 	return ui.Box().
 		Role(ui.RoleProgress).
 		Range(0, 1, -1).
 		Style(s.Width(size), s.Height(size), s.NoShrink(true)).
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			const turnMs = 760.0 // Matches mobile MyCodeSpinner 0.76s/rev cadence.
 			center := r.Center()
 			diameter := min(r.W, r.H)
 			radius := max(float32(1), (diameter-stroke)/2-0.25)
 
 			nowMs := float64(p.Now().UnixNano()) / float64(time.Millisecond)
-			deg := float32(math.Mod(nowMs, turnMs) / turnMs * 360.0)
-			if p.ReduceMotion() {
-				// Step calmly at 6fps under ReduceMotion so active work stays legible.
-				step := math.Floor(math.Mod(nowMs, 1200.0) / 200.0)
-				deg = float32(step * 60.0)
+			reduceMotion := p.ReduceMotion()
+			if reduceMotion {
 				p.AnimationFrameRate(6)
 			} else {
-				p.AnimationFrameRate(60)
+				p.AnimationFrameRate(30)
 			}
+			rotDeg, trimStart, trimEnd := spinnerFrameState(nowMs, reduceMotion)
 
-			arc := new(ui.Path).Circle(center.X, center.Y, radius).Trim(0.08, 0.78).Cap(ui.RoundCap)
-			p.Transform(ui.Rotation(deg-90).Around(center.X, center.Y), func() {
-				p.StrokePath(arc, stroke, fg)
+			// 1. Delicate translucent full-circle track ring.
+			track := new(ui.Path).Circle(center.X, center.Y, radius)
+			p.StrokePath(track, stroke, trackColor)
+
+			// 2. Variable-length rounded-cap arc gliding smoothly inside the track.
+			arc := new(ui.Path).Circle(center.X, center.Y, radius).Trim(trimStart, trimEnd).Cap(ui.RoundCap)
+			p.Transform(ui.Rotation(rotDeg-90).Around(center.X, center.Y), func() {
+				p.StrokePath(arc, stroke, arcColor)
 			})
 		})
+}
+
+const (
+	liveScrollArrowPeriodMs = 1350.0
+	livePillSheenPeriodMs   = 2200.0
+)
+
+func liveScrollArrowFrame(nowMs float64, reduceMotion bool) (dy, opacity float32) {
+	if reduceMotion {
+		return 0, 1
+	}
+	u := math.Mod(nowMs, liveScrollArrowPeriodMs) / liveScrollArrowPeriodMs
+	if u < 0 {
+		u += 1
+	}
+	// Smooth downward nudge over the first 62% of the cycle, followed by a calm rest.
+	const activeSpan = 0.62
+	if u >= activeSpan {
+		return -0.5, 0.78
+	}
+	wave := math.Sin(math.Pi * (u / activeSpan))
+	shaped := math.Pow(wave, 1.5)
+	return float32(-0.5 + 2.7*shaped), float32(0.78 + 0.22*shaped)
+}
+
+func roundedPillPath(r ui.Rect) *ui.Path {
+	if r.W <= 0 || r.H <= 0 {
+		return new(ui.Path)
+	}
+	rad := min(r.W, r.H) / 2
+	const kappa = 0.55228475
+	k := rad * kappa
+	x0, y0 := r.X, r.Y
+	x1, y1 := r.X+r.W, r.Y+r.H
+	p := new(ui.Path)
+	p.MoveTo(x0+rad, y0)
+	p.LineTo(x1-rad, y0)
+	p.CubeTo(x1-rad+k, y0, x1, y0+rad-k, x1, y0+rad)
+	p.CubeTo(x1, y1-rad+k, x1-rad+k, y1, x1-rad, y1)
+	p.LineTo(x0+rad, y1)
+	p.CubeTo(x0+rad-k, y1, x0, y1-rad+k, x0, y1-rad)
+	p.CubeTo(x0, y0+rad-k, x0+rad-k, y0, x0+rad, y0)
+	p.Close()
+	return p
+}
+
+// LiveScrollDownIcon paints a subtly bouncing downward arrow to signal live
+// streaming content below the viewport. Animates at 60fps only while mounted.
+func LiveScrollDownIcon(icon *ui.SVG, size float32, fg s.Color) ui.Element {
+	if size <= 0 {
+		size = 12
+	}
+	return ui.Box().Style(s.Width(size), s.Height(size+3), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+		if icon == nil {
+			return
+		}
+		reduceMotion := p.ReduceMotion()
+		if !reduceMotion {
+			p.AnimationFrameRate(30)
+		}
+		nowMs := float64(p.Now().UnixNano()) / float64(time.Millisecond)
+		dy, op := liveScrollArrowFrame(nowMs, reduceMotion)
+		iconRect := ui.Rect{
+			X: r.X + (r.W-size)/2,
+			Y: r.Y + (r.H-size)/2,
+			W: size,
+			H: size,
+		}
+		p.Transform(ui.Translation(0, dy), func() {
+			p.Icon(icon, iconRect, fg.Alpha(op))
+		})
+	})
+}
+
+// LivePillBorderSheen renders a PassThrough luminous light arc gliding around
+// a pill button's perimeter while a live task is running. Zero idle CPU when unmounted.
+func LivePillBorderSheen(key string, accent s.Color) ui.Element {
+	return ui.Box().Key(key).PassThrough(true).Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.Top(0),
+		s.Right(0),
+		s.Bottom(0),
+		s.Radius(RadiusPill),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.W <= 2 || r.H <= 2 {
+			return
+		}
+		inset := ui.Rect{X: r.X + 0.65, Y: r.Y + 0.65, W: r.W - 1.3, H: r.H - 1.3}
+		pill := roundedPillPath(inset)
+		if p.ReduceMotion() {
+			p.StrokePath(pill, 1.25, accent.Alpha(0.38))
+			return
+		}
+		p.AnimationFrameRate(30)
+		nowMs := float64(p.Now().UnixNano()) / float64(time.Millisecond)
+		frac := math.Mod(nowMs, livePillSheenPeriodMs) / livePillSheenPeriodMs
+		if frac < 0 {
+			frac += 1
+		}
+		stops := [6]ui.GradientStop{
+			{At: 0.00, Color: accent.Alpha(0.06)},
+			{At: 0.16, Color: accent.Alpha(0.10)},
+			{At: 0.34, Color: accent.Alpha(0.72)},
+			{At: 0.46, Color: accent.Alpha(0.16)},
+			{At: 0.72, Color: accent.Alpha(0.06)},
+			{At: 1.00, Color: accent.Alpha(0.06)},
+		}
+		grad := ui.ConicGradient{
+			Angle: float32(frac * 360.0),
+			Stops: stops[:],
+		}
+		p.StrokePathConicGradient(pill, 1.35, grad)
+	})
 }
 
 // ProgressRing draws a clockwise percentage meter, leaving room for a centered label.

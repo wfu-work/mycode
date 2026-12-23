@@ -105,7 +105,7 @@ echo "==> Building ${APP_NAME} ${VERSION} (darwin/${ARCH})"
 (
   cd "${ROOT_DIR}"
   CGO_ENABLED=0 GOOS=darwin GOARCH="${ARCH}" \
-    go build -trimpath \
+    go build -tags "mygo_noinspector,mygo_nodownload" -trimpath \
     -ldflags "-s -w -X main.version=${VERSION}" \
     -o "${APP_DIR}/Contents/MacOS/${APP_NAME}" .
 )

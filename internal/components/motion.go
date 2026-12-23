@@ -440,16 +440,16 @@ func BreathingDot(key string, color s.Color, size float32) {
 			s.Height(size),
 			s.Radius(RadiusPill),
 			s.Background(color),
-			s.Scale(func() float32 {
+			ui.LivePose(func() s.Transform {
 				t := float64(loop.Get())
 				if t >= 0.78 {
-					return 1.0
+					return s.Transform{Scale: 1.0}
 				}
 				p := t / 0.78
 				eased := 1 - (1-p)*(1-p)
-				return float32(1.0 + 1.15*eased)
+				return s.Transform{Scale: float32(1.0 + 1.15*eased)}
 			}),
-			s.Opacity(func() float32 {
+			ui.LiveOpacity(func() float32 {
 				t := float64(loop.Get())
 				if t <= 0.0 || t >= 0.78 {
 					return 0
@@ -466,11 +466,11 @@ func BreathingDot(key string, color s.Color, size float32) {
 			s.Height(size),
 			s.Radius(RadiusPill),
 			s.Background(color),
-			s.Scale(func() float32 {
+			ui.LivePose(func() s.Transform {
 				wave := 0.5 * (1 + math.Cos(float64(loop.Get())*2*math.Pi))
-				return float32(0.86 + 0.14*wave)
+				return s.Transform{Scale: float32(0.86 + 0.14*wave)}
 			}),
-			s.Opacity(func() float32 {
+			ui.LiveOpacity(func() float32 {
 				wave := 0.5 * (1 + math.Cos(float64(loop.Get())*2*math.Pi))
 				return float32(0.62 + 0.38*wave)
 			}),
@@ -524,10 +524,20 @@ func TextShimmer[T ui.StringValue](pal Palette, text T, mono bool, fontSize floa
 		shine.Children(func() {
 			ui.Text(text).Style(textStyle(hiCol))
 		})
+		const shimmerSteps = 57 // ~30 mask updates/sec over the 1.9s sweep period
+		lastStep := -1
+		var stopsBuf [2][9]ui.GradientStop
+		bufIdx := 0
 		ui.Effect(func() {
 			p := phase.Get()
+			step := int(p * shimmerSteps)
+			if step == lastStep {
+				return
+			}
+			lastStep = step
+			bufIdx ^= 1
+			stops := stopsBuf[bufIdx][:]
 			center := -halfBand + p*(1+2*halfBand)
-			stops := make([]ui.GradientStop, 11)
 			for i := range stops {
 				pos := float32(i) / float32(len(stops)-1)
 				var alpha float32

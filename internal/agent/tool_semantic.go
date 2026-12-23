@@ -536,7 +536,8 @@ func classifyToolAction(name, rawKind string) ToolAction {
 	case "web_fetch", "webfetch", "fetch", "fetch_url", "read_url_content", "read_url", "open_url", "browse_url":
 		return ToolActionWebFetch
 	case "agent", "task", "invoke_subagent", "subagent", "collab_tool_call", "spawn_agent", "delegate",
-		"delegate_task", "define_subagent", "manage_subagents", "send_message", "run_workflow":
+		"delegate_task", "define_subagent", "manage_subagents", "send_message", "run_workflow",
+		"local_agent", "remote_agent", "in_process_teammate":
 		return ToolActionSubagent
 	case "update_steps", "todowrite", "todo_write", "todo_list", "taskcreate", "taskupdate", "task_create", "task_update", "tasklist", "taskget":
 		return ToolActionPlan

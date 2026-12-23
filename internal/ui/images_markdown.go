@@ -376,7 +376,11 @@ func (a *App) renderMarkdownImageRow(rowKey, itemKeyPrefix string, pane *ChatPan
 	row := ui.Row().Key(rowKey).Style(style.Wrap(true), style.Gap(6.5), style.AlignSelf(style.Stretch))
 	row.Children(func() {
 		ui.Dynamic(func() {
-			_ = a.sig.chatRev.Get()
+			if thread != nil {
+				a.trackChat(&thread.turnRev)
+			} else {
+				_ = a.sig.chatRev.Get()
+			}
 			var worktree string
 			if thread != nil {
 				worktree = thread.WorktreePath
@@ -401,6 +405,7 @@ func (a *App) renderMarkdownImageRow(rowKey, itemKeyPrefix string, pane *ChatPan
 						entry = a.loadCachedRemoteImage(cleanedDest)
 					}
 					if entry != nil {
+						trackRev(&entry.previewRev)
 						entry.mu.Lock()
 						src, natW, natH = entry.src, entry.w, entry.h
 						entry.mu.Unlock()
@@ -491,23 +496,28 @@ func fitImageSize(natW, natH, maxW, maxH float32) (float32, float32) {
 
 func (a *App) renderToolImages(pal components.Palette, paths []string) {
 	for index, path := range paths {
-		entry := a.loadCachedImage(path)
-		entry.mu.Lock()
-		src, w, h, done := entry.src, entry.w, entry.h, entry.done
-		entry.mu.Unlock()
-		label := a.t("pi.tool.image")
-		if src == nil {
-			if done {
-				ui.Text(a.t("pi.tool.imageUnavailable")).Key(fmt.Sprintf("tool-image-%d", index)).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+		idx := index
+		p := path
+		ui.Dynamic(func() {
+			entry := a.loadCachedImage(p)
+			trackRev(&entry.previewRev)
+			entry.mu.Lock()
+			src, w, h, done := entry.src, entry.w, entry.h, entry.done
+			entry.mu.Unlock()
+			label := a.t("pi.tool.image")
+			if src == nil {
+				if done {
+					ui.Text(a.t("pi.tool.imageUnavailable")).Key(fmt.Sprintf("tool-image-%d", idx)).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+				}
+				return
 			}
-			continue
-		}
-		w, h = fitImageSize(w, h, 200, 140)
-		view := func() { a.openImageLightboxWithList(paths, path); a.markOverlays() }
-		ui.ButtonBase().Key(fmt.Sprintf("tool-image-%d", index)).Label(label).
-			Style(style.AlignSelf(style.Start), style.Cursor(style.CursorPointer), style.Radius(6), style.Overflow(style.Clip)).
-			OnClick(view).PopoverMenu(a.imageMenu(path, view, nil)).Children(func() {
-			ui.Image(func() ui.ImageSource { return src }).Style(style.Width(w), style.Height(h), style.MaxWidth(style.Percent(100)))
+			w, h = fitImageSize(w, h, 200, 140)
+			view := func() { a.openImageLightboxWithList(paths, p); a.markOverlays() }
+			ui.ButtonBase().Key(fmt.Sprintf("tool-image-%d", idx)).Label(label).
+				Style(style.AlignSelf(style.Start), style.Cursor(style.CursorPointer), style.Radius(6), style.Overflow(style.Clip)).
+				OnClick(view).PopoverMenu(a.imageMenu(p, view, nil)).Children(func() {
+				ui.Image(func() ui.ImageSource { return src }).Style(style.Width(w), style.Height(h), style.MaxWidth(style.Percent(100)))
+			})
 		})
 	}
 }
@@ -539,7 +549,7 @@ func (a *App) renderMessageImageGallery(pal components.Palette, t *Thread, m *Me
 	if t == nil || m == nil || displayText == "" {
 		return
 	}
-	paths := extractLinkedLocalImages(displayText, t.WorktreePath)
+	paths := m.linkedLocalImages(displayText, t.WorktreePath)
 	if len(paths) == 0 {
 		return
 	}
@@ -555,141 +565,146 @@ func (a *App) renderMessageImageGallery(pal components.Palette, t *Thread, m *Me
 	ui.Column().Key("msg-imgs-wrap-"+m.ID).Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
 		ui.Row().Key("msg-imgs-"+m.ID).Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8), style.Align(style.Start)).Children(func() {
 			for idx := 0; idx < visibleCount; idx++ {
-				imgPath := paths[idx]
-				entry := a.loadCachedImage(imgPath)
-				entry.mu.Lock()
-				src, natW, natH, done := entry.src, entry.w, entry.h, entry.done
-				entry.mu.Unlock()
-
+				cardIdx := idx
+				imgPath := paths[cardIdx]
 				baseName := filepath.Base(imgPath)
-				tipText := baseName
-				if natW > 0 && natH > 0 {
-					tipText = fmt.Sprintf("%s (%.0f×%.0f)", baseName, natW, natH)
-				}
+				ui.Dynamic(func() {
+					trackRev(&a.sig.localImageRev)
+					entry := a.loadCachedImage(imgPath)
+					trackRev(&entry.previewRev)
+					entry.mu.Lock()
+					src, natW, natH, done := entry.src, entry.w, entry.h, entry.done
+					entry.mu.Unlock()
 
-				cardW := spec.cardW
-				var dispW, dispH float32
-				if src != nil {
-					dispW, dispH = fitImageSize(natW, natH, spec.cardW-spec.pad*2, spec.stageH-spec.pad*2)
-					if len(paths) == 1 {
-						// Avoid excess side margins on square/portrait single images while preserving a clean caption bar.
-						idealW := dispW + spec.pad*2
-						if idealW < 188 {
-							idealW = 188
-						}
-						if idealW < cardW {
-							cardW = idealW
-						}
-					}
-				}
-
-				card := ui.Column().Key(fmt.Sprintf("msg-img-%s-%d", m.ID, idx)).
-					Style(
-						style.Width(cardW),
-						style.Radius(10),
-						style.Background(pal.Surface),
-						style.BorderWidth(1),
-						style.BorderColor(pal.BorderSubtle),
-						style.Overflow(style.Clip),
-					)
-
-				card.Children(func() {
-					stageH := spec.stageH
-					if len(paths) == 1 && src != nil && dispH > 0 {
-						idealH := dispH + spec.pad*2
-						if idealH < stageH {
-							stageH = idealH
-						}
+					tipText := baseName
+					if natW > 0 && natH > 0 {
+						tipText = fmt.Sprintf("%s (%.0f×%.0f)", baseName, natW, natH)
 					}
 
+					cardW := spec.cardW
+					var dispW, dispH float32
 					if src != nil {
-						imgSrc := src
-						previewBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-open-%s-%d", m.ID, idx)).
-							Label(baseName).
-							Style(
-								style.Width(style.Fill),
-								style.Height(stageH),
-								style.Background(pal.SurfaceMuted),
-								style.Align(style.Center),
-								style.Justify(style.Center),
-								style.Cursor(style.CursorPointer),
-							).
-							Tooltip(tipText).
-							OnClick(func() {
-								a.openImageLightboxWithList(paths, imgPath)
-								a.markOverlays()
-							})
-
-						previewBtn.PopoverMenu(a.imageMenu(imgPath, func() { a.openImageLightboxWithList(paths, imgPath); a.markOverlays() }, nil))
-						previewBtn.Children(func() {
-							ui.Image(func() ui.ImageSource { return imgSrc }).Style(style.Width(dispW), style.Height(dispH))
-						})
-					} else if !done {
-						ui.Box().Style(
-							style.Width(style.Fill),
-							style.Height(stageH),
-							style.Background(pal.SurfaceMuted),
-							style.Align(style.Center),
-							style.Justify(style.Center),
-						).Children(func() {
-							ui.Text(truncateRunes(baseName, spec.maxCaption)).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
-						})
+						dispW, dispH = fitImageSize(natW, natH, spec.cardW-spec.pad*2, spec.stageH-spec.pad*2)
+						if len(paths) == 1 {
+							// Avoid excess side margins on square/portrait single images while preserving a clean caption bar.
+							idealW := dispW + spec.pad*2
+							if idealW < 188 {
+								idealW = 188
+							}
+							if idealW < cardW {
+								cardW = idealW
+							}
+						}
 					}
 
-					// Compact caption bar with filename, optional dimensions (single image), and external open button.
-					barPadV := float32(5)
-					if len(paths) == 1 {
-						barPadV = 6.5
-					}
-					ui.Row().Key(fmt.Sprintf("msg-img-bar-%s-%d", m.ID, idx)).
+					card := ui.Column().Key(fmt.Sprintf("msg-img-%s-%d", m.ID, cardIdx)).
 						Style(
-							style.Width(style.Fill),
-							style.Padding(barPadV, 8),
-							style.Gap(6),
-							style.Align(style.Center),
-							style.Justify(style.SpaceBetween),
+							style.Width(cardW),
+							style.Radius(10),
+							style.Background(pal.Surface),
+							style.BorderWidth(1),
 							style.BorderColor(pal.BorderSubtle),
-							style.BorderWidth(1, 0, 0, 0),
-						).
-						Children(func() {
-							labelBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-cap-%s-%d", m.ID, idx)).
+							style.Overflow(style.Clip),
+						)
+
+					card.Children(func() {
+						stageH := spec.stageH
+						if len(paths) == 1 && src != nil && dispH > 0 {
+							idealH := dispH + spec.pad*2
+							if idealH < stageH {
+								stageH = idealH
+							}
+						}
+
+						if src != nil {
+							imgSrc := src
+							previewBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-open-%s-%d", m.ID, cardIdx)).
 								Label(baseName).
-								Style(style.Grow(1), style.MinWidth(0), style.Cursor(style.CursorPointer)).
+								Style(
+									style.Width(style.Fill),
+									style.Height(stageH),
+									style.Background(pal.SurfaceMuted),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.Cursor(style.CursorPointer),
+								).
 								Tooltip(tipText).
 								OnClick(func() {
 									a.openImageLightboxWithList(paths, imgPath)
 									a.markOverlays()
 								})
-							labelBtn.Children(func() {
-								ui.Row().Style(style.Width(style.Fill), style.Gap(5), style.Align(style.Center)).Children(func() {
-									ui.Text(truncateRunes(baseName, spec.maxCaption)).
-										Style(style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
-									if spec.showDims && natW > 0 && natH > 0 {
-										ui.Textf("%.0f×%.0f", natW, natH).
-											Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(10), style.TextColor(pal.TextMuted), style.SingleLine(true))
-									}
-								})
-							})
 
-							extBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-ext-%s-%d", m.ID, idx)).
-								Label("Open "+baseName).
-								Style(
-									style.Width(20),
-									style.Height(20),
-									style.Radius(5),
-									style.Align(style.Center),
-									style.Justify(style.Center),
-									style.Cursor(style.CursorPointer),
-									style.Hover(style.Background(pal.SurfaceHover)),
-									components.HoverTransition,
-								).
-								OnClick(func() {
-									a.openExternalURL(imgPath)
-								})
-							extBtn.Children(func() {
-								ui.Icon(icons.external).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+							previewBtn.PopoverMenu(a.imageMenu(imgPath, func() { a.openImageLightboxWithList(paths, imgPath); a.markOverlays() }, nil))
+							previewBtn.Children(func() {
+								ui.Image(func() ui.ImageSource { return imgSrc }).Style(style.Width(dispW), style.Height(dispH))
 							})
-						})
+						} else if !done {
+							ui.Box().Style(
+								style.Width(style.Fill),
+								style.Height(stageH),
+								style.Background(pal.SurfaceMuted),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+							).Children(func() {
+								ui.Text(truncateRunes(baseName, spec.maxCaption)).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+							})
+						}
+
+						// Compact caption bar with filename, optional dimensions (single image), and external open button.
+						barPadV := float32(5)
+						if len(paths) == 1 {
+							barPadV = 6.5
+						}
+						ui.Row().Key(fmt.Sprintf("msg-img-bar-%s-%d", m.ID, cardIdx)).
+							Style(
+								style.Width(style.Fill),
+								style.Padding(barPadV, 8),
+								style.Gap(6),
+								style.Align(style.Center),
+								style.Justify(style.SpaceBetween),
+								style.BorderColor(pal.BorderSubtle),
+								style.BorderWidth(1, 0, 0, 0),
+							).
+							Children(func() {
+								labelBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-cap-%s-%d", m.ID, cardIdx)).
+									Label(baseName).
+									Style(style.Grow(1), style.MinWidth(0), style.Cursor(style.CursorPointer)).
+									Tooltip(tipText).
+									OnClick(func() {
+										a.openImageLightboxWithList(paths, imgPath)
+										a.markOverlays()
+									})
+								labelBtn.Children(func() {
+									ui.Row().Style(style.Width(style.Fill), style.Gap(5), style.Align(style.Center)).Children(func() {
+										ui.Text(truncateRunes(baseName, spec.maxCaption)).
+											Style(style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
+										if spec.showDims && natW > 0 && natH > 0 {
+											ui.Textf("%.0f×%.0f", natW, natH).
+												Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(10), style.TextColor(pal.TextMuted), style.SingleLine(true))
+										}
+									})
+								})
+
+								extBtn := ui.ButtonBase().Key(fmt.Sprintf("msg-img-ext-%s-%d", m.ID, cardIdx)).
+									Label("Open "+baseName).
+									Style(
+										style.Width(20),
+										style.Height(20),
+										style.Radius(5),
+										style.Align(style.Center),
+										style.Justify(style.Center),
+										style.Cursor(style.CursorPointer),
+										style.Hover(style.Background(pal.SurfaceHover)),
+										components.HoverTransition,
+									).
+									OnClick(func() {
+										a.openExternalURL(imgPath)
+									})
+								extBtn.Children(func() {
+									ui.Icon(icons.external).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
+								})
+							})
+					})
 				})
 			}
 
@@ -715,6 +730,7 @@ func (a *App) renderMessageImageGallery(pal components.Palette, t *Thread, m *Me
 							a.expandedImageGalleries = make(map[string]bool)
 						}
 						a.expandedImageGalleries[msgID] = true
+						bumpSig(a.sig.localImageRev)
 						a.markChat()
 					})
 				moreBtn.Children(func() {
@@ -750,6 +766,7 @@ func (a *App) renderMessageImageGallery(pal components.Palette, t *Thread, m *Me
 				).
 				OnClick(func() {
 					delete(a.expandedImageGalleries, msgID)
+					bumpSig(a.sig.localImageRev)
 					a.markChat()
 				}).
 				Children(func() {

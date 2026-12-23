@@ -8,6 +8,7 @@ import (
 	"mycode/internal/agent"
 	"mycode/internal/core"
 	"mycode/internal/git"
+	"mycode/internal/ui/diff"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -135,15 +136,23 @@ func (a *App) sendHandoff(f *handoffForm) {
 func (a *App) prepareReview(f *handoffForm, submit bool) {
 	type file struct {
 		change    git.FileChange
+		snap      *diff.Snapshot
 		old, next editor.Snapshot
 	}
 	t := f.src
 	var files []file
 	for _, d := range t.Files {
-		if d == nil || reviewSide(d, true) == nil || reviewSide(d, false) == nil {
+		if d == nil {
 			continue
 		}
-		files = append(files, file{git.FileChange{Path: d.Path, ChangeKind: d.ChangeKind}, d.PanelDiff.Old.Snapshot(), d.PanelDiff.New.Snapshot()})
+		if d.snapshot != nil {
+			files = append(files, file{change: git.FileChange{Path: d.Path, ChangeKind: d.ChangeKind}, snap: d.snapshot})
+			continue
+		}
+		if reviewSide(d, true) == nil || reviewSide(d, false) == nil {
+			continue
+		}
+		files = append(files, file{change: git.FileChange{Path: d.Path, ChangeKind: d.ChangeKind}, old: d.PanelDiff.Old.Snapshot(), next: d.PanelDiff.New.Snapshot()})
 	}
 	dir, base, demo := expandHome(t.WorktreePath), t.BaseBranch, t.IsDemo
 	multi, subs := a.threadMultiSubRepos(t)
@@ -168,6 +177,13 @@ func (a *App) prepareReview(f *handoffForm, submit bool) {
 		} else {
 			for _, file := range files {
 				d := file.change
+				if file.snap != nil {
+					if old, next, ok := file.snap.Restore(); ok {
+						d.OldContent, d.NewContent = old, next
+						changes = append(changes, d)
+					}
+					continue
+				}
 				d.OldContent, d.NewContent = file.old.String(), file.next.String()
 				changes = append(changes, d)
 			}

@@ -9,6 +9,8 @@ OPEN ?= 1
 SERVE_ADDR ?= 127.0.0.1:8420
 SIGN_KEY_PATH ?= $(HOME)/.config/mycode-signing/mycode-client-ed25519.key
 LDFLAGS := -s -w -X main.version=$(VERSION)
+PROD_TAGS ?= mygo_noinspector,mygo_nodownload
+PROD_TAG_FLAGS := $(if $(strip $(PROD_TAGS)),-tags "$(PROD_TAGS)")
 
 GO_ENV := CGO_ENABLED=$(CGO_ENABLED)
 CACHE_DIR := .cache
@@ -58,7 +60,7 @@ run-serve: build-serve ## Build and run headless mycode-serve daemon locally
 
 build: ## Build native desktop binary into bin/mycode
 	@mkdir -p bin
-	@$(GO_ENV) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode .
+	@$(GO_ENV) go build $(PROD_TAG_FLAGS) -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode .
 
 build-serve: ## Build zero-GUI headless daemon into bin/mycode-serve
 	@mkdir -p bin
@@ -68,12 +70,12 @@ build-all: build build-serve ## Build both desktop and headless serve binaries
 
 build-linux: ## Cross-compile zero-CGO Linux amd64 desktop + serve binaries
 	@mkdir -p bin
-	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-linux-amd64 .
+	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build $(PROD_TAG_FLAGS) -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-linux-amd64 .
 	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-serve-linux-amd64 ./cmd/mycode-serve
 
 build-linux-arm64: ## Cross-compile zero-CGO Linux arm64 desktop + serve binaries
 	@mkdir -p bin
-	@CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-linux-arm64 .
+	@CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build $(PROD_TAG_FLAGS) -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-linux-arm64 .
 	@CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/mycode-serve-linux-arm64 ./cmd/mycode-serve
 
 plugins: ## Package and sign official client .mcpkg plugin catalog into build/catalog
@@ -112,7 +114,7 @@ app-mac: $(DYLIB_CACHE) plugins ## Build native macOS build/MyCode.app bundle wi
 	@cp LICENSE "$(APP_BUILD)/Contents/Resources/LICENSE"
 	@if [[ -f assets/licenses/ghostty.txt ]]; then cp assets/licenses/ghostty.txt "$(APP_BUILD)/Contents/Resources/LICENSE.libghostty-vt"; fi
 	@echo "==> Building MyCode.app ($(VERSION), darwin/$(ARCH))"
-	@$(GO_ENV) GOOS=darwin GOARCH=$(ARCH) go build -trimpath -ldflags "$(LDFLAGS)" -o "$(APP_BUILD)/Contents/MacOS/MyCode" .
+	@$(GO_ENV) GOOS=darwin GOARCH=$(ARCH) go build $(PROD_TAG_FLAGS) -trimpath -ldflags "$(LDFLAGS)" -o "$(APP_BUILD)/Contents/MacOS/MyCode" .
 	@chmod +x "$(APP_BUILD)/Contents/MacOS/MyCode"
 	@if command -v swiftc >/dev/null 2>&1 && [[ -f tools/speech-helper/main.swift ]]; then \
 	  echo "==> Building mycode-speech-helper (darwin/$(ARCH))"; \

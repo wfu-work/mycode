@@ -811,7 +811,7 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 			}
 			ev, ok := s.browser.codexTool(ci, kind)
 			if ok {
-				s.emit(ev)
+				s.collab.process(ci, kind, ev, s.emit)
 			}
 			if completed && ev.Browser == nil && it.Result != nil {
 				for _, imgPath := range extractContentImages(it.Result.Content) {
@@ -887,7 +887,9 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 			} `json:"turn"`
 		}
 		_ = json.Unmarshal(rawParams, &p)
-		switch strings.ToLower(strings.TrimSpace(p.Turn.Status)) {
+		statusLower := strings.ToLower(strings.TrimSpace(p.Turn.Status))
+		s.collab.finishAll(s.emit, statusLower == "interrupted" || statusLower == "failed")
+		switch statusLower {
 		case "failed":
 			s.finishTurn(fmt.Errorf("%s", firstNonEmpty(p.Turn.Error.message(), "Codex turn failed")))
 		case "interrupted":

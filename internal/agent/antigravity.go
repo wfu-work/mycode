@@ -2,12 +2,16 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -143,6 +147,7 @@ type agyUsage struct {
 
 func newAntigravityParser() func(string, func(Event)) {
 	var browser browserTracker
+	var subagents bgSubagentTracker
 	var streamedText bool
 	var emittedRealThinking bool
 	var lastConvID string
@@ -172,6 +177,7 @@ func newAntigravityParser() func(string, func(Event)) {
 		}
 		if sid != "" {
 			lastConvID = sid
+			subagents.bindSession(sid)
 			emit(Event{Kind: EventSession, SessionID: sid})
 		}
 
@@ -248,6 +254,11 @@ func newAntigravityParser() func(string, func(Event)) {
 					})
 				}
 				if strings.EqualFold(su.State, "DONE") || strings.EqualFold(su.State, "ERROR") {
+					failed := strings.EqualFold(su.State, "ERROR") || strings.TrimSpace(su.Error) != ""
+					if su.SubagentInfo != nil && su.SubagentInfo.ConversationID != "" &&
+						subagents.onSubagentStepDone(su.SubagentInfo.ConversationID, failed, firstNonEmpty(su.Error, detail), emit) {
+						return
+					}
 					meta := ""
 					if su.DurationSeconds > 0 {
 						meta = fmt.Sprintf("%.1fs", su.DurationSeconds)
@@ -261,7 +272,7 @@ func newAntigravityParser() func(string, func(Event)) {
 						ToolLabel:  lbl,
 						ToolMeta:   meta,
 						ToolDetail: firstNonEmpty(su.Error, detail),
-						ToolError:  strings.EqualFold(su.State, "ERROR") || strings.TrimSpace(su.Error) != "",
+						ToolError:  failed,
 					})
 				}
 
@@ -341,6 +352,9 @@ func newAntigravityParser() func(string, func(Event)) {
 						strings.TrimSpace(su.Error) != "" ||
 						toolErr != "" ||
 						(exitCode != nil && *exitCode != 0)
+					if subagents.onToolComplete(nil, toolName, params, out, toolID, sem.Target, sem.Summary, sem.Label, resDetail, failed, emit) {
+						return
+					}
 					emit(Event{
 						Kind:         EventToolEnd,
 						ToolID:       toolID,
@@ -359,6 +373,7 @@ func newAntigravityParser() func(string, func(Event)) {
 			}
 
 		case "result":
+			subagents.finishAll(emit, false)
 			var rp agyResultPayload
 			if len(env.Result) > 0 && json.Unmarshal(env.Result, &rp) == nil && (rp.Status != "" || rp.Response != "" || rp.ConversationID != "" || rp.Error != "") {
 				if rp.ConversationID != "" {
@@ -603,24 +618,246 @@ func resolveAgyThinking(entry agyTranscriptEntry, fullPath string, stepIndex int
 	return strings.TrimSpace(entry.Thinking)
 }
 
-func findAgyTranscriptStep(path string, stepIndex int) (agyTranscriptEntry, bool) {
+const maxAgyTranscriptCacheFiles = 32
+
+type agyTranscriptFileIndex struct {
+	size        int64
+	modTime     time.Time
+	offset      int64
+	maxStep     int
+	stepOffsets map[int]int64
+	lastUsed    uint64
+}
+
+var (
+	agyTranscriptMu    sync.Mutex
+	agyTranscriptFiles = make(map[string]*agyTranscriptFileIndex)
+	agyTranscriptClock uint64
+)
+
+// extractAgyStepIndexFast finds the top-level JSON integer field "step_index"
+// without deserializing multi-megabyte tool payloads or thinking bodies.
+func extractAgyStepIndexFast(line []byte) (int, bool) {
+	depth := 0
+	inStr := false
+	escaped := false
+	i := 0
+	n := len(line)
+	for i < n {
+		b := line[i]
+		if inStr {
+			if escaped {
+				escaped = false
+			} else if b == '\\' {
+				escaped = true
+			} else if b == '"' {
+				inStr = false
+			}
+			i++
+			continue
+		}
+		switch b {
+		case '{':
+			depth++
+			i++
+		case '}':
+			depth--
+			i++
+		case '"':
+			if depth == 1 && i+12 < n && bytes.Equal(line[i:i+12], []byte(`"step_index"`)) {
+				j := i + 12
+				for j < n && (line[j] == ' ' || line[j] == '\t') {
+					j++
+				}
+				if j < n && line[j] == ':' {
+					j++
+					for j < n && (line[j] == ' ' || line[j] == '\t') {
+						j++
+					}
+					start := j
+					if j < n && line[j] == '-' {
+						j++
+					}
+					digitsStart := j
+					for j < n && line[j] >= '0' && line[j] <= '9' {
+						j++
+					}
+					if j > digitsStart {
+						v, err := strconv.Atoi(string(line[start:j]))
+						if err == nil {
+							return v, true
+						}
+					}
+				}
+			}
+			inStr = true
+			i++
+		default:
+			i++
+		}
+	}
+	return 0, false
+}
+
+func invalidateAgyTranscriptIndex(path string) {
+	agyTranscriptMu.Lock()
+	delete(agyTranscriptFiles, path)
+	agyTranscriptMu.Unlock()
+}
+
+func scanAgyTranscriptIncremental(path string) (maxStep int, offsets map[int]int64, ok bool) {
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return -1, nil, false
+	}
+
+	agyTranscriptMu.Lock()
+	idx := agyTranscriptFiles[path]
+	var startOffset int64
+	if idx != nil {
+		if fi.Size() == idx.size && fi.ModTime().Equal(idx.modTime) {
+			agyTranscriptClock++
+			idx.lastUsed = agyTranscriptClock
+			cp := make(map[int]int64, len(idx.stepOffsets))
+			for k, v := range idx.stepOffsets {
+				cp[k] = v
+			}
+			maxStep = idx.maxStep
+			agyTranscriptMu.Unlock()
+			return maxStep, cp, true
+		}
+		if fi.Size() >= idx.offset {
+			startOffset = idx.offset
+		} else {
+			idx = nil
+		}
+	}
+	agyTranscriptMu.Unlock()
+
 	f, err := os.Open(path)
 	if err != nil {
-		return agyTranscriptEntry{}, false
+		return -1, nil, false
 	}
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+	if startOffset > 0 {
+		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+			startOffset = 0
+			idx = nil
 		}
-		var entry agyTranscriptEntry
-		if json.Unmarshal([]byte(line), &entry) == nil && entry.StepIndex == stepIndex {
+	}
+
+	newOffsets := make(map[int]int64)
+	newMax := -1
+	pos := startOffset
+	committedPos := startOffset
+	br := bufio.NewReaderSize(f, 64*1024)
+	for {
+		lineStart := pos
+		line, rerr := br.ReadBytes('\n')
+		if len(line) > 0 {
+			pos += int64(len(line))
+			completeLine := line[len(line)-1] == '\n'
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 {
+				if step, found := extractAgyStepIndexFast(trimmed); found {
+					newOffsets[step] = lineStart
+					if step > newMax {
+						newMax = step
+					}
+					if completeLine {
+						committedPos = pos
+					}
+				} else if completeLine {
+					committedPos = pos
+				}
+			} else if completeLine {
+				committedPos = pos
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+
+	agyTranscriptMu.Lock()
+	cur := agyTranscriptFiles[path]
+	if cur == nil || startOffset == 0 || fi.Size() < cur.offset {
+		cur = &agyTranscriptFileIndex{
+			maxStep:     -1,
+			stepOffsets: make(map[int]int64, len(newOffsets)),
+		}
+		if len(agyTranscriptFiles) >= maxAgyTranscriptCacheFiles {
+			var oldestKey string
+			var oldestUsed uint64
+			for k, v := range agyTranscriptFiles {
+				if oldestKey == "" || v.lastUsed < oldestUsed {
+					oldestKey, oldestUsed = k, v.lastUsed
+				}
+			}
+			delete(agyTranscriptFiles, oldestKey)
+		}
+		agyTranscriptFiles[path] = cur
+	}
+	for k, v := range newOffsets {
+		cur.stepOffsets[k] = v
+	}
+	if newMax > cur.maxStep {
+		cur.maxStep = newMax
+	}
+	cur.offset = committedPos
+	cur.size = fi.Size()
+	cur.modTime = fi.ModTime()
+	agyTranscriptClock++
+	cur.lastUsed = agyTranscriptClock
+
+	cp := make(map[int]int64, len(cur.stepOffsets))
+	for k, v := range cur.stepOffsets {
+		cp[k] = v
+	}
+	maxStep = cur.maxStep
+	agyTranscriptMu.Unlock()
+	return maxStep, cp, true
+}
+
+func readAgyTranscriptEntryAt(f *os.File, off int64) (agyTranscriptEntry, bool) {
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return agyTranscriptEntry{}, false
+	}
+	br := bufio.NewReaderSize(f, 16*1024)
+	line, _ := br.ReadBytes('\n')
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 {
+		return agyTranscriptEntry{}, false
+	}
+	var entry agyTranscriptEntry
+	if json.Unmarshal(trimmed, &entry) != nil {
+		return agyTranscriptEntry{}, false
+	}
+	return entry, true
+}
+
+func findAgyTranscriptStep(path string, stepIndex int) (agyTranscriptEntry, bool) {
+	for attempt := 0; attempt < 2; attempt++ {
+		_, offsets, ok := scanAgyTranscriptIncremental(path)
+		if !ok {
+			return agyTranscriptEntry{}, false
+		}
+		off, found := offsets[stepIndex]
+		if !found {
+			return agyTranscriptEntry{}, false
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return agyTranscriptEntry{}, false
+		}
+		entry, okRead := readAgyTranscriptEntryAt(f, off)
+		f.Close()
+		if okRead && entry.StepIndex == stepIndex {
 			return entry, true
 		}
+		// File may have been rewritten in-place; drop cached index and rescan once.
+		invalidateAgyTranscriptIndex(path)
 	}
 	return agyTranscriptEntry{}, false
 }
@@ -646,20 +883,9 @@ func maxAgyTranscriptStep(convID string) int {
 	if logDir == "" {
 		return -1
 	}
-	f, err := os.Open(filepath.Join(logDir, "transcript.jsonl"))
-	if err != nil {
+	maxStep, _, ok := scanAgyTranscriptIncremental(filepath.Join(logDir, "transcript.jsonl"))
+	if !ok {
 		return -1
-	}
-	defer f.Close()
-
-	maxStep := -1
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		var entry agyTranscriptEntry
-		if json.Unmarshal([]byte(sc.Text()), &entry) == nil && entry.StepIndex > maxStep {
-			maxStep = entry.StepIndex
-		}
 	}
 	return maxStep
 }
@@ -674,6 +900,21 @@ func readAgyThinkingSince(convID string, afterStep int) []string {
 	}
 	compactPath := filepath.Join(logDir, "transcript.jsonl")
 	fullPath := filepath.Join(logDir, "transcript_full.jsonl")
+	_, offsets, ok := scanAgyTranscriptIncremental(compactPath)
+	if !ok || len(offsets) == 0 {
+		return nil
+	}
+	var steps []int
+	for step := range offsets {
+		if step > afterStep {
+			steps = append(steps, step)
+		}
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	slices.Sort(steps)
+
 	f, err := os.Open(compactPath)
 	if err != nil {
 		return nil
@@ -681,16 +922,15 @@ func readAgyThinkingSince(convID string, afterStep int) []string {
 	defer f.Close()
 
 	var out []string
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		var entry agyTranscriptEntry
-		if json.Unmarshal([]byte(line), &entry) != nil || entry.StepIndex <= afterStep {
-			continue
+	for _, step := range steps {
+		entry, okRead := readAgyTranscriptEntryAt(f, offsets[step])
+		if !okRead || entry.StepIndex != step {
+			// Fallback to full scan on rewrite.
+			invalidateAgyTranscriptIndex(compactPath)
+			entry, okRead = findAgyTranscriptStep(compactPath, step)
+			if !okRead {
+				continue
+			}
 		}
 		if th := resolveAgyThinking(entry, fullPath, entry.StepIndex); th != "" {
 			out = append(out, th)

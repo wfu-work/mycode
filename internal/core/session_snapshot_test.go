@@ -443,3 +443,47 @@ func TestEngineSessionAndLiveSnapshotsHeadless(t *testing.T) {
 
 	doRelease()
 }
+
+func TestSubagentRunningCountAndControlToolExclusion(t *testing.T) {
+	now := time.Now()
+	th := &Thread{
+		ID:        "th-agy",
+		Title:     "Android App Feasibility Analysis",
+		Provider:  "antigravity",
+		Status:    "running",
+		StartedAt: now.Add(-2 * time.Minute),
+		Messages: []Message{
+			{
+				ID:          "m-live",
+				Role:        "assistant",
+				IsStreaming: true,
+				StartedAt:   now.Add(-2 * time.Minute),
+				Tools: []ToolCall{
+					{ID: "sub-1", Kind: "subagent", Action: agent.ToolActionSubagent, Target: "Service Auditor", IsRunning: true, DurationText: "running"},
+					{ID: "sub-2", Kind: "subagent", Action: agent.ToolActionSubagent, Target: "Domain Auditor", IsRunning: true, DurationText: "running"},
+					{ID: "sub-3", Kind: "subagent", Action: agent.ToolActionSubagent, Target: "Native Auditor", IsRunning: true, DurationText: "running"},
+					// Control calls must not be counted as extra worker subagents.
+					{ID: "ctrl-1", Kind: "subagent", Action: agent.ToolActionSubagent, Target: "manage_subagents", Label: "subagent · manage_subagents", DurationText: "0.1s"},
+					{ID: "ctrl-2", Kind: "subagent", Action: agent.ToolActionSubagent, Target: "send_message", Label: "send_message", DurationText: "0.1s"},
+				},
+			},
+		},
+	}
+
+	sessSnap := BuildSessionSnapshot([]*Thread{th}, th.ID, th.ID)
+	runningInSession := 0
+	for _, s := range sessSnap.Subagents {
+		if s.Status == "running" {
+			runningInSession++
+		}
+	}
+	if len(sessSnap.Subagents) != 3 || runningInSession != 3 {
+		t.Fatalf("BuildSessionSnapshot subagents: total=%d running=%d, want 3,3 (%+v)", len(sessSnap.Subagents), runningInSession, sessSnap.Subagents)
+	}
+
+	liveSnap := BuildLiveSessionsSnapshot([]*Thread{th}, th.ID, now)
+	if liveSnap.RunningThreads != 1 || liveSnap.RunningSubagents != 3 || liveSnap.TotalSubagents != 3 {
+		t.Fatalf("BuildLiveSessionsSnapshot: running=%d subRunning=%d totalSub=%d, want 1,3,3",
+			liveSnap.RunningThreads, liveSnap.RunningSubagents, liveSnap.TotalSubagents)
+	}
+}

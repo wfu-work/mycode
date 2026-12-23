@@ -36,14 +36,27 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 			return pal.Background
 		}),
 	).Children(func() {
-		ui.Dynamic(func() {
+		// Keep top-bar triggers and attached popovers (quota, plugin capsules, overflow menu,
+		// task overview) alive across live turn/thread updates so they never remount or flicker.
+		barCtx := ui.Current()
+		ui.DynamicOn(func() tabBarLayout {
 			_ = a.sig.tabsRev.Get()
 			_ = a.sig.panesRev.Get()
-			_ = a.sig.sidebarHidden.Get()
-			_ = a.sig.showDiff.Get()
-			_ = a.sig.floatingCanvas.Get()
-			_ = a.sig.locale.Get()
-			a.renderTabBar(pal, pane, pane == a.focusedPane(), topLeft, topRight, dropIndicatorSig)
+			bar := barCtx.TitleBar().Get()
+			activeTab := pane.currentTab()
+			return tabBarLayout{
+				floating:          a.sig.floatingCanvas.Get(),
+				sidebarHidden:     a.sig.sidebarHidden.Get(),
+				rightPanelVisible: a.sig.rightPanelVisible.Get(),
+				multiPane:         len(a.Panes) > 1,
+				sidebarNavOnly:    a.isSidebarNavPluginTab(activeTab) && len(a.Panes) == 1,
+				barH:              bar.Height,
+				barLeft:           bar.Left,
+				barRight:          bar.Right,
+				locale:            a.sig.locale.Get(),
+			}
+		}, func(layout tabBarLayout) {
+			a.renderTabBar(pal, pane, layout, topLeft, topRight, dropIndicatorSig)
 		})
 
 		ui.Box().Key("pane-card-shell-"+pane.ID).Style(
@@ -249,44 +262,64 @@ func (a *App) renderChatPane(pal components.Palette, pane *ChatPane, topLeft, to
 							ui.Show(func() bool {
 								return st.MaxY() > 40 && st.Y() < st.MaxY()-48
 							}, func() {
-								jump := ui.ButtonBase().Key("jump-bottom-"+tab.ID).
-									Style(
-										style.Position(style.Absolute),
-										style.Bottom(14),
-										style.ZIndex(10),
-										style.Padding(5, 12),
-										style.Radius(components.RadiusPill),
-										style.Background(pal.Surface),
-										style.BorderWidth(1),
-										style.BorderColor(pal.Border),
-										style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: pal.ShadowSoft}),
-										style.Gap(5),
-										style.Align(style.Center),
-										style.Cursor(style.CursorPointer),
-										style.Hover(style.Background(pal.SurfaceHover), style.BorderColor(pal.BorderStrong)),
-										style.Dynamic(func() style.Attr {
-											sz := wrapSize.Get()
-											if sz.Width > 140 {
-												return style.Left((sz.Width - 108) / 2)
-											}
-											return style.Right(16)
-										}),
-										components.FloatingPillTransition,
-										components.PressScale(0.96),
-									).
-									Label(a.t("chat.scrollToBottom"))
-								jump.Children(func() {
-									ui.Icon(icons.arrowDown).Style(style.FontSize(12), style.TextColor(pal.TextSecondary))
-									ui.Text(func() string {
-										_ = a.sig.locale.Get()
-										return a.t("chat.scrollToBottom")
-									}).Style(style.FontSize(11), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
+								running := ui.NewMemo(func() bool {
+									return t.watchStatus() == StatusRunning
 								})
-								jump.OnClick(func() {
-									st.ScrollTo(0, math.MaxFloat32)
-									if pane.chatList != nil {
-										pane.chatList.ScrollToEnd()
-									}
+								jumpLabel := ui.NewMemo(func() string {
+									_ = a.sig.locale.Get()
+									return a.t("chat.scrollToBottom")
+								})
+								ui.Row().Key("jump-bottom-wrap-"+tab.ID).PassThrough(true).Style(
+									style.Position(style.Absolute),
+									style.Bottom(14),
+									style.Left(0),
+									style.Right(0),
+									style.Justify(style.Center),
+									style.ZIndex(10),
+								).Children(func() {
+									jump := ui.ButtonBase().Key("jump-bottom-"+tab.ID).
+										Style(
+											style.Padding(5, 12),
+											style.Radius(components.RadiusPill),
+											style.Background(pal.Surface),
+											style.BorderWidth(1),
+											style.BorderColor(func() style.Color {
+												if running.Get() {
+													return pal.Link.Alpha(0.24)
+												}
+												return pal.Border
+											}),
+											style.Shadow(func() style.BoxShadow {
+												if running.Get() {
+													return style.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: pal.Link.Alpha(0.14)}
+												}
+												return style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: pal.ShadowSoft}
+											}),
+											style.Gap(6),
+											style.Align(style.Center),
+											style.Cursor(style.CursorPointer),
+											style.Hover(style.Background(pal.SurfaceHover), style.BorderColor(pal.BorderStrong)),
+											components.FloatingPillTransition,
+											components.PressScale(0.96),
+										).
+										Label(jumpLabel)
+									jump.Children(func() {
+										ui.Show(running, func() {
+											components.LivePillBorderSheen("jump-sheen-"+tab.ID, pal.Link)
+											components.LiveScrollDownIcon(icons.arrowDown, 12, pal.Link)
+											components.TextShimmer(pal, jumpLabel, false, 11.5, int(components.WeightMedium))
+											components.BreathingDot("jump-dot-"+tab.ID, pal.Link, 5)
+										}, func() {
+											ui.Icon(icons.arrowDown).Style(style.FontSize(12), style.TextColor(pal.TextSecondary))
+											ui.Text(jumpLabel).Style(style.FontSize(11.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.Text), style.SingleLine(true))
+										})
+									})
+									jump.OnClick(func() {
+										st.ScrollTo(0, math.MaxFloat32)
+										if pane.chatList != nil {
+											pane.chatList.ScrollToEnd()
+										}
+									})
 								})
 							})
 
@@ -416,47 +449,61 @@ func scrollHeaderShadow(_ components.Palette) style.BoxShadow {
 	}
 }
 
-func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, topLeft, topRight bool, dropIndicatorSig *ui.Signal[int]) {
-	floating := a.FloatingCanvas
-	c := ui.Current()
-	bar := c.TitleBar().Get()
-	barH := max(float32(34), bar.Height)
+type tabBarLayout struct {
+	floating, sidebarHidden, rightPanelVisible bool
+	multiPane, sidebarNavOnly                  bool
+	barH, barLeft, barRight                    float32
+	locale                                     string
+}
+
+type paneHeaderKey struct {
+	tabID, threadID, repoID, repoName string
+	pluginID, pluginRoute             string
+	newRepoName, locale               string
+	tabIdx, tabCount, colorIdx        int
+	provider                          Provider
+	newSessionMode                    NewSessionMode
+	isPluginTab, focused, multiPane   bool
+}
+
+func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, layout tabBarLayout, topLeft, topRight bool, dropIndicatorSig *ui.Signal[int]) {
+	floating := layout.floating
+	barH := max(float32(34), layout.barH)
 	padL := float32(8)
 	if floating {
 		padL = 4
 	}
-	if topLeft && a.SidebarHidden {
-		if bar.Left > 0 {
-			padL = bar.Left + 8
+	if topLeft && layout.sidebarHidden {
+		if layout.barLeft > 0 {
+			padL = layout.barLeft + 8
 		} else if floating {
 			padL = floatingCardInset
 		}
 	}
 	padR := float32(8)
-	if floating && topRight && !a.isRightPanelVisible() {
+	if floating && topRight && !layout.rightPanelVisible {
 		padR = floatingCardInset
 	}
-	if topRight && bar.Right > 0 && !a.isRightPanelVisible() {
-		padR = max(padR, bar.Right+8)
+	if topRight && layout.barRight > 0 && !layout.rightPanelVisible {
+		padR = max(padR, layout.barRight+8)
 	}
 
-	activeTab := pane.currentTab()
-	if a.isSidebarNavPluginTab(activeTab) && len(a.Panes) == 1 {
+	if layout.sidebarNavOnly {
 		// Sidebar navigation plugin pages (e.g. Scheduled Tasks) use the same clean
 		// borderless draggable chrome strip as Plugin Center — no chat tab bar or telemetry status strip.
-		chromeH := max(float32(28), bar.Height-6)
+		chromeH := max(float32(28), layout.barH-6)
 		chromeBg := pal.Background
 		if floating {
 			chromeBg = pal.Stage
-			if !a.SidebarHidden {
+			if !layout.sidebarHidden {
 				chromeH = floatingCardInset
 			} else {
-				chromeH = max(float32(34), bar.Height)
+				chromeH = max(float32(34), layout.barH)
 			}
 		}
 		chromePadL := float32(16)
-		if topLeft && a.SidebarHidden && bar.Left > 0 {
-			chromePadL = bar.Left + 10
+		if topLeft && layout.sidebarHidden && layout.barLeft > 0 {
+			chromePadL = layout.barLeft + 10
 		}
 		ui.Row().Key("tab-bar-"+pane.ID).DragWindow().Style(
 			style.Width(style.Fill),
@@ -466,7 +513,7 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 			style.Align(style.Center),
 			style.NoShrink(true),
 		).Children(func() {
-			if topLeft && a.SidebarHidden {
+			if topLeft && layout.sidebarHidden {
 				components.IconButton(pal, a.t("tab.toggleSidebarLabel"), icons.panelLeft, false).
 					Key("show-sidebar-" + pane.ID).
 					OnClick(func() {
@@ -477,12 +524,6 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 			}
 		})
 		return
-	}
-
-	hasSubheader := activeTab != nil && !activeTab.isPluginTab() && a.threadByID(activeTab.ThreadID) != nil
-	var pageScroll *ui.ScrollState
-	if activeTab != nil && !hasSubheader {
-		pageScroll = activeTab.ensurePageScroll()
 	}
 
 	barBg := pal.Background
@@ -501,7 +542,15 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 			style.NoShrink(true),
 			style.ZIndex(3),
 			style.Shadow(func() style.BoxShadow {
-				if !floating && pageScroll != nil && pageScroll.Y() > 4 {
+				if floating {
+					return style.BoxShadow{}
+				}
+				_ = a.sig.tabsRev.Get()
+				activeTab := pane.currentTab()
+				if activeTab == nil || (!activeTab.isPluginTab() && a.threadByID(activeTab.ThreadID) != nil) {
+					return style.BoxShadow{}
+				}
+				if ps := activeTab.ensurePageScroll(); ps != nil && ps.Y() > 4 {
 					return scrollHeaderShadow(pal)
 				}
 				return style.BoxShadow{}
@@ -530,11 +579,8 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 	})
 
 	tabBar.Children(func() {
-		pane.LastTabCount = len(pane.Tabs)
-		pane.tabEls = make([]ui.Element, len(pane.Tabs))
-
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(6), style.Align(style.Center)).Children(func() {
-			if topLeft && a.SidebarHidden {
+			if topLeft && layout.sidebarHidden {
 				components.IconButton(pal, a.t("tab.toggleSidebarLabel"), icons.panelLeft, false).
 					Key("show-sidebar-" + pane.ID).
 					OnClick(func() {
@@ -544,22 +590,82 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 					})
 			}
 
-			if activeTab := pane.currentTab(); activeTab != nil {
-				a.renderActivePaneHeader(pal, pane, activeTab, pane.ActiveTab, isFocused)
-			}
+			ui.DynamicOn(func() paneHeaderKey {
+				_ = a.sig.tabsRev.Get()
+				_ = a.sig.panesRev.Get()
+				activeTab := pane.currentTab()
+				k := paneHeaderKey{
+					tabIdx:    pane.ActiveTab,
+					tabCount:  len(pane.Tabs),
+					focused:   pane == a.focusedPane(),
+					multiPane: len(a.Panes) > 1,
+					locale:    layout.locale,
+				}
+				if activeTab != nil {
+					k.tabID = activeTab.ID
+					k.threadID = activeTab.ThreadID
+					k.colorIdx = activeTab.ColorIdx
+					k.isPluginTab = activeTab.isPluginTab()
+					k.pluginID = activeTab.PluginID
+					k.pluginRoute = activeTab.PluginRoute
+					k.newSessionMode = activeTab.NewSessionMode
+					if th := a.threadByID(activeTab.ThreadID); th != nil {
+						k.provider = th.Provider
+						k.repoID = th.RepoID
+						if !th.isQuickChat() {
+							if repo := a.repoByID(th.RepoID); repo != nil {
+								k.repoName = strings.TrimSpace(repo.Name)
+							}
+						}
+					} else if !activeTab.isPluginTab() && activeTab.NewSessionMode != NewSessionQuick {
+						if activeTab.NewRepoIdx >= 0 && activeTab.NewRepoIdx < len(a.Repos) {
+							k.newRepoName = strings.TrimSpace(a.Repos[activeTab.NewRepoIdx].Name)
+						}
+					}
+				}
+				return k
+			}, func(k paneHeaderKey) {
+				pane.LastTabCount = len(pane.Tabs)
+				pane.tabEls = make([]ui.Element, len(pane.Tabs))
+				if activeTab := pane.currentTab(); activeTab != nil {
+					a.renderActivePaneHeader(pal, pane, activeTab, pane.ActiveTab, k.focused)
+				}
+			})
 		})
 
 		ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-			if activeTab := pane.currentTab(); activeTab != nil && activeTab.isPluginTab() {
-				scopeKey := pane.ID + ":" + activeTab.ID + ":page:" + activeTab.PluginID + ":" + activeTab.PluginRoute
+			type pluginTabRefreshKey struct {
+				show   bool
+				tabID  string
+				pid    string
+				route  string
+				locale string
+			}
+			ui.DynamicOn(func() pluginTabRefreshKey {
+				_ = a.sig.tabsRev.Get()
+				if activeTab := pane.currentTab(); activeTab != nil && activeTab.isPluginTab() {
+					return pluginTabRefreshKey{
+						show:   true,
+						tabID:  activeTab.ID,
+						pid:    activeTab.PluginID,
+						route:  activeTab.PluginRoute,
+						locale: layout.locale,
+					}
+				}
+				return pluginTabRefreshKey{}
+			}, func(rk pluginTabRefreshKey) {
+				if !rk.show {
+					return
+				}
+				scopeKey := pane.ID + ":" + rk.tabID + ":page:" + rk.pid + ":" + rk.route
 				components.IconButton(pal, a.t("diff.refresh"), icons.refresh, false).
-					Key("plugin-tab-refresh-" + pane.ID + "-" + activeTab.ID).
+					Key("plugin-tab-refresh-" + pane.ID + "-" + rk.tabID).
 					Tooltip(a.t("diff.refresh")).
 					OnClick(func() {
 						a.reloadPluginView(scopeKey)
 					})
-			}
-			if len(a.Panes) > 1 {
+			})
+			if layout.multiPane {
 				components.IconButton(pal, a.t("tab.closeSplitLabel"), icons.closeX, false).
 					Key("close-split-" + pane.ID).
 					OnClick(func() {
@@ -568,99 +674,113 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, isFocused, to
 			}
 			if topRight {
 				a.renderDesktopIndicator(pal)
-				a.renderPluginSlotInline(pal, sdui.SlotTopBarRightActions, "topbar-right", a.ActiveThreadID)
+				ui.DynamicOn(a.topBarPluginStripKey, func(_ string) {
+					a.renderPluginSlotInline(pal, sdui.SlotTopBarRightActions, "topbar-right", a.ActiveThreadID)
+				})
 
 				// Keep the header uncluttered when the top-right pane is narrow.
-				ui.Show(func() bool { return len(a.Panes) == 1 || tabBar.Size().Get().Width >= 320 }, func() {
-					if active := a.activeThread(); active != nil && a.threadHasGitDiffs(active) {
-						type diffBtnSummary struct {
-							count   int
-							added   int
-							deleted int
-							locale  string
+				ui.Show(func() bool { return !layout.multiPane || tabBar.Size().Get().Width >= 320 }, func() {
+					type diffBtnSummary struct {
+						visible bool
+						count   int
+						added   int
+						deleted int
+						locale  string
+					}
+					ui.DynamicOn(func() diffBtnSummary {
+						_ = a.sig.tabsRev.Get()
+						_ = a.sig.diffRev.Get()
+						loc := a.sig.locale.Get()
+						active := a.activeThread()
+						if active == nil {
+							return diffBtnSummary{locale: loc}
 						}
-						ui.DynamicOn(func() diffBtnSummary {
-							_ = a.sig.diffRev.Get()
-							trackRev(&active.filesRev)
-							add, del := active.diffStats()
-							return diffBtnSummary{
-								count:   len(active.Files),
-								added:   add,
-								deleted: del,
-								locale:  a.sig.locale.Get(),
-							}
-						}, func(sum diffBtnSummary) {
-							count := sum.count
-							diffLbl := a.tf("tab.diffCount", map[string]any{"count": count})
-							diffTip := a.tf("tab.diffTooltip", map[string]any{"count": count})
-							if sum.added > 0 || sum.deleted > 0 {
-								diffTip = a.tf("tab.diffTooltipStats", map[string]any{
-									"count":   count,
-									"added":   sum.added,
-									"deleted": sum.deleted,
-								})
-							}
-							iconCol := pal.IconMuted
-							numCol := pal.TextSecondary
-							if count > 0 {
-								iconCol = pal.TextSecondary
-								numCol = pal.Text
-							}
-							ui.Row().Style(style.Align(style.Center), style.Gap(2), style.NoShrink(true)).Children(func() {
-								ui.Box().Style(style.Width(1), style.Height(12), style.Background(pal.BorderSubtle), style.NoShrink(true))
-								diffBtn := ui.ButtonBase().
-									Key("toggle-diff-btn").
-									Label(diffLbl).
-									Tooltip(diffTip).
-									Style(
-										style.Height(24),
-										style.Padding(0, 8),
-										style.Radius(components.RadiusPill),
-										style.Gap(5),
-										style.Align(style.Center),
-										style.Justify(style.Center),
-										style.NoShrink(true),
-										style.BorderWidth(1),
-										style.Cursor(style.CursorPointer),
-										style.Dynamic(func() style.Attr {
-											_ = a.sig.diffRev.Get()
-											_ = a.sig.rightPanelRev.Get()
-											rpTab := a.activeRightPanelTab()
-											isOpen := a.sig.rightPanelVisible.Get() && !a.isRightPanelLauncherVisible() && rpTab != nil && rpTab.Kind == RightPanelDiff
-											if isOpen {
-												return style.Of(
-													style.Background(pal.SurfaceActive),
-													style.BorderColor(pal.BorderStrong),
-													style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: pal.ShadowSoft}),
-												)
-											}
+						trackRev(&active.filesRev)
+						if !a.threadHasGitDiffs(active) {
+							return diffBtnSummary{locale: loc}
+						}
+						add, del := active.diffStats()
+						return diffBtnSummary{
+							visible: true,
+							count:   len(active.Files),
+							added:   add,
+							deleted: del,
+							locale:  loc,
+						}
+					}, func(sum diffBtnSummary) {
+						if !sum.visible {
+							return
+						}
+						count := sum.count
+						diffLbl := a.tf("tab.diffCount", map[string]any{"count": count})
+						diffTip := a.tf("tab.diffTooltip", map[string]any{"count": count})
+						if sum.added > 0 || sum.deleted > 0 {
+							diffTip = a.tf("tab.diffTooltipStats", map[string]any{
+								"count":   count,
+								"added":   sum.added,
+								"deleted": sum.deleted,
+							})
+						}
+						iconCol := pal.IconMuted
+						numCol := pal.TextSecondary
+						if count > 0 {
+							iconCol = pal.TextSecondary
+							numCol = pal.Text
+						}
+						ui.Row().Style(style.Align(style.Center), style.Gap(2), style.NoShrink(true)).Children(func() {
+							ui.Box().Style(style.Width(1), style.Height(12), style.Background(pal.BorderSubtle), style.NoShrink(true))
+							diffBtn := ui.ButtonBase().
+								Key("toggle-diff-btn").
+								Label(diffLbl).
+								Tooltip(diffTip).
+								Style(
+									style.Height(24),
+									style.Padding(0, 8),
+									style.Radius(components.RadiusPill),
+									style.Gap(5),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.NoShrink(true),
+									style.BorderWidth(1),
+									style.Cursor(style.CursorPointer),
+									style.Dynamic(func() style.Attr {
+										_ = a.sig.diffRev.Get()
+										_ = a.sig.rightPanelRev.Get()
+										rpTab := a.activeRightPanelTab()
+										isOpen := a.sig.rightPanelVisible.Get() && !a.isRightPanelLauncherVisible() && rpTab != nil && rpTab.Kind == RightPanelDiff
+										if isOpen {
 											return style.Of(
-												style.Background(style.Transparent),
-												style.BorderColor(style.Transparent),
-												style.Hover(style.Background(pal.SurfaceHover)),
+												style.Background(pal.SurfaceActive),
+												style.BorderColor(pal.BorderStrong),
+												style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: pal.ShadowSoft}),
 											)
-										}),
-										components.PressScale(0.96),
-										components.HoverTransition,
-									).
-									OnClick(func() {
-										a.toggleDiffPanel()
-										a.markDiff()
-										a.markTabs()
-									})
-								diffBtn.Children(func() {
-									ui.Icon(icons.gitDiff).Style(style.FontSize(14), style.TextColor(iconCol), style.NoShrink(true))
-									ui.Text(strconv.Itoa(count)).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
-										style.FontSize(11.5),
-										style.FontWeight(components.WeightRegular),
-										style.FontFeatures(components.TabularNums),
-										style.TextColor(numCol),
-										style.SingleLine(true),
-									)
+										}
+										return style.Of(
+											style.Background(style.Transparent),
+											style.BorderColor(style.Transparent),
+											style.Hover(style.Background(pal.SurfaceHover)),
+										)
+									}),
+									components.PressScale(0.96),
+									components.HoverTransition,
+								).
+								OnClick(func() {
+									a.toggleDiffPanel()
+									a.markDiff()
+									a.markTabs()
 								})
+							diffBtn.Children(func() {
+								ui.Icon(icons.gitDiff).Style(style.FontSize(14), style.TextColor(iconCol), style.NoShrink(true))
+								ui.Text(strconv.Itoa(count)).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
+									style.FontSize(11.5),
+									style.FontWeight(components.WeightRegular),
+									style.FontFeatures(components.TabularNums),
+									style.TextColor(numCol),
+									style.SingleLine(true),
+								)
 							})
 						})
-					}
+					})
 				})
 
 				a.renderQuotaPopover(pal)

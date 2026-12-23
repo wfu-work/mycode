@@ -3,6 +3,7 @@ package mycodeui
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -1245,5 +1246,117 @@ func TestLocalStatCacheTTLExpiryAndClear(t *testing.T) {
 	clearLocalStatCache()
 	if st := cachedLocalStatAt(path, base.Add(localStatNegCacheTTL+time.Second)); st.exists {
 		t.Fatalf("expected cache miss after clearLocalStatCache")
+	}
+}
+
+func TestImageCacheMixedSVGAndLargeBitmapsNoEvictionStorm(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	root := t.TempDir()
+	pngData := writeSyntheticPNGBytes(t, 1280, 1280)
+	svgData := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28" fill="#3b82f6"/></svg>`)
+
+	var pngPaths []string
+	for i := range 7 {
+		p := filepath.Join(root, fmt.Sprintf("shot-%d.png", i))
+		if err := os.WriteFile(p, pngData, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pngPaths = append(pngPaths, p)
+	}
+	logoSVG := filepath.Join(root, "logo.svg")
+	chatSVG := filepath.Join(root, "diagram.svg")
+	for _, p := range []string{logoSVG, chatSVG} {
+		if err := os.WriteFile(p, svgData, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app.uiCtx.Post(func() {
+		logoEntry := app.loadLocalLogo(logoSVG)
+		chatSVGEntry := app.loadCachedImage(chatSVG)
+		if logoEntry.src == nil || chatSVGEntry.src == nil {
+			t.Fatalf("expected SVG entries to decode cleanly")
+		}
+		origLogoSrc := logoEntry.src
+		origChatSVGSrc := chatSVGEntry.src
+
+		// Repeatedly load >32 MiB of large bitmaps across multiple cycles.
+		for round := range 5 {
+			for _, p := range pngPaths {
+				e := app.loadCachedImage(p)
+				if e.src == nil {
+					t.Fatalf("round %d: expected PNG %s to load", round, p)
+				}
+			}
+		}
+
+		// Neither the sidebar SVG logo nor the chat SVG should have been deleted
+		// by bitmap byte-budget trims.
+		if _, ok := app.imageCache.Load("logo:" + logoSVG); !ok {
+			t.Fatalf("sidebar SVG logo was evicted by large chat bitmaps")
+		}
+		if _, ok := app.imageCache.Load(chatSVG); !ok {
+			t.Fatalf("chat SVG was evicted by large chat bitmaps")
+		}
+		if app.loadLocalLogo(logoSVG).src != origLogoSrc {
+			t.Fatalf("sidebar SVG logo was unexpectedly re-parsed")
+		}
+		if app.loadCachedImage(chatSVG).src != origChatSVGSrc {
+			t.Fatalf("chat SVG was unexpectedly re-parsed")
+		}
+	})
+	tester.Frame()
+}
+
+func TestLinkedLocalImagesFastPathAndCache(t *testing.T) {
+	if textMayContainLocalImage("普通文本和一段 `go test ./...` 代码，没有任何图片扩展名") {
+		t.Fatalf("expected prose without image extensions to short-circuit")
+	}
+	for _, sample := range []string{"a.png", "B.JPG", "x.jpeg", "c.svg", "d.webp", "e.gif", "f.bmp"} {
+		if !textMayContainLocalImage("see " + sample) {
+			t.Fatalf("expected textMayContainLocalImage to match %q", sample)
+		}
+	}
+
+	tmp := t.TempDir()
+	imgPath := filepath.Join(tmp, "preview.png")
+	writeSolidPNG(t, imgPath, 80, 60, color.RGBA{R: 10, G: 20, B: 30, A: 255}, time.Now())
+
+	msg := &Message{ID: "m-cache-1"}
+	md := "查看结果：[preview.png](file://" + filepath.ToSlash(imgPath) + ")"
+	got1 := msg.linkedLocalImages(md, tmp)
+	if len(got1) != 1 || got1[0] != imgPath {
+		t.Fatalf("linkedLocalImages() = %v, want [%s]", got1, imgPath)
+	}
+	if msg.linkedImgCachedText != md || len(msg.linkedImgCandidates) == 0 {
+		t.Fatalf("expected parsed candidates to be cached on Message")
+	}
+	got2 := msg.linkedLocalImages(md, tmp)
+	if len(got2) != 1 || got2[0] != imgPath {
+		t.Fatalf("cached linkedLocalImages() = %v, want [%s]", got2, imgPath)
+	}
+}
+
+func TestComposerToolbarStableAcrossChatAndOverlayTicks(t *testing.T) {
+	app, tester := newHeadlessApp(false, "zh-Hans")
+	th := app.activeThread()
+	th.Status = StatusRunning
+	th.Messages = []*Message{
+		{ID: "m-u1", IsUser: true, Text: "请分析性能"},
+		{ID: "m-a1", ThinkingLive: true, Text: "正在分析..."},
+	}
+	app.Sync()
+	tester.Frame()
+
+	before := len(tester.Remakes())
+	for range 8 {
+		app.markChat()
+		app.markOverlays()
+		tester.Frame()
+	}
+	for _, r := range tester.Remakes()[before:] {
+		if strings.Contains(r.At, "chat_composer.go") && r.Remade() && r.Made > 20 {
+			t.Fatalf("composer toolbar unexpectedly rebuilt during chat/overlay ticks: %+v", r)
+		}
 	}
 }

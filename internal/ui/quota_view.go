@@ -319,6 +319,72 @@ func (a *App) renderQuotaTopBarPillContent(pal components.Palette, items []topBa
 	}
 }
 
+func quotaTopBarPillKey(items []topBarQuotaItem) string {
+	if len(items) == 0 {
+		return "empty"
+	}
+	var sb strings.Builder
+	for i, it := range items {
+		if i > 0 {
+			sb.WriteByte('|')
+		}
+		sb.WriteString(it.PeriodKey)
+		sb.WriteByte(':')
+		sb.WriteString(it.ShortLabel)
+		sb.WriteByte(':')
+		sb.WriteString(strconv.Itoa(it.Percent))
+		sb.WriteByte(':')
+		sb.WriteString(strconv.Itoa(int(it.Visual.Tier)))
+	}
+	return sb.String()
+}
+
+func (a *App) quotaPopoverFingerprint() string {
+	var sb strings.Builder
+	sb.WriteString(a.lang())
+	if len(a.quota.tracked) == 0 {
+		sb.WriteString("|empty")
+		return sb.String()
+	}
+	for _, model := range a.providerCatalog() {
+		p := model.Provider
+		if !a.quota.tracked[p] {
+			continue
+		}
+		entry := a.quota.entries[p]
+		installed := a.CLIStatus[agent.Provider(p)].Installed
+		sb.WriteByte('|')
+		sb.WriteString(string(p))
+		sb.WriteByte(':')
+		if installed {
+			sb.WriteByte('1')
+			sb.WriteByte(':')
+			sb.WriteString(a.quotaStatus(p, entry))
+		} else {
+			sb.WriteByte('0')
+		}
+		if installed && entry != nil {
+			for _, w := range entry.reading.Windows {
+				sb.WriteString(";w:")
+				sb.WriteString(w.Name)
+				sb.WriteByte(',')
+				sb.WriteString(strconv.Itoa(w.Minutes))
+				sb.WriteByte(',')
+				sb.WriteString(strconv.Itoa(int(math.Round(w.UsedPercent * 10))))
+				sb.WriteByte(',')
+				if !w.ResetsAt.IsZero() {
+					sb.WriteString(strconv.FormatInt(w.ResetsAt.Unix(), 10))
+				}
+			}
+			for _, d := range entry.reading.Details {
+				sb.WriteString(";d:")
+				sb.WriteString(d)
+			}
+		}
+	}
+	return sb.String()
+}
+
 func (a *App) renderQuotaPopover(pal components.Palette) {
 	open := a.sig.quotaPopoverOpen
 	if open == nil {
@@ -405,11 +471,13 @@ func (a *App) renderQuotaPopover(pal components.Palette) {
 			open.Set(next)
 		})
 	trigger.Children(func() {
-		ui.Dynamic(func() {
+		ui.DynamicOn(func() string {
 			_ = a.sig.settingsRev.Get()
 			_ = a.sig.tabsRev.Get()
 			_ = a.sig.chatRev.Get()
-			_ = a.sig.locale.Get()
+			loc := a.sig.locale.Get()
+			return loc + "|" + quotaTopBarPillKey(a.resolveTopBarQuotaItems())
+		}, func(_ string) {
 			a.renderQuotaTopBarPillContent(pal, a.resolveTopBarQuotaItems(), false)
 		})
 	})
@@ -419,30 +487,43 @@ func (a *App) renderQuotaPopover(pal components.Palette) {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 2, 0, 2), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
 				ui.Text(a.t("quota.title")).Style(s.FontSize(14), s.FontWeight(components.WeightSemibold),
 					s.LetterSpacing(components.TrackingHeading), s.TextColor(pal.Text))
-				ui.Dynamic(func() {
+				type quotaRefreshBtnKey struct {
+					show, enabled bool
+					locale        string
+				}
+				ui.DynamicOn(func() quotaRefreshBtnKey {
 					a.sig.settingsRev.Get()
-					if len(a.quota.tracked) == 0 {
+					return quotaRefreshBtnKey{
+						show:    len(a.quota.tracked) > 0,
+						enabled: a.canRefreshQuota(),
+						locale:  a.sig.locale.Get(),
+					}
+				}, func(rk quotaRefreshBtnKey) {
+					if !rk.show {
 						return
 					}
-					canRefresh := a.canRefreshQuota()
 					components.IconButton(pal, a.t("quota.refresh"), icons.refresh, false).
 						Key("quota-popover-refresh").
 						Tooltip(a.t("quota.refresh")).
-						Disabled(!canRefresh).
+						Disabled(!rk.enabled).
 						Style(s.Width(26), s.Height(26), s.Disabled(s.Opacity(0.45), s.Cursor(s.CursorDefault))).
 						OnClick(func() { a.refreshAgentQuotas(true) })
 				})
 			})
-			ui.Dynamic(func() {
-				// Quota polling and tracking changes invalidate the settings and this view.
-				a.sig.settingsRev.Get()
-				if len(a.quota.tracked) == 0 {
-					components.Inset(pal).Style(s.Padding(12)).Children(func() {
-						ui.Text(a.t("quota.empty")).Style(s.FontSize(12), s.TextColor(pal.TextSecondary))
-					})
-					return
-				}
-				ui.ScrollView().Key("quota-popover-list").Scrollbars(false).Style(s.Width(s.Fill), s.MaxHeight(400), s.Gap(10)).Children(func() {
+			// Keep the scroll view alive across refreshes and rebuild cards only when
+			// tracked quota data actually changes (matching sidebar_sort_popover.go).
+			ui.ScrollView().Key("quota-popover-list").Scrollbars(false).Style(s.Width(s.Fill), s.MaxHeight(400), s.Gap(10)).Children(func() {
+				ui.DynamicOn(func() string {
+					a.sig.settingsRev.Get()
+					a.sig.locale.Get()
+					return a.quotaPopoverFingerprint()
+				}, func(_ string) {
+					if len(a.quota.tracked) == 0 {
+						components.Inset(pal).Style(s.Padding(12)).Children(func() {
+							ui.Text(a.t("quota.empty")).Style(s.FontSize(12), s.TextColor(pal.TextSecondary))
+						})
+						return
+					}
 					for _, model := range a.providerCatalog() {
 						if a.quota.tracked[model.Provider] {
 							a.renderQuotaSummary(pal, model)

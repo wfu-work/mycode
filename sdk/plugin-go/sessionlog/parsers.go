@@ -25,10 +25,18 @@ const (
 	// required before reporting a step's streaming decode throughput (t/s).
 	// Shorter windows are typically server-buffered bursts whose actual decode
 	// time was absorbed into TTFT before flushing over the wire.
-	MinStreamingTPSWindowMs int64 = 500
+	MinStreamingTPSWindowMs int64 = 250
+	// ShortStreamingTPSWindowMs is the upper bound (ms) of the short streaming
+	// window band [MinStreamingTPSWindowMs, ShortStreamingTPSWindowMs) where a
+	// stricter throughput cap applies so fast short tool calls (~150-260 t/s)
+	// remain visible while thinking-buffered bursts (>400 t/s) stay suppressed.
+	ShortStreamingTPSWindowMs int64 = 500
 	// MinStreamingTPSOutputTokens is the minimum combined output+thinking tokens
 	// required to avoid tiny-sample discretization noise in tokens/sec.
 	MinStreamingTPSOutputTokens = 30
+	// MaxShortWindowStreamingTPS caps plausible real-time streaming decode
+	// throughput within [MinStreamingTPSWindowMs, ShortStreamingTPSWindowMs).
+	MaxShortWindowStreamingTPS = 400.0
 	// MaxPlausibleStreamingTPS caps physically plausible real-time streaming
 	// decode throughput; higher readings indicate buffered multi-chunk bursts
 	// flushed rapidly after server-side generation completed during TTFT.
@@ -38,7 +46,7 @@ const (
 // ComputeStreamingTPS derives a streaming decode speed (tokens/sec) from
 // combined output+thinking tokens and the measured streaming window.
 // It returns (0, true) when output was observed over a positive window that is
-// too short, too small, or exceeds MaxPlausibleStreamingTPS (buffered burst),
+// too short, too small, or exceeds the plausible streaming cap (buffered burst),
 // and (0, false) when output or timing data is absent.
 func ComputeStreamingTPS(outTokens int, streamingMs int64) (tps float64, buffered bool) {
 	if outTokens <= 0 || streamingMs <= 0 {
@@ -48,7 +56,11 @@ func ComputeStreamingTPS(outTokens int, streamingMs int64) (tps float64, buffere
 		return 0, true
 	}
 	raw := float64(outTokens) / (float64(streamingMs) / 1000.0)
-	if raw > MaxPlausibleStreamingTPS {
+	maxTPS := MaxPlausibleStreamingTPS
+	if streamingMs < ShortStreamingTPSWindowMs {
+		maxTPS = MaxShortWindowStreamingTPS
+	}
+	if raw > maxTPS {
 		return 0, true
 	}
 	return raw, false

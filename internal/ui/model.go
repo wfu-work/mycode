@@ -2,6 +2,7 @@ package mycodeui
 
 import (
 	"context"
+	"crypto/sha256"
 	"strings"
 	"time"
 
@@ -109,11 +110,13 @@ func (r Repo) isMultiRepo() bool {
 	return r.NonGit && len(r.SubRepos) > 0
 }
 
-// DiffFile holds both a fit-content DiffState for inline chat review and a
-// full-height DiffState for the right-hand inspector so scrolling and layout
-// modes stay independent.
+// DiffFile holds metadata, a compressed snapshot for lazy buffer materialization,
+// and an on-demand PanelDiff for the right-hand inspector.
 type DiffFile struct {
 	snapshot    *diff.Snapshot
+	oldHash     [32]byte
+	newHash     [32]byte
+	hasHashes   bool
 	Name        string
 	Path        string
 	ChangeKind  string // "A", "M", "D"
@@ -124,36 +127,16 @@ type DiffFile struct {
 	previewLine int // 1-based source line referenced by a file link
 }
 
-func newDiffFile(name, path, kind, oldText, newText string) *DiffFile {
-	oldBuf := editor.NewBuffer(oldText)
-	newBuf := editor.NewBuffer(newText)
-	lang := editor.LanguageForText(name, newText)
-	if lang != nil {
-		oldBuf.SetLanguage(lang)
-		newBuf.SetLanguage(lang)
+func normalizeDiffEOL(s string) string {
+	if strings.IndexByte(s, '\r') < 0 {
+		return s
 	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
+}
 
-	inline := &editor.DiffState{
-		Old:        oldBuf,
-		New:        newBuf,
-		Layout:     editor.DiffUnified,
-		Inline:     editor.DiffInlineWordAlt,
-		Indicators: editor.DiffClassic,
-		Wrap:       true,
-	}
-	panel := &editor.DiffState{
-		Old:           oldBuf,
-		New:           newBuf,
-		Layout:        editor.DiffUnified,
-		Inline:        editor.DiffInlineWordAlt,
-		Indicators:    editor.DiffClassic,
-		LineSelection: true,
-		Wrap:          true,
-	}
-	// DiffState.Stats subscribes to the UI signal graph. DiffPatch uses
-	// the same line comparison without touching UI state on a worker.
-	var added, deleted int
-	for _, h := range editor.DiffPatch(path, path, oldBuf.String(), newBuf.String()).Hunks {
+func countDiffPatchLines(path, oldText, newText string) (added, deleted int) {
+	for _, h := range editor.DiffPatch(path, path, normalizeDiffEOL(oldText), normalizeDiffEOL(newText)).Hunks {
 		for _, line := range h.Lines {
 			switch line[0] {
 			case '+':
@@ -163,14 +146,133 @@ func newDiffFile(name, path, kind, oldText, newText string) *DiffFile {
 			}
 		}
 	}
+	return added, deleted
+}
+
+func buildPanelDiffState(name, oldText, newText string) *editor.DiffState {
+	oldBuf := editor.NewBuffer(oldText)
+	newBuf := editor.NewBuffer(newText)
+	if lang := editor.LanguageForText(name, newText); lang != nil {
+		oldBuf.SetLanguage(lang)
+		newBuf.SetLanguage(lang)
+	}
+	return &editor.DiffState{
+		Old:           oldBuf,
+		New:           newBuf,
+		Layout:        editor.DiffUnified,
+		Inline:        editor.DiffInlineWordAlt,
+		Indicators:    editor.DiffClassic,
+		LineSelection: true,
+		Wrap:          true,
+	}
+}
+
+func newDiffFile(name, path, kind, oldText, newText string) *DiffFile {
+	panel := buildPanelDiffState(name, oldText, newText)
+	added, deleted := countDiffPatchLines(path, oldText, newText)
 	return &DiffFile{
+		oldHash:    sha256.Sum256([]byte(oldText)),
+		newHash:    sha256.Sum256([]byte(newText)),
+		hasHashes:  true,
 		Name:       name,
 		Path:       path,
 		ChangeKind: kind,
 		Added:      added,
 		Deleted:    deleted,
-		InlineDiff: inline,
 		PanelDiff:  panel,
+	}
+}
+
+// newLazyDiffFile stores only diff line stats, SHA-256 content hashes, and a
+// compressed diff.Snapshot so hundreds of background/unselected changed files
+// do not allocate editor.Buffer ropes or editor.DiffState structs until viewed.
+func newLazyDiffFile(enc *diff.Encoder, name, path, kind, oldText, newText string) *DiffFile {
+	added, deleted := countDiffPatchLines(path, oldText, newText)
+	return &DiffFile{
+		snapshot:   enc.Capture(oldText, newText),
+		oldHash:    sha256.Sum256([]byte(oldText)),
+		newHash:    sha256.Sum256([]byte(newText)),
+		hasHashes:  true,
+		Name:       name,
+		Path:       path,
+		ChangeKind: kind,
+		Added:      added,
+		Deleted:    deleted,
+	}
+}
+
+func (f *DiffFile) diffTexts() (oldText, newText string, ok bool) {
+	if f == nil {
+		return "", "", false
+	}
+	if f.PanelDiff != nil && f.PanelDiff.Old != nil && f.PanelDiff.New != nil {
+		return f.PanelDiff.Old.String(), f.PanelDiff.New.String(), true
+	}
+	if f.InlineDiff != nil && f.InlineDiff.Old != nil && f.InlineDiff.New != nil {
+		return f.InlineDiff.Old.String(), f.InlineDiff.New.String(), true
+	}
+	if f.snapshot != nil {
+		return f.snapshot.Restore()
+	}
+	return "", "", false
+}
+
+func (f *DiffFile) contentHashes() ([32]byte, [32]byte, bool) {
+	if f == nil {
+		return [32]byte{}, [32]byte{}, false
+	}
+	if f.hasHashes {
+		return f.oldHash, f.newHash, true
+	}
+	oldText, newText, ok := f.diffTexts()
+	if !ok {
+		return [32]byte{}, [32]byte{}, false
+	}
+	return sha256.Sum256([]byte(oldText)), sha256.Sum256([]byte(newText)), true
+}
+
+func (f *DiffFile) matchesContent(oldText, newText string) bool {
+	if f == nil {
+		return false
+	}
+	oh, nh, ok := f.contentHashes()
+	if !ok {
+		return false
+	}
+	return oh == sha256.Sum256([]byte(oldText)) && nh == sha256.Sum256([]byte(newText))
+}
+
+func (f *DiffFile) ensurePanelDiff() *editor.DiffState {
+	if f == nil {
+		return nil
+	}
+	if f.PanelDiff != nil {
+		return f.PanelDiff
+	}
+	if f.snapshot == nil {
+		return nil
+	}
+	oldText, newText, ok := f.snapshot.Restore()
+	if !ok {
+		return nil
+	}
+	f.PanelDiff = buildPanelDiffState(f.Name, oldText, newText)
+	return f.PanelDiff
+}
+
+// releasePanelDiff drops heavy editor buffers when the file can be restored
+// cleanly from its compressed snapshot on demand.
+func (f *DiffFile) releasePanelDiff() {
+	if f != nil && f.snapshot != nil && f.PanelDiff != nil {
+		f.PanelDiff = nil
+	}
+}
+
+func releaseOtherPanelDiffs(files []*DiffFile, keep *DiffFile) {
+	for _, f := range files {
+		if f != nil && f != keep {
+			f.releasePanelDiff()
+		}
 	}
 }
 
@@ -245,6 +347,20 @@ type ToolCallItem struct {
 
 	workerText    string
 	hookGroupOpen bool
+
+	cmdClassCached  bool
+	cmdClassCmd     string
+	cmdClassSummary string
+	cmdClassLabel   string
+	cmdClassMask    uint32
+
+	visCached  bool
+	visKind    string
+	visAction  agent.ToolAction
+	visTarget  string
+	visSummary string
+	visLabel   string
+	visResult  bool
 }
 
 // PlanStep is one item in a turn's live task / plan checklist.
@@ -353,6 +469,10 @@ type Message struct {
 	retryNeedsResult  bool
 	PlanSteps         []PlanStep
 	PlanOpen          bool
+
+	linkedImgCachedText string
+	linkedImgInline     []string
+	linkedImgCandidates []string
 	Questions         *QuestionCardState
 	LiveQuestions     []*QuestionCardState
 	Usage             *MessageUsage
@@ -492,6 +612,8 @@ type Thread struct {
 	PersonaEntityID   string // Optional plugin persona/entity identifier for hook correlation
 	HiddenFromSidebar bool   // True for hidden background plugin runs (e.g. group room turns)
 	WorktreeCreating  bool   // True while git worktree add is still running on disk
+	diffsLoaded       bool   // Runtime-only: true once initial live git diff refresh finished
+	diffsLoading      bool   // Runtime-only: true while an initial lazy git diff refresh is in flight
 	Files             []*DiffFile
 	ReviewNotes       []config.SavedReviewNote
 	Messages          []*Message

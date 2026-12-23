@@ -34,6 +34,7 @@ func (a *App) browserFramePreview(frame string) *rightPreviewState {
 	ps := &rightPreviewState{Kind: PreviewKindImage, ShowPreview: true, LoadErr: a.t("browser.unavailable")}
 	if path := agent.BrowserFramePath(frame); path != "" {
 		e := a.loadCachedImage(path)
+		trackRev(&e.previewRev)
 		ps.ImageSrc, ps.ImageW, ps.ImageH = e.src, e.w, e.h
 		if !e.done {
 			ps.LoadErr = a.t("image.loading")
@@ -83,18 +84,20 @@ func (a *App) renderBrowserCard(pal components.Palette, pane *ChatPane, tab *Cha
 			return
 		}
 		if frame != "" {
-			ps := a.browserFramePreview(frame)
-			if ps.ImageSrc != nil && ps.ImageH > 0 {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(0, 10, 9, 10)).Children(func() {
-					ui.Box().Style(s.Width(s.Fill), s.Background(pal.SurfaceMuted), s.Radius(9), s.Overflow(s.Clip)).Children(func() {
-						ui.Image(func() ui.ImageSource { return ps.ImageSrc }).Fit(ui.Contain).Key(key+"-image").Label(a.t("browser.enlarge")).
-							Style(s.Width(s.Fill), s.Height(s.Auto), s.AspectRatio(ps.ImageW/ps.ImageH), s.MaxHeight(255), s.Cursor(s.CursorPointer)).
-							OnClick(func() { a.openBrowserFramePanel(ref) })
+			ui.Dynamic(func() {
+				ps := a.browserFramePreview(frame)
+				if ps.ImageSrc != nil && ps.ImageH > 0 {
+					ui.Box().Style(s.Width(s.Fill), s.Padding(0, 10, 9, 10)).Children(func() {
+						ui.Box().Style(s.Width(s.Fill), s.Background(pal.SurfaceMuted), s.Radius(9), s.Overflow(s.Clip)).Children(func() {
+							ui.Image(func() ui.ImageSource { return ps.ImageSrc }).Fit(ui.Contain).Key(key+"-image").Label(a.t("browser.enlarge")).
+								Style(s.Width(s.Fill), s.Height(s.Auto), s.AspectRatio(ps.ImageW/ps.ImageH), s.MaxHeight(255), s.Cursor(s.CursorPointer)).
+								OnClick(func() { a.openBrowserFramePanel(ref) })
+						})
 					})
-				})
-			} else {
-				ui.Text(ps.LoadErr).Style(s.Padding(0, 13, 10, 13), s.TextColor(pal.TextMuted), s.FontSize(12))
-			}
+				} else {
+					ui.Text(ps.LoadErr).Style(s.Padding(0, 13, 10, 13), s.TextColor(pal.TextMuted), s.FontSize(12))
+				}
+			})
 		}
 		if frame == "" && !last.Browser.Paused && !running {
 			ui.Text(a.t("browser.noFrame")).Style(s.Padding(0, 13, 10, 13), s.TextColor(pal.TextMuted), s.FontSize(12))

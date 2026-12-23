@@ -47,6 +47,7 @@ type acpTurnProcessor struct {
 	lastCostUSD float64
 
 	browser       browserTracker
+	subagents     bgSubagentTracker
 	emittedImages map[string]bool
 }
 
@@ -85,6 +86,14 @@ func (p *acpTurnProcessor) emit(ev Event) {
 	if p.onEvent != nil {
 		p.onEvent(ev)
 	}
+}
+
+func (p *acpTurnProcessor) bindSession(sid string) {
+	p.subagents.bindSession(sid)
+}
+
+func (p *acpTurnProcessor) closeSubagents(stopped bool) {
+	p.subagents.finishAll(p.emit, stopped)
 }
 
 func (p *acpTurnProcessor) emitImages(paths []string) {
@@ -457,6 +466,11 @@ func (p *acpTurnProcessor) processToolUpdate(upd acpUpdate) {
 			code := 1
 			exitCode = &code
 		}
+		if p.subagents.onToolComplete(p.ctx, resolvedName, mergedRawIn, upd.RawOutput, id, finalTarget, finalSummary, finalLabel, resDetail, failed, p.emit) {
+			p.emitImages(extractContentImages(upd.Content))
+			p.emitImages(extractContentImages(upd.RawOutput))
+			return
+		}
 		meta := ""
 		if status == "cancelled" {
 			meta = "stopped"
@@ -564,6 +578,7 @@ func (p *acpTurnProcessor) finalizePromptResult(
 			}
 		}
 	}
+	p.subagents.finishAll(p.emit, doneEvent.Outcome != "")
 	if doneEvent.Outcome == "" {
 		p.emit(Event{Kind: EventTurnCompleted})
 	}

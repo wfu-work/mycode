@@ -29,6 +29,7 @@ type appSignals struct {
 	panesRev      *ui.Signal[int]
 	tabsRev       *ui.Signal[int]
 	chatRev       *ui.Signal[int]
+	localImageRev *ui.Signal[int]
 	diffRev       *ui.Signal[int]
 	rightPanelRev *ui.Signal[int]
 	bottomTermRev *ui.Signal[int]
@@ -145,6 +146,7 @@ func (a *App) ensureSignals() {
 	a.sig.panesRev = ui.NewSignal(0)
 	a.sig.tabsRev = ui.NewSignal(0)
 	a.sig.chatRev = ui.NewSignal(0)
+	a.sig.localImageRev = ui.NewSignal(0)
 	a.sig.diffRev = ui.NewSignal(0)
 	a.sig.rightPanelRev = ui.NewSignal(0)
 	a.sig.bottomTermRev = ui.NewSignal(0)
@@ -446,7 +448,7 @@ func (a *App) setMarkdownPreview(th *Thread, cur *DiffFile, preview bool) {
 func (a *App) activeDiffFileKey() string {
 	th := a.activeThread()
 	cur := a.activeDiffPanelFile()
-	if th == nil || cur == nil || cur.PanelDiff == nil {
+	if th == nil || cur == nil || (cur.PanelDiff == nil && cur.snapshot == nil) {
 		return ""
 	}
 	mode := "diff"
@@ -459,7 +461,11 @@ func (a *App) activeDiffFileKey() string {
 		prefix = "preview"
 		rev = a.previewRev
 	}
-	return fmt.Sprintf("%s:%s:%s:%s:%p:%d:%d:%d", prefix, th.ID, cur.Path, mode, cur.PanelDiff.New, rev, a.DiffLayout, a.review.revision)
+	var identity any = cur.snapshot
+	if identity == nil && cur.PanelDiff != nil {
+		identity = cur.PanelDiff.New
+	}
+	return fmt.Sprintf("%s:%s:%s:%s:%p:%d:%d:%d", prefix, th.ID, cur.Path, mode, identity, rev, a.DiffLayout, a.review.revision)
 }
 
 func bumpSig(sig *ui.Signal[int]) {
@@ -725,6 +731,7 @@ func (a *App) canSyncSignals() bool {
 
 func (a *App) Sync() {
 	a.ensureVisibleHistories()
+	a.ensureVisibleDiffs()
 	a.syncRightPanelSessionScope()
 	if !a.canSyncSignals() {
 		return
@@ -733,6 +740,7 @@ func (a *App) Sync() {
 	bumpSig(a.sig.sidebarRev)
 	bumpSig(a.sig.tabsRev)
 	bumpSig(a.sig.chatRev)
+	a.flushDirtyLocalImages()
 	bumpSig(a.sig.diffRev)
 	bumpSig(a.sig.rightPanelRev)
 	bumpSig(a.sig.overlayRev)
@@ -788,6 +796,7 @@ func (a *App) markPanes() {
 
 func (a *App) markTabs() {
 	a.ensureVisibleHistories()
+	a.ensureVisibleDiffs()
 	a.syncRightPanelSessionScope()
 	if !a.canSyncSignals() {
 		return
@@ -798,12 +807,20 @@ func (a *App) markTabs() {
 	bumpSig(a.sig.diffRev)
 }
 
+func (a *App) flushDirtyLocalImages() {
+	if a.localImagesDirty {
+		a.localImagesDirty = false
+		bumpSig(a.sig.localImageRev)
+	}
+}
+
 func (a *App) markChat() {
 	if !a.canSyncSignals() {
 		return
 	}
 	a.syncScalarSignals()
 	bumpSig(a.sig.chatRev)
+	a.flushDirtyLocalImages()
 }
 
 func (a *App) markDiff() {

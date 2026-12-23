@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ncruces/go-sqlite3/driver"
 
@@ -134,7 +135,9 @@ func openReadOnly(path string) (*sql.DB, error) {
 	if err != nil {
 		return open(path)
 	}
-	db.SetMaxOpenConns(4)
+	db.SetMaxOpenConns(2)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxIdleTime(30 * time.Second)
 	var version int
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
 		_ = db.Close()

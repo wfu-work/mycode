@@ -61,6 +61,7 @@ type codexAppServerSession struct {
 	cmdOutBufs     map[string]*commandBuffer
 	cmdCommands    map[string]string
 	browser        browserTracker
+	collab         codexCollabTracker
 	emittedImages  map[string]bool
 	openHooks      map[string][]string
 	hookSequence   int
@@ -427,6 +428,7 @@ func (s *codexAppServerSession) runTurn() error {
 		case <-s.goals.timeout.C:
 			return fmt.Errorf("codex app-server: timed out waiting for goal turn")
 		case err := <-s.turnDone:
+			s.collab.finishAll(s.emit, err != nil || s.doneEvent.Outcome != "")
 			if err != nil || s.doneEvent.Outcome != "" {
 				return err
 			}

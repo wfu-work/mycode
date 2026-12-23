@@ -11,13 +11,17 @@ import (
 )
 
 func reviewSide(file *DiffFile, old bool) *editor.Buffer {
-	if file == nil || file.PanelDiff == nil {
+	if file == nil {
+		return nil
+	}
+	panel := file.ensurePanelDiff()
+	if panel == nil {
 		return nil
 	}
 	if old {
-		return file.PanelDiff.Old
+		return panel.Old
 	}
-	return file.PanelDiff.New
+	return panel.New
 }
 
 func captureReviewAnchor(file *DiffFile, selected editor.DiffLineRange) (config.SavedReviewAnchor, bool) {

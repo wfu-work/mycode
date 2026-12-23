@@ -265,6 +265,76 @@ func (a *App) removeQueuedMessage(t *Thread, idx int) {
 	a.publishQueue(t)
 }
 
+func (a *App) maybeDispatchHeadIfReady(pane *ChatPane, tab *ChatTab, t *Thread) bool {
+	if t == nil || len(t.Queue) == 0 || a.isRemovingWorktree(t) {
+		return false
+	}
+	s := t.taskState()
+	if s.Active || s.Approval || s.Question || t.Status == StatusWaiting {
+		return false
+	}
+	head := t.Queue[0]
+	if head.paused || head.needsContext {
+		return false
+	}
+	if !a.checkAgentCLI(t.Provider) {
+		return false
+	}
+	if pane != nil {
+		a.focusPane(pane)
+	}
+	a.setThreadUnread(t, false)
+	t.Queue = t.Queue[1:]
+	a.publishQueue(t)
+	a.dispatchQueuedMessage(tab, t, head)
+	return true
+}
+
+// resumeQueuedMessage clears the paused gate on a single queued draft (when its
+// context is intact). If the thread is idle and the queue head is now ready, it
+// dispatches immediately; if a turn is active, it will auto-advance when done.
+func (a *App) resumeQueuedMessage(pane *ChatPane, tab *ChatTab, t *Thread, idx int) bool {
+	if t == nil || idx < 0 || idx >= len(t.Queue) {
+		return false
+	}
+	qm := &t.Queue[idx]
+	if !qm.paused || qm.needsContext {
+		return false
+	}
+	qm.paused = false
+	a.publishQueue(t)
+	a.maybeDispatchHeadIfReady(pane, tab, t)
+	a.markChat()
+	return true
+}
+
+// resumeQueue clears the paused gate on all resumable (non-needsContext) drafts
+// in the thread's queue. When idle, it starts the first ready item immediately;
+// when busy, it notifies the user that queued items will auto-run after completion.
+func (a *App) resumeQueue(pane *ChatPane, tab *ChatTab, t *Thread) int {
+	if t == nil || len(t.Queue) == 0 {
+		return 0
+	}
+	resumed := 0
+	for i := range t.Queue {
+		if t.Queue[i].paused && !t.Queue[i].needsContext {
+			t.Queue[i].paused = false
+			resumed++
+		}
+	}
+	if resumed == 0 {
+		return 0
+	}
+	a.publishQueue(t)
+	if !a.maybeDispatchHeadIfReady(pane, tab, t) {
+		if busy, _ := threadActiveRun(t); busy {
+			a.toast(a.t("chat.queueResumedToast"))
+		}
+	}
+	a.markChat()
+	return resumed
+}
+
 func (a *App) trySteerActiveRun(tab *ChatTab, t *Thread, liveMsg *Message, prompt QueuedMessage) bool {
 	// A workflow owns one answer and one run ID. Manual text must not
 	// become part of the result forwarded to another agent.

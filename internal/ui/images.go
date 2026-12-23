@@ -26,7 +26,7 @@ const (
 	maxLocalImageBytes    = 20 << 20 // 20 MiB
 	maxRemoteImageBytes   = 15 << 20 // 15 MiB
 	maxGalleryImages      = 8
-	imageStatInterval     = time.Second
+	imageStatInterval     = 15 * time.Second
 	avatarRetryInterval   = time.Minute
 	localStatCacheTTL     = 2 * time.Second
 	localStatNegCacheTTL  = 250 * time.Millisecond
@@ -356,34 +356,48 @@ func existingLocalImagePath(rawURL, worktreePath string) string {
 	return p
 }
 
-// extractLinkedLocalImages finds unique existing local image files referenced
-// in an assistant Markdown message (via [name](file:///...), bare file:// URLs,
-// backtick paths, or `![alt](...)` inside non-paragraph containers like tables
-// that mygo cannot render as inline bitmaps) that are NOT already rendered
-// inline by renderMarkdownImageBlock.
-func extractLinkedLocalImages(mdText, worktreePath string) []string {
-	if strings.TrimSpace(mdText) == "" {
-		return nil
+// textMayContainLocalImage performs a zero-allocation ASCII case-insensitive
+// scan for any supported image extension (".png", ".jpg", ".jpeg", ".gif",
+// ".webp", ".bmp", ".svg") so messages with no image references skip Markdown
+// parsing and regex scanning completely.
+func textMayContainLocalImage(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '.' {
+			continue
+		}
+		rem := len(s) - i - 1
+		if rem < 3 {
+			return false
+		}
+		c0 := s[i+1] | 0x20
+		c1 := s[i+2] | 0x20
+		c2 := s[i+3] | 0x20
+		switch {
+		case c0 == 'p' && c1 == 'n' && c2 == 'g':
+			return true
+		case c0 == 'j' && c1 == 'p' && c2 == 'g':
+			return true
+		case c0 == 'g' && c1 == 'i' && c2 == 'f':
+			return true
+		case c0 == 'b' && c1 == 'm' && c2 == 'p':
+			return true
+		case c0 == 's' && c1 == 'v' && c2 == 'g':
+			return true
+		case rem >= 4 && c0 == 'j' && c1 == 'p' && c2 == 'e' && (s[i+4]|0x20) == 'g':
+			return true
+		case rem >= 4 && c0 == 'w' && c1 == 'e' && c2 == 'b' && (s[i+4]|0x20) == 'p':
+			return true
+		}
+	}
+	return false
+}
+
+func parseLinkedImageCandidates(mdText string) (inlineDests, candidates []string) {
+	if strings.TrimSpace(mdText) == "" || !textMayContainLocalImage(mdText) {
+		return nil, nil
 	}
 	doc := parser.New(parser.Default)
 	doc.Set(mdText)
-
-	inlineRendered := make(map[string]bool)
-	seen := make(map[string]bool)
-	var out []string
-	var candidates []string
-
-	appendIfNew := func(raw string) {
-		if len(out) >= maxGalleryImages {
-			return
-		}
-		p := existingLocalImagePath(raw, worktreePath)
-		if p == "" || inlineRendered[p] || seen[p] {
-			return
-		}
-		seen[p] = true
-		out = append(out, p)
-	}
 
 	for bi := 1; bi < doc.Len(); bi++ {
 		b := doc.Block(bi)
@@ -392,9 +406,7 @@ func extractLinkedLocalImages(mdText, worktreePath string) []string {
 			if segs, ok := markdownParagraphSegments(doc, bi); ok {
 				for _, seg := range segs {
 					for _, img := range seg.images {
-						if p := existingLocalImagePath(img.dest, worktreePath); p != "" {
-							inlineRendered[p] = true
-						}
+						inlineDests = append(inlineDests, img.dest)
 					}
 				}
 			}
@@ -417,8 +429,10 @@ func extractLinkedLocalImages(mdText, worktreePath string) []string {
 						candidates = append(candidates, candidate)
 					}
 				case parser.Text:
-					for _, raw := range reBareFileURL.FindAllString(n.Text, -1) {
-						candidates = append(candidates, strings.TrimRight(raw, ".,;:"))
+					if strings.Contains(n.Text, "file://") {
+						for _, raw := range reBareFileURL.FindAllString(n.Text, -1) {
+							candidates = append(candidates, strings.TrimRight(raw, ".,;:"))
+						}
 					}
 				}
 			}
@@ -435,18 +449,66 @@ func extractLinkedLocalImages(mdText, worktreePath string) []string {
 						candidates = append(candidates, candidate)
 					}
 				case parser.Text:
-					for _, raw := range reBareFileURL.FindAllString(n.Text, -1) {
-						candidates = append(candidates, strings.TrimRight(raw, ".,;:"))
+					if strings.Contains(n.Text, "file://") {
+						for _, raw := range reBareFileURL.FindAllString(n.Text, -1) {
+							candidates = append(candidates, strings.TrimRight(raw, ".,;:"))
+						}
 					}
 				}
 			}
 		}
 	}
+	return inlineDests, candidates
+}
 
+func resolveLinkedLocalImages(inlineDests, candidates []string, worktreePath string) []string {
+	if len(candidates) == 0 {
+		return nil
+	}
+	var inlineRendered map[string]bool
+	if len(inlineDests) > 0 {
+		inlineRendered = make(map[string]bool, len(inlineDests))
+		for _, dest := range inlineDests {
+			if p := existingLocalImagePath(dest, worktreePath); p != "" {
+				inlineRendered[p] = true
+			}
+		}
+	}
+	seen := make(map[string]bool, len(candidates))
+	var out []string
 	for _, raw := range candidates {
-		appendIfNew(raw)
+		if len(out) >= maxGalleryImages {
+			break
+		}
+		p := existingLocalImagePath(raw, worktreePath)
+		if p == "" || inlineRendered[p] || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
 	}
 	return out
+}
+
+// extractLinkedLocalImages finds unique existing local image files referenced
+// in an assistant Markdown message (via [name](file:///...), bare file:// URLs,
+// backtick paths, or `![alt](...)` inside non-paragraph containers like tables
+// that mygo cannot render as inline bitmaps) that are NOT already rendered
+// inline by renderMarkdownImageBlock.
+func extractLinkedLocalImages(mdText, worktreePath string) []string {
+	inlineDests, candidates := parseLinkedImageCandidates(mdText)
+	return resolveLinkedLocalImages(inlineDests, candidates, worktreePath)
+}
+
+func (m *Message) linkedLocalImages(displayText, worktreePath string) []string {
+	if m == nil || displayText == "" {
+		return nil
+	}
+	if m.linkedImgCachedText != displayText {
+		m.linkedImgInline, m.linkedImgCandidates = parseLinkedImageCandidates(displayText)
+		m.linkedImgCachedText = displayText
+	}
+	return resolveLinkedLocalImages(m.linkedImgInline, m.linkedImgCandidates, worktreePath)
 }
 
 // loadMarkdownImage implements markdown.Options.LoadImage for MyCode: unlike

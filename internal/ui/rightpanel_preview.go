@@ -364,7 +364,7 @@ func (a *App) renderRightPreviewPanel(pal components.Palette, tab *RightPanelTab
 			return
 		}
 
-		if cur == nil || cur.PanelDiff == nil {
+		if cur == nil || cur.ensurePanelDiff() == nil {
 			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				msg := a.t("diff.emptyTitle")
 				if ps.LoadErr != "" {

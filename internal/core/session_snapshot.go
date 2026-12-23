@@ -253,6 +253,44 @@ func ApplyUsageStats(msg *Message, th *Thread, stats *agent.UsageStats, now time
 	}
 }
 
+func isSubagentControlTool(it ToolCall) bool {
+	for _, cand := range []string{it.Target, it.Label} {
+		low := strings.ToLower(strings.TrimSpace(cand))
+		if low == "" {
+			continue
+		}
+		if _, after, ok := strings.Cut(low, "·"); ok {
+			low = strings.TrimSpace(after)
+		}
+		fields := strings.Fields(low)
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "manage_subagents", "define_subagent", "send_message", "wait", "wait_agent", "close_agent", "send_input":
+			return true
+		}
+	}
+	return false
+}
+
+func isSubagentWorkerTool(it ToolCall) bool {
+	if it.Kind != "subagent" && it.Action != agent.ToolActionSubagent {
+		return false
+	}
+	return !isSubagentControlTool(it)
+}
+
+func isSubagentToolRunning(it ToolCall, msgStreaming bool) bool {
+	if it.Failed || it.DurationText == "stopped" || it.DurationText == "denied" {
+		return false
+	}
+	if it.IsRunning {
+		return true
+	}
+	return msgStreaming && (it.DurationText == "" || it.DurationText == "running")
+}
+
 // BuildSessionSnapshot constructs a sanitized read-only session.read telemetry
 // snapshot for requestedThreadID (falling back to activeThreadID or the first
 // thread) across both headless mycode-serve and Desktop MyCode.
@@ -323,14 +361,14 @@ func buildSessionSnapshot(th *Thread, running int) *plugin.SessionSnapshot {
 			if it.Kind == "mcp" || strings.HasPrefix(strings.ToLower(it.Label), "mcp") {
 				step.MCPToolCount++
 			}
-			if it.Kind == "subagent" {
+			if isSubagentWorkerTool(it) {
 				step.SubagentCount++
 				step.SubagentBytes += detailLen
 				subIdx++
 				st := "done"
 				if it.Failed {
 					st = "error"
-				} else if m.IsStreaming && it.DurationText == "" {
+				} else if isSubagentToolRunning(it, m.IsStreaming) {
 					st = "running"
 				}
 				id := it.ID
@@ -553,7 +591,7 @@ func BuildLiveSessionsSnapshot(threads []*Thread, activeThreadID string, now tim
 			for mi := len(th.Messages) - 1; mi >= 0; mi-- {
 				m := &th.Messages[mi]
 				for _, it := range m.Tools {
-					if it.Kind == "subagent" {
+					if isSubagentWorkerTool(it) {
 						subMsg = m
 						break
 					}
@@ -569,14 +607,14 @@ func BuildLiveSessionsSnapshot(threads []*Thread, activeThreadID string, now tim
 		if subMsg != nil {
 			subIdx := 0
 			for _, it := range subMsg.Tools {
-				if it.Kind != "subagent" {
+				if !isSubagentWorkerTool(it) {
 					continue
 				}
 				subIdx++
 				subStatus := "done"
 				if it.Failed {
 					subStatus = "error"
-				} else if it.IsRunning || (subMsg.IsStreaming && it.DurationText == "") {
+				} else if activeRun && isSubagentToolRunning(it, subMsg.IsStreaming) {
 					subStatus = "running"
 				}
 				id := strings.TrimSpace(it.ID)

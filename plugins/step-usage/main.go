@@ -573,8 +573,24 @@ func (r StepReport) latestTTFTText() string {
 	return markEstimate(formatDurationSec(r.LatestTTFTMs), r.Summary.LatestTTFTEstimated)
 }
 
+func isShortOutputSample(st StepRecord) bool {
+	windowMs := st.StreamingMs
+	if windowMs <= 0 {
+		windowMs = st.DurationMs
+	}
+	return windowMs >= sessionlog.MinStreamingTPSWindowMs &&
+		st.ThinkingTokens+st.OutputTokens < sessionlog.MinStreamingTPSOutputTokens
+}
+
 func stepTPSCell(st StepRecord, rowTip string) map[string]any {
 	if st.TokensPerSec <= 0 {
+		if st.BufferedBurst {
+			label := "缓冲"
+			if isShortOutputSample(st) {
+				label = "短输出"
+			}
+			return map[string]any{"text": label, "mono": false, "muted": true, "tooltip": rowTip}
+		}
 		return map[string]any{"text": "—", "mono": true, "muted": true, "tooltip": rowTip}
 	}
 	return map[string]any{"text": formatTPS(st.TokensPerSec), "mono": true, "weight": "medium", "tooltip": rowTip}
@@ -599,7 +615,7 @@ func buildStepTooltip(st StepRecord) string {
 	))
 	if st.BufferedBurst {
 		reason := "缓冲返回，不计入流式速率"
-		if st.StreamingMs >= sessionlog.MinStreamingTPSWindowMs && st.ThinkingTokens+st.OutputTokens < sessionlog.MinStreamingTPSOutputTokens {
+		if isShortOutputSample(st) {
 			reason = "短输出样本，不计入流式速率"
 		}
 		lines = append(lines, fmt.Sprintf("输出: 思考 %s + 正文 %s（%s）",

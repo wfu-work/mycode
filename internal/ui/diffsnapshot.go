@@ -21,11 +21,13 @@ func snapshotChanges(changes []git.FileChange, live []*DiffFile) *InlineDiffBloc
 	for _, ch := range changes {
 		file := byPath[ch.Path]
 		// A commit during a turn can leave only part of its edits in the working tree.
-		if file == nil || file.ChangeKind != ch.ChangeKind || file.PanelDiff == nil ||
-			file.PanelDiff.Old.String() != ch.OldContent || file.PanelDiff.New.String() != ch.NewContent {
-			file = newDiffFile(ch.Name, ch.Path, ch.ChangeKind, ch.OldContent, ch.NewContent)
+		if file == nil || file.ChangeKind != ch.ChangeKind || !file.matchesContent(ch.OldContent, ch.NewContent) {
+			file = newLazyDiffFile(&encoder, ch.Name, ch.Path, ch.ChangeKind, ch.OldContent, ch.NewContent)
 		}
-		snap := encoder.Capture(ch.OldContent, ch.NewContent)
+		snap := file.snapshot
+		if snap == nil {
+			snap = encoder.Capture(ch.OldContent, ch.NewContent)
+		}
 		block.Paths = append(block.Paths, ch.Path)
 		block.Files = append(block.Files, &DiffFile{Name: file.Name, Path: file.Path, ChangeKind: file.ChangeKind, Added: file.Added, Deleted: file.Deleted, snapshot: snap})
 	}

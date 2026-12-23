@@ -69,7 +69,7 @@ func (a *App) renderPlanCard(pal components.Palette, pane *ChatPane, m *Message)
 					case "in_progress":
 						dotAttrs := []style.Attr{style.Width(7), style.Height(7), style.Margin(0, 2, 0, 3), style.Radius(4), style.Background(pal.PrimaryBg), style.NoShrink(true)}
 						if m.ThinkingLive {
-							dotAttrs = append(dotAttrs, style.Opacity(components.LivePulseOpacity()))
+							dotAttrs = append(dotAttrs, ui.LiveOpacity(components.LivePulseOpacity()))
 						}
 						ui.Box().Style(dotAttrs...)
 						if m.ThinkingLive {
@@ -615,6 +615,14 @@ func (a *App) renderQueueStrip(pal components.Palette, pane *ChatPane, tab *Chat
 		return
 	}
 
+	hasResumablePaused := false
+	for _, qm := range t.Queue {
+		if qm.paused && !qm.needsContext {
+			hasResumablePaused = true
+			break
+		}
+	}
+
 	components.Card(pal).Key("queue-strip-"+t.ID).Style(style.Padding(8, 12), style.Gap(5)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center), style.Gap(8)).Children(func() {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
@@ -622,14 +630,26 @@ func (a *App) renderQueueStrip(pal components.Palette, pane *ChatPane, tab *Chat
 				ui.Text(a.tf("chat.queueHeader", map[string]any{"count": len(t.Queue)})).
 					Style(style.FontSize(11.5), style.FontWeight(components.WeightMedium), style.TextColor(pal.TextMuted), style.SingleLine(true))
 			})
-			if len(t.Queue) > 1 {
-				components.GhostButton(pal, a.t("chat.queueClear"), nil, pal.TextMuted, false).
-					Key("qm-clear-" + t.ID).
-					OnClick(func() {
-						t.Queue = nil
-						a.publishQueue(t)
-						a.markChat()
-					})
+			if hasResumablePaused || len(t.Queue) > 1 {
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+					if hasResumablePaused {
+						components.GhostButton(pal, a.t("chat.queueResumeAll"), icons.resume, pal.Link, false).
+							Key("qm-resume-all-" + t.ID).
+							OnClick(func() {
+								a.resumeQueue(pane, tab, t)
+								a.Sync()
+							})
+					}
+					if len(t.Queue) > 1 {
+						components.GhostButton(pal, a.t("chat.queueClear"), nil, pal.TextMuted, false).
+							Key("qm-clear-" + t.ID).
+							OnClick(func() {
+								t.Queue = nil
+								a.publishQueue(t)
+								a.markChat()
+							})
+					}
+				})
 			}
 		})
 
@@ -720,6 +740,28 @@ func (a *App) renderQueueStrip(pal components.Palette, pane *ChatPane, tab *Chat
 					})
 
 					ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+						if qm.paused && !qm.needsContext {
+							resumeBtn := ui.ButtonBase().Key("qm-resume-"+qm.ID).
+								Style(
+									style.Width(24),
+									style.Height(24),
+									style.Radius(6),
+									style.Align(style.Center),
+									style.Justify(style.Center),
+									style.Cursor(style.CursorPointer),
+									style.Hover(style.Background(pal.SurfaceHover)),
+									components.HoverTransition,
+									components.PressScale(0.92),
+								).
+								Label(a.t("chat.queueResumeOne"))
+							resumeBtn.Children(func() {
+								ui.Icon(icons.resume).Style(style.FontSize(11), style.TextColor(pal.Link))
+							})
+							resumeBtn.OnClick(func() {
+								a.resumeQueuedMessage(pane, tab, t, idx)
+								a.Sync()
+							})
+						}
 						if queueSendError(t, qm) == nil && (!isRunning || !agent.IsGoalCommand(agent.Provider(t.Provider), qm.Text)) {
 							steerLbl := a.t("chat.queueSendNow")
 							steerCol := pal.TextSecondary
@@ -981,24 +1023,82 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 						a.renderPromptKeycap(pal, pane, tab, t, area)
 					})
 
-					ui.Dynamic(func() {
+					type composerToolbarKey struct {
+						isRunning         bool
+						liveMsgID         string
+						prov              Provider
+						model             string
+						effort            string
+						mode              agent.PermissionMode
+						tier              string
+						cliInstalled      bool
+						providerReg       bool
+						compact           bool
+						showTray          bool
+						canShowGoal       bool
+						availCmdsKnown    bool
+						supportsGoal      bool
+						hasGoal           bool
+						monitoringTasks   bool
+						hasContext        bool
+						contextPickerOpen bool
+						modelPickerOpen   bool
+						modePickerOpen    bool
+						locale            string
+					}
+					ui.DynamicOn(func() composerToolbarKey {
 						a.trackChat(&t.turnRev)
+						trackRev(&t.sessionRev)
 						_ = a.sig.panesRev.Get()
 						_ = a.sig.overlayRev.Get()
-						_ = a.sig.locale.Get()
+						loc := a.sig.locale.Get()
 						isRunning, liveMsg := threadActiveRun(t)
+						liveMsgID := ""
+						if liveMsg != nil {
+							liveMsgID = liveMsg.ID
+						}
 						prov, model, effort, mode := tab.composerAgent(t)
 						_, cliInstalled := a.isCLIInstalled(prov)
-						if !cliInstalled && a.providerRegistered(prov) {
+						tier := ""
+						if tp := tab.composerTier(t); tp != nil {
+							tier = *tp
+						}
+						return composerToolbarKey{
+							isRunning:         isRunning,
+							liveMsgID:         liveMsgID,
+							prov:              prov,
+							model:             model,
+							effort:            effort,
+							mode:              mode,
+							tier:              tier,
+							cliInstalled:      cliInstalled,
+							providerReg:       a.providerRegistered(prov),
+							compact:           len(a.Panes) > 1,
+							showTray:          tab.ShowTray,
+							canShowGoal:       a.canShowGoalToggle(tab, t),
+							availCmdsKnown:    t.AvailableCommands != nil,
+							supportsGoal:      t.supportsGoal(),
+							hasGoal:           t.goal != nil,
+							monitoringTasks:   t.monitoringTasks(),
+							hasContext:        len(tab.Attachments) > 0 || len(tab.QuotedRefs) > 0 || len(tab.MentionChips) > 0,
+							contextPickerOpen: a.SimplePicker.Open && a.SimplePicker.Kind == "context" && a.SimplePicker.TabID == tab.ID,
+							modelPickerOpen:   a.ModelPicker.Open && a.ModelPicker.TabID == tab.ID,
+							modePickerOpen:    a.SimplePicker.Open && a.SimplePicker.Kind == "mode" && a.SimplePicker.TabID == tab.ID,
+							locale:            loc,
+						}
+					}, func(ck composerToolbarKey) {
+						isRunning, liveMsg := threadActiveRun(t)
+						prov, model, effort, mode := ck.prov, ck.model, ck.effort, ck.mode
+						cliInstalled := ck.cliInstalled
+						if !cliInstalled && ck.providerReg {
 							a.renderAgentUnavailable(pal, prov)
 						}
 
-						compact := len(a.Panes) > 1
+						compact := ck.compact
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(8)).Children(func() {
 							ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 								a.renderComposerAddContextButton(pal, pane, tab, "comp-attach-"+tab.ID, area)
-								trackRev(&t.sessionRev)
-								if a.canShowGoalToggle(tab, t) {
+								if ck.canShowGoal {
 									a.renderGoalToggle(pal, pane, tab, t, t.Provider, composerSig, area, surface)
 								}
 								ui.Dynamic(func() {
@@ -1015,10 +1115,10 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 										a.markChat()
 									})
 								})
-								modelLbl := a.composerModelLabel(prov, model, effort, compact) + a.speedSuffix(*tab.composerTier(t))
+								modelLbl := a.composerModelLabel(prov, model, effort, compact) + a.speedSuffix(ck.tier)
 								modelWrap := ui.Box().Key("comp-mdl-" + tab.ID)
 								modelWrap.Children(func() {
-									active := a.ModelPicker.Open && a.ModelPicker.TabID == tab.ID
+									active := ck.modelPickerOpen
 									a.brandGhostButton(pal, modelLbl+" ▾", prov, active).
 										Key("comp-mdl-btn-" + tab.ID).
 										OnClick(func() {
@@ -1039,7 +1139,7 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 									}
 									modeWrap := ui.Box().Key("comp-mode-" + tab.ID)
 									modeWrap.Children(func() {
-										active := a.SimplePicker.Open && a.SimplePicker.Kind == "mode" && a.SimplePicker.TabID == tab.ID
+										active := ck.modePickerOpen
 										components.GhostButton(pal, modeLbl+" ▾", icons.shield, modeCol, active).
 											Key("comp-mode-btn-" + tab.ID).
 											OnClick(func() {
@@ -1075,10 +1175,8 @@ func (a *App) renderComposer(pal components.Palette, pane *ChatPane, tab *ChatTa
 												a.sendMessageInTab(pane, tab)
 												a.Sync()
 											})
-										components.IconButton(pal, a.t("chat.stop"), icons.stopSquare, false).
+										components.CirclePrimaryIconButton(pal, a.t("chat.stop"), icons.stopSquare, false).
 											Key("comp-stop-icon-" + tab.ID).
-											Tooltip(a.t("chat.stop")).
-											Style(style.Radius(components.RadiusPill)).
 											OnClick(func() {
 												a.focusPane(pane)
 												a.stopThreadRun(t, liveMsg)

@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -204,6 +205,11 @@ func buildMenu(app *mycodeui.App, locale string) *mygo.Menu {
 }
 
 func main() {
+	// Keep Go's runtime heap compact for a long-running desktop GUI without
+	// overriding an explicit operator GOMEMLIMIT.
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(512 << 20)
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "--version", "-version", "-v":
