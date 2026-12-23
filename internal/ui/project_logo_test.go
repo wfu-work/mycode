@@ -101,11 +101,40 @@ func TestProjectLogoAlphaTrimAndICO(t *testing.T) {
 		t.Fatalf("unexpected ICO center pixel rgba=(%d,%d,%d,%d)", r>>8, g>>8, b>>8, a>>8)
 	}
 
-	// Verify SVG passthrough.
+	// Verify SVG passthrough for non-plate icon.
 	svgRaw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`)
 	svgOut, svgFlag, err := DecodeAndTrimLogoBytes(svgRaw, ".svg")
 	if err != nil || !svgFlag || !bytes.Equal(svgOut, svgRaw) {
 		t.Fatalf("DecodeAndTrimLogoBytes svg failed: flag=%v err=%v", svgFlag, err)
+	}
+}
+
+func TestProjectLogoSVGPlateViewBoxTrim(t *testing.T) {
+	// Padded macOS-style app-icon plate with stroke: viewBox should tighten to 95 95 834 834.
+	stroked := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="#FFFFFF" stroke="#E2E6F0" stroke-width="10"/></svg>`)
+	gotStroked, isSVG, err := DecodeAndTrimLogoBytes(stroked, ".svg")
+	if err != nil || !isSVG {
+		t.Fatalf("DecodeAndTrimLogoBytes stroked svg: isSVG=%v err=%v", isSVG, err)
+	}
+	if !bytes.Contains(gotStroked, []byte(`viewBox="95 95 834 834"`)) {
+		t.Fatalf("expected tightened viewBox=\"95 95 834 834\", got %s", gotStroked)
+	}
+
+	// Padded macOS-style plate without stroke: viewBox should tighten to 100 100 824 824.
+	plain := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><clipPath id="c"><rect x="0" y="0" width="1024" height="1024"/></clipPath></defs><rect x="100" y="100" width="824" height="824" rx="185" fill="#ffffff"/></svg>`)
+	gotPlain, isSVG, err := DecodeAndTrimLogoBytes(plain, ".svg")
+	if err != nil || !isSVG {
+		t.Fatalf("DecodeAndTrimLogoBytes plain svg: isSVG=%v err=%v", isSVG, err)
+	}
+	if !bytes.Contains(gotPlain, []byte(`viewBox="100 100 824 824"`)) {
+		t.Fatalf("expected tightened viewBox=\"100 100 824 824\", got %s", gotPlain)
+	}
+
+	// Already full-bleed SVG stays untouched.
+	fullBleed := []byte(`<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" rx="15" fill="#FFFFFF"/></svg>`)
+	gotFull, isSVG, err := DecodeAndTrimLogoBytes(fullBleed, ".svg")
+	if err != nil || !isSVG || !bytes.Equal(gotFull, fullBleed) {
+		t.Fatalf("expected full-bleed SVG unchanged, got %s (err=%v)", gotFull, err)
 	}
 }
 

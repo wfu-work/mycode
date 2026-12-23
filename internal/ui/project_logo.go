@@ -3,6 +3,7 @@ package mycodeui
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"image"
@@ -10,10 +11,13 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"io"
 	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +31,7 @@ const (
 	logoMaxFileBytes   = 4 << 20 // 4 MiB safety cap
 	logoMaxVisitedDirs = 512
 	logoThumbnailSize  = 72
-	logoAlphaThreshold = 8
+	logoAlphaThreshold = 16
 	logoDiscoveryTTL   = 30 * time.Second
 )
 
@@ -286,7 +290,7 @@ func DecodeAndTrimLogoBytes(data []byte, ext string) ([]byte, bool, error) {
 		if !looksLikeSVG(data) {
 			return nil, false, errors.New("invalid svg document")
 		}
-		return data, true, nil
+		return trimPaddedSVGPlate(data), true, nil
 	}
 
 	var (
@@ -319,6 +323,197 @@ func looksLikeSVG(data []byte) bool {
 	}
 	s := strings.ToLower(strings.TrimSpace(string(head)))
 	return strings.Contains(s, "<svg")
+}
+
+var (
+	reSVGOpenTag = regexp.MustCompile(`(?is)<svg\b[^>]*>`)
+	reSVGViewBox = regexp.MustCompile(`(?i)\bviewBox\s*=\s*(?:"[^"]*"|'[^']*')`)
+)
+
+func parseSVGNum(raw string) (float64, bool) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimSuffix(s, "px")
+	if s == "" || strings.HasSuffix(s, "%") {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
+}
+
+func parseSVGViewBox(raw string) (x, y, w, h float64, ok bool) {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ','
+	})
+	if len(fields) != 4 {
+		return 0, 0, 0, 0, false
+	}
+	x, ok1 := parseSVGNum(fields[0])
+	y, ok2 := parseSVGNum(fields[1])
+	w, ok3 := parseSVGNum(fields[2])
+	h, ok4 := parseSVGNum(fields[3])
+	if !ok1 || !ok2 || !ok3 || !ok4 || w <= 0 || h <= 0 {
+		return 0, 0, 0, 0, false
+	}
+	return x, y, w, h, true
+}
+
+func formatSVGNum(v float64) string {
+	if math.Abs(v-math.Round(v)) < 1e-3 {
+		return strconv.FormatInt(int64(math.Round(v)), 10)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// trimPaddedSVGPlate tightens the root viewBox of macOS/iOS app-icon SVGs whose
+// background plate rect leaves uniform transparent padding around the canvas
+// (e.g. an 824x824 rounded plate centered inside a 1024x1024 viewBox), so SVG
+// and alpha-trimmed PNG project logos render at the exact same optical size.
+func trimPaddedSVGPlate(data []byte) []byte {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var (
+		hasVB      bool
+		vx, vy     float64
+		vw, vh     float64
+		depth      int
+		skipDepth  int
+		foundPlate bool
+		px, py     float64
+		pw, ph     float64
+	)
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return data
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			name := strings.ToLower(t.Name.Local)
+			if depth == 0 {
+				if name != "svg" {
+					return data
+				}
+				for _, a := range t.Attr {
+					if strings.EqualFold(a.Name.Local, "viewBox") {
+						vx, vy, vw, vh, hasVB = parseSVGViewBox(a.Value)
+						break
+					}
+				}
+				if !hasVB {
+					return data
+				}
+				depth = 1
+				continue
+			}
+			depth++
+			if skipDepth > 0 {
+				continue
+			}
+			switch name {
+			case "defs", "clippath", "mask", "style", "lineargradient", "radialgradient", "filter", "pattern", "symbol", "metadata":
+				skipDepth = depth
+				continue
+			}
+			if depth == 2 && name == "rect" && !foundPlate {
+				var (
+					rx, ry, rw, rh, sw float64
+					hasRW, hasRH       bool
+					fillNone           bool
+					hasTransform       bool
+					hasStroke          bool
+				)
+				for _, a := range t.Attr {
+					switch strings.ToLower(a.Name.Local) {
+					case "x":
+						if v, ok := parseSVGNum(a.Value); ok {
+							rx = v
+						}
+					case "y":
+						if v, ok := parseSVGNum(a.Value); ok {
+							ry = v
+						}
+					case "width":
+						rw, hasRW = parseSVGNum(a.Value)
+					case "height":
+						rh, hasRH = parseSVGNum(a.Value)
+					case "fill":
+						fillNone = strings.EqualFold(strings.TrimSpace(a.Value), "none")
+					case "stroke":
+						v := strings.TrimSpace(a.Value)
+						hasStroke = v != "" && !strings.EqualFold(v, "none")
+					case "stroke-width":
+						if v, ok := parseSVGNum(a.Value); ok && v > 0 {
+							sw = v
+						}
+					case "transform":
+						if strings.TrimSpace(a.Value) != "" {
+							hasTransform = true
+						}
+					}
+				}
+				if !hasRW || !hasRH || fillNone || hasTransform || rw <= 0 || rh <= 0 {
+					continue
+				}
+				pad := 0.0
+				if hasStroke && sw > 0 {
+					pad = sw / 2
+				}
+				tx := max(vx, rx-pad)
+				ty := max(vy, ry-pad)
+				tr := min(vx+vw, rx+rw+pad)
+				tb := min(vy+vh, ry+rh+pad)
+				tw, th := tr-tx, tb-ty
+
+				leftGap := tx - vx
+				rightGap := (vx + vw) - tr
+				topGap := ty - vy
+				bottomGap := (vy + vh) - tb
+
+				// Match centered square app-icon plates that leave >=4% padding on every edge.
+				if leftGap >= vw*0.04 && rightGap >= vw*0.04 &&
+					topGap >= vh*0.04 && bottomGap >= vh*0.04 &&
+					tw >= vw*0.55 && tw <= vw*0.95 &&
+					th >= vh*0.55 && th <= vh*0.95 &&
+					math.Abs(tw-th) <= max(tw, th)*0.05 &&
+					math.Abs(leftGap-rightGap) <= vw*0.05 &&
+					math.Abs(topGap-bottomGap) <= vh*0.05 {
+					px, py, pw, ph = tx, ty, tw, th
+					foundPlate = true
+				}
+			}
+		case xml.EndElement:
+			if skipDepth == depth {
+				skipDepth = 0
+			}
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	if !foundPlate {
+		return data
+	}
+
+	loc := reSVGOpenTag.FindIndex(data)
+	if loc == nil {
+		return data
+	}
+	openTag := data[loc[0]:loc[1]]
+	newVB := fmt.Sprintf(`viewBox="%s %s %s %s"`, formatSVGNum(px), formatSVGNum(py), formatSVGNum(pw), formatSVGNum(ph))
+	updatedTag := reSVGViewBox.ReplaceAll(openTag, []byte(newVB))
+	if bytes.Equal(updatedTag, openTag) {
+		return data
+	}
+	out := make([]byte, 0, len(data)-len(openTag)+len(updatedTag))
+	out = append(out, data[:loc[0]]...)
+	out = append(out, updatedTag...)
+	out = append(out, data[loc[1]:]...)
+	return out
 }
 
 func looksLikeICO(data []byte) bool {

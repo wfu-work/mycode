@@ -79,16 +79,16 @@ func (a *App) renderRepoAvatar(repo Repo, folderColor s.Color) {
 }
 
 func renderRepoAvatarSource(id string, src ui.ImageSource, folderColor s.Color) {
-	const size = 18
+	const size = 15
 	ui.Box().Key("repo-avatar-"+id).Style(
-		s.Width(size), s.Height(size), s.Radius(4), s.Overflow(s.Clip),
+		s.Width(size), s.Height(size), s.Radius(3.5), s.Overflow(s.Clip),
 		s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 	).Children(func() {
 		if src != nil {
 			ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(s.Width(s.Fill), s.Height(s.Fill))
 			return
 		}
-		ui.Icon(icons.folder).Style(s.FontSize(15.5), s.TextColor(folderColor))
+		ui.Icon(icons.folder).Style(s.FontSize(14), s.TextColor(folderColor))
 	})
 }
 
