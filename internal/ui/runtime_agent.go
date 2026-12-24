@@ -445,19 +445,19 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			if ev.Kind == agent.EventToolUpdate && ev.ToolKind != "subagent" {
 				return
 			}
-			// Some providers emit a file change only when it completes.
+			// Some providers only report completion. Only a real start event
+			// below can establish a local duration for the tool.
 			if msg.Tools == nil {
 				msg.Tools = &ToolCallGroup{ID: a.nextID("tg"), Open: true}
 			}
 			target = &ToolCallItem{
-				ID:        ev.ToolID,
-				ParentID:  ev.ToolParentID,
-				Kind:      ev.ToolKind,
-				Label:     i18n.T(a.currentLocaleTag(), "chat.toolCall"),
-				Meta:      "running",
-				Running:   true,
-				blockID:   ev.BlockID,
-				startedAt: time.Now(),
+				ID:       ev.ToolID,
+				ParentID: ev.ToolParentID,
+				Kind:     ev.ToolKind,
+				Label:    i18n.T(a.currentLocaleTag(), "chat.toolCall"),
+				Meta:     "running",
+				Running:  true,
+				blockID:  ev.BlockID,
 			}
 			if target.ID == "" {
 				target.ID = a.nextID("tc")

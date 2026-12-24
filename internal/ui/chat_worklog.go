@@ -172,7 +172,7 @@ func (a *App) localizedToolGroupLabel(g *ToolCallGroup) string {
 	}
 	// Single-command group: show "命令已在 {duration} 内运行完成" / status directly.
 	if n == 1 && cmdCount == 1 && singleCmd != nil {
-		return a.singleCommandGroupLabel(singleCmd)
+		return capitalizeLeadingASCII(a.singleCommandGroupLabel(singleCmd))
 	}
 	// Pure commands or visualization + commands: classify deterministically with zero LLM cost.
 	pureCommandsOrVisual := workers == 0 && githubCount == 0 && otherCount == 0 && readCount == 0 && searchCount == 0 && webCount == 0 && editCount == 0
@@ -691,6 +691,17 @@ func (a *App) renderToolGroup(pal components.Palette, pane *ChatPane, t *Thread,
 	})
 }
 
+func (a *App) renderToolApprovalBadge(pal components.Palette, approval string) {
+	switch approval {
+	case "approved":
+		ui.Text(a.t("chat.approvedBadge")).
+			Style(style.FontSize(11), style.TextColor(pal.Success), style.SingleLine(true))
+	case "denied":
+		ui.Text(a.t("chat.deniedBadge")).
+			Style(style.FontSize(11), style.TextColor(pal.Danger), style.SingleLine(true))
+	}
+}
+
 // renderDirectCommandCard renders a single-command group's expanded Shell box
 // directly beneath the header (Shell header, $ command, scrollable output, and
 // trailing status badge) with no redundant intermediate nesting layer.
@@ -709,7 +720,9 @@ func (a *App) renderDirectCommandCard(pal components.Palette, pane *ChatPane, t 
 			rawCmd = strings.TrimSpace(item.Target)
 		}
 		if rawCmd == "" {
-			return ""
+			// Older events can carry the command only in the tool label.
+			// Use the same semantic fallback as the multi-command rail.
+			return display.Get().DetailHeader
 		}
 		return "$ " + rawCmd
 	})
@@ -809,11 +822,15 @@ func (a *App) renderDirectCommandCard(pal components.Palette, pane *ChatPane, t 
 					ui.Dynamic(func() {
 						a.trackChat(&m.activityRev)
 						_ = a.sig.locale.Get()
+						a.renderToolApprovalBadge(pal, item.Approval)
+						if item.Approval == "denied" {
+							return
+						}
 						switch {
 						case item.Running:
 							components.Spinner(10, pal.TextMuted)
 							ui.Text(a.t("chat.toolRunning")).Style(style.FontSize(11), style.TextColor(pal.TextMuted))
-						case item.Approval == "denied" || item.Meta == "denied":
+						case item.Meta == "denied":
 							ui.Text(a.t("chat.denyStatus")).Style(style.FontSize(11), style.TextColor(pal.Danger))
 						case item.Meta == "stopped":
 							ui.Text(a.t("chat.toolStopped")).Style(style.FontSize(11), style.TextColor(pal.Warning))
@@ -1710,13 +1727,7 @@ func (a *App) renderToolRailHeader(pal components.Palette, pane *ChatPane, t *Th
 			if canOpenDiffOnRow {
 				renderDiffStats(diffFile)
 			}
-			if item.Approval == "approved" {
-				ui.Text(a.t("chat.approvedBadge")).
-					Style(style.FontSize(11), style.TextColor(pal.Success), style.SingleLine(true))
-			} else if item.Approval == "denied" {
-				ui.Text(a.t("chat.deniedBadge")).
-					Style(style.FontSize(11), style.TextColor(pal.Danger), style.SingleLine(true))
-			}
+			a.renderToolApprovalBadge(pal, item.Approval)
 			if item.Running {
 				if meta := a.localizedToolMeta(item.Meta); meta != "" {
 					ui.Text(meta).Style(style.Font(pal.EffectiveMonoFont()), style.FontSize(11), style.TextColor(pal.TextMuted), style.SingleLine(true))

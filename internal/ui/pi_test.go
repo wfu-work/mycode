@@ -134,7 +134,7 @@ func TestPiRecoveredActivityOrder(t *testing.T) {
 	}
 	tester.Advance(time.Second)
 	var previousY float32 = -1
-	for _, label := range []string{"Recovered opening.", "Ran 1 command", "First sample.", "Reasoning", "Second sample.", "Read sample.txt"} {
+	for _, label := range []string{"Recovered opening.", "Ran 1 command", "First sample.", "Reasoning", "Second sample.", "Read 1 file"} {
 		rect, found := tester.Find(label)
 		if !found || rect.Y <= previousY {
 			t.Fatalf("%q missing or out of order (found=%v, y=%v, previous y=%v)", label, found, rect.Y, previousY)

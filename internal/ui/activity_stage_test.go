@@ -101,6 +101,36 @@ func TestSingleCommandDurationAndDirectCard(t *testing.T) {
 	}
 }
 
+func TestSingleCommandWithoutStart(t *testing.T) {
+	for _, tc := range []struct{ name, meta, header string }{
+		{"unknown duration", "", "Ran 1 command"},
+		{"reported duration", "7s", "Command finished in 7s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tester := newHeadlessApp(false, "en")
+			defer a.Close()
+			th := a.activeThread()
+			msg := &Message{ID: "replayed-command", ThinkingLive: true}
+			th.Messages = []*Message{msg}
+			for _, ev := range []agent.Event{
+				{Kind: agent.EventText, Text: "Checking the sample."},
+				{Kind: agent.EventToolEnd, ToolID: "check", ToolKind: "command", ToolLabel: "Run sample", ToolMeta: tc.meta},
+				{Kind: agent.EventDone},
+			} {
+				a.applyAgentEvent(th, msg, ev, nil, false)
+			}
+			tester.Frame()
+			if err := tester.Click(tc.header); err != nil {
+				t.Fatal(err)
+			}
+			tester.Advance(300 * time.Millisecond)
+			if !tester.HasExactText("$ sample") {
+				t.Fatal("the Shell card should recover the command from a legacy label")
+			}
+		})
+	}
+}
+
 func TestMultiCommandRuleClassificationWithoutWrapper(t *testing.T) {
 	t.Run("visual-and-commands-flat-rail", func(t *testing.T) {
 		app, tester := newHeadlessAppWithMode(false, "zh-Hans", config.ThinkingDisplayConcise)

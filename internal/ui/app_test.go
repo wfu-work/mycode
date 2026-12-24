@@ -1578,8 +1578,10 @@ func TestDeleteWorktreeConfirmModalAndRemoveRepo(t *testing.T) {
 	beforeThreads := len(app.Threads)
 
 	// Clear files on active thread and open the Diff panel to verify Delete Worktree footer stays visible even at 0 files.
-	app.activeThread().Files = nil
-	tester.SetLocale("zh-Hans")
+	th := app.activeThread()
+	th.Files = nil
+	bumpSig(th.filesRev)
+	tester.Frame()
 	if err := tester.Click("Diff 0"); err != nil {
 		t.Fatalf("open Diff panel with 0 files: %v", err)
 	}
@@ -3300,8 +3302,14 @@ func TestInteractiveRunnerApprovalCardResolvesRunHandle(t *testing.T) {
 	msg.Tools.Open = true
 	app.Sync()
 	tester.Frame()
-	if !tester.HasText("✓ 已批准") {
-		t.Fatalf("expected '✓ 已批准' badge inside expanded work-log tool row")
+	if dir := os.Getenv("MYCODE_SCREENSHOT_DIR"); dir != "" {
+		tester.Advance(260 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "mycode-command-approved-zh.png"), tester.Image())
+	}
+	for _, label := range []string{"$ gh pr create --repo demo/repo", "✓ 已批准", "✓ 成功"} {
+		if !tester.HasExactText(label) {
+			t.Fatalf("missing %q in the expanded command card", label)
+		}
 	}
 }
 

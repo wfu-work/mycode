@@ -613,9 +613,9 @@ func TestContextCompactionSeparatesCommandGroups(t *testing.T) {
 		mode, locale, before, notice, after string
 		dark, prefix                        bool
 	}{
-		{config.ThinkingDisplayConcise, "zh-Hans", "检查代码，再运行相关测试", "上下文已压缩", "已运行 3 条命令", false, true},
-		{config.ThinkingDisplayMinimal, "zh-Hans", "已运行 8 条命令", "上下文已压缩", "已运行 3 条命令", true, false},
-		{config.ThinkingDisplayDetailed, "en", "检查代码，再运行相关测试", "Context compacted", "Ran 3 commands", true, true},
+		{config.ThinkingDisplayConcise, "zh-Hans", "已检查 Git 状态，执行了 8 条命令", "上下文已压缩", "已完成构建安装与测试检查，执行了 3 条命令", false, true},
+		{config.ThinkingDisplayMinimal, "zh-Hans", "已检查 Git 状态，执行了 8 条命令", "上下文已压缩", "已完成构建安装与测试检查，执行了 3 条命令", true, false},
+		{config.ThinkingDisplayDetailed, "en", "Checked Git status · 8 commands", "Context compacted", "Build & tests · 3 commands", true, true},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			a, tester := newHeadlessAppWithMode(tc.dark, tc.locale, tc.mode)
@@ -652,8 +652,14 @@ func TestContextCompactionSeparatesCommandGroups(t *testing.T) {
 				}
 				// Find returns the whole button for a command group and the
 				// text for the notice. Allow room for the leading status icon.
-				header, _ := tester.Find(tc.before)
-				notice, _ := tester.Find(tc.notice)
+				header, found := tester.Find(tc.before)
+				if !found {
+					t.Fatalf("missing command group %q before compaction", tc.before)
+				}
+				notice, found := tester.Find(tc.notice)
+				if !found {
+					t.Fatalf("missing compaction notice %q", tc.notice)
+				}
 				if offset := notice.X - header.X; offset < 0 || offset > 2*header.H {
 					t.Fatalf("compaction label should align with the command rows, offset %.1f", offset)
 				}
@@ -735,8 +741,8 @@ func TestChatInterleavesProseAndActivity(t *testing.T) {
 		locale, read, command string
 		dark                  bool
 	}{
-		{"en", "Check the sample", "Ran 1 command", false},
-		{"zh-Hans", "Check the sample", "已运行 1 条命令", true},
+		{"en", "Read 1 file", "Ran 1 command", false},
+		{"zh-Hans", "已读取 1 个文件", "已运行 1 条命令", true},
 	} {
 		t.Run(tc.locale, func(t *testing.T) {
 			a, tester := newDetailedHeadlessApp(tc.dark, tc.locale)
@@ -793,7 +799,7 @@ func TestChatInterleavesProseAndActivity(t *testing.T) {
 				t.Fatal(err)
 			}
 			tester.Advance(260 * time.Millisecond)
-			assertOrder(tc.read, "sample.txt", tc.command, "check-sample", "All checks passed.")
+			assertOrder(tc.read, "sample.txt", tc.command, "$ check-sample", "Sample command output.", "All checks passed.")
 
 			dir := t.TempDir()
 			a.ApplyPreferences("", config.Preferences{
@@ -828,7 +834,7 @@ func TestChatInterleavesActivityAfterQuestion(t *testing.T) {
 	}
 	tester.Advance(time.Second)
 	var previousY float32 = -1
-	for _, label := range []string{"I need a choice.", "Which sample?", "I’ll check the catalog.", "Check the catalog", "The catalog is available."} {
+	for _, label := range []string{"I need a choice.", "Which sample?", "I’ll check the catalog.", "Read 1 file", "The catalog is available."} {
 		rect, found := tester.Find(label)
 		if !found || rect.Y <= previousY {
 			t.Fatalf("%q missing or out of order (found=%v, y=%v, previous y=%v)", label, found, rect.Y, previousY)
@@ -861,7 +867,7 @@ func TestChatQuestionPrecedesNextActivity(t *testing.T) {
 			}
 			tester.Advance(time.Second)
 			question, hasQuestion := tester.Find("Which sample?")
-			activity, hasActivity := tester.Find("Read sample.txt")
+			activity, hasActivity := tester.Find("Read 1 file")
 			if !hasQuestion || !hasActivity || question.Y >= activity.Y {
 				t.Fatalf("expected question before its following activity, got question y=%g, activity y=%g", question.Y, activity.Y)
 			}
@@ -976,6 +982,36 @@ func TestChatActivityKeepsTableTogether(t *testing.T) {
 	}
 }
 
+func TestSingleCommandDisclosureDuringOutput(t *testing.T) {
+	a, tester := newHeadlessApp(true, "en")
+	defer a.Close()
+	th := a.activeThread()
+	msg := &Message{ID: "live-command", ThinkingLive: true}
+	th.Messages, th.Status = []*Message{msg}, StatusRunning
+	emit := func(ev agent.Event) { a.applyAgentEvent(th, msg, ev, nil, false) }
+	emit(agent.Event{Kind: agent.EventText, Text: "Checking the sample."})
+	emit(agent.Event{Kind: agent.EventToolStart, ToolID: "check", ToolAction: agent.ToolActionCommand, ToolTarget: "mock-check", ToolDetail: "Initial output."})
+	tester.Advance(300 * time.Millisecond)
+	const header = "Running command"
+	before, found := tester.Find(header)
+	if !found || !tester.HasExactText("$ mock-check") || !tester.HasExactText("Initial output.") {
+		t.Fatal("the latest command should open directly to the Shell card")
+	}
+	for _, output := range []string{"First result.", "Second result."} {
+		clickDuringOutput(t, tester, header, func() {
+			emit(agent.Event{Kind: agent.EventToolUpdate, ToolID: "check", ToolDetail: output})
+		})
+		tester.Advance(300 * time.Millisecond)
+		if rect, ok := tester.Find(header); !ok || rect.Y != before.Y {
+			t.Fatalf("command header moved during output: %v -> %v", before, rect)
+		}
+		wantOpen := output == "Second result."
+		if tester.HasExactText("$ mock-check") != wantOpen || tester.HasExactText(output) != wantOpen {
+			t.Fatalf("expected open=%v after updating to %q", wantOpen, output)
+		}
+	}
+}
+
 func TestActivityGroupsStayStillOnToolUpdate(t *testing.T) {
 	a, tester := newHeadlessApp(false, "en")
 	th := a.activeThread()
@@ -988,15 +1024,18 @@ func TestActivityGroupsStayStillOnToolUpdate(t *testing.T) {
 	emit(agent.Event{Kind: agent.EventText, Text: "Inspecting a sample."})
 	emit(agent.Event{Kind: agent.EventToolEnd, ToolID: "read", ToolAction: agent.ToolActionRead, ToolTarget: "sample.txt"})
 	emit(agent.Event{Kind: agent.EventText, Text: "Checking the sample."})
+	// The single-command Shell card already shows its output. Exercise the
+	// independently clickable rows of a batch while a command is streaming.
+	emit(agent.Event{Kind: agent.EventToolEnd, ToolID: "prepare", ToolAction: agent.ToolActionCommand, ToolTarget: "mock-prepare"})
 	emit(agent.Event{Kind: agent.EventToolStart, ToolID: "check", ToolAction: agent.ToolActionCommand, ToolTarget: "mock-check", ToolDetail: "Initial output."})
 	tester.Advance(300 * time.Millisecond)
-	command := a.resolveToolDisplay(msg.Tools.Items[1]).AccessibleLabel
+	const command = "Running mock-check"
 	clickDuringOutput(t, tester, command, func() {
 		emit(agent.Event{Kind: agent.EventToolUpdate, ToolID: "check", ToolDetail: "First result."})
 	})
 	tester.Advance(300 * time.Millisecond)
 
-	labels := []string{"Read sample.txt", a.t("chat.usingToolOne"), command, "First result."}
+	labels := []string{"Read 1 file", a.t("chat.usingToolOne"), command, "First result."}
 	bounds := make([]ui.Rect, len(labels))
 	for i, label := range labels {
 		var found bool
@@ -1038,8 +1077,8 @@ func TestLatestActivityOpensUntilManuallyCollapsed(t *testing.T) {
 		locale, read, command, commands string
 		dark                            bool
 	}{
-		{locale: "en", read: "Inspect the sample", command: "Ran 1 command", commands: "Ran 2 commands", dark: true},
-		{locale: "zh-Hans", read: "Inspect the sample", command: "已运行 1 条命令", commands: "已运行 2 条命令"},
+		{locale: "en", read: "Read 1 file", command: "Ran 1 command", commands: "Ran 2 commands", dark: true},
+		{locale: "zh-Hans", read: "已读取 1 个文件", command: "已运行 1 条命令", commands: "已运行 2 条命令"},
 	} {
 		t.Run(tc.locale, func(t *testing.T) {
 			a, tester := newDetailedHeadlessApp(tc.dark, tc.locale)
@@ -2283,13 +2322,16 @@ func TestHideHookOutputSettingHidesHookRows(t *testing.T) {
 	emit(agent.Event{Kind: agent.EventToolEnd, ToolID: "plain-status", ToolKind: "status", ToolLabel: "Context compacted"})
 	emit(agent.Event{Kind: agent.EventToolEnd, ToolID: "command", ToolKind: "command", ToolLabel: "Run sample"})
 	tester.Frame()
-	hookRow, plainStatusRow, commandRow := "PreToolUse · sample", "Context compacted", "Ran sample"
+	hookRow, plainStatusRow, commandRow := "PreToolUse · sample", "Context compacted", "Ran 1 command"
 	hasRow := func(label string) bool {
 		role := ui.RoleButton
 		if label == plainStatusRow {
 			role = ui.RoleStatus
 		}
 		_, ok := tester.AccessByRole(role, label)
+		if label == commandRow {
+			return ok && tester.HasExactText("$ sample")
+		}
 		return ok
 	}
 	if !hasRow(hookRow) || !hasRow(plainStatusRow) || !hasRow(commandRow) {
