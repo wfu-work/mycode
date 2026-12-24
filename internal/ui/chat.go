@@ -687,7 +687,7 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, layout tabBar
 						deleted int
 						locale  string
 					}
-					ui.DynamicOn(func() diffBtnSummary {
+					diffSum := ui.NewMemo(func() diffBtnSummary {
 						_ = a.sig.tabsRev.Get()
 						_ = a.sig.diffRev.Get()
 						loc := a.sig.locale.Get()
@@ -707,32 +707,27 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, layout tabBar
 							deleted: del,
 							locale:  loc,
 						}
-					}, func(sum diffBtnSummary) {
-						if !sum.visible {
-							return
-						}
-						count := sum.count
-						diffLbl := a.tf("tab.diffCount", map[string]any{"count": count})
-						diffTip := a.tf("tab.diffTooltip", map[string]any{"count": count})
-						if sum.added > 0 || sum.deleted > 0 {
-							diffTip = a.tf("tab.diffTooltipStats", map[string]any{
-								"count":   count,
-								"added":   sum.added,
-								"deleted": sum.deleted,
-							})
-						}
-						iconCol := pal.IconMuted
-						numCol := pal.TextSecondary
-						if count > 0 {
-							iconCol = pal.TextSecondary
-							numCol = pal.Text
-						}
+					})
+					ui.Show(func() bool { return diffSum.Get().visible }, func() {
 						ui.Row().Style(style.Align(style.Center), style.Gap(2), style.NoShrink(true)).Children(func() {
 							ui.Box().Style(style.Width(1), style.Height(12), style.Background(pal.BorderSubtle), style.NoShrink(true))
 							diffBtn := ui.ButtonBase().
 								Key("toggle-diff-btn").
-								Label(diffLbl).
-								Tooltip(diffTip).
+								Label(func() string {
+									sum := diffSum.Get()
+									return a.tf("tab.diffCount", map[string]any{"count": sum.count})
+								}).
+								Tooltip(func() string {
+									sum := diffSum.Get()
+									if sum.added > 0 || sum.deleted > 0 {
+										return a.tf("tab.diffTooltipStats", map[string]any{
+											"count":   sum.count,
+											"added":   sum.added,
+											"deleted": sum.deleted,
+										})
+									}
+									return a.tf("tab.diffTooltip", map[string]any{"count": sum.count})
+								}).
 								Style(
 									style.Height(24),
 									style.Padding(0, 8),
@@ -770,12 +765,30 @@ func (a *App) renderTabBar(pal components.Palette, pane *ChatPane, layout tabBar
 									a.markTabs()
 								})
 							diffBtn.Children(func() {
-								ui.Icon(icons.gitDiff).Style(style.FontSize(14), style.TextColor(iconCol), style.NoShrink(true))
-								ui.Text(strconv.Itoa(count)).ContentTransition(ui.ContentTransition{Numeric: true}).Style(
+								ui.Icon(icons.gitDiff).Style(
+									style.FontSize(14),
+									style.TextColor(func() style.Color {
+										if diffSum.Get().count > 0 {
+											return pal.TextSecondary
+										}
+										return pal.IconMuted
+									}),
+									components.ColorTransition,
+									style.NoShrink(true),
+								)
+								ui.Text(func() string {
+									return strconv.Itoa(diffSum.Get().count)
+								}).ContentTransition(components.NumericContentTransition).Style(
 									style.FontSize(11.5),
 									style.FontWeight(components.WeightRegular),
 									style.FontFeatures(components.TabularNums),
-									style.TextColor(numCol),
+									style.TextColor(func() style.Color {
+										if diffSum.Get().count > 0 {
+											return pal.Text
+										}
+										return pal.TextSecondary
+									}),
+									components.ColorTransition,
 									style.SingleLine(true),
 								)
 							})

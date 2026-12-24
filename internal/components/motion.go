@@ -43,6 +43,31 @@ var (
 		},
 	}
 
+	// AnimNumeric drives silky odometer-style digit rolling and circular ring
+	// sweeps for live telemetry counters (top-bar tasks, speed, context %, diff
+	// counts, quota %) using a critically damped spring with zero bounce.
+	AnimNumeric = ui.Animation{
+		Spring: ui.SpringOptions{
+			Duration: 280 * time.Millisecond,
+			Bounce:   0,
+		},
+	}
+
+	// NumericContentTransition is the shared SwiftUI-style rolling digit
+	// transition for live counters; unchanged characters stay rock-solid while
+	// changed digits roll smoothly up or down, degrading to fade under ReduceMotion.
+	NumericContentTransition = ui.ContentTransition{
+		Numeric:   true,
+		Animation: AnimNumeric,
+	}
+
+	// ColorTransition smoothly crossfades text, icon, and indicator fills when
+	// metric thresholds shift (e.g. healthy -> warning -> danger) without remounting.
+	ColorTransition = ui.Animate(&ui.Transition{
+		Animation: AnimFast,
+		Colors:    true,
+	})
+
 	// HoverTransition smoothly interpolates background, border, elevation shadows,
 	// and press scale across hover/active/pressed states without shifting layout.
 	HoverTransition = ui.Animate(&ui.Transition{

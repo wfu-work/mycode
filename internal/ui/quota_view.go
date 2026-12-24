@@ -307,7 +307,7 @@ func (a *App) renderQuotaTopBarPillContent(pal components.Palette, items []topBa
 				s.SingleLine(true),
 				s.NoShrink(true),
 			)
-			ui.Text(fmt.Sprintf("%d%%", it.Percent)).Style(
+			ui.Text(fmt.Sprintf("%d%%", it.Percent)).ContentTransition(components.NumericContentTransition).Style(
 				s.FontSize(11.5),
 				s.FontWeight(components.WeightRegular),
 				s.FontFeatures(components.TabularNums),
@@ -319,7 +319,10 @@ func (a *App) renderQuotaTopBarPillContent(pal components.Palette, items []topBa
 	}
 }
 
-func quotaTopBarPillKey(items []topBarQuotaItem) string {
+// quotaTopBarPillShapeKey captures only structural layout changes (empty vs
+// populated, window count, period keys, and short labels) while omitting live
+// percentages and alert tiers so percentage updates roll smoothly in-place.
+func quotaTopBarPillShapeKey(items []topBarQuotaItem) string {
 	if len(items) == 0 {
 		return "empty"
 	}
@@ -331,12 +334,77 @@ func quotaTopBarPillKey(items []topBarQuotaItem) string {
 		sb.WriteString(it.PeriodKey)
 		sb.WriteByte(':')
 		sb.WriteString(it.ShortLabel)
-		sb.WriteByte(':')
-		sb.WriteString(strconv.Itoa(it.Percent))
-		sb.WriteByte(':')
-		sb.WriteString(strconv.Itoa(int(it.Visual.Tier)))
 	}
 	return sb.String()
+}
+
+func (a *App) renderQuotaTopBarPillContentReactive(pal components.Palette, resolveItems func() []topBarQuotaItem) {
+	initial := ui.Untrack(resolveItems)
+	if len(initial) == 0 {
+		ui.Icon(icons.gauge).Style(
+			s.FontSize(15.5),
+			s.TextColor(pal.IconMuted),
+			s.GroupHover(s.TextColor(pal.Text)),
+			components.IconHoverAttr(icons.gauge),
+		)
+		return
+	}
+	ui.Icon(icons.gauge).Style(
+		s.FontSize(14),
+		s.TextColor(func() s.Color {
+			cur := resolveItems()
+			if len(cur) == 0 {
+				return pal.IconMuted
+			}
+			worst := cur[0].Visual
+			for _, it := range cur[1:] {
+				if it.Visual.Tier > worst.Tier {
+					worst = it.Visual
+				}
+			}
+			return worst.Fill
+		}),
+		components.ColorTransition,
+		s.NoShrink(true),
+		components.IconHoverAttr(icons.gauge),
+	)
+	for i, initItem := range initial {
+		idx := i
+		if idx > 0 {
+			ui.Box().Style(s.Width(1), s.Height(11), s.Background(pal.Border), s.NoShrink(true))
+		}
+		ui.Row().Style(s.Align(s.Center), s.Gap(3.5), s.NoShrink(true)).Children(func() {
+			ui.Text(initItem.ShortLabel).Style(
+				s.FontSize(11.5),
+				s.FontWeight(components.WeightRegular),
+				s.FontFeatures(components.TabularNums),
+				s.TextColor(pal.TextSecondary),
+				s.SingleLine(true),
+				s.NoShrink(true),
+			)
+			ui.Text(func() string {
+				cur := resolveItems()
+				if idx < len(cur) {
+					return fmt.Sprintf("%d%%", cur[idx].Percent)
+				}
+				return fmt.Sprintf("%d%%", initItem.Percent)
+			}).ContentTransition(components.NumericContentTransition).Style(
+				s.FontSize(11.5),
+				s.FontWeight(components.WeightRegular),
+				s.FontFeatures(components.TabularNums),
+				s.TextColor(func() s.Color {
+					cur := resolveItems()
+					if idx < len(cur) && cur[idx].Visual.Tier != quotaTierHealthy {
+						return cur[idx].Visual.Text
+					}
+					return pal.Text
+				}),
+				components.ColorTransition,
+				s.SingleLine(true),
+				s.NoShrink(true),
+			)
+		})
+	}
 }
 
 func (a *App) quotaPopoverFingerprint() string {
@@ -471,14 +539,18 @@ func (a *App) renderQuotaPopover(pal components.Palette) {
 			open.Set(next)
 		})
 	trigger.Children(func() {
-		ui.DynamicOn(func() string {
+		resolveItems := func() []topBarQuotaItem {
 			_ = a.sig.settingsRev.Get()
 			_ = a.sig.tabsRev.Get()
 			_ = a.sig.chatRev.Get()
+			_ = a.sig.locale.Get()
+			return a.resolveTopBarQuotaItems()
+		}
+		ui.DynamicOn(func() string {
 			loc := a.sig.locale.Get()
-			return loc + "|" + quotaTopBarPillKey(a.resolveTopBarQuotaItems())
+			return loc + "|" + quotaTopBarPillShapeKey(resolveItems())
 		}, func(_ string) {
-			a.renderQuotaTopBarPillContent(pal, a.resolveTopBarQuotaItems(), false)
+			a.renderQuotaTopBarPillContentReactive(pal, resolveItems)
 		})
 	})
 	ui.PopoverBase(trigger, open, func(panel ui.Element) {

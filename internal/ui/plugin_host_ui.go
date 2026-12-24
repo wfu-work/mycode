@@ -1627,48 +1627,35 @@ func (a *App) renderPluginSlotInline(pal components.Palette, slotID sdui.SlotID,
 						claimedKey:     strings.Join(keys, ","),
 					}
 				})
-				ui.Dynamic(func() {
-					pid := entry.contrib.PluginID
-					// MyGo skips OnHover(false) when a hovered node is torn down during
-					// a reactive metric update; clear popoverHoverTriggerID on cleanup so
-					// background capsule refreshes never strand an unpinned hover preview.
-					ui.OnCleanup(func() {
+				pid := entry.contrib.PluginID
+				uisdui.RenderTopBarSlot(
+					entry.opts,
+					entry.scope,
+					func() *sdui.UINode { return resolveRoot(entry) },
+					func() bool { return upstream.Get().hasVisiblePrev },
+					func() map[string]bool {
+						ck := upstream.Get().claimedKey
+						if ck == "" {
+							return nil
+						}
+						parts := strings.Split(ck, ",")
+						claimed := make(map[string]bool, len(parts))
+						for _, k := range parts {
+							claimed[k] = true
+						}
+						return claimed
+					},
+					func() {
+						// Clear hover tracking only when this capsule hides or unmounts
+						// (live metric updates keep the capsule mounted without teardown).
 						if a.pluginUI.popoverHoverTriggerID == pid {
 							a.pluginUI.popoverHoverTriggerID = ""
 							if a.pluginUI.popover.Open && !a.isPluginPopoverPinned() {
 								a.schedulePluginPopoverHoverClose()
 							}
 						}
-					})
-					up := upstream.Get()
-					var claimed map[string]bool
-					if up.claimedKey != "" {
-						parts := strings.Split(up.claimedKey, ",")
-						claimed = make(map[string]bool, len(parts))
-						for _, k := range parts {
-							claimed[k] = true
-						}
-					}
-					root := resolveRoot(entry)
-					if uisdui.IsTopBarSlotHidden(entry.contrib.PluginID, root, locale, claimed) {
-						return
-					}
-					renderOpts := entry.opts
-					if len(claimed) > 0 {
-						renderOpts.ClaimedMetrics = claimed
-					}
-					ui.Row().Key("slot-inline-"+entry.scope).Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
-						if up.hasVisiblePrev {
-							ui.Box().Key("topbar-plugin-sep-"+entry.contrib.PluginID).Style(
-								s.Width(1),
-								s.Height(11),
-								s.Background(pal.Border),
-								s.NoShrink(true),
-							)
-						}
-						uisdui.RenderNode(renderOpts, root)
-					})
-				})
+					},
+				)
 			}
 		})
 		return

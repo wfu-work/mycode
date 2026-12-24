@@ -202,7 +202,7 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 							s.TextColor(segCol),
 							s.SingleLine(true),
 						}
-						ui.Text(seg.text).Key(fmt.Sprintf("%s-seg-%d", key, si)).Style(txtAttrs...)
+						ui.Text(seg.text).Key(fmt.Sprintf("%s-seg-%d", key, si)).ContentTransition(components.NumericContentTransition).Style(txtAttrs...)
 					}
 					return
 				}
@@ -221,7 +221,7 @@ func renderInputNode(opts RenderOptions, node contractsdui.UINode, pathID string
 						)
 					}
 				}
-				ui.Text(displayLabel).Style(
+				ui.Text(displayLabel).ContentTransition(components.NumericContentTransition).Style(
 					s.FontSize(11.5),
 					s.FontWeight(components.WeightRegular),
 					s.FontFeatures(components.TabularNums),
