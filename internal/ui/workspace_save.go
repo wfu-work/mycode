@@ -43,13 +43,29 @@ type workspaceSaver struct {
 	// during projection, fingerprinting, disk I/O or callbacks.
 	mu      sync.Mutex
 	pending transcriptBatch
+	durable map[string]int             // durably committed message counts, protected by mu
 	digest  rowDigester
 	images  map[imageSource]string     // private copies indexed by the original attachment, writer only
 	saved   map[string]projectionIndex // durable row fingerprints, owned by the writer
 }
 
 func newWorkspaceSaver(path string, revision int64) *workspaceSaver {
-	return &workspaceSaver{Writer: core.NewWorkspaceWriter(path, revision), saved: make(map[string]projectionIndex)}
+	return &workspaceSaver{
+		Writer:  core.NewWorkspaceWriter(path, revision),
+		durable: make(map[string]int),
+		saved:   make(map[string]projectionIndex),
+	}
+}
+
+// canEvictPrefix reports whether id has no pending persistence writes and its
+// durable SQLite message count matches totalMessages.
+func (s *workspaceSaver) canEvictPrefix(id string, totalMessages int) bool {
+	if s == nil || id == "" || totalMessages <= 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pending[id] == nil && s.durable[id] == totalMessages
 }
 
 func historyOffset(h *config.DeferredHistory) int {
@@ -230,15 +246,45 @@ func (s *workspaceSaver) rememberImport(th *Thread) {
 		base.rows[i] = s.digest.stamp(&row)
 	}
 	s.saved[th.ID] = base
+	s.mu.Lock()
+	if s.durable == nil {
+		s.durable = make(map[string]int)
+	}
+	s.durable[th.ID] = base.start + len(base.rows)
+	s.mu.Unlock()
 }
 
 func (s *workspaceSaver) prependImport(id string, rows []rowStamp) {
 	tail := s.saved[id]
 	if tail.start == len(rows) {
-		s.saved[id] = projectionIndex{rows: append(rows, tail.rows...)}
+		next := projectionIndex{rows: append(rows, tail.rows...)}
+		s.saved[id] = next
+		s.mu.Lock()
+		if s.durable == nil {
+			s.durable = make(map[string]int)
+		}
+		s.durable[id] = next.start + len(next.rows)
+		s.mu.Unlock()
 	} else {
 		// A missing or shifted baseline requires a full check next time.
 		delete(s.saved, id)
+		s.mu.Lock()
+		delete(s.durable, id)
+		s.mu.Unlock()
+	}
+}
+
+func (s *workspaceSaver) trimImport(id string, drop int) {
+	if drop <= 0 {
+		return
+	}
+	base, ok := s.saved[id]
+	if !ok || base.start != 0 || drop > len(base.rows) {
+		return
+	}
+	s.saved[id] = projectionIndex{
+		start: drop,
+		rows:  slices.Clone(base.rows[drop:]),
 	}
 }
 
@@ -308,13 +354,29 @@ func (s *workspaceSaver) saveIndex(p config.Preferences, snapshot storage.Transc
 			}
 		}
 	}
-	if delta {
-		return nil
+	s.mu.Lock()
+	if s.durable == nil {
+		s.durable = make(map[string]int)
 	}
-	for id := range s.saved {
-		if !active[id] {
-			delete(s.saved, id)
+	for i := range p.Threads {
+		id := p.Threads[i].ID
+		if base, ok := s.saved[id]; ok {
+			s.durable[id] = base.start + len(base.rows)
 		}
 	}
+	if !delta {
+		for id := range s.saved {
+			if !active[id] {
+				delete(s.saved, id)
+				delete(s.durable, id)
+			}
+		}
+		for id := range s.durable {
+			if !active[id] {
+				delete(s.durable, id)
+			}
+		}
+	}
+	s.mu.Unlock()
 	return err
 }

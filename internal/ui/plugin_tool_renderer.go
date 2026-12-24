@@ -14,15 +14,55 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const maxPluginToolViews = 128
+
 type toolRenderEntry struct {
 	fingerprint string
 	pluginID    string
 	title       string
 	handled     bool
+	lastUsed    uint64
 	loading     *ui.Signal[bool]
 	ready       *ui.Signal[bool]
 	rawMode     *ui.Signal[bool]
 	vs          *uisdui.ViewState
+}
+
+func (a *App) trimPluginToolViews(keepKey string) {
+	for len(a.pluginUI.toolViews) > maxPluginToolViews {
+		var oldestKey string
+		var oldestUsed uint64
+		for key, entry := range a.pluginUI.toolViews {
+			if key == keepKey || entry == nil {
+				continue
+			}
+			if entry.loading != nil && entry.loading.Peek() {
+				continue
+			}
+			if oldestKey == "" || entry.lastUsed < oldestUsed {
+				oldestKey, oldestUsed = key, entry.lastUsed
+			}
+		}
+		if oldestKey == "" {
+			// Fall back to evicting the oldest entry even if all are loading.
+			for key, entry := range a.pluginUI.toolViews {
+				if key == keepKey {
+					continue
+				}
+				var used uint64
+				if entry != nil {
+					used = entry.lastUsed
+				}
+				if oldestKey == "" || used < oldestUsed {
+					oldestKey, oldestUsed = key, used
+				}
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(a.pluginUI.toolViews, oldestKey)
+	}
 }
 
 func (a *App) ensureToolRenderEntry(pane *ChatPane, t *Thread, item *ToolCallItem, detailText string) *toolRenderEntry {
@@ -38,17 +78,21 @@ func (a *App) ensureToolRenderEntry(pane *ChatPane, t *Thread, item *ToolCallIte
 	if a.pluginUI.toolViews == nil {
 		a.pluginUI.toolViews = make(map[string]*toolRenderEntry)
 	}
+	a.pluginUI.toolViewClock++
 	entry, ok := a.pluginUI.toolViews[cacheKey]
 	if ok && entry.fingerprint == fp {
+		entry.lastUsed = a.pluginUI.toolViewClock
 		return entry
 	}
 	entry = &toolRenderEntry{
 		fingerprint: fp,
+		lastUsed:    a.pluginUI.toolViewClock,
 		loading:     ui.NewSignal(false),
 		ready:       ui.NewSignal(false),
 		rawMode:     ui.NewSignal(false),
 	}
 	a.pluginUI.toolViews[cacheKey] = entry
+	a.trimPluginToolViews(cacheKey)
 
 	workDir := ""
 	if t != nil {

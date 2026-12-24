@@ -262,11 +262,11 @@ func (a *App) commitAndPushThread(th *Thread, message string, push bool) {
 		})
 		a.runOnUI(func() {
 			if err != nil {
-				th.TerminalLogs = append(th.TerminalLogs, "✕ "+err.Error())
+				th.appendTerminalLogs("✕ " + err.Error())
 				a.pendingToast = i18n.Tf(a.currentLocaleTag(), "toast.gitError", map[string]any{"err": err.Error()})
 				return
 			}
-			th.TerminalLogs = append(th.TerminalLogs, "✓ "+summary)
+			th.appendTerminalLogs("✓ " + summary)
 			a.pendingToast = summary
 			if pushed {
 				a.watchCI(th, reply, nil, branch, "")
@@ -437,7 +437,7 @@ func (a *App) handleHookEvent(ev agent.HookEvent) {
 				msg = ev.Command
 			}
 			if msg != "" {
-				th.TerminalLogs = append(th.TerminalLogs, "[hook] "+msg)
+				th.appendTerminalLogs("[hook] " + msg)
 				a.toast(i18n.Tf(locale, "reply.hookNotification", map[string]any{
 					"event": ev.EventName,
 					"msg":   msg,
@@ -454,9 +454,9 @@ func (a *App) runFallbackShellCommand(th *Thread, cmdLine string) {
 	if th == nil {
 		return
 	}
-	th.TerminalLogs = append(th.TerminalLogs, "$ "+cmdLine)
+	th.appendTerminalLogs("$ " + cmdLine)
 	if th.IsDemo || a.Runner == nil {
-		th.TerminalLogs = append(th.TerminalLogs, "✓ exited 0 (in "+th.WorktreePath+")")
+		th.appendTerminalLogs("✓ exited 0 (in " + th.WorktreePath + ")")
 		return
 	}
 	wt := a.effectiveWorkDir(th)
@@ -469,13 +469,13 @@ func (a *App) runFallbackShellCommand(th *Thread, cmdLine string) {
 		a.runOnUI(func() {
 			for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 				if line != "" {
-					th.TerminalLogs = append(th.TerminalLogs, line)
+					th.appendTerminalLogs(line)
 				}
 			}
 			if err != nil {
-				th.TerminalLogs = append(th.TerminalLogs, "✕ "+err.Error())
+				th.appendTerminalLogs("✕ " + err.Error())
 			} else {
-				th.TerminalLogs = append(th.TerminalLogs, "✓ exited 0")
+				th.appendTerminalLogs("✓ exited 0")
 			}
 			if a.threadHasGitDiffs(th) {
 				a.refreshThreadDiffsAsync(th, nil, false)
@@ -646,7 +646,7 @@ func (a *App) ensureAgentTUI(th *Thread, restart bool) {
 			cancel()
 			th.AgentTerm = term
 			th.agentTermToken = sessionToken
-			th.TerminalLogs = append(th.TerminalLogs, "$ "+spec.Display)
+			th.appendTerminalLogs("$ " + spec.Display)
 		})
 	}()
 }

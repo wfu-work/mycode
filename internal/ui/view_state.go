@@ -191,6 +191,7 @@ func (a *App) cleanupThreadViewState(th *Thread) {
 		return
 	}
 	a.viewState.deleteThread(th)
+	a.evictThreadPluginViews(th)
 	a.events().ForgetHints(th.ID)
 	for msg, update := range a.sig.streamMessages {
 		if update.thread == th {

@@ -43,6 +43,8 @@ type pluginUIState struct {
 	refreshInFlight        bool
 	refreshQueued          bool
 	views                  map[string]*uisdui.ViewState
+	viewLastUsed           map[string]uint64
+	viewClock              uint64
 	loads                  plugins.Loads
 	slotCtxKey             map[string]string
 	slotInFlight           map[string]bool
@@ -71,7 +73,10 @@ type pluginUIState struct {
 	center                 *pluginCenterState
 	mentions               map[string]*mentionTabState
 	toolViews              map[string]*toolRenderEntry
+	toolViewClock          uint64
 }
+
+const maxPluginViews = 64
 
 func (a *App) pluginPatchEngine() *uisdui.PatchEngine {
 	if a != nil && a.pluginUI.patches != nil {
@@ -135,6 +140,7 @@ func (a *App) RefreshPluginUI() {
 		a.pluginUI.snapshotLoaded = false
 		a.pluginUI.loads.Reset()
 		a.pluginUI.views = nil
+		a.pluginUI.viewLastUsed = nil
 		a.pluginUI.refreshQueued = false
 		a.ClosePluginPopover()
 		a.markPluginUIAll()
@@ -282,13 +288,98 @@ func (a *App) pluginViewState(scopeKey, pluginID, viewID string) *uisdui.ViewSta
 	if a.pluginUI.views == nil {
 		a.pluginUI.views = make(map[string]*uisdui.ViewState)
 	}
+	if a.pluginUI.viewLastUsed == nil {
+		a.pluginUI.viewLastUsed = make(map[string]uint64)
+	}
+	a.pluginUI.viewClock++
+	a.pluginUI.viewLastUsed[scopeKey] = a.pluginUI.viewClock
 	if vs, ok := a.pluginUI.views[scopeKey]; ok && vs.PluginID == pluginID && vs.ViewID == viewID {
 		return vs
 	}
 	vs := uisdui.NewViewState(scopeKey, pluginID, viewID)
 	a.pluginUI.loads.Invalidate(scopeKey)
 	a.pluginUI.views[scopeKey] = vs
+	a.trimPluginViews(scopeKey)
 	return vs
+}
+
+func (a *App) isProtectedPluginView(scopeKey string, vs *uisdui.ViewState) bool {
+	if vs != nil && strings.HasPrefix(vs.ViewID, "slot:") {
+		return true
+	}
+	if a.pluginUI.popover.Open {
+		popScope := "popover:" + a.pluginUI.popover.PluginID + ":" + a.pluginUI.popover.ViewID
+		if scopeKey == popScope {
+			return true
+		}
+	}
+	if a.pluginUI.activeInspectorKey != "" && strings.Contains(scopeKey, a.pluginUI.activeInspectorKey) {
+		return true
+	}
+	if a.pluginUI.activeSettingsKey != "" && strings.Contains(scopeKey, a.pluginUI.activeSettingsKey) {
+		return true
+	}
+	return false
+}
+
+func (a *App) trimPluginViews(keepScope string) {
+	for len(a.pluginUI.views) > maxPluginViews {
+		var oldestKey string
+		var oldestUsed uint64
+		for key, vs := range a.pluginUI.views {
+			if key == keepScope || a.isProtectedPluginView(key, vs) {
+				continue
+			}
+			used := a.pluginUI.viewLastUsed[key]
+			if oldestKey == "" || used < oldestUsed {
+				oldestKey, oldestUsed = key, used
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		a.pluginUI.loads.Invalidate(oldestKey)
+		delete(a.pluginUI.views, oldestKey)
+		delete(a.pluginUI.viewLastUsed, oldestKey)
+	}
+}
+
+func (a *App) evictThreadPluginViews(th *Thread) {
+	if a == nil || th == nil {
+		return
+	}
+	if th.ID != "" && len(a.pluginUI.views) > 0 {
+		suffix := ":" + th.ID
+		for key, vs := range a.pluginUI.views {
+			if strings.HasSuffix(key, suffix) && !a.isProtectedPluginView(key, vs) {
+				a.pluginUI.loads.Invalidate(key)
+				delete(a.pluginUI.views, key)
+				delete(a.pluginUI.viewLastUsed, key)
+			}
+		}
+	}
+	if len(a.pluginUI.toolViews) > 0 && len(th.Messages) > 0 {
+		toolIDs := make(map[string]struct{})
+		for _, m := range th.Messages {
+			if m == nil || m.Tools == nil {
+				continue
+			}
+			for _, it := range m.Tools.Items {
+				if it != nil && it.ID != "" {
+					toolIDs[it.ID] = struct{}{}
+				}
+			}
+		}
+		if len(toolIDs) > 0 {
+			for key := range a.pluginUI.toolViews {
+				if idx := strings.LastIndexByte(key, ':'); idx >= 0 {
+					if _, match := toolIDs[key[idx+1:]]; match {
+						delete(a.pluginUI.toolViews, key)
+					}
+				}
+			}
+		}
+	}
 }
 
 func (a *App) ensurePluginViewLoaded(scopeKey, pluginID, viewID string, fetch func(ctx context.Context, mgr *pluginhost.Manager) (*sdui.UIResponse, error)) *uisdui.ViewState {

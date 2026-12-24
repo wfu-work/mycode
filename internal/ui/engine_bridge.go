@@ -106,6 +106,7 @@ func (a *App) setPlugins(mgr *pluginhost.Manager) {
 	if a.Plugins != mgr {
 		a.pluginUI.loads.Reset()
 		a.pluginUI.views = nil
+		a.pluginUI.viewLastUsed = nil
 	}
 	a.Plugins = mgr
 	if eng := a.ensureEngine(); eng != nil {

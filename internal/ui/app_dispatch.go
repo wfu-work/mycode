@@ -389,7 +389,7 @@ func (a *App) trySteerActiveRun(tab *ChatTab, t *Thread, liveMsg *Message, promp
 			t.savePrefix = min(t.savePrefix, idx)
 			t.Messages = slices.Insert(t.Messages, idx+1, userMessage)
 		}
-		t.TerminalLogs = append(t.TerminalLogs, fmt.Sprintf("↯ steered active session: %q", agentPrompt))
+		t.appendTerminalLogs(fmt.Sprintf("↯ steered active session: %q", agentPrompt))
 		if tab != nil {
 			tab.ForceScrollBottom = true
 		}
@@ -471,7 +471,7 @@ func (a *App) cancelActiveTurnForSteer(t *Thread, liveMsg *Message) {
 	}
 	t.Status = StatusReady
 	a.reportTurn(t, liveMsg)
-	t.TerminalLogs = append(t.TerminalLogs, "↯ interrupted by steered prompt")
+	t.appendTerminalLogs("↯ interrupted by steered prompt")
 }
 
 func (a *App) dispatchPromptToThread(tab *ChatTab, t *Thread, text string, refs []string, atts []Attachment) {
@@ -568,7 +568,7 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 		return
 	}
 
-	t.TerminalLogs = append(t.TerminalLogs, fmt.Sprintf("$ %s %q", t.Provider, text))
+	t.appendTerminalLogs(fmt.Sprintf("$ %s %q", t.Provider, text))
 	targetFile := "main.go"
 	if len(t.Files) > 0 {
 		targetFile = t.Files[0].Name
@@ -602,5 +602,5 @@ func (a *App) dispatchQueuedMessage(tab *ChatTab, t *Thread, msg QueuedMessage) 
 		},
 	})
 	t.Status = StatusReady
-	t.TerminalLogs = append(t.TerminalLogs, "✓ Updated "+targetFile+" and verified tests.")
+	t.appendTerminalLogs("✓ Updated " + targetFile + " and verified tests.")
 }

@@ -43,7 +43,7 @@ func (a *App) startRealWorktreeAndAgentWithImages(repo Repo, th *Thread, msg *Me
 			},
 		)
 		a.runOnUI(func() {
-			th.TerminalLogs = append(th.TerminalLogs, logs...)
+			th.appendTerminalLogs(logs...)
 			if err != nil {
 				msg.ThinkingLive = false
 				msg.outcome = agent.TurnFailed
@@ -132,7 +132,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 		req.Environment = config.ApplyProxyEnv(os.Environ(), a.ProxyMode, a.ProxyURL, a.NoProxy)
 	}
 
-	th.TerminalLogs = append(th.TerminalLogs, fmt.Sprintf("$ %s %q", agents.Registry.BinaryName(req.Provider), prompt))
+	th.appendTerminalLogs(fmt.Sprintf("$ %s %q", agents.Registry.BinaryName(req.Provider), prompt))
 
 	startedAt := th.StartedAt
 	if msg != nil && msg.startedAt.IsZero() {
@@ -723,10 +723,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 
 	case agent.EventLog:
 		if ev.Text != "" {
-			th.TerminalLogs = append(th.TerminalLogs, ev.Text)
-			if len(th.TerminalLogs) > 300 {
-				th.TerminalLogs = th.TerminalLogs[len(th.TerminalLogs)-300:]
-			}
+			th.appendTerminalLogs(ev.Text)
 		}
 
 	case agent.EventError:
@@ -740,7 +737,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 					msg.Text += "\n\n"
 				}
 				msg.Text += formatted
-				th.TerminalLogs = append(th.TerminalLogs, "✕ "+errText)
+				th.appendTerminalLogs("✕ " + errText)
 			}
 			a.pendingToast = formatted
 		}
@@ -817,7 +814,7 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 		var interruptedReason string
 		switch msg.outcome {
 		case agent.TurnFailed:
-			th.TerminalLogs = append(th.TerminalLogs, "✕ "+i18n.T(locale, "reply.turnFailed"))
+			th.appendTerminalLogs("✕ " + i18n.T(locale, "reply.turnFailed"))
 		case agent.TurnCancelled, agent.TurnInterrupted:
 			key := "reply.turnCancelled"
 			if msg.outcome == agent.TurnInterrupted {
@@ -833,10 +830,10 @@ func (a *App) applyAgentEventWithBaseline(th *Thread, msg *Message, ev agent.Eve
 			}
 			status := i18n.T(locale, key)
 			interruptedReason = status
-			th.TerminalLogs = append(th.TerminalLogs, "■ "+status)
+			th.appendTerminalLogs("■ " + status)
 			a.appendAgentStatus(msg, status)
 		default:
-			th.TerminalLogs = append(th.TerminalLogs, "✓ "+i18n.Tf(locale, "toast.agentFinished", map[string]any{
+			th.appendTerminalLogs("✓ " + i18n.Tf(locale, "toast.agentFinished", map[string]any{
 				"model": th.ModelLabel, "title": th.displayTitle(),
 			}))
 		}
@@ -1079,7 +1076,7 @@ func (a *App) stopThreadRun(th *Thread, m *Message) {
 		a.appendAgentStatus(m, a.t("reply.agentStopped"))
 	}
 	th.Status = result.Status
-	th.TerminalLogs = append(th.TerminalLogs, "■ "+a.t("reply.agentStopped"))
+	th.appendTerminalLogs("■ " + a.t("reply.agentStopped"))
 	a.scheduleTopBarPluginRefreshDebounced()
 	if !th.IsDemo {
 		a.saveReply(th, m)

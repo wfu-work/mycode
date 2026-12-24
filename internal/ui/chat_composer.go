@@ -595,9 +595,9 @@ func (a *App) approveToolCall(t *Thread, m *Message, ap *ApprovalCard, always bo
 		return
 	}
 	cmd := strings.TrimPrefix(ap.Headline, "Run ")
-	t.TerminalLogs = append(t.TerminalLogs, "$ "+cmd)
+	t.appendTerminalLogs("$ " + cmd)
 	if t.IsDemo {
-		t.TerminalLogs = append(t.TerminalLogs, "✓ ok  "+t.Branch+" (0 data races, all tests passed)")
+		t.appendTerminalLogs("✓ ok  " + t.Branch + " (0 data races, all tests passed)")
 		t.Messages = append(t.Messages, &Message{
 			ID:   a.nextID("msg-ok"),
 			Text: a.t("reply.approvedDone"),

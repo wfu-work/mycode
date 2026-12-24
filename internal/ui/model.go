@@ -561,6 +561,7 @@ type Thread struct {
 	history           *config.DeferredHistory
 	historyLoading    bool
 	historyRetryAfter time.Time
+	historyTouchedSeq uint64
 	restoredModTime   time.Time
 	dirtyRows         map[int]bool // absolute ordinals before the staged suffix
 	savePrefix        int          // leading resident messages covered by the last staged snapshot, excluding the queue owner
@@ -657,6 +658,28 @@ func (t *Thread) workspaceMode() WorkspaceMode {
 
 func (t *Thread) isWorktree() bool {
 	return t.workspaceMode() == WorkspaceWorktree
+}
+
+const maxTerminalLogs = 300
+
+// appendTerminalLogs appends lines to t.TerminalLogs while keeping the buffer
+// strictly bounded to the most recent maxTerminalLogs lines and releasing old
+// backing arrays so evicted log strings are promptly reclaimed by GC.
+func (t *Thread) appendTerminalLogs(lines ...string) {
+	if t == nil || len(lines) == 0 {
+		return
+	}
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		t.TerminalLogs = append(t.TerminalLogs, line)
+	}
+	if len(t.TerminalLogs) > maxTerminalLogs {
+		trimmed := make([]string, maxTerminalLogs)
+		copy(trimmed, t.TerminalLogs[len(t.TerminalLogs)-maxTerminalLogs:])
+		t.TerminalLogs = trimmed
+	}
 }
 
 func (t *Thread) isMainRepo() bool {

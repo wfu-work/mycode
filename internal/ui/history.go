@@ -3,12 +3,30 @@ package mycodeui
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 
 	"mycode/internal/config"
 	"mycode/internal/core"
 	"mycode/internal/storage"
 )
+
+const (
+	// coldHistoryTail matches storage.startupTail so evicted inactive threads
+	// retain the same compact live tail as startup lazy-loaded threads.
+	coldHistoryTail = 8
+	// maxHotHistoryThreads bounds how many non-visible recently visited threads
+	// keep their full message history hydrated in memory at once.
+	maxHotHistoryThreads = 6
+)
+
+func (a *App) touchThreadHistory(th *Thread) {
+	if a == nil || th == nil {
+		return
+	}
+	a.historyTouchSeq++
+	th.historyTouchedSeq = a.historyTouchSeq
+}
 
 // Opening a cold tab fetches its immutable prefix off the frame thread. Keep
 // the live tail and all of its view-state pointers, even if a run finishes,
@@ -17,13 +35,19 @@ func (a *App) ensureVisibleHistories() {
 	if a.closing.Load() {
 		return
 	}
+	visible := make(map[string]bool, len(a.Panes))
 	for _, pane := range a.Panes {
 		tab := pane.currentTab()
 		if tab == nil || tab.ThreadID == "" {
 			continue
 		}
+		visible[tab.ThreadID] = true
 		th := a.threadByID(tab.ThreadID)
-		if th == nil || th.history == nil || th.historyLoading || time.Now().Before(th.historyRetryAfter) {
+		if th == nil {
+			continue
+		}
+		a.touchThreadHistory(th)
+		if th.history == nil || th.historyLoading || time.Now().Before(th.historyRetryAfter) {
 			continue
 		}
 		path, id, h := a.PrefsPath, th.ID, th.history
@@ -63,6 +87,7 @@ func (a *App) ensureVisibleHistories() {
 		a.historyWG.Add(1)
 		go func() { defer a.historyWG.Done(); load() }()
 	}
+	a.evictColdHistories(visible)
 }
 
 type restoredHistory struct {
@@ -114,6 +139,7 @@ func (a *App) prependHistory(th *Thread, prefix restoredHistory) {
 	th.history = nil
 	th.savePrefix += len(prefix.messages)
 	th.savedActivityUnix = threadLastActiveUnix(th)
+	a.touchThreadHistory(th)
 	// Merge with the last committed tail in queue order, never with a live
 	// tail that could have changed while the read was outstanding.
 	if writer := a.workspaceWriter; writer != nil && !repaired {
@@ -123,6 +149,135 @@ func (a *App) prependHistory(th *Thread, prefix restoredHistory) {
 	a.syncThreadTurn(th)
 	if repaired {
 		a.saveThreads(th)
+	}
+}
+
+// evictColdHistories folds inactive, fully persisted threads beyond the recent
+// hot LRU budget back into DeferredHistory so long-running sessions do not
+// accumulate every previously opened conversation's full transcript in RAM.
+func (a *App) evictColdHistories(visible map[string]bool) {
+	if a == nil || a.PrefsPath == "" || a.workspaceWriter == nil || a.workspaceWriter.Path() != a.PrefsPath {
+		return
+	}
+	var candidates []*Thread
+	for _, th := range a.Threads {
+		if th == nil || th.IsDemo || visible[th.ID] || th.history != nil || th.historyLoading {
+			continue
+		}
+		if len(th.Messages) <= coldHistoryTail {
+			continue
+		}
+		candidates = append(candidates, th)
+	}
+	if len(candidates) <= maxHotHistoryThreads {
+		return
+	}
+	slices.SortFunc(candidates, func(x, y *Thread) int {
+		if x.historyTouchedSeq != y.historyTouchedSeq {
+			if x.historyTouchedSeq > y.historyTouchedSeq {
+				return -1
+			}
+			return 1
+		}
+		if !x.LastActiveAt.Equal(y.LastActiveAt) {
+			if x.LastActiveAt.After(y.LastActiveAt) {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+	for _, th := range candidates[maxHotHistoryThreads:] {
+		if a.canEvictThreadHistory(th) {
+			a.evictThreadHistory(th)
+		}
+	}
+}
+
+func (a *App) canEvictThreadHistory(th *Thread) bool {
+	if th == nil || th.IsDemo || th.history != nil || th.historyLoading {
+		return false
+	}
+	evictCount := len(th.Messages) - coldHistoryTail
+	if evictCount <= 0 {
+		return false
+	}
+	if th.Status != StatusReady || th.RunHandle != nil || th.runningMessage != nil || th.background != nil {
+		return false
+	}
+	if th.WorktreeCreating || len(th.Queue) > 0 || len(th.tasks) > 0 {
+		return false
+	}
+	if a.handoff != nil && a.handoff.src == th {
+		return false
+	}
+	if len(th.dirtyRows) > 0 || th.savePrefix < evictCount {
+		return false
+	}
+	if !a.workspaceWriter.canEvictPrefix(th.ID, len(th.Messages)) {
+		return false
+	}
+	for _, m := range th.Messages[:evictCount] {
+		if m == nil || m.ThinkingLive || m.reconciling || m.workflow != nil {
+			return false
+		}
+		if a.viewState.mounted != nil {
+			if _, mounted := a.viewState.mounted[m]; mounted {
+				return false
+			}
+		}
+		if a.sig.streamMessages != nil {
+			if _, streaming := a.sig.streamMessages[m]; streaming {
+				return false
+			}
+		}
+		if m.Questions != nil && !m.Questions.Submitted {
+			return false
+		}
+		if len(m.LiveQuestions) > 0 {
+			return false
+		}
+		for _, ap := range m.Approvals {
+			if ap != nil && ap.State == ApprovalPending {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (a *App) evictThreadHistory(th *Thread) {
+	evictCount := len(th.Messages) - coldHistoryTail
+	if evictCount <= 0 {
+		return
+	}
+	prefix := th.Messages[:evictCount]
+	var usage []config.SavedMessageUsage
+	for _, m := range prefix {
+		if m.Usage != nil || len(m.UsageSteps) > 0 {
+			row := projectSavedRow(th, m)
+			usage = append(usage, config.SavedMessageUsage{
+				ID:         row.ID,
+				StartedAt:  row.StartedAt,
+				FinishedAt: row.FinishedAt,
+				Usage:      row.Usage,
+				UsageSteps: row.UsageSteps,
+			})
+		}
+		if m.ID != "" {
+			a.viewState.dropMessage(m.ID)
+		}
+		m.textSig, m.doneSig, m.activityRev = nil, nil, nil
+	}
+	th.history = &config.DeferredHistory{
+		Count: evictCount,
+		Usage: usage,
+	}
+	th.Messages = slices.Clone(th.Messages[evictCount:])
+	th.savePrefix = max(0, th.savePrefix-evictCount)
+	if writer := a.workspaceWriter; writer != nil {
+		id := th.ID
+		a.enqueuePersist(func() { writer.trimImport(id, evictCount) })
 	}
 }
 

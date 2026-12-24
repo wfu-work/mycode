@@ -79,6 +79,7 @@ type AppStoreState struct {
 	historyCtx      context.Context
 	cancelHistory   context.CancelFunc
 	historyWG       sync.WaitGroup
+	historyTouchSeq uint64
 	persistWG       sync.WaitGroup
 	persistJobs     []persistJob
 	workspaceWriter *workspaceSaver
