@@ -269,6 +269,23 @@ try {
 
     Invoke-MyCodeSigning @signOptions -TargetPath $ExePath
 
+    # Ship the same independently verified sidecar as macOS and Linux.
+    $CatalogDir = Join-Path $StageDir "catalog"
+    Push-Location $RootDir
+    try {
+        $env:CGO_ENABLED = "0"
+        $pluginArgs = @("run", "./tools/pluginpack", "-only", "agent-universal", "-out", $CatalogDir, "-goos", "windows", "-goarch", $GoArch, "-verify")
+        if ($env:MYCODE_PLUGIN_SIGNING_KEY_HEX) {
+            $pluginArgs += "-sign-key-env"
+        }
+        Invoke-Checked -FilePath "go" -Arguments $pluginArgs
+        $UniversalPath = (Get-ChildItem -LiteralPath $CatalogDir -Filter "mycode-agent-universal-*.mcpkg" | Select-Object -First 1).FullName
+        if (!$UniversalPath) { throw "Universal API package missing" }
+    } finally {
+        $env:CGO_ENABLED = $prevCgo
+        Pop-Location
+    }
+
     # 4. Package portable .zip (in-app updater target).
     $LicensePath = Join-Path $StageDir "LICENSE"
     $licenses = @(
@@ -283,13 +300,13 @@ try {
         Remove-Item -LiteralPath $ZipPath -Force
     }
     Write-Host "==> Creating $ZipPath"
-    Compress-Archive -LiteralPath $ExePath, $LicensePath -DestinationPath $ZipPath -CompressionLevel Optimal
+    Compress-Archive -LiteralPath $ExePath, $LicensePath, $CatalogDir -DestinationPath $ZipPath -CompressionLevel Optimal
 
     if ($IncludeServe) {
         Invoke-MyCodeSigning @signOptions -TargetPath $serveExe
         $serveZip = Join-Path $OutDir ("mycode-serve-{0}-windows-{1}.zip" -f $Version, $GoArch)
         $serveLicense = Join-Path $RootDir "LICENSE"
-        Compress-Archive -LiteralPath $serveExe, $serveLicense -DestinationPath $serveZip -CompressionLevel Optimal -Force
+        Compress-Archive -LiteralPath $serveExe, $serveLicense, $CatalogDir -DestinationPath $serveZip -CompressionLevel Optimal -Force
     }
 
     # 5. Package Inno Setup installer (.exe).
@@ -321,6 +338,7 @@ try {
         "/DArchInstall64Bit=$InnoArch",
         "/DExePath=$ExePath",
         "/DLicensePath=$LicensePath",
+        "/DUniversalPath=$UniversalPath",
         "/DIconPath=$IconPath",
         "/DOutputDir=$OutDir",
         "/DOutputBaseFilename=$SetupBaseName",
@@ -342,6 +360,7 @@ try {
         "-d", "MsiVersion=$MsiVersion",
         "-d", "ExePath=$ExePath",
         "-d", "LicensePath=$LicensePath",
+        "-d", "UniversalPath=$UniversalPath",
         "-d", "IconPath=$IconPath",
         "-o", $MsiPath
     )

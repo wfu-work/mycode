@@ -46,6 +46,7 @@ func main() {
 		targetOS      = flag.String("goos", runtime.GOOS, "target GOOS for L2 sidecar plugins")
 		targetArch    = flag.String("goarch", runtime.GOARCH, "target GOARCH for L2 sidecar plugins")
 		baseURL       = flag.String("base-url", "", "optional release base URL used to populate download_url in catalog.json")
+		signKeyEnv    = flag.Bool("sign-key-env", false, "load signing key from MYCODE_PLUGIN_SIGNING_KEY_HEX")
 		signKeyHex    = flag.String("sign-key-hex", "", "optional hex-encoded Ed25519 private key (32-byte seed or 64-byte full key)")
 		signKeyFile   = flag.String("sign-key-file", "", "optional path to file containing hex-encoded Ed25519 private key")
 		keygenPath    = flag.String("keygen", "", "generate a new Ed25519 signing keypair, write private key (0600) to path, and print public key hex")
@@ -57,6 +58,9 @@ func main() {
 		runtimeFilter = flag.String("runtime", "", "optional comma-separated runtime filter (e.g. sidecar, wasm, acp_spec, ui_patch)")
 	)
 	flag.Parse()
+	if *signKeyEnv {
+		*signKeyHex = os.Getenv("MYCODE_PLUGIN_SIGNING_KEY_HEX")
+	}
 
 	if kp := strings.TrimSpace(*keygenPath); kp != "" {
 		runKeygen(kp)

@@ -10,6 +10,7 @@ import (
 
 	"mycode/internal/components"
 	"mycode/internal/contract/plugin"
+	"mycode/internal/pluginhost"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -25,8 +26,22 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 	if st.configBools[pl.ID] == nil {
 		st.configBools[pl.ID] = make(map[string]*ui.Signal[bool])
 	}
+	if pl.ID == pluginhost.UniversalPluginID {
+		ui.Dynamic(func() { a.renderConfigInputs(pal, st, pl) })
+		return
+	}
+	a.renderConfigInputs(pal, st, pl)
+}
+
+func (a *App) renderConfigInputs(pal components.Palette, st *pluginCenterState, pl plugin.InstalledPlugin) {
+	forUniversal := pl.ID == pluginhost.UniversalPluginID
+	fields := pl.Manifest.ConfigSchema
+	visible := fields
+	if forUniversal {
+		fields, visible = a.universalServiceFields(pal, st, pl)
+	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-		for _, field := range pl.Manifest.ConfigSchema {
+		for _, field := range visible {
 			f := field
 			lbl := f.Label.Resolve(a.lang(), f.Key)
 			sub := f.Description.Resolve(a.lang(), "")
@@ -122,7 +137,19 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 							}
 						})
 					} else {
-						in := components.ImmersiveTextField(pal, "pcfg-in-"+pl.ID+"-"+f.Key, sig, f.Key)
+						placeholder := f.Key
+						if forUniversal {
+							placeholder = lbl
+							switch {
+							case strings.HasPrefix(f.Key, "base_url"):
+								placeholder = "https://api.example.com/v1"
+							case f.Secret:
+								placeholder = "sk-…"
+							case strings.HasPrefix(f.Key, "models"):
+								placeholder = "model-a, model-b"
+							}
+						}
+						in := components.ImmersiveTextField(pal, "pcfg-in-"+pl.ID+"-"+f.Key, sig, placeholder)
 						if f.Secret {
 							in.Password(true)
 						}
@@ -134,8 +161,13 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 			components.PrimaryButton(pal, a.t("plugins.saveConfig"), icons.check).
 				Key("pcfg-save-" + pl.ID).
 				OnClick(func() {
-					nextCfg := make(map[string]any, len(pl.Manifest.ConfigSchema))
-					for _, f := range pl.Manifest.ConfigSchema {
+					nextCfg := make(map[string]any, len(fields))
+					if forUniversal {
+						for k, v := range pl.ConfigPlain {
+							nextCfg[k] = v
+						}
+					}
+					for _, f := range fields {
 						if strings.EqualFold(f.Type, "bool") {
 							if sig := st.configBools[pl.ID][f.Key]; sig != nil {
 								nextCfg[f.Key] = sig.Peek()
@@ -167,22 +199,28 @@ func (a *App) renderPluginConfigFormBody(pal components.Palette, st *pluginCente
 					}
 					finish := func(err error) {
 						if err != nil {
-							if pl.ID == mobileSyncPluginID && errors.Is(err, plugin.ErrInvalidInput) {
+							if forUniversal && errors.Is(err, plugin.ErrInvalidInput) {
+								a.toast(a.t("universal.invalidURL"))
+							} else if pl.ID == mobileSyncPluginID && errors.Is(err, plugin.ErrInvalidInput) {
 								a.toast(a.t("settings.mypush.invalid"))
 							} else {
 								a.toast(err.Error())
 							}
 							return
 						}
-						for _, f := range pl.Manifest.ConfigSchema {
-							if sig := st.configDrafts[pl.ID][f.Key]; pl.ID == mobileSyncPluginID && f.Secret && sig != nil && sig.Peek() == nextCfg[f.Key] {
+						for _, f := range fields {
+							if sig := st.configDrafts[pl.ID][f.Key]; (forUniversal || pl.ID == mobileSyncPluginID) && f.Secret && sig != nil && sig.Peek() == nextCfg[f.Key] {
 								sig.Set("")
 							}
 						}
-						a.toast(a.t("plugins.configSaved"))
+						if forUniversal {
+							a.reloadUniversalModels()
+						} else {
+							a.toast(a.t("plugins.configSaved"))
+						}
 						a.RefreshPluginUI()
 					}
-					if pl.ID == mobileSyncPluginID && a.Win != nil {
+					if (forUniversal || pl.ID == mobileSyncPluginID) && a.Win != nil {
 						go func() { err := save(); a.runOnUI(func() { finish(err) }) }()
 					} else {
 						finish(save())

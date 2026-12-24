@@ -58,6 +58,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#ExePath}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#UniversalPath}"; DestDir: "{app}\catalog"; DestName: "mycode-agent-universal.mcpkg"; Flags: ignoreversion
 Source: "{#LicensePath}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

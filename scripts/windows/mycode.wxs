@@ -47,6 +47,13 @@
               Value="1"
               KeyPath="yes" />
           </Component>
+          <Directory Id="CatalogFolder" Name="catalog">
+            <Component Id="UniversalAgentComponent" Guid="653ACB92-D269-487F-A9CE-591A99F734D4">
+              <File Id="UniversalPackage" Source="$(var.UniversalPath)" Name="mycode-agent-universal.mcpkg" KeyPath="no" />
+              <RemoveFolder Id="RemoveCatalog" Directory="CatalogFolder" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="Software\MyCode" Name="UniversalInstalled" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+          </Directory>
           <Component Id="LicenseComponent" Guid="90AD930E-2F02-4458-8843-E5BE0D99C166">
             <File Id="MyCodeLicense" Source="$(var.LicensePath)" KeyPath="no" />
             <RegistryValue Root="HKCU" Key="Software\MyCode" Name="LicenseInstalled" Type="integer" Value="1" KeyPath="yes" />
@@ -96,6 +103,7 @@
     <Feature Id="MainFeature" Title="MyCode" Level="1">
       <ComponentRef Id="MainExecutableComponent" />
       <ComponentRef Id="LicenseComponent" />
+      <ComponentRef Id="UniversalAgentComponent" />
       <ComponentRef Id="StartMenuShortcutComponent" />
       <ComponentRef Id="DesktopShortcutComponent" />
     </Feature>

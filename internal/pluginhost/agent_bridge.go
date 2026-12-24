@@ -21,6 +21,8 @@ import (
 	"mycode/internal/pluginhost/sidecar"
 )
 
+const UniversalPluginID = "mycode-agent-universal"
+
 const maxBrandSVGBytes = 256 * 1024
 
 type registeredAgentEntry struct {
@@ -277,6 +279,9 @@ func newSidecarAgentProvider(mgr *Manager, pl plugin.InstalledPlugin, spec plugi
 		sortOrder = 500
 	}
 	models := agent.ConvertModelSpecs(spec.DefaultModels, string(pid))
+	if spec.Binary == "" && len(spec.DefaultModels) == 0 {
+		models = nil
+	}
 	perms := agent.ConvertPermissionSpecs(spec.Permissions)
 	if len(perms) == 0 {
 		perms = []agent.PermissionOption{
@@ -656,6 +661,9 @@ func (p *sidecarAgentProvider) Start(ctx context.Context, cli agent.CLIStatus, r
 	}
 	if req.SessionMCP != nil && req.SessionMCP.Enabled {
 		params["session_mcp"] = req.SessionMCP
+		if p.pluginID == UniversalPluginID {
+			params["mcp_servers"] = []map[string]any{agent.BuildACPMCPServer(*req.SessionMCP)}
+		}
 	}
 
 	go func() {

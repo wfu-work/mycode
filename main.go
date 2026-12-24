@@ -447,7 +447,7 @@ func main() {
 					log.Printf("plugin host start warning: %v", err)
 				}
 				if !safeMode && bootstrapCtx.Err() == nil {
-					for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror", "mycode-live-tasks", "mycode-ssh-remote", "mycode-model-catalog", "mycode-mobile-sync", "mycode-workflow-templates"} {
+					for _, bundledID := range []string{"mycode-file-explorer", "mycode-device-mirror", "mycode-live-tasks", "mycode-ssh-remote", "mycode-model-catalog", "mycode-mobile-sync", "mycode-workflow-templates", "mycode-agent-universal"} {
 						if _, err := pm.EnsureBundledPlugin(bootstrapCtx, bundledID); err != nil {
 							log.Printf("bundled %s plugin warning: %v", bundledID, err)
 						}

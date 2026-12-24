@@ -40,6 +40,8 @@ type pluginCenterState struct {
 	refreshAngleSig    *ui.Signal[float32] // Bounded 360° spin angle for Refresh button icon
 	detailCatalogEntry *plugin.CatalogEntry
 
+	serviceCount *ui.Signal[int]
+	serviceIndex *ui.Signal[int]
 	configDrafts map[string]map[string]*ui.Signal[string]
 	configBools  map[string]map[string]*ui.Signal[bool]
 
@@ -106,8 +108,8 @@ func (a *App) ensurePluginCenterState() *pluginCenterState {
 			installProgressSig: ui.NewSignal(float32(-1)),
 			installErrorSig:    ui.NewSignal(""),
 			uninstallOpen:      ui.NewSignal(false),
-			uninstallPurgeKV: ui.NewSignal(false),
-			rollbackOpen:     ui.NewSignal(false),
+			uninstallPurgeKV:   ui.NewSignal(false),
+			rollbackOpen:       ui.NewSignal(false),
 		}
 	}
 	return a.pluginUI.center

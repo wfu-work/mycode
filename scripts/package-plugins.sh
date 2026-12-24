@@ -56,7 +56,7 @@ if [[ -n "$BASE_URL" ]]; then
   ARGS+=(-base-url "$BASE_URL")
 fi
 if [[ -n "$SIGN_KEY_HEX" ]]; then
-  ARGS+=(-sign-key-hex "$SIGN_KEY_HEX")
+  ARGS+=(-sign-key-env)
 elif [[ -n "$SIGN_KEY_FILE" ]]; then
   ARGS+=(-sign-key-file "$SIGN_KEY_FILE")
 fi

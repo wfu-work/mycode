@@ -112,10 +112,18 @@ func registerOfficialTestAgentPlugins(t *testing.T, app *App, providers ...Provi
 				t.Fatalf("NewACPSpecProvider(%s): %v", p, err)
 			}
 		} else {
+			if f := mf.Agent.BrandSVGFile; f != "" && p == "universal" {
+				svg, err := os.ReadFile(filepath.Join(dir, f))
+				if err != nil {
+					t.Fatal(err)
+				}
+				mf.Agent.BrandSVG = string(svg)
+			}
 			models := agent.ConvertModelSpecs(mf.Agent.DefaultModels, mf.Agent.ProviderID)
 			perms := agent.ConvertPermissionSpecs(mf.Agent.Permissions)
 			desc := agent.ProviderDescriptor{
 				ID:              agent.Provider(mf.Agent.ProviderID),
+				BrandSVG:        mf.Agent.BrandSVG,
 				PluginID:        mf.ID,
 				Name:            mf.Agent.DisplayName,
 				Label:           mf.Agent.Label,

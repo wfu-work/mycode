@@ -359,6 +359,9 @@ func (m *Manager) EnsureBundledPlugin(ctx context.Context, pluginID string) (boo
 		return false, nil
 	}
 	if _, err := m.InstallFromFile(ctx, target.LocalPath, InstallOptions{
+		// This provider handles API credentials and executes approved commands.
+		// A catalog in an untrusted working directory cannot authorize it.
+		RequireSignature:   pluginID == UniversalPluginID,
 		Source:             "official",
 		GrantedPermissions: target.Manifest.Permissions,
 		HasGrantedOverride: true,

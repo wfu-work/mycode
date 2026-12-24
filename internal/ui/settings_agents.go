@@ -94,16 +94,20 @@ func (a *App) renderSettingsAgents(pal components.Palette, q string) bool {
 			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Text(m.Name).Style(s.FontSize(titleSize), s.FontWeight(components.WeightSemibold), s.TextColor(pal.Text), s.SingleLine(true))
-					ui.Box().Style(s.Padding(1, 6), s.Radius(components.RadiusPill), s.Background(tok.ControlBg), s.NoShrink(true)).Children(func() {
-						ui.Text(m.CLI).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(10.5), s.TextColor(pal.TextMuted), s.SingleLine(true))
-					})
+					if m.CLI != "" {
+						ui.Box().Style(s.Padding(1, 6), s.Radius(components.RadiusPill), s.Background(tok.ControlBg), s.NoShrink(true)).Children(func() {
+							ui.Text(m.CLI).Style(s.Font(pal.EffectiveMonoFont()), s.FontSize(10.5), s.TextColor(pal.TextMuted), s.SingleLine(true))
+						})
+					}
 					ui.Dynamic(func() {
 						_ = a.sig.settingsRev.Get()
 						known, installed := a.isCLIInstalled(prov)
 						updEntry := a.AgentUpdates[prov]
 						inWSL := a.CLIStatus[agent.Provider(prov)].InWSL()
 						if installed && !inWSL {
-							a.renderAgentInlineVersionMeta(pal, updEntry)
+							if m.CLI != "" {
+								a.renderAgentInlineVersionMeta(pal, updEntry)
+							}
 							if auth, ok := a.CLIAuth[agent.Provider(prov)]; ok {
 								switch auth.State {
 								case agent.AuthStateAuthenticated:
@@ -130,7 +134,9 @@ func (a *App) renderSettingsAgents(pal components.Palette, q string) bool {
 				known, installed := a.isCLIInstalled(prov)
 				updEntry := a.AgentUpdates[prov]
 				inWSL := a.CLIStatus[agent.Provider(prov)].InWSL()
-				if inWSL {
+				if m.Provider == "universal" {
+					components.SecondaryButton(pal, a.t("plugins.configure"), icons.settings).Key("universal-agent-config").OnClick(func() { a.selectPluginSettingsEntry(pluginConfigSettingsKey(m.PluginID)) })
+				} else if inWSL {
 					components.Badge(pal.SuccessBg, pal.Success, a.t("cli.installed"))
 				} else if installed {
 					a.renderAgentInlineUpdateControls(pal, m, known, updEntry)

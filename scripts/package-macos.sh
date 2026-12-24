@@ -239,7 +239,9 @@ if [[ "${MYCODE_PACKAGE_SERVE:-0}" == 1 ]]; then
     macos_notarize "$WORK_DIR/serve.zip"
   fi
   cp "$ROOT_DIR/LICENSE" "$stage/LICENSE"
-  tar -C "$stage" -czf "$OUT_DIR/mycode-serve-$VERSION-darwin-$ARCH.tar.gz" mycode-serve LICENSE
+  mkdir "$stage/catalog"
+  cp "$RESOURCES_DIR"/catalog/mycode-agent-universal-*.mcpkg "$stage/catalog/"
+  tar -C "$stage" -czf "$OUT_DIR/mycode-serve-$VERSION-darwin-$ARCH.tar.gz" mycode-serve LICENSE catalog
 fi
 
 echo "==> Packaged:"

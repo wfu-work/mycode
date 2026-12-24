@@ -164,7 +164,7 @@ func resolvePluginSettingsVisual(entry pluginSettingsEntry) (*ui.SVG, s.Color, s
 		return icons.chartLine, bg, fg
 	case "mycode-context-window":
 		return icons.layers, bg, fg
-	case "mycode-mcp-hub":
+	case "mycode-mcp-hub", pluginhost.UniversalPluginID:
 		return icons.plug, bg, fg
 	case "mycode-ui-customize":
 		return icons.paintbrush, bg, fg

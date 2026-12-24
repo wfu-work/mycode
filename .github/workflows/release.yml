@@ -105,6 +105,9 @@ jobs:
           cache: true
 
       - name: Build MyCode & mycode-serve archives
+        env:
+          MYCODE_REQUIRE_OFFICIAL_SIGNING: ${{ github.event_name == 'push' && '1' || '0' }}
+          MYCODE_PLUGIN_SIGNING_KEY_HEX: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.MYCODE_PLUGIN_SIGNING_KEY_HEX || '' }}
         run: |
           mkdir -p dist
           stage="$(mktemp -d)"
@@ -114,9 +117,10 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH="${{ matrix.arch }}" go build -trimpath \
             -ldflags "-s -w -X main.version=${{ needs.verify.outputs.tag }}" \
             -o "${stage}/mycode-serve" ./cmd/mycode-serve
+          ./scripts/package-plugins.sh --only agent-universal --goos linux --goarch "${{ matrix.arch }}" --out "${stage}/catalog"
           cp LICENSE "${stage}/LICENSE"
-          tar -C "${stage}" -czf "dist/MyCode-${{ needs.verify.outputs.tag }}-linux-${{ matrix.arch }}.tar.gz" mycode LICENSE
-          tar -C "${stage}" -czf "dist/mycode-serve-${{ needs.verify.outputs.tag }}-linux-${{ matrix.arch }}.tar.gz" mycode-serve LICENSE
+          tar -C "${stage}" -czf "dist/MyCode-${{ needs.verify.outputs.tag }}-linux-${{ matrix.arch }}.tar.gz" mycode LICENSE catalog
+          tar -C "${stage}" -czf "dist/mycode-serve-${{ needs.verify.outputs.tag }}-linux-${{ matrix.arch }}.tar.gz" mycode-serve LICENSE catalog
           rm -rf "${stage}"
 
       - uses: actions/upload-artifact@v4
@@ -159,6 +163,8 @@ jobs:
       - name: Package MyCode Windows artifacts
         shell: pwsh
         env:
+          MYCODE_REQUIRE_OFFICIAL_SIGNING: ${{ github.event_name == 'push' && '1' || '0' }}
+          MYCODE_PLUGIN_SIGNING_KEY_HEX: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.MYCODE_PLUGIN_SIGNING_KEY_HEX || '' }}
           MYCODE_REQUIRE_DISTRIBUTION: ${{ github.event_name == 'push' && '1' || '0' }}
           WINDOWS_CERTIFICATE_PFX: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.WINDOWS_CERTIFICATE_PFX || '' }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}

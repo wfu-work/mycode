@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"mycode/internal/config"
+	"mycode/internal/contract/agentkit"
 	"mycode/internal/contract/plugin"
 )
 
@@ -445,8 +446,37 @@ func secretFieldSet(schema []plugin.ConfigField) map[string]bool {
 	return out
 }
 
-func (m *Manager) splitAndEncryptConfig(pluginID string, schema []plugin.ConfigField, incoming map[string]any, prevEncrypted string) (map[string]any, string, error) {
+func (m *Manager) splitAndEncryptConfig(pluginID string, schema []plugin.ConfigField, incoming map[string]any, prevEncrypted string, previous map[string]any) (map[string]any, string, error) {
 	secretKeys := secretFieldSet(schema)
+	// Each additional universal endpoint repeats the primary schema with a
+	// numbered suffix. Never carry a saved credential across an origin change.
+	if pluginID == UniversalPluginID {
+		if secretKeys == nil {
+			secretKeys = map[string]bool{}
+		}
+		secretKeys["api_key"] = true
+		for k, v := range incoming {
+			if k == "base_url" || strings.HasPrefix(k, "base_url_") {
+				base, ok := v.(string)
+				if !ok {
+					return nil, "", plugin.ErrInvalidInput
+				}
+				if base = strings.TrimSpace(base); base != "" {
+					if _, valid := agentkit.APIBaseHost(base); !valid {
+						return nil, "", plugin.ErrInvalidInput
+					}
+				}
+			}
+			if strings.HasPrefix(k, "api_key_") {
+				secretKeys[k] = true
+			}
+		}
+		for k := range previous {
+			if suffix, ok := strings.CutPrefix(k, "base_url_"); ok {
+				secretKeys["api_key_"+suffix] = true
+			}
+		}
+	}
 	if len(secretKeys) == 0 {
 		return copyMap(incoming), prevEncrypted, nil
 	}
@@ -454,6 +484,14 @@ func (m *Manager) splitAndEncryptConfig(pluginID string, schema []plugin.ConfigF
 	plain := make(map[string]any, len(incoming))
 	nextSecrets := make(map[string]any, len(secretKeys))
 	for k, v := range prevSecrets {
+		if pluginID == UniversalPluginID && strings.HasPrefix(k, "api_key") {
+			addr := "base_url" + strings.TrimPrefix(k, "api_key")
+			before, _ := previous[addr].(string)
+			after, _ := incoming[addr].(string)
+			if before == "" || before != after {
+				continue
+			}
+		}
 		if secretKeys[k] {
 			nextSecrets[k] = v
 		}

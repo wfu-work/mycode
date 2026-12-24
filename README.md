@@ -17,14 +17,14 @@
 
 ---
 
-**MyCode** 让你在本地电脑上以 **Git Worktree 隔离工作区** 的方式并行驱动、审查与审批多个 AI Coding Agent（Claude Code、Codex、Antigravity 等 19 个引擎）。代码、凭证与分支全程留在宿主机本地，并通过局域网、Tailscale 或自托管中继实时同步到移动端与网页控制台。
+**MyCode** 让你在本地电脑上以 **Git Worktree 隔离工作区** 的方式并行驱动、审查与审批多个 AI Coding Agent（Claude Code、Codex、Antigravity、通用 API 等）。工作树与分支保存在宿主机，模型服务会收到请求所需的上下文。你可以通过局域网、Tailscale 或自托管中继将会话同步到移动端与网页控制台。
 
 ## ✨ 核心特性
 
 - **极速纯 Go 原生桌面（零 WebView · 零 CGO）**：基于 [MyGo](https://github.com/egoist/mygo) 原生 GPU 渲染与 `purego` 驱动的 `libghostty-vt` 内嵌终端，遵循 [DESIGN.md](DESIGN.md) 的 Calm Monochrome OKLCH 设计系统，支持浅色 / 深色 / 跟随系统及 8 种语言（`en`、`zh-Hans`、`zh-Hant`、`ja`、`ko`、`es`、`fr`、`de`）。
-- **多 Agent 并行编排（3 核心内置 + 16 迁移插件）**：
+- **多 Agent 并行编排（3 个内置引擎 + 17 个 Agent 插件）**：
   - 永久内置 3 大核心引擎：`claude`（双向 `stream-json` + 交互式 `control_request`）、`codex`（`codex app-server` JSON-RPC 2.0）、`antigravity`（池化 `agy acp`）。
-  - 覆盖 14 个声明式 `acp_spec` 引擎（Cursor、Copilot、Cline、Qwen、Kiro、OpenCode、Hermes、Grok、Kimi、DSH、Droid、OhMyPi、CodeBuddy、MiMoCode）与 2 个 Sidecar 引擎（Pi、ZCode）。
+  - 覆盖 14 个声明式 `acp_spec` 引擎（Cursor、Copilot、Cline、Qwen、Kiro、OpenCode、Hermes、Grok、Kimi、DSH、Droid、OhMyPi、CodeBuddy、MiMoCode）与 3 个 Sidecar 引擎（Pi、ZCode、[通用 API](plugins/agent-universal/README.md)）。
 - [**任务编排**](docs/zh-CN/agent-workflows.md) 支持可复用模板、依赖图、优先级排队、后台执行和断点续跑。可查看节点耗时与预算，逐个审查和合并 Git 工作树。可在桌面、iOS 和 Android 创建工作流，通过已配对设备或控制台暂停、恢复和取消，打开节点会话处理审批。也可从命令行运行[三节点示例](docs/examples/parallel-review.json)。
 - **Git Worktree 隔离与跨 Worktree 冲突预警**：每个会话独立工作树与分支，内置 `Unified / Split` Diff 审查、GitHub PR & CI GraphQL 状态追踪，以及零上下文 Hunk 级跨 Worktree 修改重叠预警。
 - **纯 Go 原生图表与公式渲染**：内置 `internal/diagram`，零浏览器依赖直接将 8 种 Mermaid 图表、Graphviz DOT、LaTeX 数学公式与 ASCII 盒线图渲染为原生矢量 SVG。
@@ -69,7 +69,7 @@ flowchart LR
 
 - Go `1.27+`（全程 `CGO_ENABLED=0`，无需 C 编译器）
 - 系统已安装 `git`（PR 集成需安装并登录 `gh`）
-- 至少安装一个本地 CLI Coding Agent（如 `claude`、`codex`、`agy`）
+- 选择 [通用 API](plugins/agent-universal/README.md) 并配置模型服务，或安装所选 Agent 的本地 CLI
 
 ### 编译与运行
 
@@ -99,7 +99,7 @@ make test-plugins
 
 ## 🧩 插件平台与官方插件
 
-`plugins/` 内置 **39 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **32 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
+`plugins/` 内置 **40 个**第一方插件，支持 L1 `wasm`（`wazero` 32 MiB 内存上限）、L2 `sidecar`（按需懒启动 + 崩溃退避）、零二进制 `acp_spec` 与声明式 `ui_patch`，界面严格通过 **32 原语 Arc SDUI** 渲染且 7 大安全界面不可被覆写：
 
 | 分类 | 插件 | 运行时 | 能力说明 |
 | :--- | :--- | :---: | :--- |
@@ -108,6 +108,7 @@ make test-plugins
 | **远程桌面** | [`remote-view`](plugins/remote-view/README.md) | `sidecar` | 已配对的手机直接选窗、查看或点击。支持整屏、应用排除、直连和 TURN 中继 |
 | **工作流模板** | `workflow-templates` | `sidecar` | 浏览、编辑和导入多 Agent 工作流模板 |
 | **界面定制** | `ui-customize` | `sidecar` | 可视化界面定制中心：强调色主题、品牌文案、侧栏分区显隐/重命名与欢迎页快捷提示词定制 |
+| **通用 API** | [agent-universal](plugins/agent-universal/README.md) | `sidecar` | 配置 API 地址后搜索、收藏并切换模型，支持工具审批与会话续接 |
 | **Agent 生态** | 14 个 `agent-*` (`cursor`, `copilot`, `cline`, `opencode`, `hermes`, `grok`, `kimi`, `qwen`, `kiro`, `droid`, `dsh`, `ohmypi`, `codebuddy`, `mimocode`) + `agent-pi`, `agent-zcode` | `acp_spec` / `sidecar` | 按需安装长尾 AI Coding Agent |
 
 ```bash

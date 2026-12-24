@@ -453,6 +453,10 @@ func (a *App) providerCatalog() []modelOption {
 	lang := a.lang()
 	out := make([]modelOption, 0, len(descs))
 	for _, d := range descs {
+		if d.ID == "universal" {
+			d.Name = a.t("universal.name")
+			d.Label = d.Name
+		}
 		out = append(out, modelOption{
 			Provider: Provider(d.ID),
 			PluginID: d.PluginID,
@@ -469,6 +473,9 @@ func (a *App) providerCatalog() []modelOption {
 }
 
 func (a *App) providerDisplayName(p Provider) string {
+	if p == "universal" {
+		return a.t("universal.name")
+	}
 	if prov, ok := a.providerRegistry().Get(agent.Provider(p)); ok {
 		if name := strings.TrimSpace(prov.Descriptor().Name); name != "" {
 			return name

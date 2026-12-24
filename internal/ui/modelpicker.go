@@ -51,8 +51,6 @@ func (m *ModelPickerState) bumpSubmenu() {
 func (m *ModelPickerState) ensureCustomSig() *ui.Signal[string] {
 	if m.customSig == nil {
 		m.customSig = ui.NewSignal(m.CustomDraft)
-	} else if m.customSig.Peek() != m.CustomDraft {
-		m.customSig.Set(m.CustomDraft)
 	}
 	return m.customSig
 }
@@ -184,6 +182,9 @@ func providerDisplayName(p Provider) string {
 }
 
 func (a *App) localizedEffortLabel(p Provider, level, fallback string) string {
+	if p == "universal" && level == "default" {
+		return a.t("universal.defaultEffort")
+	}
 	key := strings.ToLower(strings.TrimSpace(level))
 	if p == ProviderCodex {
 		// Keep the advanced Codex mode names consistent with ChatGPT across locales.
@@ -215,15 +216,24 @@ func (a *App) localizedEffortLabel(p Provider, level, fallback string) string {
 
 func (a *App) modelDisplayLabel(p Provider, modelID, effort string) (baseLabel, effortLabel string) {
 	if strings.TrimSpace(modelID) == "" {
+		if p == "universal" {
+			return a.t("universal.name"), ""
+		}
 		return a.t("model.default"), ""
 	}
 	for _, m := range a.modelsForProvider(p) {
 		if matched, activeLvl := m.MatchesModel(modelID, effort); matched {
+			if p == "universal" {
+				m.Label = strings.TrimPrefix(m.Label, "★ ")
+			}
 			if activeLvl != "" {
 				return m.Label, a.localizedEffortLabel(p, activeLvl, activeLvl)
 			}
 			return m.Label, ""
 		}
+	}
+	if p == "universal" {
+		modelID = universalModelName(modelID)
 	}
 	if effort != "" {
 		return modelID, a.localizedEffortLabel(p, effort, effort)
@@ -237,6 +247,9 @@ func (a *App) composerModelLabel(p Provider, modelID, effort string, compact boo
 	provName := a.providerDisplayName(p)
 	if compact {
 		if modelID != "" {
+			if p == "universal" {
+				modelID = universalModelName(modelID)
+			}
 			return truncateRunes(modelID, 12)
 		}
 		return provName
@@ -918,6 +931,14 @@ func (a *App) forkThreadToNewTab(pane *ChatPane, src *Thread) *Thread {
 	return th
 }
 
+func (a *App) filterUniversalModels(models []agent.ModelChoice) []agent.ModelChoice {
+	query := strings.ToLower(strings.TrimSpace(a.ModelPicker.ensureCustomSig().Get()))
+	if query == "" {
+		return models
+	}
+	return slices.DeleteFunc(slices.Clone(models), func(m agent.ModelChoice) bool { return !strings.Contains(strings.ToLower(m.Label), query) })
+}
+
 func (a *App) renderCustomModelRow(pal components.Palette, keyPrefix string, onApply func(modelID string)) {
 	customSig := a.ModelPicker.ensureCustomSig()
 	ui.Watch(customSig.Get, func(v, _ string) {
@@ -928,13 +949,34 @@ func (a *App) renderCustomModelRow(pal components.Palette, keyPrefix string, onA
 		if id == "" {
 			return
 		}
+		if a.ModelPicker.Provider == "universal" {
+			// Resolve an exact typed ID in the picker, so a match on a
+			// secondary service keeps its endpoint when submitted with Enter.
+			picked := ""
+			for _, choice := range a.modelsForWorkspace("universal", a.ModelPicker.workDir) {
+				if universalModelName(choice.ID) == id {
+					if picked != "" && picked != choice.ID {
+						a.toast(a.t("universal.ambiguous"))
+						return
+					}
+					picked = choice.ID
+				}
+			}
+			if picked != "" {
+				id = picked
+			}
+		}
 		a.ModelPicker.CustomDraft = ""
 		customSig.Set("")
 		onApply(id)
 	}
 	ui.Row().Key(keyPrefix+"custom-row").Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Padding(0, 2, 2, 2)).Children(func() {
 		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			components.TextField(pal, keyPrefix+"custom-input", customSig, a.t("model.customPlaceholder")).
+			placeholder := a.t("model.customPlaceholder")
+			if a.ModelPicker.Provider == "universal" {
+				placeholder = a.t("universal.search")
+			}
+			components.TextField(pal, keyPrefix+"custom-input", customSig, placeholder).
 				OnSubmit(submit)
 		})
 		components.SecondaryButton(pal, a.t("model.customApply"), nil).
@@ -1023,7 +1065,11 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 				if _, installed := a.isCLIInstalled(prov); !installed {
 					return prov, false, nil
 				}
-				return prov, true, a.modelsForWorkspace(prov, a.ModelPicker.workDir)
+				models := a.modelsForWorkspace(prov, a.ModelPicker.workDir)
+				if prov == "universal" {
+					models = a.filterUniversalModels(models)
+				}
+				return prov, true, models
 			}
 			renderContent := func() {
 				viewingProv, installed, choices := currentModels()
@@ -1041,6 +1087,14 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 				renderModels := func() {
 					ui.Row().Style(s.Width(s.Fill), s.Padding(2, 4), s.Gap(7), s.Align(s.Center)).Children(func() {
 						a.renderProviderIcon(viewingProv, 14, pal)
+						if viewingProv == "universal" {
+							ui.Text(a.t("universal.name")).Style(s.Grow(1), s.FontSize(12), s.TextColor(pal.Text), s.SingleLine(true))
+							components.GhostButton(pal, a.t("plugins.configure"), icons.settings, pal.TextSecondary, false).Key("universal-settings-" + tab.ID).OnClick(func() {
+								a.OpenSettings()
+								a.selectPluginSettingsEntry(pluginConfigSettingsKey("mycode-agent-universal"))
+							})
+							return
+						}
 						ui.Text(a.tf("model.selectModelFor", map[string]any{"agent": a.providerDisplayName(viewingProv)})).
 							Style(s.FontSize(12), s.FontWeight(components.WeightMedium), s.TextColor(pal.Text), s.SingleLine(true))
 					})
@@ -1100,6 +1154,8 @@ func (a *App) renderModelPickerPopover(pal components.Palette) {
 							ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 								for _, o := range agents {
 									a.brandGhostButton(pal, o.Name+" ›", o.Provider, o.Provider == viewingProv).Key("switch-"+tab.ID+"-"+string(o.Provider)).Style(s.Width(s.Fill), s.Justify(s.Start)).OnClick(func() {
+										a.ModelPicker.CustomDraft = ""
+										a.ModelPicker.ensureCustomSig().Set("")
 										a.ModelPicker.Provider = o.Provider
 										a.ModelPicker.SubmenuIdx = -1
 										a.ModelPicker.UsageOpen = false
@@ -1188,6 +1244,9 @@ func (a *App) renderSettingsModelPickerPopoverContent(pal components.Palette, wi
 		return
 	}
 	choices := a.modelsForProvider(prov)
+	if prov == "universal" {
+		choices = a.filterUniversalModels(choices)
+	}
 	if a.ModelPicker.SubmenuIdx >= len(choices) {
 		a.ModelPicker.SubmenuIdx = -1
 	}
@@ -1277,7 +1336,15 @@ func (a *App) renderModelChoiceList(
 ) {
 	ui.ScrollView().Key(keyPrefix+"scroll").Style(listHeight, s.Width(s.Fill)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			lastGroup := ""
 			for i, ch := range choices {
+				if viewingProv == "universal" && len(choices) > 4 {
+					group := universalGroup(ch.ID, ch.Label, a.t("universal.favorites"))
+					if group != lastGroup {
+						ui.Text(group).Key(keyPrefix+"group-"+ch.ID).Style(s.Padding(5, 10, 2, 10), s.TextColor(pal.TextMuted), s.FontSize(11), s.SingleLine(true))
+						lastGroup = group
+					}
+				}
 				idx := i
 				choice := ch
 				matched, matchedEffort := choice.MatchesModel(activeModelID, activeEffort)
@@ -1286,6 +1353,14 @@ func (a *App) renderModelChoiceList(
 				subOpen := a.ModelPicker.SubmenuIdx == idx
 
 				label := choice.Label
+				if viewingProv == "universal" {
+					label = strings.TrimPrefix(label, "★ ")
+					if len(choices) > 4 && lastGroup != a.t("universal.favorites") {
+						if _, name, ok := strings.Cut(label, " · "); ok && strings.HasPrefix(name, universalModelName(ch.ID)) {
+							label = name
+						}
+					}
+				}
 				if choice.ID == "" {
 					label = a.t("model.default")
 				}
@@ -1351,7 +1426,7 @@ func (a *App) renderModelChoiceList(
 						}
 					}).
 					OnClick(func() {
-						if hasEfforts && choice.DefaultEffort != "" {
+						if hasEfforts && (choice.DefaultEffort != "" || viewingProv == "universal") {
 							a.ModelPicker.SubmenuIdx = idx
 							a.ModelPicker.UsageOpen = false
 							if rb := row.Bounds(); rb.H > 0 {
@@ -1374,6 +1449,13 @@ func (a *App) renderModelChoiceList(
 					})
 					if multiplier != "" {
 						ui.Text(multiplier).Style(s.FontSize(12), s.FontFeatures(components.TabularNums), s.TextColor(pal.TextMuted), s.SingleLine(true), s.NoShrink(true))
+					}
+					if viewingProv == "universal" && choice.ID != "" {
+						symbol := "☆"
+						if strings.HasPrefix(choice.Label, "★ ") {
+							symbol = "★"
+						}
+						components.GhostButton(pal, symbol, nil, pal.TextSecondary, false).Key(keyPrefix + "favorite-" + choice.ID).OnClick(func() { a.favoriteUniversalModel(choice.ID) })
 					}
 					if hasEfforts {
 						ui.Icon(icons.chevronR).Style(s.FontSize(12), s.TextColor(pal.TextMuted))

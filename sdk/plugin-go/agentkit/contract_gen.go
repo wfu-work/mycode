@@ -4,7 +4,26 @@
 // host bridge and the independently published Go SDK.
 package agentkit
 
-import "github.com/wfu/mycode/sdk/plugin-go/sdui"
+import (
+	"net"
+	"net/url"
+
+	"github.com/wfu/mycode/sdk/plugin-go/sdui"
+)
+
+// APIBaseHost rejects credential-bearing or insecure addresses both before
+// host persistence and before connecting. Never echo a rejected URL.
+func APIBaseHost(base string) (string, bool) {
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", false
+	}
+	local := u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()
+	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+		return "", false
+	}
+	return u.Host, true
+}
 
 type EffortOption struct {
 	Level   string `json:"level"`
@@ -54,18 +73,19 @@ type InteractiveSpec struct {
 }
 
 type RunRequest struct {
-	RunID        string   `json:"run_id"`
-	Provider     string   `json:"provider"`
-	Prompt       string   `json:"prompt"`
-	WorktreePath string   `json:"worktree_path,omitempty"`
-	SessionID    string   `json:"session_id,omitempty"`
-	ThreadID     string   `json:"thread_id,omitempty"`
-	Model        string   `json:"model,omitempty"`
-	Effort       string   `json:"effort,omitempty"`
-	Mode         string   `json:"mode,omitempty"`
-	Images       []string `json:"images,omitempty"`
-	AddDirs      []string `json:"add_dirs,omitempty"`
-	BinaryPath   string   `json:"binary_path,omitempty"`
+	RunID        string           `json:"run_id"`
+	Provider     string           `json:"provider"`
+	Prompt       string           `json:"prompt"`
+	WorktreePath string           `json:"worktree_path,omitempty"`
+	SessionID    string           `json:"session_id,omitempty"`
+	ThreadID     string           `json:"thread_id,omitempty"`
+	Model        string           `json:"model,omitempty"`
+	Effort       string           `json:"effort,omitempty"`
+	Mode         string           `json:"mode,omitempty"`
+	Images       []string         `json:"images,omitempty"`
+	AddDirs      []string         `json:"add_dirs,omitempty"`
+	MCPServers   []map[string]any `json:"mcp_servers,omitempty"`
+	BinaryPath   string           `json:"binary_path,omitempty"`
 }
 
 type PlanStep struct {

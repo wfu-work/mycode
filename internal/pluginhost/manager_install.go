@@ -73,7 +73,7 @@ func (m *Manager) InstallFromArchive(ctx context.Context, r io.Reader, opts Inst
 	if err := m.checkPushSettings(&plugin.InstalledPlugin{ID: pluginID, Manifest: meta.Manifest}, opts.ConfigPlain); err != nil {
 		return nil, err
 	}
-	cfgPlain, encSecrets, err := m.splitAndEncryptConfig(pluginID, meta.Manifest.ConfigSchema, opts.ConfigPlain, "")
+	cfgPlain, encSecrets, err := m.splitAndEncryptConfig(pluginID, meta.Manifest.ConfigSchema, opts.ConfigPlain, "", nil)
 	if err != nil {
 		return nil, fmt.Errorf("pluginhost: encrypt secrets for %q: %w", pluginID, err)
 	}
@@ -211,7 +211,7 @@ func (m *Manager) Upgrade(ctx context.Context, pluginID string, r io.Reader, opt
 		candidate.GrantedPermissions = append([]plugin.Permission(nil), opts.GrantedPermissions...)
 	}
 	if opts.ConfigPlain != nil {
-		cfgPlain, encSecrets, err := m.splitAndEncryptConfig(pluginID, meta.Manifest.ConfigSchema, opts.ConfigPlain, prev.EncryptedSecrets)
+		cfgPlain, encSecrets, err := m.splitAndEncryptConfig(pluginID, meta.Manifest.ConfigSchema, opts.ConfigPlain, prev.EncryptedSecrets, prev.ConfigPlain)
 		if err != nil {
 			return nil, fmt.Errorf("pluginhost: encrypt secrets for %q: %w", pluginID, err)
 		}
@@ -369,7 +369,7 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, cfgPlain ma
 	if err := m.checkPushSettings(pl, cfgPlain); err != nil {
 		return err
 	}
-	plainOnly, encSecrets, err := m.splitAndEncryptConfig(pluginID, pl.Manifest.ConfigSchema, cfgPlain, pl.EncryptedSecrets)
+	plainOnly, encSecrets, err := m.splitAndEncryptConfig(pluginID, pl.Manifest.ConfigSchema, cfgPlain, pl.EncryptedSecrets, pl.ConfigPlain)
 	if err != nil {
 		return err
 	}

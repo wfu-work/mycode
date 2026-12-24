@@ -206,7 +206,7 @@ func (m *Manager) startRuntimeMode(ctx context.Context, pl plugin.InstalledPlugi
 			Command:            cmdStr,
 			Args:               args,
 			Env:                env,
-			InheritHostEnv:     hasPermission(&pl, plugin.PermAgentProvider),
+			InheritHostEnv:     hasPermission(&pl, plugin.PermAgentProvider) && pl.ID != UniversalPluginID,
 			AllowedEnv:         allowedEnv,
 			WorkDir:            pl.ExtractDir,
 			Manifest:           pl.Manifest,

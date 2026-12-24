@@ -237,6 +237,9 @@ func RunServeCLI(args []string, version string) (resultErr error) {
 		_ = pluginMgr.Close(context.Background())
 		return fmt.Errorf("start plugin host: %w", err)
 	}
+	if _, err := pluginMgr.EnsureBundledPlugin(context.Background(), "mycode-agent-universal"); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: bundled universal agent: %v\n", err)
+	}
 	eng.SetPluginManager(pluginMgr)
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -135,7 +135,8 @@ func ValidateAgentSpec(spec AgentManifestSpec, requireACP bool) error {
 	if strings.ContainsAny(pid, `/\ `) || strings.Contains(pid, "..") {
 		return fmt.Errorf("agent.provider_id %q contains invalid characters", pid)
 	}
-	if strings.TrimSpace(spec.Binary) == "" {
+	// Self-contained sidecars run without a local CLI. ACP always launches one.
+	if strings.TrimSpace(spec.Binary) == "" && (requireACP || spec.Capabilities.SupportsInteractive || spec.Install != nil || spec.Update != nil) {
 		return fmt.Errorf("agent %q binary is required", pid)
 	}
 	if requireACP {

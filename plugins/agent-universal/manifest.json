@@ -1,0 +1,171 @@
+{
+  "id": "mycode-agent-universal",
+  "name": {
+    "en": "Universal API",
+    "zh-Hans": "通用 API",
+    "zh-Hant": "通用 API",
+    "ja": "汎用 API",
+    "ko": "범용 API",
+    "de": "Universelle API",
+    "fr": "API universelle",
+    "es": "API universal"
+  },
+  "version": "1.0.0",
+  "description": {
+    "en": "Use chat and coding models through your API gateway. No extra CLI required.",
+    "zh-Hans": "通过中转站使用对话和编程模型，无需安装额外的 CLI。",
+    "zh-Hant": "透過閘道使用對話和程式模型，無需安裝額外的 CLI。",
+    "ja": "追加の CLI なしで API 経由のチャットとコーディングに対応。",
+    "ko": "별도 CLI 없이 API로 채팅과 코딩 모델을 사용합니다.",
+    "de": "Chat- und Programmiermodelle über ein API-Gateway ohne zusätzliche CLI nutzen.",
+    "fr": "Accédez aux modèles de chat et de code via votre passerelle, sans CLI supplémentaire.",
+    "es": "Usa modelos de chat y programación mediante tu API sin instalar otra CLI."
+  },
+  "author": "MyCode Official",
+  "runtime": "sidecar",
+  "entrypoint": "mycode-agent-universal",
+  "lazy_activation": true,
+  "permissions": [
+    "agent.provider",
+    "kv.storage"
+  ],
+  "config_schema": [
+    {
+      "key": "base_url",
+      "type": "string",
+      "label": {
+        "en": "API base URL",
+        "zh-Hans": "API 地址",
+        "zh-Hant": "API 位址",
+        "ja": "API URL",
+        "ko": "API 주소",
+        "de": "API-Adresse",
+        "fr": "Adresse API",
+        "es": "URL de API"
+      },
+      "description": {
+        "en": "Example https://api.example.com/v1",
+        "zh-Hans": "例如 https://api.example.com/v1",
+        "zh-Hant": "例如 https://api.example.com/v1",
+        "ja": "例 https://api.example.com/v1",
+        "ko": "예시 https://api.example.com/v1",
+        "de": "Beispiel https://api.example.com/v1",
+        "fr": "Exemple https://api.example.com/v1",
+        "es": "Ejemplo https://api.example.com/v1"
+      }
+    },
+    {
+      "key": "api_key",
+      "type": "string",
+      "secret": true,
+      "label": {
+        "en": "API key",
+        "zh-Hans": "API 密钥",
+        "zh-Hant": "API 金鑰",
+        "ja": "API キー",
+        "ko": "API 키",
+        "de": "API-Schlüssel",
+        "fr": "Clé API",
+        "es": "Clave de API"
+      },
+      "description": {
+        "en": "Leave blank to keep the saved key for this URL.",
+        "zh-Hans": "留空可保留此地址已保存的密钥。",
+        "zh-Hant": "留空會保留此位址的金鑰。",
+        "ja": "空欄で保存済みのキーを維持します。",
+        "ko": "이 주소의 키를 유지하려면 비워 두세요.",
+        "de": "Leer lassen, um den Schlüssel zu behalten.",
+        "fr": "Laisser vide pour conserver la clé enregistrée.",
+        "es": "Déjalo en blanco para conservar la clave."
+      }
+    },
+    {
+      "key": "protocol",
+      "type": "select",
+      "label": {
+        "en": "API protocol",
+        "zh-Hans": "接口协议",
+        "zh-Hant": "介面協定",
+        "ja": "API プロトコル",
+        "ko": "API 프로토콜",
+        "de": "API-Protokoll",
+        "fr": "Protocole API",
+        "es": "Protocolo API"
+      },
+      "options": [
+        "Chat Completions",
+        "Responses",
+        "Anthropic Messages"
+      ],
+      "default_val": "Chat Completions"
+    },
+    {
+      "key": "models",
+      "type": "string",
+      "label": {
+        "en": "Additional model IDs (comma-separated)",
+        "zh-Hans": "手动添加模型 ID（英文逗号分隔）",
+        "zh-Hant": "手動新增模型 ID（英文逗號分隔）",
+        "ja": "追加モデル ID（カンマ区切り）",
+        "ko": "모델 ID 추가 (쉼표로 구분)",
+        "de": "Zusätzliche Modell-IDs (kommagetrennt)",
+        "fr": "Modèles supplémentaires (séparés par des virgules)",
+        "es": "IDs de modelo adicionales (separados por comas)"
+      }
+    },
+    {
+      "key": "name",
+      "type": "string",
+      "label": {
+        "en": "Service name (optional)",
+        "zh-Hans": "服务名称（选填）",
+        "zh-Hant": "服務名稱（選填）",
+        "ja": "サービス名（任意）",
+        "ko": "서비스 이름 (선택)",
+        "de": "Dienstname (optional)",
+        "fr": "Nom du service (facultatif)",
+        "es": "Nombre del servicio (opcional)"
+      }
+    }
+  ],
+  "agent": {
+    "provider_id": "universal",
+    "display_name": "Universal API",
+    "label": "Universal API",
+    "description": {
+      "en": "Use chat and coding models through your API gateway. No extra CLI required.",
+      "zh-Hans": "通过中转站使用对话和编程模型，无需安装额外的 CLI。",
+      "zh-Hant": "透過閘道使用對話和程式模型，無需安裝額外的 CLI。",
+      "ja": "追加の CLI なしで API 経由のチャットとコーディングに対応。",
+      "ko": "별도 CLI 없이 API로 채팅과 코딩 모델을 사용합니다.",
+      "de": "Chat- und Programmiermodelle über ein API-Gateway ohne zusätzliche CLI nutzen.",
+      "fr": "Accédez aux modèles de chat et de code via votre passerelle, sans CLI supplémentaire.",
+      "es": "Usa modelos de chat y programación mediante tu API sin instalar otra CLI."
+    },
+    "binary": "",
+    "sort_order": 35,
+    "brand_svg_file": "brand.svg",
+    "capabilities": {
+      "supports_resume": true,
+      "supports_slash_cmds": true
+    },
+    "permissions": [
+      {
+        "id": "ask",
+        "label_key": "perm.claude.manual",
+        "desc_key": "perm.claude.manualDesc"
+      },
+      {
+        "id": "readonly",
+        "label_key": "perm.codex.readOnly",
+        "desc_key": "perm.codex.readOnlyDesc"
+      },
+      {
+        "id": "universal-full",
+        "label_key": "perm.codex.bypass",
+        "desc_key": "perm.codex.bypassDesc",
+        "danger": true
+      }
+    ]
+  }
+}
