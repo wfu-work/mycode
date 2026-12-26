@@ -371,6 +371,10 @@ func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, de
 	if ctx.Err() != nil {
 		return workflow.Result{Progress: workflow.Progress{Status: task.Cancelled}}
 	}
+	input, err := workflowInput(ctx, host, repo, a)
+	if err != nil {
+		return workflow.Result{Progress: workflow.Progress{Status: task.Failed}, Reason: "session_changed", NoRetry: true}
+	}
 	id := a.ThreadID
 	if id == "" {
 		mode := "quick"
@@ -378,7 +382,7 @@ func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, de
 			mode = "worktree"
 		}
 		in := CreateThreadInput{Title: cmp.Or(a.Node.Title, a.Node.ID), Provider: a.Node.Provider, ModelID: &a.Node.Model,
-			RepoName: repo, WorkspaceMode: mode, workflowSettings: desktop, WorkflowNode: true}
+			RepoName: repo, WorkspaceMode: mode, workflowSettings: desktop, WorkflowNode: true, transfer: input}
 		if desktop != nil {
 			in.PermissionMode = desktop.Modes[a.Node.Provider]
 		}
@@ -396,24 +400,31 @@ func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, de
 		}
 		th, err := reader.ThreadPage(ctx, id, 1, "")
 		expected := workflow.NodeState{ThreadID: id, Provider: a.Node.Provider, Model: a.Node.Model}
-		if err != nil || !matchesWorkflowThread(th, repo, expected) || desktop != nil && string(th.PermissionMode) != desktop.Modes[a.Node.Provider] {
+		if err != nil || input != nil && !input.Matches(ctx, expandHomeDir(th.WorktreePath)) || !matchesWorkflowThread(th, repo, expected) || desktop != nil && string(th.PermissionMode) != desktop.Modes[a.Node.Provider] {
 			return workflow.Result{Progress: workflow.Progress{Status: task.Failed}, Reason: "session_changed", NoRetry: true}
 		}
 	}
 	p := workflow.Progress{ThreadID: id, Status: task.Running}
+	if input != nil {
+		p.InputVersion = input.Version
+	}
 	progress(p)
 	if ctx.Err() != nil {
 		p.Status = task.Cancelled
 		return workflow.Result{Progress: p}
 	}
-	turn := &WorkflowTurn{ctx: ctx, progress: p, wake: make(chan struct{}, 1)}
+	turn := &WorkflowTurn{Check: a.Node.Check, ctx: ctx, progress: p, wake: make(chan struct{}, 1)}
+	if input != nil {
+		turn.Source = input.Source
+	}
+	turn.Source.Intermediate = a.Intermediate
 	in := SendMessageInput{Text: a.Prompt, RetryOf: a.RetryOf, Workflow: turn}
-	_, err := host.SendMessage(ctx, id, in)
+	_, err = host.SendMessage(ctx, id, in)
 	if err != nil {
 		// A synchronous runner failure has already produced a real run and
 		// may be retried. Validation, policy and save failures must not be.
 		if result, done := turn.read(); done {
-			return result
+			return validateWorkflowResult(ctx, host, input, a.Node.Check, result)
 		}
 		p.Status = task.Failed
 		return workflow.Result{Progress: p, Reason: "dispatch_failed", NoRetry: true}
@@ -423,7 +434,7 @@ func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, de
 		case <-turn.wake:
 			result, done := turn.read()
 			if done {
-				return result
+				return validateWorkflowResult(ctx, host, input, a.Node.Check, result)
 			}
 			progress(result.Progress)
 		case <-stop:
@@ -431,7 +442,7 @@ func executeWorkflowTurn(ctx context.Context, host WorkflowHost, repo string, de
 			// a session by ID alone: a later manual run may already own it.
 			result, done := turn.read()
 			if done {
-				return result
+				return validateWorkflowResult(ctx, host, input, a.Node.Check, result)
 			}
 			result.Status = task.Cancelled
 			return result

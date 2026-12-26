@@ -771,7 +771,6 @@ func (e *Engine) SessionSnapshot(threadID string) *plugin.SessionSnapshot {
 // threads, active phases, telemetry, and nested subagents for session.read plugins.
 func (e *Engine) LiveSessionsSnapshot(activeThreadID string) *plugin.LiveSessionsSnapshot {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
 	threads := make([]*Thread, 0, len(e.threads))
 	for _, th := range e.threads {
 		if th == nil {
@@ -808,5 +807,9 @@ func (e *Engine) LiveSessionsSnapshot(activeThreadID string) *plugin.LiveSession
 		}
 		threads = append(threads, &cp)
 	}
-	return BuildLiveSessionsSnapshot(threads, activeThreadID, time.Now())
+	snap := BuildLiveSessionsSnapshot(threads, activeThreadID, time.Now())
+	profile := e.prefsPath
+	e.mu.RUnlock()
+	DecorateReviews(snap, profile)
+	return snap
 }

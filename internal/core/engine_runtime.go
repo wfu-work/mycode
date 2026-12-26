@@ -412,6 +412,7 @@ func (th *Thread) turnReport(m Message, run *activeRun) TurnReport {
 }
 
 func (e *Engine) completeLocked(report TurnReport) {
+	FinishReview(&e.bgWG, e.prefsPath, report, report.Reply != "", e.Events())
 	e.Events().Finish(report)
 	if e.plugins != nil {
 		e.firePluginHookWithManager(e.plugins, report.Hook())

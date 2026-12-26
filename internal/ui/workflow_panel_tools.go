@@ -320,6 +320,12 @@ func (a *App) renderEmbeddedWorkflowTemplatesPlugin(pal components.Palette, entr
 
 func (a *App) workflowReason(code string) string {
 	switch code {
+	case "review_passed":
+		return a.t("rules.reviewPassed")
+	case "review_failed":
+		return a.t("rules.reviewFailed")
+	case "check_failed":
+		return a.t("rules.checkFailed")
 	case "agent_failed":
 		return a.t("workflow.agentFailed")
 	case "session_changed":

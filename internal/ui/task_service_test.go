@@ -57,6 +57,11 @@ const taskTestProvider = "task-test"
 
 func taskTestWorkspace(t *testing.T, host string, runner scriptedTaskRunner) core.Workspace {
 	t.Helper()
+	return taskTestWorkspaceAt(t, host, runner, "")
+}
+
+func taskTestWorkspaceAt(t *testing.T, host string, runner agent.Runner, profile string) core.Workspace {
+	t.Helper()
 	t.Setenv("MYCODE_HOME", t.TempDir())
 
 	reg := agent.NewProviderRegistry()
@@ -71,12 +76,13 @@ func taskTestWorkspace(t *testing.T, host string, runner scriptedTaskRunner) cor
 		a.DisableLiveTerminal()
 		a.NotifyApproval = false
 		a.SetRegistry(reg)
+		a.PrefsPath = profile
 		a.SetRunner(runner)
 		a.CLIStatus = map[agent.Provider]agent.CLIStatus{taskTestProvider: {Provider: taskTestProvider, Installed: true}}
 		t.Cleanup(func() { a.Close() })
 		return &desktopRemoteAdapter{app: a}
 	}
-	e, err := core.NewEngine(core.Options{Registry: reg, Runner: runner, DisableHookServer: true, DisableAutoLoad: true, DisablePersist: true})
+	e, err := core.NewEngine(core.Options{PrefsPath: profile, Registry: reg, Runner: runner, DisableHookServer: true, DisableAutoLoad: true, DisablePersist: true})
 	if err != nil {
 		t.Fatal(err)
 	}

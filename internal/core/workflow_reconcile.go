@@ -55,11 +55,21 @@ func reconcileWorkflow(ctx context.Context, host WorkflowHost, spec workflow.Spe
 		}
 		status := runStatus(m, th.Status, true)
 		if n.Status == task.Interrupted {
+			// Agent completion alone does not prove a code or verdict gate.
+			if status == task.Succeeded && (n.CodeFrom != "" || spec.Nodes[i].Check != "") {
+				status = task.Interrupted
+			}
 			usage := executionUsage(m.Usage, m.UsageSteps, nil)
 			if !next.RecoverAttempt(i, status, m.Text, m.FinishedAt, usage) {
 				return workflow.Checkpoint{}, ErrWorkflowResume
 			}
 		} else if status == task.Succeeded {
+			// A normal agent completion can still fail the host's check.
+			// On explicit resume, keep it failed so PrepareResume queues a
+			// new attempt. Never promote the previous reply to a success.
+			if n.Status == task.Failed && (n.Reason == "check_failed" && spec.Nodes[i].Check != "" || n.Reason == "review_failed" && n.Stage != "") {
+				continue
+			}
 			// A known failure/timeout must not silently release dependents
 			// because a late result is present in the session.
 			return workflow.Checkpoint{}, ErrWorkflowResume

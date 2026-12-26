@@ -40,6 +40,11 @@ func (e *Engine) PrepareThread(ctx context.Context, in CreateThreadInput, defaul
 		HiddenFromSidebar: in.HiddenFromSidebar,
 	}
 	e.Agents().ConfigureThread(th, in, defaults.PermissionMode)
+	if b := in.brief; b != nil {
+		th.RepoID, th.RepoName, th.Branch, th.BaseBranch = b.Repo, b.RepoName, b.Branch, b.Base
+		th.WorktreePath, th.Workspace, th.HandoffSource = b.Path, b.Workspace, b.ID
+		return th, nil
+	}
 	if defaults.RegisterRepo == nil {
 		defaults.RegisterRepo = e.RegisterRepo
 	}
@@ -52,6 +57,23 @@ func (e *Engine) PrepareThread(ctx context.Context, in CreateThreadInput, defaul
 	plan, err := w.planThread(ctx, th, in, defaults, root)
 	if err != nil {
 		return nil, err
+	}
+	if in.transfer != nil {
+		if !in.WorkflowNode || plan == nil {
+			return nil, ErrInvalidWorkspaceMode
+		}
+		fork, err := in.transfer.Checkout(ctx, expandHomeDir(plan.RepoPath), expandHomeDir(plan.WorktreePath), plan.Branch)
+		if err != nil {
+			return nil, err
+		}
+		in.restored = &fork
+	}
+	if in.restored != nil {
+		if plan == nil {
+			return nil, ErrInvalidWorkspaceMode
+		}
+		th.Branch, th.WorktreePath, th.BaseBranch = in.restored.Branch, in.restored.Path, in.restored.Head
+		return th, nil
 	}
 	if plan != nil {
 		if in.workflowSettings != nil {

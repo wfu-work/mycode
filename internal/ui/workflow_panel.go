@@ -619,6 +619,25 @@ func (a *App) renderWorkflowEditor(pal components.Palette, index int) {
 		workflowLabel(pal, a.t("workflow.prompt"))
 		components.TextArea(pal, "workflow-prompt-"+id, n.prompt, a.t("blank.placeholder")).Lines(3, 6).Label(a.t("workflow.prompt"))
 	})
+	if n.stage != "" {
+		workflowLabel(pal, a.t("rules.cross"))
+	}
+	if d.repo.Get() != "" || n.codeFrom.Get() != "" || n.check.Get() != "" {
+		if len(n.deps) > 0 {
+			workflowLabel(pal, a.t("rules.code"))
+			ui.SelectNamed(n.codeFrom, append([]string{""}, n.deps...), func(source string) string {
+				for j, candidate := range d.nodes {
+					if candidate.id == source {
+						return a.workflowTaskName(j, candidate.title.Peek())
+					}
+				}
+				return a.t("rules.base")
+			}).Key("workflow-code-" + id).Label(a.t("rules.code")).Style(workflowSelectStyle(pal))
+		}
+		if n.stage == "" || n.stage == workflow.Verify {
+			components.TextField(pal, "workflow-check-"+id, n.check, a.t("rules.check")).Label(a.t("rules.check")).Style(s.Height(32))
+		}
+	}
 	if len(d.nodes) > 1 {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			workflowLabel(pal, a.t("workflow.deps"))
@@ -651,7 +670,7 @@ func (a *App) renderWorkflowEditor(pal components.Palette, index int) {
 					})
 				}
 			})
-			if len(n.deps) > 0 {
+			if len(n.deps) > 0 && n.stage == "" {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Padding(8, 12), s.Radius(8), s.Background(tok.InputBg), s.BorderWidth(0.5), s.BorderColor(tok.GroupRim)).Children(func() {
 					components.Switch(pal, "workflow-share-"+id, n.share, a.t("workflow.share"))
 					ui.Text(a.t("workflow.share")).Style(s.FontSize(12), s.TextColor(pal.Text), s.Grow(1), s.MinWidth(0))
@@ -660,7 +679,9 @@ func (a *App) renderWorkflowEditor(pal components.Palette, index int) {
 		})
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-		workflowInputField(pal, "retry-"+id, a.t("workflow.retries"), "0", n.retries, 1)
+		if n.stage == "" {
+			workflowInputField(pal, "retry-"+id, a.t("workflow.retries"), "0", n.retries, 1)
+		}
 		workflowInputField(pal, "timeout-"+id, a.t("workflow.timeout"), a.t("workflow.unlimited"), n.timeout, 1)
 	})
 }
@@ -739,6 +760,15 @@ func (a *App) renderWorkflowNode(pal components.Palette, run workflow.Snapshot, 
 				}
 			}
 		})
+		if n.Verdict == workflow.Pass {
+			workflowLabel(pal, a.t("rules.passed"))
+		}
+		if n.Verdict == workflow.Changes {
+			workflowLabel(pal, a.t("rules.changes"))
+		}
+		if n.CodeFrom != "" {
+			workflowLabel(pal, a.t("rules.code")+" · "+cmp.Or(n.UsedCodeFrom, n.CodeFrom)+"  "+n.InputVersion[:min(len(n.InputVersion), 12)])
+		}
 		if n.IncludeContext {
 			workflowLabel(pal, a.t("workflow.share"))
 		}

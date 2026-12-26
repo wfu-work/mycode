@@ -392,12 +392,17 @@ func (r *completion) read(body io.Reader) error {
 }
 func (a *agent) complete(ctx context.Context, e endpoint, t turn, emit func(string)) (message, kit.UsageStats, error) {
 	path, p := t.payload(e.protocol)
+	key := usageKey{e.cacheKey(), t.Model}
+	if p["stream_options"] != nil && a.omitStreamUsage(key) {
+		delete(p, "stream_options")
+	}
 	data, err := json.Marshal(p)
 	if err != nil {
 		return message{}, kit.UsageStats{}, err
 	}
 	res, err := a.request(ctx, e, path, bytes.NewReader(data))
-	if errors.Is(err, errStreamOptions) && p["stream_options"] != nil {
+	retryWithoutUsage := errors.Is(err, errStreamOptions) && p["stream_options"] != nil
+	if retryWithoutUsage {
 		delete(p, "stream_options")
 		data, err = json.Marshal(p)
 		if err == nil {
@@ -439,6 +444,9 @@ func (a *agent) complete(ctx context.Context, e endpoint, t turn, emit func(stri
 	}
 	if r.usage.TotalTokens == 0 {
 		r.usage.TotalTokens = r.usage.InputTokens + r.usage.OutputTokens
+	}
+	if retryWithoutUsage {
+		a.rememberNoStreamUsage(key)
 	}
 	return msg, r.usage, nil
 }

@@ -1302,7 +1302,11 @@ func (a *App) renderSettingsModelPickerPopoverContent(pal components.Palette, wi
 							s.Hover(s.Background(pal.SurfaceHover)),
 						).
 						OnClick(func() {
-							a.refreshModelsAsync(prov, "")
+							if prov == "universal" {
+								a.refreshUniversalCompatibility()
+							} else {
+								a.refreshModelsAsync(prov, "")
+							}
 						})
 					refBtn.Children(func() {
 						ui.Icon(icons.refresh).Style(s.FontSize(12), s.TextColor(pal.TextMuted))

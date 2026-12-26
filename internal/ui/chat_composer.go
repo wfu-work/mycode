@@ -276,6 +276,10 @@ func (a *App) renderChangedFilesCard(pal components.Palette, pane *ChatPane, t *
 		if block.Collapsed {
 			return
 		}
+		if t != nil && !t.IsDemo && t.WorktreePath != "" && m.execution.ID != "" {
+			components.GhostButton(pal, a.t("turnReview.preview"), icons.branch, pal.TextSecondary, false).
+				Key("cf-checkpoint-" + pane.ID + "-" + m.ID).OnClick(func() { a.openTurnReviews(t, m.execution.ID) })
+		}
 
 		// Compact clickable file list; bounded height keeps large turns scrollable
 		// without pushing the header or surrounding chat turns off-screen.

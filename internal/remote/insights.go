@@ -108,3 +108,26 @@ func (s *Server) handleMemory(w http.ResponseWriter, r *http.Request, _ PairedDe
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]string{"text": note})
 }
+
+func (s *Server) handleSessionInsights(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	w.Header().Set("Cache-Control", "no-store")
+	var in core.InsightCommand
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if decodeJSON(w, r, &in) != nil {
+		writeJSONError(w, 400, "invalid_insights")
+		return
+	}
+	page, err := core.SessionInsights(r.Context(), s.engine, r.PathValue("id"), in)
+	switch {
+	case err == nil:
+		writeJSON(w, 200, page)
+	case errors.Is(err, core.ErrPreviewChanged):
+		writeJSONError(w, 409, "preview_changed")
+	case errors.Is(err, core.ErrThreadNotFound):
+		writeJSONError(w, 404, "thread_missing")
+	case errors.Is(err, core.ErrProjectAssist):
+		writeJSONError(w, 502, "assist_failed")
+	default:
+		writeJSONError(w, 400, "insights_unavailable")
+	}
+}

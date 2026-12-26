@@ -14,6 +14,7 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/contract/plugin"
 	"mycode/internal/git"
+	"mycode/internal/turnreview"
 )
 
 // ThreadByID returns a full copy of thread id including full message transcript and diff metadata.
@@ -47,6 +48,14 @@ func (e *Engine) CreateThread(ctx context.Context, in CreateThreadInput) (Thread
 	prompt := strings.TrimSpace(in.Prompt)
 
 	e.mu.Lock()
+	if src := in.BriefSourceID(); src != "" {
+		t := e.findThreadLocked(src)
+		if e.closed || ctx.Err() != nil || e.isWorkspaceBusyForHandoffLocked(t) || !in.MatchesBrief(*t, e.prefsPath) {
+			e.mu.Unlock()
+			return Thread{}, ErrPreviewChanged
+		}
+		th.Snippet = ""
+	}
 	e.threads = append([]*Thread{th}, e.threads...)
 	if err := e.persistLocked(); err != nil {
 		e.threads = e.threads[1:]
@@ -358,13 +367,17 @@ func (e *Engine) startTurnLocked(ctx context.Context, th *Thread, userMsg Messag
 		e.mu.Unlock()
 		return fmt.Errorf("%w: %w", errTurnNotSaved, err)
 	}
+	reviewDir := expandHomeDir(th.WorktreePath)
+	observer := ReviewObserver{Store: turnreview.For(e.prefsPath), Thread: threadID, Run: userMsg.ID}
 	in.Workflow.Begin(userMsg.ID)
 	e.mu.Unlock()
 
 	e.Events().MessageCreated(threadID, &userMsg)
 	e.Events().Status(threadID, "running", "工作中…")
 
+	observer.Begin(attempt.Context(), assistantID, reviewDir, in.Workflow)
 	err := attempt.Start(req, func(ev agent.Event) {
+		observer.Observe(attempt.Context(), ev)
 		e.applyAgentEvent(threadID, assistantID, ev)
 	})
 	if err != nil {

@@ -287,7 +287,7 @@ func (a *App) renderComposerContextMenu(pal components.Palette, pane *ChatPane, 
 		a.closeComposerContextMenu()
 	})
 
-	card, _, _ := anchoredPopoverCard(pal, "composer-context-card", a.SimplePicker.Anchor, cardW, 250, 81, winBounds)
+	card, _, _ := anchoredPopoverCard(pal, "composer-context-card", a.SimplePicker.Anchor, cardW, 288, 81, winBounds)
 	card.Style(s.Radius(13), s.Padding(6), s.Gap(2)).Children(func() {
 		ui.Text(a.t("chat.addContext")).Style(
 			s.FontSize(11.5),
@@ -340,6 +340,13 @@ func (a *App) renderComposerContextMenu(pal components.Palette, pane *ChatPane, 
 			})
 		}
 
+		if t != nil && !t.IsDemo && t.RepoID != "" {
+			menuRow("ctx-rules-"+tab.ID, icons.listChecks, a.t("rules.title"), "", false, func() {
+				a.closeComposerContextMenu()
+				a.focusPane(pane)
+				a.openRules(tab, t, "", "")
+			})
+		}
 		// Group 1: Local context attachments
 		menuRow("ctx-files-"+tab.ID, icons.paperclip, a.t("chat.contextFiles"), "", false, func() {
 			a.closeComposerContextMenu()

@@ -538,12 +538,29 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 		if in.WorkflowNode && (ctx.Err() != nil || a.closing.Load() || a.PrefsPath != profile) {
 			return
 		}
+		if src := in.BriefSourceID(); src != "" {
+			t := a.threadByID(src)
+			if ctx.Err() != nil || a.closing.Load() || a.PrefsPath != profile || a.isWorkspaceBusyForHandoffLocked(t) {
+				return
+			}
+			header := a.projectUIThreadToCore(t, threadProjectOptions{})
+			header.TotalMessages = len(t.Messages)
+			if t.history != nil {
+				header.TotalMessages += t.history.Count
+			}
+			if n := len(t.Messages); n > 0 && t.Messages[n-1] != nil {
+				header.Messages = []core.Message{{ID: t.Messages[n-1].ID}}
+			}
+			if !in.MatchesBrief(header, profile) {
+				return
+			}
+		}
 		targetID, runID := core.ReservedIDs(ctx)
 		if targetID == "" {
 			targetID = a.nextID("th")
 		}
 		th := &Thread{
-			ID: targetID, RepoID: draft.RepoID, Title: draft.Title, Branch: draft.Branch, BaseBranch: draft.BaseBranch,
+			ID: targetID, RepoID: draft.RepoID, HandoffSource: draft.HandoffSource, Title: draft.Title, Branch: draft.Branch, BaseBranch: draft.BaseBranch,
 			WorktreePath: draft.WorktreePath, Workspace: WorkspaceMode(draft.Workspace), Provider: prov,
 			ModelLabel: d.resolveModelLabel(prov, draft.ModelID, draft.Model), ModelID: draft.ModelID,
 			Effort: draft.Effort, Mode: draft.PermissionMode, Status: StatusReady, StartedAt: time.Now(),
@@ -573,6 +590,9 @@ func (d *desktopRemoteAdapter) CreateThread(ctx context.Context, in core.CreateT
 		return core.Thread{}, err
 	}
 	if created.ID == "" {
+		if in.BriefSourceID() != "" {
+			return core.Thread{}, core.ErrPreviewChanged
+		}
 		return core.Thread{}, context.Canceled
 	}
 	return created, nil

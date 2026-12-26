@@ -9,6 +9,7 @@ import (
 
 	"mycode/internal/agent"
 	"mycode/internal/config"
+	"mycode/internal/turnreview"
 )
 
 // HostInfo describes the MyCode host serving remote mobile clients over Tailscale.
@@ -409,6 +410,9 @@ type MentionRef struct {
 
 // CreateThreadInput describes a remote request to launch a new agent task.
 type CreateThreadInput struct {
+	brief             *briefSource
+	transfer          *turnreview.Input
+	restored          *turnreview.Fork
 	RequestID         string `json:"request_id,omitempty"`
 	workflowSettings  *WorkflowDesktopSettings
 	WorkflowNode      bool         `json:"-"`

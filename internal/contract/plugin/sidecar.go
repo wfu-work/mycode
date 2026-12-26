@@ -180,6 +180,7 @@ type LiveSubagentSummary struct {
 // LiveSessionSummary gives session.read plugins a sanitized, lightweight view of
 // one thread across all workspaces for global live-task monitoring.
 type LiveSessionSummary struct {
+	ReviewState      string                `json:"review_state,omitempty"`
 	ThreadID         string                `json:"thread_id"`
 	RepoName         string                `json:"repo_name,omitempty"`
 	Title            string                `json:"title"`

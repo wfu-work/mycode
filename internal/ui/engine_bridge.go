@@ -284,16 +284,19 @@ func (a *App) SessionSnapshot(ctx context.Context, threadID string) (*plugin.Ses
 // threads, active phases, telemetry, and nested subagents for session.read plugins.
 func (a *App) LiveSessionsSnapshot(ctx context.Context) (*plugin.LiveSessionsSnapshot, error) {
 	var snap *plugin.LiveSessionsSnapshot
+	var profile string
 	build := func() {
+		profile = a.PrefsPath
 		snap = a.buildLiveSessionsSnapshot()
 	}
 	if a.Win != nil {
 		if err := a.runOnUISync(ctx, false, build); err != nil {
 			return nil, err
 		}
-		return snap, nil
+	} else {
+		build()
 	}
-	build()
+	core.DecorateReviews(snap, profile)
 	return snap, nil
 }
 

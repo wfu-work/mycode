@@ -61,3 +61,27 @@ func TestCodexStepFirstActivityAndTokenTiming(t *testing.T) {
 		t.Fatal("timing crossed a turn boundary")
 	}
 }
+
+func TestCodexResolvedModelForUsage(t *testing.T) {
+	var models []string
+	s := &codexAppServerSession{
+		threadID: "main", goals: codexGoals{timeout: time.NewTimer(goalTurnTimeout)},
+		onEvent: func(e Event) {
+			if e.Kind == EventUsage && e.Usage.Step != nil {
+				models = append(models, e.Usage.Step.Model)
+			}
+		},
+	}
+	_, _, s.codexThreadModel = extractCodexThread(json.RawMessage(`{"thread":{"id":"main"},"model":"cli-default"}`))
+	notify := func(method, params string) { s.handleNotification(method, json.RawMessage(params)) }
+	notify("turn/started", `{"turn":{"id":"t"}}`)
+	notify("model/rerouted", `{"threadId":"child","fromModel":"cli-default","toModel":"worker"}`)
+	notify("thread/tokenUsage/updated", `{"tokenUsage":{"total":{"totalTokens":1},"last":{"outputTokens":1}}}`)
+	notify("model/rerouted", `{"threadId":"main","fromModel":"cli-default","toModel":"alternate"}`)
+	notify("thread/tokenUsage/updated", `{"tokenUsage":{"total":{"totalTokens":3},"last":{"outputTokens":2}}}`)
+	notify("turn/started", `{"turn":{"id":"t2"}}`)
+	notify("thread/tokenUsage/updated", `{"tokenUsage":{"total":{"totalTokens":6},"last":{"outputTokens":3}}}`)
+	if len(models) != 3 || models[0] != "cli-default" || models[1] != "alternate" || models[2] != "cli-default" || s.req.Model != "" {
+		t.Fatalf("metered models %v, requested %q", models, s.req.Model)
+	}
+}

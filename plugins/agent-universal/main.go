@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -28,11 +29,12 @@ type hostAPI interface {
 }
 type agent struct {
 	kit.BaseAgent
-	host     hostAPI
-	client   *http.Client
-	mu       sync.Mutex
-	busy     map[string]bool
-	catalogs map[string]catalog
+	host          hostAPI
+	client        *http.Client
+	mu            sync.Mutex
+	busy          map[string]bool
+	catalogs      map[string]catalog
+	noStreamUsage map[usageKey]time.Time
 }
 type catalog struct {
 	at     time.Time
@@ -50,8 +52,8 @@ type model struct {
 	} `json:"capabilities"`
 }
 type endpoint struct {
-	base, key, protocol, name, route string
-	manual                           []string
+	base, key, protocol, name, route, slot string
+	manual                                 []string
 }
 
 const (
@@ -65,12 +67,27 @@ func newAgent(host hostAPI) *agent {
 		BaseAgent: kit.BaseAgent{Desc: kit.Descriptor{ProviderID: "universal", DisplayName: "Universal API"}},
 		host:      host, client: &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		busy: map[string]bool{}, catalogs: map[string]catalog{},
+		noStreamUsage: make(map[usageKey]time.Time),
 	}
 }
 func main() {
 	s := sidecar.NewServer(nil, nil)
 	a := newAgent(s.Host())
 	kit.MountAgent(s, a)
+	s.Handle("agent.usage_status", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		var req struct {
+			Slot  string
+			Reset bool
+		}
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		if req.Reset {
+			a.resetCompatibility()
+			return object{"ok": true}, nil
+		}
+		return a.usageStatus(ctx, req.Slot)
+	})
 	s.Handle("agent.favorite", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		var req struct{ ID string }
 		if json.Unmarshal(raw, &req) != nil || !strings.HasPrefix(req.ID, "u:") || len(req.ID) > 550 {
@@ -112,7 +129,7 @@ func (a *agent) endpoints(ctx context.Context) ([]endpoint, error) {
 		if !ok {
 			return nil, errors.New("Universal API: use an HTTPS base URL without credentials or query parameters (HTTP is allowed on loopback)")
 		}
-		e := endpoint{base: base, key: get("api_key"), protocol: get("protocol"), name: get("name"), route: digest(suffix + "|" + base)}
+		e := endpoint{slot: suffix, base: base, key: get("api_key"), protocol: get("protocol"), name: get("name"), route: digest(suffix + "|" + base)}
 		if e.name == "" {
 			e.name = host
 		}
@@ -144,6 +161,93 @@ func (a *agent) ProbeAuth(ctx context.Context) (kit.AuthResult, error) {
 }
 
 var errStreamOptions = errors.New("gateway does not support stream_options")
+
+// Only learn an explicitly rejected field. A value error, a different
+// rejected parameter or a request echoed in a generic error is not evidence.
+var unsupportedUsage = regexp.MustCompile(
+	`(?i)\b(?:unsupported|unrecognized|unknown|unexpected|does not support|doesn't support)\s+` +
+		`(?:(?:request|extra)\s+)?(?:parameters?|arguments?(?: supplied)?|fields?|keys?)?[\s:"'\x60\[]*stream_options(?:$|[\s"'\x60\],:])` +
+		`|(?i)\bstream_options["'\x60]?\s+(?:is\s+)?(?:not supported|unsupported|not permitted|not allowed)\b`)
+
+func rejectsStreamOptions(body []byte) bool {
+	var response struct {
+		Error *struct{ Param, Code, Message string }
+	}
+	if json.Unmarshal(body, &response) == nil && response.Error != nil {
+		e := response.Error
+		if e.Param != "" && e.Param != "stream_options" {
+			return false
+		}
+		if e.Param == "stream_options" && (e.Code == "unsupported_parameter" || e.Code == "unknown_parameter") {
+			return true
+		}
+		body = []byte(e.Message)
+	}
+	return unsupportedUsage.Match(body)
+}
+
+// cacheKey isolates account, service slot and protocol without retaining credentials.
+type usageKey struct{ endpoint, model string }
+
+func (a *agent) omitStreamUsage(key usageKey) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return time.Now().Before(a.noStreamUsage[key])
+}
+
+const compatibilityTTL = 30 * time.Minute
+
+func (a *agent) resetCompatibility() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	clear(a.noStreamUsage)
+	clear(a.catalogs)
+}
+
+// Never return endpoint fingerprints or the gateway's raw error text to the UI.
+type usageStatus struct {
+	Model    string
+	Verified time.Time
+}
+
+func (a *agent) usageStatus(ctx context.Context, slot string) ([]usageStatus, error) {
+	es, err := a.endpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var result []usageStatus
+	for _, e := range es {
+		if e.slot != slot {
+			continue
+		}
+		key := e.cacheKey()
+		a.mu.Lock()
+		for k, until := range a.noStreamUsage {
+			if k.endpoint == key && time.Now().Before(until) {
+				result = append(result, usageStatus{k.model, until.Add(-compatibilityTTL)})
+			}
+		}
+		a.mu.Unlock()
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Model < result[j].Model })
+	return result, nil
+}
+
+func (a *agent) rememberNoStreamUsage(key usageKey) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A sidecar may serve many custom model IDs. Evict the oldest entry first.
+	if _, exists := a.noStreamUsage[key]; !exists && len(a.noStreamUsage) >= 256 {
+		oldest, expiry := key, time.Time{}
+		for k, until := range a.noStreamUsage {
+			if expiry.IsZero() || until.Before(expiry) {
+				oldest, expiry = k, until
+			}
+		}
+		delete(a.noStreamUsage, oldest)
+	}
+	a.noStreamUsage[key] = time.Now().Add(compatibilityTTL)
+}
 
 func (a *agent) request(ctx context.Context, e endpoint, path string, body io.Reader) (*http.Response, error) {
 	method := "GET"
@@ -177,7 +281,7 @@ func (a *agent) request(ctx context.Context, e endpoint, path string, body io.Re
 		if path == "chat/completions" && (res.StatusCode == 400 || res.StatusCode == 422) {
 			b, _ := io.ReadAll(io.LimitReader(res.Body, 8192))
 			hint := strings.ToLower(string(b))
-			if strings.Contains(hint, "stream_options") && (strings.Contains(hint, "support") || strings.Contains(hint, "unknown") || strings.Contains(hint, "unrecognized") || strings.Contains(hint, "not permitted")) {
+			if rejectsStreamOptions(b) {
 				return nil, errStreamOptions
 			}
 			if strings.Contains(hint, "tools") || strings.Contains(hint, "tool_choice") {

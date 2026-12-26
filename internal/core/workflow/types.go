@@ -20,6 +20,9 @@ type Spec struct {
 }
 
 type Node struct {
+	Stage          string   `json:"stage,omitempty"`
+	CodeFrom       string   `json:"code_from,omitempty"`
+	Check          string   `json:"check,omitempty"`
 	ID             string   `json:"id"`
 	Title          string   `json:"title,omitempty"`
 	Provider       string   `json:"provider"`
@@ -52,6 +55,12 @@ type Snapshot struct {
 }
 
 type NodeState struct {
+	UsedModel      string      `json:"used_model,omitempty"`
+	UsedCodeFrom   string      `json:"used_code_from,omitempty"`
+	Stage          string      `json:"stage,omitempty"`
+	Verdict        string      `json:"verdict,omitempty"`
+	CodeFrom       string      `json:"code_from,omitempty"`
+	InputVersion   string      `json:"input_version,omitempty"`
 	ID             string      `json:"id"`
 	Title          string      `json:"title,omitempty"`
 	Provider       string      `json:"provider"`
@@ -71,14 +80,17 @@ type NodeState struct {
 }
 
 type Attempt struct {
-	Node     Node
-	Number   int    // 1-based.
-	Prompt   string // Includes selected direct predecessor replies.
-	ThreadID string // Previous attempt's thread, if available.
-	RetryOf  string // Previous attempt's run.
+	Intermediate                          bool // Cross-review hands only the verified version to the acceptance inbox.
+	SourceThread, SourceRun, InputVersion string
+	Node                                  Node
+	Number                                int    // 1-based.
+	Prompt                                string // Includes selected direct predecessor replies.
+	ThreadID                              string // Previous attempt's thread, if available.
+	RetryOf                               string // Previous attempt's run.
 }
 
 type Progress struct {
+	InputVersion    string
 	ThreadID, RunID string
 	Status          task.Status
 	Usage           task.Usage // Cumulative for this attempt.
@@ -86,9 +98,10 @@ type Progress struct {
 
 type Result struct {
 	Progress
-	Reply   string
-	Reason  string // Stable code only. Never include raw provider errors.
-	NoRetry bool
+	UsedModel string
+	Reply     string
+	Reason    string // Stable code only. Never include raw provider errors.
+	NoRetry   bool
 }
 
 type Executor func(context.Context, Attempt, func(Progress)) Result

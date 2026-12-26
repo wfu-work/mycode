@@ -51,6 +51,8 @@ func (a *App) universalServiceFields(pal components.Palette, st *pluginCenterSta
 			}
 			components.GhostButton(pal, label, nil, pal.Text, i == current).Key("universal-tab" + suffix).OnClick(func() { st.serviceIndex.Set(i); a.markSettings(); a.markChat() })
 		}
+		components.GhostButton(pal, a.t("universal.compatibility"), nil, pal.TextSecondary, false).
+			Key("universal-compatibility").OnClick(func() { a.showUniversalCompatibility(current) })
 		if n < 64 {
 			components.GhostButton(pal, a.t("universal.add"), icons.plus, pal.Link, false).Key("universal-add").OnClick(func() {
 				st.serviceCount.Set(n + 1)
@@ -61,6 +63,67 @@ func (a *App) universalServiceFields(pal components.Palette, st *pluginCenterSta
 		}
 	})
 	return all, visible
+}
+
+// Read the sidecar's verified fallback history without sending a test prompt.
+func (a *App) showUniversalCompatibility(index int) {
+	if a.Plugins == nil {
+		return
+	}
+	proc, ok := a.Plugins.SidecarProcess(pluginhost.UniversalPluginID)
+	if !ok {
+		a.toast(a.t("universal.unavailable"))
+		return
+	}
+	slot := ""
+	if index > 0 {
+		slot = "_" + strconv.Itoa(index+1)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var rows []struct {
+			Model    string
+			Verified time.Time
+		}
+		err := proc.Call(ctx, "agent.usage_status", map[string]string{"slot": slot}, &rows)
+		a.runOnUI(func() {
+			if err != nil {
+				a.toast(a.t("universal.unavailable"))
+				return
+			}
+			if len(rows) == 0 {
+				a.toast(a.t("universal.noFallback"))
+				return
+			}
+			var models []string
+			for _, row := range rows {
+				models = append(models, row.Model+" ("+row.Verified.Local().Format("15:04")+")")
+			}
+			a.toast(a.tf("universal.fallback", map[string]any{"models": strings.Join(models, ", ")}))
+		})
+	}()
+}
+
+// Only explicit refresh resets the learned capabilities. Background catalog
+// checks and toggling a favorite must not reintroduce a rejected parameter.
+func (a *App) refreshUniversalCompatibility() {
+	refresh := func() { a.refreshModelsAsync("universal", "") }
+	if a.Plugins == nil {
+		refresh()
+		return
+	}
+	proc, ok := a.Plugins.SidecarProcess(pluginhost.UniversalPluginID)
+	if !ok {
+		refresh()
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = proc.Call(ctx, "agent.usage_status", map[string]bool{"reset": true}, nil)
+		a.runOnUI(refresh)
+	}()
 }
 
 func (a *App) reloadUniversalModels() {

@@ -19,8 +19,8 @@ func Initial(spec Spec) Snapshot {
 	}
 	for i, n := range spec.Nodes {
 		out.Nodes[i] = NodeState{
-			ID: n.ID, Title: n.Title, Provider: n.Provider, Model: n.Model,
-			DependsOn: slices.Clone(n.DependsOn), IncludeContext: n.IncludeContext,
+			Stage: n.Stage, ID: n.ID, Title: n.Title, Provider: n.Provider, Model: n.Model,
+			DependsOn: slices.Clone(n.DependsOn), IncludeContext: n.IncludeContext, CodeFrom: n.CodeFrom,
 			Status: task.Queued, Retries: n.Retries, TimeoutSeconds: n.TimeoutSeconds,
 		}
 	}
@@ -195,6 +195,9 @@ func (s *scheduler) schedule(paused func() bool) (wake time.Time, blocked bool) 
 			}
 			ready := true
 			for _, j := range s.parents[i] {
+				if s.state.Nodes[j].omitted() {
+					continue
+				}
 				switch s.state.Nodes[j].Status {
 				case task.Succeeded:
 					continue
@@ -204,6 +207,11 @@ func (s *scheduler) schedule(paused func() bool) (wake time.Time, blocked bool) 
 					n.Status, n.Reason = task.Skipped, "dependency_failed"
 					changed, ready = true, false
 				}
+			}
+			if ready && s.skipCleanReview(i) {
+				n.Status, n.Reason = task.Skipped, AlreadyPassed
+				changed = true
+				continue
 			}
 			if !ready || s.active >= s.state.Parallelism || s.ctx.Err() != nil {
 				continue
@@ -241,8 +249,21 @@ func (s *scheduler) start(i int) {
 		n.StartedAt = time.Now().UTC()
 	}
 	a := Attempt{
-		Node: node, Number: n.Attempts, Prompt: s.prompt(i),
+		Intermediate: s.spec.Nodes[len(s.spec.Nodes)-1].Stage == Verify && node.Stage != Verify,
+		Node:         node, Number: n.Attempts, Prompt: s.prompt(i),
 		ThreadID: n.ThreadID, RetryOf: n.RunID,
+	}
+	if node.CodeFrom != "" {
+		for _, j := range s.parents[i] {
+			src := s.state.Nodes[j]
+			if src.ID == node.CodeFrom {
+				if src.omitted() && node.Stage == Verify {
+					src = s.state.Nodes[i-4]
+					n.UsedCodeFrom = src.ID
+				}
+				a.SourceThread, a.SourceRun, a.InputVersion = src.ThreadID, src.RunID, n.InputVersion
+			}
+		}
 	}
 	// Retain the latest known run until the host allocates its successor.
 	n.Status, n.Reason = task.Running, ""
@@ -279,6 +300,7 @@ func (s *scheduler) apply(u update) {
 		return // A late progress callback from a prior attempt.
 	}
 	r := u.result
+	n.InputVersion = cmp.Or(r.InputVersion, n.InputVersion)
 	n.ThreadID = cmp.Or(r.ThreadID, n.ThreadID)
 	n.RunID = cmp.Or(r.RunID, n.RunID)
 	s.account(u.index, r.Usage)
@@ -297,6 +319,21 @@ func (s *scheduler) apply(u update) {
 
 func (s *scheduler) complete(i int, r Result) {
 	n := &s.state.Nodes[i]
+	// The dispatch model remains unchanged for resume. Usage may report a
+	// resolved CLI default, or different actual models across retries.
+	if r.UsedModel != "" && validLabel(r.UsedModel, 512) {
+		if n.UsedModel != "" && n.UsedModel != r.UsedModel {
+			n.UsedModel = "mixed"
+		} else {
+			n.UsedModel = r.UsedModel
+		}
+	}
+	if s.ctx.Err() == nil && r.Status == task.Succeeded && (n.Stage == Review || n.Stage == Recheck) {
+		n.Verdict, r.Reply = verdict(r.Reply)
+		if n.Verdict == "" || n.Stage == Recheck && n.Verdict != Pass {
+			r.Status, r.Reason, r.NoRetry = task.Failed, "review_failed", true
+		}
+	}
 	switch {
 	case s.ctx.Err() != nil:
 		n.Status, n.Reason = task.Cancelled, cmp.Or(s.state.Reason, "cancelled")
@@ -309,7 +346,7 @@ func (s *scheduler) complete(i int, r Result) {
 		n.Status, n.Reason = task.Failed, "failed"
 		// Drop raw provider diagnostics, including on paired-device views.
 		switch r.Reason {
-		case "timeout", "agent_failed", "session_changed", "prepare_failed", "dispatch_failed", "interrupted":
+		case "review_failed", "check_failed", "timeout", "agent_failed", "session_changed", "prepare_failed", "dispatch_failed", "interrupted":
 			n.Reason = r.Reason
 		}
 		if attempts := s.slots[i].attempts; !r.NoRetry && attempts <= n.Retries {

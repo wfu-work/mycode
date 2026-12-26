@@ -439,3 +439,21 @@ func TestLiveTasksSettingsTabsAlertsSortingAndKVPersistence(t *testing.T) {
 		t.Fatalf("expected default '0 运行' after reset, got %q", collectNodeTexts(slotResp.Root))
 	}
 }
+
+func TestAttentionOnlyIncludesPendingTrackedSessions(t *testing.T) {
+	all := []sidecar.LiveSessionSummary{
+		{ThreadID: "ordinary", Status: "waiting", PendingApprovals: 1},
+		{ThreadID: "done", ReviewState: "review"},
+		{ThreadID: "busy", ReviewState: "tracked", Status: "running"},
+		{ThreadID: "broken", ReviewState: "failed"},
+		{ThreadID: "blocked", ReviewState: "waiting"},
+	}
+	snap := &sidecar.LiveSessionsSnapshot{Sessions: all}
+	if zh, _, hidden := topBarCapsulePreviewText(snap, pluginConfig{IdleDisplayMode: "hide"}); hidden || zh != "3 待处理" {
+		t.Fatal("pending reviews hidden when no agents running")
+	}
+	got := visibleSessions(all, "attention", pluginConfig{RecentFinishedLimit: 1})
+	if len(got) != 3 || got[0].ThreadID != "blocked" || got[1].ThreadID != "broken" || got[2].ThreadID != "done" {
+		t.Fatalf("attention order: %+v", got)
+	}
+}

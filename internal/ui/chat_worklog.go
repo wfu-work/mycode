@@ -2156,6 +2156,9 @@ func (a *App) renderAssistantFooterMeta(pal components.Palette, t *Thread, m *Me
 	doneShort, doneFull := a.formatUserMessageSentAt(finishedAt, a.sidebarNow())
 	usage := effectiveMessageUsage(m)
 	summary := a.formatUsageSummary(usage)
+	if summary == "" && m.execution.Provider == "universal" && !m.ThinkingLive && m.lastError == "" && m.Text != "" {
+		summary = a.t("universal.noUsage")
+	}
 	if doneShort == "" && summary == "" {
 		return
 	}

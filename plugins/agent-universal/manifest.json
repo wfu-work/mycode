@@ -10,7 +10,7 @@
     "fr": "API universelle",
     "es": "API universal"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": {
     "en": "Use chat and coding models through your API gateway. No extra CLI required.",
     "zh-Hans": "通过中转站使用对话和编程模型，无需安装额外的 CLI。",

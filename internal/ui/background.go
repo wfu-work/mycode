@@ -13,6 +13,7 @@ import (
 	"mycode/internal/config"
 	"mycode/internal/core"
 	"mycode/internal/remote"
+	"mycode/internal/turnreview"
 )
 
 type backgroundClient interface {
@@ -31,6 +32,7 @@ type backgroundRuntime struct {
 }
 
 type backgroundRun struct {
+	observer     core.ReviewObserver
 	executionID  string
 	id           string
 	ctx          context.Context
@@ -90,6 +92,7 @@ func (a *App) ResumeBackgroundRuns() {
 
 func (a *App) attachBackgroundRun(th *Thread, msg *Message) *backgroundRun {
 	run := &backgroundRun{
+		observer:    core.ReviewObserver{Store: turnreview.For(a.PrefsPath), Thread: th.ID, Run: executionID(th, msg)},
 		executionID: executionID(th, msg), id: msg.backgroundRun.ID, ctx: a.background.ctx,
 		done: make(chan struct{}), ready: make(chan struct{}),
 		steering: make(map[string]QueuedMessage), actions: make(map[string]bool),
@@ -184,6 +187,9 @@ func (a *App) watchBackgroundRun(th *Thread, msg *Message, run *backgroundRun, b
 	emit := func(ev remote.DesktopEvent) {
 		// Journal metadata must be applied at its original stream position.
 		delta := ev.Agent
+		if delta != nil && !wasReconnect {
+			run.observer.Observe(run.ctx, *delta)
+		}
 		if ev.Baseline != nil || ev.Steered != nil || ev.ApprovalID != "" || ev.QuestionID != "" || ev.StructuredQuestion || ev.DaemonLost {
 			delta = nil
 		}

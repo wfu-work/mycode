@@ -131,6 +131,9 @@ type AppDiffReviewState struct {
 	overlaps          overlapState
 	diffRefreshWG     sync.WaitGroup
 	liveRuntime       bool
+	turnReview        turnReviewDialog
+	rulesDialog       projectRuleDialog
+	insights          insightDialog
 	handoff           *handoffForm
 	handoffOpen       *ui.Signal[bool]
 }
@@ -138,10 +141,10 @@ type AppDiffReviewState struct {
 // AppRenderCacheState groups the image lightbox, image/diagram/logo caches, and
 // Markdown rendering context/options.
 type AppRenderCacheState struct {
-	LightboxImagePath     string
-	viewer                *imageViewer
-	LightboxImages        []string
-	LightboxIndex         int
+	LightboxImagePath      string
+	viewer                 *imageViewer
+	LightboxImages         []string
+	LightboxIndex          int
 	LightboxZoom           float32 // 0 = fit to viewport; >0 = explicit scale factor (0.25..4.0)
 	lightboxImage          *cachedImage
 	expandedImageGalleries map[string]bool
@@ -152,15 +155,15 @@ type AppRenderCacheState struct {
 	imageFlushQueued       bool
 	localImagesDirty       bool
 	repoLogoCache          map[string]*repoLogoCacheEntry
-	remoteImageClient     *http.Client
-	renderingPane         *ChatPane
-	renderingThread       *Thread
-	renderingWorktreePath string
-	renderingMDOpts       *markdown.Options
-	MarkdownOpts          markdown.Options
-	ReasoningMDOpts       markdown.Options
-	UserMDOpts            markdown.Options
-	diagramCache          diagramCacheStore
+	remoteImageClient      *http.Client
+	renderingPane          *ChatPane
+	renderingThread        *Thread
+	renderingWorktreePath  string
+	renderingMDOpts        *markdown.Options
+	MarkdownOpts           markdown.Options
+	ReasoningMDOpts        markdown.Options
+	UserMDOpts             markdown.Options
+	diagramCache           diagramCacheStore
 }
 
 // AppPluginState groups the PluginHost manager, SDUI state, and legacy migration state.

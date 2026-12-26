@@ -1171,6 +1171,10 @@ func (a *App) renderMessage(pal components.Palette, pane *ChatPane, tab *ChatTab
 							a.markCopied(copyKey)
 						})
 
+					if !t.IsDemo && t.RepoID != "" && !m.ThinkingLive && displayText != "" {
+						label := a.t("rules.saveAs")
+						components.IconButton(pal, label, icons.listChecks, false).Key("rule-from-" + pane.ID + "-" + m.ID).Tooltip(label).OnClick(func() { a.openRules(tab, t, m.ID, displayText) })
+					}
 					if canRetry {
 						retryBtn := ui.ButtonBase().Key("retry-msg-"+m.ID).
 							Style(

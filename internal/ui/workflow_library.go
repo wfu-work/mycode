@@ -33,6 +33,7 @@ type workflowDraftData struct {
 }
 
 type workflowNodeData struct {
+	Stage, CodeFrom, Check                               string
 	ID, Title, Provider, Model, Prompt, Retries, Timeout string
 	Deps                                                 []string
 	Share                                                bool
@@ -44,7 +45,7 @@ func (d *workflowDraft) data() workflowDraftData {
 		Priority: d.priority.Get(), Tokens: d.tokens.Get(), Cost: d.cost.Get(),
 	}
 	for _, n := range d.nodes {
-		raw.Nodes = append(raw.Nodes, workflowNodeData{
+		raw.Nodes = append(raw.Nodes, workflowNodeData{Stage: n.stage, CodeFrom: n.codeFrom.Get(), Check: n.check.Get(),
 			ID: n.id, Title: n.title.Get(), Provider: n.provider.Get(), Model: n.model.Get(),
 			Prompt: n.prompt.Get(), Retries: n.retries.Get(), Timeout: n.timeout.Get(),
 			Deps: slices.Clone(n.deps), Share: n.share.Get(),
@@ -68,7 +69,7 @@ func draftFromWorkflow(spec workflow.Spec) *workflowDraft {
 	}
 	for _, n := range spec.Nodes {
 		raw.Nodes = append(raw.Nodes, workflowNodeData{
-			ID: n.ID, Title: n.Title, Provider: n.Provider, Model: n.Model, Prompt: n.Prompt,
+			Stage: n.Stage, CodeFrom: n.CodeFrom, Check: n.Check, ID: n.ID, Title: n.Title, Provider: n.Provider, Model: n.Model, Prompt: n.Prompt,
 			Retries: strconv.Itoa(n.Retries), Timeout: workflowOptionalInt(n.TimeoutSeconds), Deps: n.DependsOn, Share: n.IncludeContext,
 		})
 	}
@@ -81,7 +82,7 @@ func (d workflowDraftData) draft() *workflowDraft {
 		parallel: ui.NewSignal(d.Parallel), tokens: ui.NewSignal(d.Tokens), cost: ui.NewSignal(d.Cost),
 	}
 	for _, n := range d.Nodes {
-		out.nodes = append(out.nodes, &workflowNodeDraft{
+		out.nodes = append(out.nodes, &workflowNodeDraft{stage: n.Stage, codeFrom: ui.NewSignal(n.CodeFrom), check: ui.NewSignal(n.Check),
 			id: n.ID, title: ui.NewSignal(n.Title), provider: ui.NewSignal(n.Provider), model: ui.NewSignal(n.Model),
 			prompt: ui.NewSignal(n.Prompt), retries: ui.NewSignal(n.Retries), timeout: ui.NewSignal(n.Timeout),
 			deps: slices.Clone(n.Deps), share: ui.NewSignal(n.Share),

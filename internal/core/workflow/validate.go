@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -50,6 +51,10 @@ func dependencies(spec Spec) ([][]int, error) {
 			return nil, fmt.Errorf("node %d has an invalid title or model", i+1)
 		case len(n.Prompt) > MaxPromptBytes || strings.TrimSpace(n.Prompt) == "" || !utf8.ValidString(n.Prompt):
 			return nil, fmt.Errorf("node %d needs a non-empty UTF-8 prompt of at most %d bytes", i+1, MaxPromptBytes)
+		case n.CodeFrom != "" && (spec.RepoID == "" || !slices.Contains(n.DependsOn, n.CodeFrom)):
+			return nil, fmt.Errorf("node %d needs a direct code dependency and Git project", i+1)
+		case n.Check != "" && (spec.RepoID == "" || !validLabel(n.Check, 256) || strings.TrimSpace(n.Check) != n.Check):
+			return nil, fmt.Errorf("invalid check for node %d", i+1)
 		case n.Retries < 0 || n.Retries > MaxRetries:
 			return nil, fmt.Errorf("node %d retries must be between 0 and %d", i+1, MaxRetries)
 		case n.TimeoutSeconds < 0 || n.TimeoutSeconds > MaxTimeoutSeconds:
@@ -102,5 +107,5 @@ func dependencies(spec Spec) ([][]int, error) {
 			return nil, errors.New("workflow contains a dependency cycle")
 		}
 	}
-	return parents, nil
+	return parents, validateReview(spec.Nodes, parents)
 }

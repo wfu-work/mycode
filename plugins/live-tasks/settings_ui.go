@@ -12,7 +12,7 @@ import (
 var (
 	idleModeValues   = []string{"zero_running", "idle_text", "hide"}
 	popWidthValues   = []int{380, 448, 540}
-	defFilterValues  = []string{"live", "waiting", "all"}
+	defFilterValues  = []string{"live", "waiting", "all", "attention"}
 	sortOrderValues  = []string{"priority", "elapsed_desc", "context_desc"}
 	recentLimValues  = []int{0, 6, 12, 20, 30}
 	slowRunMinValues = []int{0, 5, 10, 20, 30}
@@ -413,6 +413,7 @@ func renderSettingsView(snap *sidecar.LiveSessionsSnapshot, state *monitorState)
 								bi("运行中（默认）", "Running (Default)"),
 								bi("待审批优先", "Waiting Approval"),
 								bi("全部（含最近已完成）", "All (incl. Recent)"),
+								bi("需要我处理", "Needs my attention"),
 							},
 							"selected": ltIndexOfStr(defFilterValues, cfg.DefaultFilter, 0),
 						},

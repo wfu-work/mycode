@@ -425,7 +425,7 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 					}
 					step = &StepUsage{
 						StepID:         fmt.Sprintf("codex-step-%d", s.codexStepSeq),
-						Model:          s.req.Model,
+						Model:          firstNonEmpty(s.codexReroute, s.codexThreadModel, s.req.Model),
 						InputTokens:    max(0, stepCtx-l.CachedInputTokens),
 						OutputTokens:   l.OutputTokens,
 						CachedTokens:   l.CachedInputTokens,
@@ -465,6 +465,7 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 		s.summaryParts = nil
 		s.goals.turnStarted()
 		s.codexStepMu.Lock()
+		s.codexReroute = ""
 		s.codexStepStartedAt = time.Now()
 		s.codexStepActivityAt = time.Time{}
 		s.codexStepFirstTokenAt = time.Time{}
@@ -862,6 +863,9 @@ func (s *codexAppServerSession) handleNotification(method string, rawParams json
 			Reason string `json:"reason"`
 		}
 		if json.Unmarshal(rawParams, &p) == nil && p.From != "" && p.To != "" {
+			s.codexStepMu.Lock()
+			s.codexReroute = strings.TrimSpace(p.To)
+			s.codexStepMu.Unlock()
 			s.emit(Event{Kind: EventStatus, Text: fmt.Sprintf("model rerouted: %s -> %s (%s)", p.From, p.To, p.Reason)})
 		}
 

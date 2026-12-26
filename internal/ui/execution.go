@@ -80,6 +80,7 @@ func (a *App) reportTurn(t *Thread, m *Message) {
 		WorktreePath: t.WorktreePath, Branch: t.Branch, Provider: string(t.Provider), Title: t.displayTitle(),
 		Model: t.ModelLabel, SidebarGroup: t.SidebarGroup, SourcePlugin: t.SourcePlugin, PersonaEntityID: t.PersonaEntityID,
 		Status: t.Status.Wire(), Outcome: m.outcome}
+	core.FinishReview(&a.diffRefreshWG, a.PrefsPath, r, m.Text != "" || m.InlineDiff != nil, a.events())
 	a.events().Finish(r)
 	m.finishWorkflowTurn()
 	if a.pluginManager() != nil {

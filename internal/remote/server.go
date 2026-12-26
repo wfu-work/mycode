@@ -57,6 +57,11 @@ func NewServer(engine WorkspaceBackend, auth *AuthStore) *Server {
 	mux.HandleFunc("POST /api/v1/repos", s.requireAuth(s.handleRegisterRepo))
 	mux.HandleFunc("POST /api/v1/threads", s.requireAuth(s.handleCreateThread))
 	mux.HandleFunc("GET /api/v1/threads/{id}", s.requireAuth(s.handleGetThread))
+	mux.HandleFunc("POST /api/v1/threads/{id}/insights", s.requireAuth(s.handleSessionInsights))
+	mux.HandleFunc("POST /api/v1/threads/{id}/rules", s.requireAuth(s.handleProjectRules))
+	mux.HandleFunc("GET /api/v1/threads/{id}/rules", s.requireAuth(s.handleProjectRules))
+	mux.HandleFunc("GET /api/v1/threads/{id}/reviews", s.requireAuth(s.handleTurnReviews))
+	mux.HandleFunc("POST /api/v1/threads/{id}/reviews", s.requireAuth(s.handleTurnReviews))
 	mux.HandleFunc("GET /api/v1/threads/{id}/task", s.requireAuth(s.handleGetThreadTask))
 	mux.HandleFunc("PATCH /api/v1/threads/{id}", s.requireAuth(s.handleUpdateThread))
 	mux.HandleFunc("PUT /api/v1/threads/{id}/unread", s.requireAuth(s.handleUpdateThread))
@@ -910,4 +915,43 @@ func (s *Server) handleSubmissionStatus(w http.ResponseWriter, r *http.Request, 
 	default:
 		writeJSON(w, http.StatusOK, receipt)
 	}
+}
+
+func (s *Server) handleTurnReviews(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	var in core.ReviewCommand
+	if r.Method == http.MethodPost && decodeJSON(w, r, &in) != nil {
+		writeJSONError(w, 400, "invalid_review")
+		return
+	}
+	page, err := core.ReviewTurn(r.Context(), s.engine, r.PathValue("id"), in)
+	if err != nil {
+		writeJSONError(w, 409, "review_changed")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, page)
+}
+
+func (s *Server) handleProjectRules(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	var in core.RuleCommand
+	if r.Method == http.MethodPost && decodeJSON(w, r, &in) != nil {
+		writeJSONError(w, 400, "invalid_rules")
+		return
+	}
+	page, err := core.ProjectRules(r.Context(), s.engine, r.PathValue("id"), in)
+	if err != nil {
+		switch {
+		case errors.Is(err, core.ErrProjectAssist):
+			writeJSONError(w, 502, "assist_failed")
+		case errors.Is(err, core.ErrRuleConflict):
+			writeJSONError(w, 409, "rules_changed")
+		case errors.Is(err, core.ErrRepoNotFound), errors.Is(err, core.ErrThreadNotFound):
+			writeJSONError(w, 404, "missing_project")
+		default:
+			writeJSONError(w, 400, "invalid_rules")
+		}
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, page)
 }

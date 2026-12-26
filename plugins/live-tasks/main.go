@@ -39,7 +39,7 @@ type pluginConfig struct {
 	ShowWaitingCount  bool   `json:"show_waiting_count"`  // show "· N 待审"
 	PulseWhenRunning  bool   `json:"pulse_when_running"`  // breathing dot animation
 	PopoverWidth      int    `json:"popover_width"`       // 380 | 448 | 540
-	DefaultFilter     string `json:"default_filter"`      // "live" | "waiting" | "all"
+	DefaultFilter     string `json:"default_filter"`      // "live" | "waiting" | "attention" | "all"
 
 	// Tab 1: Session Cards & Sorting
 	SortOrder                string `json:"sort_order"`                  // "priority" | "elapsed_desc" | "context_desc"
@@ -96,7 +96,7 @@ func normalizePluginConfig(c pluginConfig) pluginConfig {
 		}
 	}
 	switch strings.ToLower(strings.TrimSpace(c.DefaultFilter)) {
-	case "live", "waiting", "all":
+	case "live", "waiting", "attention", "all":
 		c.DefaultFilter = strings.ToLower(strings.TrimSpace(c.DefaultFilter))
 	default:
 		c.DefaultFilter = "live"
@@ -234,7 +234,7 @@ func (st *monitorState) setFilter(f string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	switch f {
-	case "live", "waiting", "all":
+	case "live", "waiting", "attention", "all":
 		st.filter = f
 	default:
 		st.filter = "live"
@@ -460,6 +460,27 @@ func popoverTitle(_ *sidecar.LiveSessionsSnapshot) string {
 	return "实时运行会话"
 }
 
+func attentionCount(sessions []sidecar.LiveSessionSummary) int {
+	count := 0
+	for _, s := range sessions {
+		if needsAttention(s) {
+			count++
+		}
+	}
+	return count
+}
+
+func needsAttention(s sidecar.LiveSessionSummary) bool {
+	return s.ReviewState == "waiting" || s.ReviewState == "failed" || s.ReviewState == "review"
+}
+
+func attentionPill(id string, snap *sidecar.LiveSessionsSnapshot, filter string) sdui.UINode {
+	count := attentionCount(snap.Sessions)
+	pill := sdui.PillButton(id, "", "filter:attention", filter == "attention", sdui.ToneAccent)
+	pill.Props["label"] = bi(fmt.Sprintf("需要我处理 (%d)", count), fmt.Sprintf("Needs my attention (%d)", count))
+	return pill
+}
+
 func topBarCapsulePreviewText(snap *sidecar.LiveSessionsSnapshot, cfg pluginConfig) (zhLabel, enLabel string, hidden bool) {
 	if snap == nil {
 		snap = &sidecar.LiveSessionsSnapshot{}
@@ -469,6 +490,9 @@ func topBarCapsulePreviewText(snap *sidecar.LiveSessionsSnapshot, cfg pluginConf
 	subRunning := snap.RunningSubagents
 
 	if running == 0 && waiting == 0 && subRunning == 0 {
+		if n := attentionCount(snap.Sessions); n > 0 {
+			return fmt.Sprintf("%d 待处理", n), fmt.Sprintf("%d need attention", n), false
+		}
 		switch cfg.IdleDisplayMode {
 		case "hide":
 			return "（空闲自动隐藏）", "(Hidden when idle)", true
@@ -520,6 +544,9 @@ func renderTopBarSlot(snap *sidecar.LiveSessionsSnapshot, cfg pluginConfig) sdui
 
 	zhLabel, enLabel, hidden := topBarCapsulePreviewText(snap, cfg)
 	if running == 0 && waiting == 0 && subRunning == 0 {
+		if attentionCount(snap.Sessions) > 0 {
+			return sdui.CapsuleButtonL("lt-topbar-cap", bi(zhLabel, enLabel), "toggle_popover", sdui.ToneWarning, bi("查看需要我处理的任务", "View tasks needing attention"), sdui.ToneWarning)
+		}
 		if hidden {
 			return sdui.UINode{
 				ID:    "lt-topbar-hidden",
@@ -596,16 +623,17 @@ func renderMonitorPanel(snap *sidecar.LiveSessionsSnapshot, state *monitorState,
 	liveCount := snap.RunningThreads + snap.WaitingThreads
 	allCount := countAllVisible(snap.Sessions, cfg.RecentFinishedLimit)
 
-	// Filter pill row: 运行中 | 待审批 | 全部
+	// Filter pill row: 运行中 | 待审批 | 需要我处理 | 全部
 	filterPills := []sdui.UINode{
 		sdui.PillButton("lt-f-live", fmt.Sprintf("运行中 (%d)", liveCount), "filter:live", filter == "live", sdui.ToneWarning),
 		sdui.PillButton("lt-f-wait", fmt.Sprintf("待审批 (%d)", snap.WaitingThreads), "filter:waiting", filter == "waiting", sdui.ToneDanger),
+		attentionPill("lt-f-attention", snap, filter),
 		sdui.PillButton("lt-f-all", fmt.Sprintf("全部 (%d)", allCount), "filter:all", filter == "all", sdui.ToneAccent),
 	}
 	filterRow := sdui.Row("lt-filter-row", 5, "", "center", filterPills...)
 	filterRow.Props["wrap"] = true
 
-	visible := sortSessions(filterSessions(snap.Sessions, filter, cfg.RecentFinishedLimit), cfg)
+	visible := visibleSessions(snap.Sessions, filter, cfg)
 
 	var body sdui.UINode
 	if len(visible) == 0 {
@@ -642,15 +670,17 @@ func renderMonitorPage(snap *sidecar.LiveSessionsSnapshot, state *monitorState) 
 			r := sdui.Row("lt-page-f-pills", 6, "", "center",
 				sdui.PillButton("lt-pf-live", fmt.Sprintf("运行中 (%d)", liveCount), "filter:live", filter == "live", sdui.ToneWarning),
 				sdui.PillButton("lt-pf-wait", fmt.Sprintf("待审批 (%d)", snap.WaitingThreads), "filter:waiting", filter == "waiting", sdui.ToneDanger),
+				attentionPill("lt-pf-attention", snap, filter),
 				sdui.PillButton("lt-pf-all", fmt.Sprintf("全部 (%d)", allCount), "filter:all", filter == "all", sdui.ToneAccent),
 			)
 			r.Props["fit_content"] = true
+			r.Props["wrap"] = true
 			return r
 		}(),
 		sdui.ButtonL("lt-page-refresh", bi("刷新", "Refresh"), "secondary", "refresh"),
 	)
 
-	visible := sortSessions(filterSessions(snap.Sessions, filter, cfg.RecentFinishedLimit), cfg)
+	visible := visibleSessions(snap.Sessions, filter, cfg)
 	var listNode sdui.UINode
 	if len(visible) == 0 {
 		listNode = renderEmptyFilteredState(filter, len(snap.Sessions))
@@ -667,6 +697,8 @@ func renderMonitorPage(snap *sidecar.LiveSessionsSnapshot, state *monitorState) 
 
 func renderEmptyFilteredState(filter string, totalSessions int) sdui.UINode {
 	switch filter {
+	case "attention":
+		return sdui.TextL("lt-none-attention", bi("暂无待办，可在任务概览中跟踪会话", "No pending items. Track a session in Task Overview."), 12, "regular", false, sdui.ToneNeutral)
 	case "waiting":
 		return sdui.EmptyState(
 			"lt-empty-wait",
@@ -710,6 +742,16 @@ func isHighContextSession(sess sidecar.LiveSessionSummary, cfg pluginConfig) boo
 		return false
 	}
 	return sess.ContextPct >= cfg.HighContextPct
+}
+
+func visibleSessions(all []sidecar.LiveSessionSummary, filter string, cfg pluginConfig) []sidecar.LiveSessionSummary {
+	list := filterSessions(all, filter, cfg.RecentFinishedLimit)
+	if filter != "attention" {
+		return sortSessions(list, cfg)
+	}
+	priority := map[string]int{"waiting": 0, "failed": 1, "review": 2}
+	sort.SliceStable(list, func(i, j int) bool { return priority[list[i].ReviewState] < priority[list[j].ReviewState] })
+	return list
 }
 
 func sortSessions(in []sidecar.LiveSessionSummary, cfg pluginConfig) []sidecar.LiveSessionSummary {
@@ -769,6 +811,14 @@ func renderSessionCard(sess sidecar.LiveSessionSummary, cfg pluginConfig, subOve
 	titleNodes := []sdui.UINode{titleBtn}
 	if sess.IsActive {
 		titleNodes = append(titleNodes, sdui.BadgeL(idPrefix+"-cur", bi("当前", "Current"), sdui.ToneAccent))
+	}
+	switch sess.ReviewState {
+	case "failed":
+		titleNodes = append(titleNodes, sdui.BadgeL(idPrefix+"-failed", bi("失败或中断", "Failed or interrupted"), sdui.ToneDanger))
+	case "review":
+		titleNodes = append(titleNodes, sdui.BadgeL(idPrefix+"-review", bi("待验收", "Review"), sdui.ToneAccent))
+	case "waiting":
+		titleNodes = append(titleNodes, sdui.BadgeL(idPrefix+"-waiting", bi("等待处理", "Waiting"), sdui.ToneWarning))
 	}
 	slowAlert := isSlowSession(sess, cfg)
 	if slowAlert {
@@ -998,6 +1048,10 @@ func filterSessions(sessions []sidecar.LiveSessionSummary, filter string, recent
 	finished := 0
 	for _, s := range sessions {
 		switch filter {
+		case "attention":
+			if needsAttention(s) {
+				out = append(out, s)
+			}
 		case "waiting":
 			if s.Status == "waiting" || s.PendingApprovals > 0 {
 				out = append(out, s)

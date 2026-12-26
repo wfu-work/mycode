@@ -8,11 +8,15 @@ import (
 	"mycode/internal/contract/task"
 	"mycode/internal/core/lifecycle"
 	"mycode/internal/core/workflow"
+	"mycode/internal/turnreview"
 )
 
 // WorkflowTurn observes a single reserved run. Publishing only the latest
 // cumulative counters keeps a slow scheduler from blocking the UI/engine.
 type WorkflowTurn struct {
+	Source        turnreview.Source
+	usedModel     string
+	Check         string
 	ctx           context.Context
 	mu            sync.Mutex
 	progress      workflow.Progress
@@ -83,6 +87,7 @@ func (t *WorkflowTurn) Finish(outcome agent.TurnOutcome, reply string, usage *Me
 	if t.done {
 		return
 	}
+	t.usedModel = measuredModel(steps)
 	t.done, t.noRetry = true, noRetry || outcome == agent.TurnInterrupted
 	t.progress.Status = runStatus(&Message{Outcome: string(outcome)}, "ready", true)
 	t.progress.Usage = executionUsage(usage, steps, nil)
@@ -95,7 +100,7 @@ func (t *WorkflowTurn) Finish(outcome agent.TurnOutcome, reply string, usage *Me
 func (t *WorkflowTurn) read() (workflow.Result, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	result := workflow.Result{Progress: t.progress, Reply: t.reply, NoRetry: t.noRetry}
+	result := workflow.Result{Progress: t.progress, UsedModel: t.usedModel, Reply: t.reply, NoRetry: t.noRetry}
 	switch t.progress.Status {
 	case task.Failed:
 		result.Reason = "agent_failed"

@@ -78,10 +78,13 @@ func validateState(spec Spec, cp Checkpoint, parents [][]int) error {
 	replies, retries := 0, 0
 	for i, n := range g.Nodes {
 		def := spec.Nodes[i]
-		if n.ID != def.ID || n.Title != def.Title || n.Provider != def.Provider || n.Model != def.Model ||
-			!slices.Equal(n.DependsOn, def.DependsOn) || n.IncludeContext != def.IncludeContext ||
+		if n.Stage != def.Stage || n.ID != def.ID || n.Title != def.Title || n.Provider != def.Provider || n.Model != def.Model ||
+			!slices.Equal(n.DependsOn, def.DependsOn) || n.IncludeContext != def.IncludeContext || n.CodeFrom != def.CodeFrom ||
 			n.TimeoutSeconds != def.TimeoutSeconds || n.Retries != def.Retries {
 			return errors.New("checkpoint does not match node")
+		}
+		if !validReviewState(g.Nodes, i, cp.Replies[n.ID]) {
+			return errors.New("invalid review checkpoint")
 		}
 		if cp.Continuation != nil {
 			retry, ok := cp.Continuation.Retries[n.ID]
@@ -112,13 +115,13 @@ func validateState(spec Spec, cp Checkpoint, parents [][]int) error {
 				replies++
 			}
 		case task.Cancelled, task.Failed, task.Interrupted, task.Skipped:
-			if g.Status == task.Queued && cp.Continuation == nil {
+			if g.Status == task.Queued && cp.Continuation == nil && !n.omitted() {
 				return errors.New("unexpected terminal node")
 			}
 		default:
 			return errors.New("invalid node status")
 		}
-		if g.Status == task.Succeeded && n.Status != task.Succeeded {
+		if g.Status == task.Succeeded && n.Status != task.Succeeded && !n.omitted() {
 			return errors.New("incomplete workflow")
 		}
 		if n.Attempts < 0 || (n.Attempts == 0 && (n.Status == task.Succeeded || n.Status == task.Running || n.Status == task.Waiting)) {
@@ -126,11 +129,14 @@ func validateState(spec Spec, cp Checkpoint, parents [][]int) error {
 		}
 		for _, j := range parents[i] {
 			p := g.Nodes[j]
+			if p.omitted() {
+				continue
+			}
 			if p.Status != task.Succeeded {
 				if n.Attempts > 0 {
 					return errors.New("node ran before prerequisite")
 				}
-			} else if n.IncludeContext && n.Status != task.Succeeded {
+			} else if n.IncludeContext && n.Status != task.Succeeded && !n.omitted() {
 				if _, ok := cp.Replies[p.ID]; !ok {
 					return errors.New("missing predecessor reply")
 				}
@@ -167,7 +173,7 @@ func (g Snapshot) canDispatch() bool {
 	}
 	pending := false
 	for _, n := range g.Nodes {
-		if n.Status != task.Succeeded {
+		if n.Status != task.Succeeded && !n.omitted() {
 			if n.Attempts > math.MaxInt-1-n.Retries {
 				return false
 			}
@@ -196,7 +202,8 @@ func PrepareResume(spec Spec, prev Checkpoint) (Checkpoint, error) {
 	g.Status, g.Reason, g.FinishedAt, g.ResumeAvailable = task.Queued, "", time.Time{}, false
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
-		if n.Status != task.Succeeded {
+		if n.Status != task.Succeeded && !n.omitted() {
+			n.Verdict = ""
 			n.Status, n.Reason, n.FinishedAt = task.Queued, "", time.Time{}
 		}
 	}

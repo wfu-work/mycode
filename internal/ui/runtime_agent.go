@@ -15,6 +15,7 @@ import (
 	"mycode/internal/core"
 	"mycode/internal/git"
 	"mycode/internal/i18n"
+	"mycode/internal/turnreview"
 )
 
 // startRealWorktreeAndAgent creates an isolated Git worktree in the background
@@ -146,10 +147,13 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 		}
 	}
 	a.checkpointTurnStart(th, msg, prompt, images, filePaths, startedAt)
+	observer := core.ReviewObserver{Store: turnreview.For(a.PrefsPath), Thread: th.ID, Run: msg.execution.ID}
+	reviewMessage, workflow := msg.ID, msg.workflow
 	captureBaseline := func(ctx context.Context) turnDiffBaseline {
 		if isDemo || !hasGitDiffs || wtPath == "" {
 			return turnDiffBaseline{StartedAt: startedAt}
 		}
+		observer.Begin(ctx, reviewMessage, wtPath, workflow)
 		return core.CaptureTurnDiffBaseline(ctx, wtPath, baseBranch, isMultiRepo, multiSubRepos, startedAt)
 	}
 	if useBackground {
@@ -259,6 +263,7 @@ func (a *App) launchAgentTurnWithImages(th *Thread, msg *Message, prompt string,
 			})
 		}
 		err := attempt.Start(req, func(ev agent.Event) {
+			observer.Observe(turnCtx, ev)
 			batch, joined := deltas.add(&ev)
 			if joined {
 				return

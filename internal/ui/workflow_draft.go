@@ -21,6 +21,8 @@ type workflowDraft struct {
 }
 
 type workflowNodeDraft struct {
+	stage                          string
+	codeFrom, check                *ui.Signal[string]
 	id                             string
 	title, provider, model, prompt *ui.Signal[string]
 	retries, timeout               *ui.Signal[string]
@@ -48,7 +50,7 @@ func (d *workflowDraft) add(p Provider, parent string) string {
 			break
 		}
 	}
-	n := &workflowNodeDraft{
+	n := &workflowNodeDraft{codeFrom: ui.NewSignal(""), check: ui.NewSignal(""),
 		id:    id,
 		title: ui.NewSignal(""), provider: ui.NewSignal(string(p)), model: ui.NewSignal(""), prompt: ui.NewSignal(""),
 		retries: ui.NewSignal("0"), timeout: ui.NewSignal(""), share: ui.NewSignal(false),
@@ -71,6 +73,9 @@ func (d *workflowDraft) remove(id string) string {
 }
 
 func (n *workflowNodeDraft) unlink(id string) {
+	if n.codeFrom.Peek() == id {
+		n.codeFrom.Set("")
+	}
 	n.deps = slices.DeleteFunc(n.deps, func(dep string) bool { return dep == id })
 	if len(n.deps) == 0 {
 		n.share.Set(false)
@@ -138,7 +143,7 @@ func (a *App) workflowSpecFromDraft(d *workflowDraft, forRun bool) (workflow.Spe
 	}
 	spec.CostBudgetUSD = cost
 	for i, n := range d.nodes {
-		node := workflow.Node{
+		node := workflow.Node{Stage: n.stage, CodeFrom: n.codeFrom.Peek(), Check: strings.TrimSpace(n.check.Peek()),
 			ID: n.id, Title: a.workflowTaskName(i, n.title.Peek()), Provider: n.provider.Peek(), Model: strings.TrimSpace(n.model.Peek()),
 			Prompt: strings.TrimSpace(n.prompt.Peek()), DependsOn: slices.Clone(n.deps), IncludeContext: len(n.deps) > 0 && n.share.Peek(),
 			Retries: readWorkflowInt(n.retries, 0), TimeoutSeconds: readWorkflowInt(n.timeout, 0),

@@ -70,13 +70,14 @@ type codexAppServerSession struct {
 
 	goals codexGoals
 
-	codexStepMu           sync.Mutex
-	codexStepStartedAt    time.Time
-	codexStepActivityAt   time.Time
-	codexStepFirstTokenAt time.Time
-	codexStepSeq          int
-	codexLastUsageKey     string
-	codexNextCompact      bool
+	codexStepMu                    sync.Mutex
+	codexThreadModel, codexReroute string
+	codexStepStartedAt             time.Time
+	codexStepActivityAt            time.Time
+	codexStepFirstTokenAt          time.Time
+	codexStepSeq                   int
+	codexLastUsageKey              string
+	codexNextCompact               bool
 }
 
 func (s *codexAppServerSession) emit(ev Event) {
@@ -307,7 +308,7 @@ func (s *codexAppServerSession) runTurn() error {
 	if command == "goal" && (len(s.req.Images) > 0 || len(s.req.Files) > 0) {
 		return fmt.Errorf("codex thread/goal/set: unsupported attachments")
 	}
-	var sid, title string
+	var sid, title, model string
 	if strings.TrimSpace(s.req.SessionID) != "" {
 		method := "thread/resume"
 		if s.req.ForkSession {
@@ -321,7 +322,7 @@ func (s *codexAppServerSession) runTurn() error {
 			resumeParams[k] = v
 		}
 		if resp, rErr := s.callRPC(initCtx, method, resumeParams); rErr == nil && resp.Error == nil {
-			sid, title, _ = extractCodexThread(resp.Result)
+			sid, title, model = extractCodexThread(resp.Result)
 			if sid == "" && !s.req.ForkSession {
 				sid = s.req.SessionID
 			}
@@ -338,7 +339,7 @@ func (s *codexAppServerSession) runTurn() error {
 		if resp.Error != nil {
 			return fmt.Errorf("codex app-server thread/start: %s", resp.Error.Message)
 		}
-		sid, title, _ = extractCodexThread(resp.Result)
+		sid, title, model = extractCodexThread(resp.Result)
 		if sid == "" {
 			return fmt.Errorf("codex app-server thread/start returned empty thread id")
 		}
@@ -347,6 +348,11 @@ func (s *codexAppServerSession) runTurn() error {
 	s.stateMu.Lock()
 	s.threadID = sid
 	s.stateMu.Unlock()
+	// The CLI resolves its default at start/resume. Keep this for metering
+	// only so later requests can still follow the configured CLI default.
+	s.codexStepMu.Lock()
+	s.codexThreadModel = model
+	s.codexStepMu.Unlock()
 	s.emit(Event{Kind: EventSession, SessionID: sid})
 	s.titles.bind(sid, title, s.emit)
 

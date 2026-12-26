@@ -809,6 +809,15 @@ func (a *App) renderTaskOverviewPopover(pal components.Palette) {
 							}
 						}
 
+						if th != nil && !th.IsDemo {
+							renderOverviewActionRow(pal, "ov-insights", icons.chartLine, a.t("insight.title"), 0, nil, func() { a.CloseTaskOverview(); a.openInsights(th) })
+						}
+						if th != nil && !th.IsDemo && th.WorktreePath != "" {
+							if th.RepoID != "" {
+								renderOverviewActionRow(pal, "ov-project-rules", icons.fileCode, a.t("rules.title"), 0, nil, func() { a.CloseTaskOverview(); a.openRules(a.activeTab(), th, "", "") })
+							}
+							renderOverviewActionRow(pal, "ov-turn-reviews", icons.listChecks, a.t("turnReview.title"), 0, nil, func() { a.CloseTaskOverview(); a.openTurnReviews(th, "") })
+						}
 						renderOverviewActionRow(pal, "ov-act-review", icons.fileCode, a.t("overview.review"), diffCount, nil, func() {
 							a.ShowDiff = true
 							a.openRightPanelDiff()
